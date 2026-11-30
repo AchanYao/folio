@@ -373,6 +373,8 @@ select { width: auto; max-width: 100%; }
 .detail h2 { font-size: 16px; margin: 0; line-height: 1.3; font-weight: 650; }
 .detail .nav-btn { width: auto; margin-left: auto; color: hsl(var(--muted-foreground)); }
 .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Keep management actions compact without changing the font reset for other buttons. */
+.quiet-action { font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .unavailable-actions button:disabled { opacity: 1; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
 .section { display: grid; gap: 8px; }
 .section h3 { margin: 0; font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 600; }
@@ -734,7 +736,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .detail .chips button { min-height: 44px; }
   .column header { position: sticky; top: 0; background: hsl(var(--muted)); z-index: 1; }
   .session-search { width: 100%; }
-  .topbar button, .login-card button, .dialog-content button, .detail-actions button, .seg button {
+  .topbar button, .login-card button, .dialog-content button, .detail-actions button, .seg button, .quiet-action {
     min-height: 44px;
   }
   .search, .toolbar select, .form-grid input:not([type="checkbox"]):not([type="radio"]), .form-grid select, .login-card input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }

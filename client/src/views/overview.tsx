@@ -367,7 +367,7 @@ function ProjectEditor({
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
-            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="danger" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
+            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
           </div>
         </form>
       ) : null}

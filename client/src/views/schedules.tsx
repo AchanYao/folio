@@ -290,7 +290,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   )}
                   <Button type="button" variant="outline" disabled={busy} onClick={() => ask("run-once")}>立即运行</Button>
                   <Button type="button" variant="outline" disabled={busy} onClick={() => { if (view) setEditor({ mode: "edit", target: view }); }}>编辑</Button>
-                  <Button type="button" variant="danger" disabled={busy} onClick={() => ask("delete")}>删除</Button>
+                  <Button type="button" variant="quiet-danger" size="sm" disabled={busy} onClick={() => ask("delete")}>删除</Button>
                 </div>
               </div>
               <section className="section">

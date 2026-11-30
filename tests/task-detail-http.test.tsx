@@ -198,6 +198,53 @@ async function openBoardTask(task: { id: string; title: string }) {
   await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(task.title));
 }
 
+it("keeps send-back count on failure, then refreshes and records a successful reset", async () => {
+  const { store, tasks: { human }, requests } = await openDeskPage();
+  const path = `/api/tasks/${human.id}/reject-count/reset`;
+  const reset = () => button("重置打回次数");
+  await openBoardTask(human);
+  expect(reset()).toBeUndefined();
+  store.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
+  await mount();
+  await until(() => expect(reset()?.parentElement?.textContent).toContain("打回次数：已用 2 /"));
+
+  const forward = fetch;
+  const gate = Promise.withResolvers<void>();
+  const failedReset = vi.fn(async () => {
+    await gate.promise;
+    return Response.json({ error: { message: "没有清零权限" } }, { status: 403 });
+  });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === path ? failedReset() : forward(url, init));
+  await click(reset);
+  expect(reset()?.disabled).toBe(true);
+  await click(reset);
+  expect(failedReset).toHaveBeenCalledTimes(1);
+  await act(async () => gate.resolve());
+  await until(() => expect(document.querySelector('.detail [role="alert"]')?.textContent).toBe("没有清零权限"));
+  expect(reset()?.disabled).toBe(false);
+  expect(store.getTask(human.id)?.auto_reject_count).toBe(2);
+
+  vi.stubGlobal("fetch", forward);
+  await click(reset);
+  await until(() => expect(reset()).toBeUndefined());
+  expect(document.querySelector(".console-top")?.textContent).toContain("打回次数：已用 0 /");
+  expect(document.body.textContent).toContain("打回次数已重置");
+  expect(requests).toContainEqual({ method: "POST", pathname: path, body: {}, status: 200 });
+  expect(store.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));
+});
+
+it("returns focus to the edit-project delete entry when confirmation is cancelled", async () => {
+  const { requests } = await openDeskPage();
+  await click(() => document.querySelector<HTMLButtonElement>(".project-table .row-actions button"));
+  await click(() => button("删除项目"));
+  expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目");
+  expect(button("确认删除项目")).toBeDefined();
+  await click(() => button("取消"));
+  await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("编辑项目"));
+  await until(() => expect(document.activeElement).toBe(button("删除项目")));
+  expect(requests.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
 it("accepts an unstaged task from the inbox and saves only its new title without reopening it", async () => {
   const { store, tasks: { plain }, requests } = await openDeskPage();
   const path = `/api/tasks/${plain.id}`;

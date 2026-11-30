@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../client/src/lib/api.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
@@ -43,6 +43,52 @@ afterEach(async () => {
 });
 
 describe("template create draft", () => {
+  it("discards an unsaved draft without a write and confirms before deleting a saved template", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    const deletes: string[] = [];
+    globalThis.fetch = window.fetch = (input, init) => {
+      if (init?.method === "DELETE") deletes.push(String(input));
+      return forward(desk, auth, String(input), init?.method ?? "GET", init);
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => view?.render(createElement(Templates, { connections: [] })));
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    try {
+      await act(async () => button("新建模板").click());
+      expect(host.textContent).not.toContain("删除模板");
+      await act(async () => button("放弃草稿").click());
+      expect(confirm).not.toHaveBeenCalled();
+      expect(host.querySelector("form")).toBeNull();
+      expect(deletes).toEqual([]);
+
+      await act(async () => button("新建模板").click());
+      await act(async () => {
+        setControl("模板名称", "待删除模板");
+        setControl("阶段名称", "人工处理");
+        setControl("阶段类型", "human_only");
+      });
+      await act(async () => button("创建模板").click());
+      const template = desk.store.listWorkflowTemplates().find(({ name }) => name === "待删除模板");
+      expect(template).toBeDefined();
+      await act(async () => button("编辑模板").click());
+      expect(host.textContent).not.toContain("放弃草稿");
+      await act(async () => button("删除模板").click());
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("待删除模板"));
+      expect(deletes).toEqual([]);
+      confirm.mockReturnValue(true);
+      await act(async () => button("删除模板").click());
+      expect(deletes).toEqual([`/api/templates/${template?.id}`]);
+      expect(desk.store.listWorkflowTemplates()).not.toContainEqual(expect.objectContaining({ id: template?.id }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("saves both archive policies independently and keeps them in a copied draft", async () => {
     const desk = await boot();
     opened.push(desk);

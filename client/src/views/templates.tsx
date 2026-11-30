@@ -400,7 +400,7 @@ function TemplateForm({
         <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>
         {catalogBlocked ? <span className="tiny">{connections.length === 0 ? "先在宿主机页添加连接" : "先选择加载模型列表的宿主机"}</span> : null}
         <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
-        <Button type="button" variant="danger" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
+        <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
       </div>
     </form>
   );
