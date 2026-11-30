@@ -2,13 +2,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { isTaskStatus, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, isTaskStatus, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, humanAcceptanceAction, type WorkflowEngine } from "./domain/workflow.js";
-import { HttpError } from "./errors.js";
+import { ExternalHttpError, HttpError } from "./errors.js";
+import { englishErrorMessage, errorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
@@ -17,7 +18,7 @@ import { presentActivity, presentArtifact, presentAssociation, presentDispatch, 
 import { presentAttachment, presentComment, presentStageRun, presentTaskLink, presentTaskStage } from "./present.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ConnectionSecrets } from "./secrets.js";
-import { resolveConnectionTarget, type ResolvedConnection } from "./paseo/target.js";
+import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./paseo/target.js";
 import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
@@ -46,21 +47,26 @@ export type DeskAppOptions = {
 
 type Human = { kind: "human"; name: string };
 
-type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true> } };
+type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
 
 export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const waitTimeoutMs = opts.waitTimeoutMs ?? 10 * 60 * 1000;
 
   app.onError((error, c) => {
+    const language = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
     if (error instanceof HttpError) {
-      return c.json({ error: { code: error.code, message: error.message, hint: error.hint } }, error.status as 400);
+      return c.json({ error: errorBody(error, language, error instanceof ExternalHttpError) }, error.status as 400);
     }
     console.error("[folio]", error instanceof Error ? error.name : "error");
-    return c.json({ error: { code: "internal", message: "服务器内部错误。" } }, 500);
+    return c.json({ error: errorBody({ code: "internal", message: "服务器内部错误。" }, language) }, 500);
   });
 
   app.use("*", async (c, next) => {
+    const pathname = c.req.path;
+    if (pathname.startsWith("/api/") && !pathname.startsWith("/api/agent/") && !pathname.startsWith("/api/hooks/")) {
+      c.set("requestLanguage", requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER)));
+    }
     c.header("X-Content-Type-Options", "nosniff");
     c.set("allowedHosts", opts.allowedHosts);
     c.header("Referrer-Policy", "no-referrer");
@@ -134,7 +140,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/inbox", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ items: buildInbox(opts.store) });
+    const language = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
+    return c.json({ items: buildInbox(opts.store, language.explicit ? language.language : undefined) });
   });
 
   app.get("/api/projects", (c) => {
@@ -236,6 +243,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
       template_id: templateId,
+      archive_agent_on_stage_deliver: 0,
+      archive_workspace_on_workflow_complete: 0,
       current_stage_id: null,
       workflow_state: "idle",
       external_ref: null,
@@ -244,6 +253,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       external_namespace: null,
       current_run_id: null,
       auto_reject_count: 0,
+      max_rejects: 3,
       auto_reject_source_stage_id: null,
       created_at: now,
       updated_at: now,
@@ -329,7 +339,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
     }
     const now = new Date().toISOString();
-    opts.store.updateTask(task.id, { status: "done", updated_at: now });
+    opts.store.updateTask(task.id, { status: "done", auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
     record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`);
     await opts.engine.evaluateBlockedDependents(task.id);
     await opts.engine.drainWaitingSlots(task.project_id);
@@ -497,7 +507,17 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ connections: opts.bridge.view(), suggestedUrl: SUGGESTED_DAEMON_URL });
+    const connections = opts.bridge.view();
+    if (!c.get("requestLanguage")?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
+    const relayUrls = new Map(opts.store.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
+    return c.json({ connections: connections.map((connection) => {
+      const relayUrl = relayUrls.get(connection.id);
+      const error = connection.lastError?.message;
+      return { ...connection, overviewText: {
+        "zh-CN": error ?? connection.place,
+        en: error ? englishErrorMessage(error) : relayUrl ? relayPlace(relayUrl, "en") : connection.place,
+      } };
+    }), suggestedUrl: SUGGESTED_DAEMON_URL });
   });
 
   app.post("/api/connections", async (c) => {
@@ -640,9 +660,10 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (errorCode(error) === "not_live") throw new HttpError(409, "not_live", "宿主机当前未连接。");
-      throw new HttpError(502, "paseo_unavailable", error instanceof Error && error.message ? error.message : "暂时读不到分支。");
+      if (error instanceof Error && error.message) throw new ExternalHttpError(502, "paseo_unavailable", error.message);
+      throw new HttpError(502, "paseo_unavailable", "暂时读不到分支。");
     }
-    if (result.error) throw new HttpError(502, "paseo_error", result.error);
+    if (result.error) throw new ExternalHttpError(502, "paseo_error", result.error);
     return c.json({
       branches: result.branches,
       ...(result.branchDetails !== undefined ? { branchDetails: result.branchDetails } : {}),

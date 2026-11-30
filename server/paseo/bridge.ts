@@ -6,7 +6,7 @@ import { HttpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
-import { completeCatalogProjects, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
+import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
 import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, SwitchAgentModelOptions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
@@ -40,6 +40,19 @@ export type ConnectionRuntimeView = {
   agents: AgentView[];
 };
 
+/**
+ * Strict connection observation for the workflow layer. `ready` means this
+ * bridge currently holds a connected session and a published snapshot for the
+ * same watch generation and endpoint generation. A snapshot from an older
+ * generation can never flap a new generation ready.
+ */
+export type WorkflowConnectionState = {
+  phase: string;
+  ready: boolean;
+  reason: string | null;
+  retryAttempt: number;
+};
+
 type Runtime = {
   session: DeskSession | null;
   release: (() => Promise<void>) | null;
@@ -59,6 +72,16 @@ type Runtime = {
   watchGen: number;
   // Endpoint generation of the watch session and its cached snapshots.
   endpointGeneration: number;
+  // Watch generation whose restore/list is currently in flight.
+  restoringGen?: number;
+  restoreToken?: symbol;
+  // Bumped whenever `session` is attached or detached, so an old RPC cannot
+  // complete against a replacement session.
+  sessionEpoch: number;
+  sdkEpoch?: number;
+  sdkAttempt?: number;
+  // Last emitted workflow state, used to suppress duplicate transitions.
+  workflowStateSignature?: string;
 };
 
 const PHASES = new Set<ConnectionPhase>(["idle", "connecting", "connected", "disconnected", "disposed", "error"]);
@@ -79,6 +102,10 @@ function isListTimeout(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "schedule_list_timeout");
 }
 
+function liveReadError(code: "not_live" | "unknown", message: string): Error & { code: "not_live" | "unknown" } {
+  return Object.assign(new Error(message), { code });
+}
+
 export type PaseoBridgeOptions = {
   retryBaseMs?: number;
   retryMaxMs?: number;
@@ -90,6 +117,7 @@ export class PaseoBridge {
   private tails = new Set<Promise<void>>();
   private agentListeners = new Set<(connectionId: string, agents: NormalizedAgent[]) => void>();
   private onlineListeners = new Set<(connectionId: string) => void>();
+  private workflowListeners = new Set<(connectionId: string, state: WorkflowConnectionState) => void>();
   private opener: (config: OpenConfig) => DeskSession;
   private retryBaseMs: number;
   private retryMaxMs: number;
@@ -139,6 +167,7 @@ export class PaseoBridge {
           if (runtime.connection !== "connecting") runtime.connection = "error";
           runtime.snapshotReady = false;
           runtime.announced = false;
+          this.emitWorkflowState(connection.id);
         }
       });
     await Promise.allSettled(jobs);
@@ -229,8 +258,12 @@ export class PaseoBridge {
     runtime.connection = "connecting";
     runtime.subscription = "none";
     runtime.lastError = null;
+    runtime.disconnectReason = undefined;
     runtime.snapshotReady = false;
     runtime.announced = false;
+    runtime.restoringGen = undefined;
+    runtime.restoreToken = undefined;
+    this.emitWorkflowState(id);
     let session: DeskSession | null = null;
     try {
       session = this.opener(this.openConfig(id, connection, `folio-watch-${id}`));
@@ -239,6 +272,7 @@ export class PaseoBridge {
         return;
       }
       runtime.session = session;
+      runtime.sessionEpoch += 1;
       runtime.endpointGeneration = connection.endpoint_generation;
       await session.connect();
       if (this.closed || runtime.watchGen !== gen) {
@@ -247,8 +281,9 @@ export class PaseoBridge {
       }
       this.rememberServerId(id, session, connection.endpoint_generation);
       runtime.connection = this.phase(session.getConnectionState().status);
+      this.emitWorkflowState(id);
       const release = await session.subscribeAgents(
-        (agents) => this.publish(id, agents, "healthy", gen),
+        (agents, complete) => this.publish(id, agents, "healthy", gen, complete),
         (phase, warning) => {
           const current = this.runtimes.get(id);
           if (!current || current.watchGen !== gen) return;
@@ -261,12 +296,20 @@ export class PaseoBridge {
         await session.close().catch(() => undefined);
         return;
       }
+      const current = this.store.getConnection(id);
+      if (!current || current.endpoint_generation !== runtime.endpointGeneration) {
+        await release().catch(() => undefined);
+        await session.close().catch(() => undefined);
+        return;
+      }
       runtime.release = release;
       runtime.compatWarning = session.compatWarning;
-      runtime.connection = "connected";
-      runtime.snapshotReady = true;
+      runtime.lastError = null;
+      runtime.disconnectReason = undefined;
       runtime.retryAttempt = 0;
       runtime.nextRetryAt = null;
+      runtime.connection = this.phase(session.getConnectionState().status);
+      this.emitWorkflowState(id);
       this.notifyOnline(id);
       this.store.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
       this.poll(id);
@@ -277,10 +320,12 @@ export class PaseoBridge {
       runtime.subscription = "error";
       runtime.lastError = explained;
       runtime.session = null;
+      runtime.sessionEpoch += 1;
       if (isTerminalConnectError(explained)) {
         runtime.connection = "error";
         runtime.retryAttempt = 0;
         runtime.nextRetryAt = null;
+        this.emitWorkflowState(id);
         this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       } else {
         runtime.connection = "connecting";
@@ -307,13 +352,18 @@ export class PaseoBridge {
     const session = runtime.session;
     runtime.release = null;
     runtime.session = null;
+    runtime.sessionEpoch += 1;
     runtime.subscription = "none";
     runtime.connection = "disconnected";
+    runtime.disconnectReason = undefined;
     runtime.snapshotReady = false;
     runtime.announced = false;
+    runtime.restoringGen = undefined;
+    runtime.restoreToken = undefined;
     runtime.agents.clear();
     runtime.observedAt = null;
     runtime.endpointGeneration = -1;
+    this.emitWorkflowState(id);
     if (release) await release().catch(() => undefined);
     if (session) await session.close().catch(() => undefined);
     if (persist && this.store.getConnection(id)) {
@@ -350,6 +400,61 @@ export class PaseoBridge {
     return runtime.agents.get(agentId) ?? null;
   }
 
+  /**
+   * Strict live read: a genuine daemon refresh, never a stored observation.
+   * The call is refused unless this bridge is connected with a published
+   * snapshot for the current watch and endpoint generation. The result is
+   * returned as-is and deliberately does not update the bridge cache.
+   */
+  async inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null> {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!runtime?.session || !connection) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
+    if (runtime.endpointGeneration !== connection.endpoint_generation) throw liveReadError("not_live", "Paseo 端点已变化，没有查证代理。");
+    const watchGen = runtime.watchGen;
+    const endpointGeneration = runtime.endpointGeneration;
+    const session = runtime.session;
+    this.applyConnectionState(connectionId, session.getConnectionState());
+    const epoch = runtime.sessionEpoch;
+    if (runtime.connection !== "connected" || !runtime.snapshotReady) {
+      throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
+    }
+    const fresh = await session.refreshAgent(agentId);
+    const still = this.runtimes.get(connectionId);
+    const current = this.store.getConnection(connectionId);
+    if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) {
+      throw liveReadError("unknown", "查证期间连接或端点已变化，代理状态未知。");
+    }
+    if (still.session !== session || still.sessionEpoch !== epoch) {
+      throw liveReadError("unknown", "查证期间连接会话已变化，代理状态未知。");
+    }
+    this.applyConnectionState(connectionId, session.getConnectionState());
+    if (still.sessionEpoch !== epoch || still.connection !== "connected" || !still.snapshotReady) {
+      throw liveReadError("unknown", "查证期间连接已断开，代理状态未知。");
+    }
+    if (!fresh) return null;
+    return this.redactAgent(fresh);
+  }
+
+  /**
+   * Accept a workflow-authorized live observation into the bridge cache without
+   * publishing a directory update. The workflow layer only calls this after it
+   * has checked that the observation still owns the current generation. Guards
+   * here keep a late caller from writing against a replaced session/endpoint.
+   */
+  acceptWorkflowObservation(connectionId: string, agent: NormalizedAgent): void {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!runtime?.session || !connection) return;
+    if (runtime.endpointGeneration !== connection.endpoint_generation) return;
+    this.applyConnectionState(connectionId, runtime.session.getConnectionState());
+    if (runtime.connection !== "connected" || !runtime.snapshotReady) return;
+    const clean = this.redactAgent(agent);
+    runtime.agents.set(clean.id, clean);
+    runtime.observedAt = new Date().toISOString();
+    this.persist(connectionId, runtime);
+  }
+
   async send(
     connectionId: string,
     agentId: string,
@@ -373,6 +478,24 @@ export class PaseoBridge {
     }
     const created = await session.createAgent(options);
     return { ...created, endpointGeneration };
+  }
+
+  async archiveAgent(connectionId: string, agentId: string, expectedEndpointGeneration: number) {
+    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).archiveAgent(agentId);
+  }
+
+  async archiveWorkspace(connectionId: string, workspaceId: string, expectedEndpointGeneration: number) {
+    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).archiveWorkspace(workspaceId);
+  }
+
+  async listAgentsForWorkspaceArchive(connectionId: string, expectedEndpointGeneration: number): Promise<NormalizedAgent[]> {
+    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    const watchGen = this.runtimes.get(connectionId)?.watchGen;
+    const agents = await session.listAgents({ includeBackground: true });
+    if (this.requireLiveEndpoint(connectionId, expectedEndpointGeneration) !== session || this.runtimes.get(connectionId)?.watchGen !== watchGen) {
+      throw new Error("Paseo 连接已变更，不能确认 Agent 目录。");
+    }
+    return agents;
   }
 
   async getBranchSuggestions(connectionId: string, cwd: string): Promise<BranchSuggestions> {
@@ -516,6 +639,40 @@ export class PaseoBridge {
     };
   }
 
+  workflowConnectionState(connectionId: string): WorkflowConnectionState {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!runtime) {
+      return { phase: "idle", ready: false, reason: null, retryAttempt: 0 };
+    }
+    const endpointMatches = Boolean(connection && connection.endpoint_generation === runtime.endpointGeneration);
+    const ready = Boolean(
+      endpointMatches
+      && runtime.session
+      && runtime.connection === "connected"
+      && runtime.snapshotReady,
+    );
+    return {
+      phase: runtime.connection,
+      ready,
+      reason: ready ? null : this.safeReason(connectionId, runtime),
+      retryAttempt: Math.max(runtime.retryAttempt, runtime.sdkAttempt ?? 0),
+    };
+  }
+
+  onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void {
+    this.workflowListeners.add(listener);
+    return () => {
+      this.workflowListeners.delete(listener);
+    };
+  }
+
+  sampleWorkflowConnection(connectionId: string): WorkflowConnectionState {
+    const session = this.runtimes.get(connectionId)?.session;
+    if (session) this.applyConnectionState(connectionId, session.getConnectionState());
+    return this.workflowConnectionState(connectionId);
+  }
+
   isRestoring(connectionId: string): boolean {
     const connection = this.store.getConnection(connectionId);
     if (!connection || connection.watch_enabled !== 1) return false;
@@ -538,6 +695,20 @@ export class PaseoBridge {
     return agents;
   }
 
+  async listAgentsLive(connectionId: string): Promise<NormalizedAgent[]> {
+    if (!this.sampleWorkflowConnection(connectionId).ready) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有读取目录。");
+    const runtime = this.runtimes.get(connectionId);
+    const session = runtime?.session;
+    const epoch = runtime?.sessionEpoch;
+    if (!session) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有读取目录。");
+    const agents = await session.listAgents();
+    const current = this.runtimes.get(connectionId);
+    if (!this.sampleWorkflowConnection(connectionId).ready || current?.session !== session || current.sessionEpoch !== epoch) {
+      throw liveReadError("unknown", "读取目录期间连接或端点已变化。");
+    }
+    return agents;
+  }
+
   async pollOnce(connectionId: string): Promise<void> {
     await this.sync(connectionId);
   }
@@ -555,6 +726,15 @@ export class PaseoBridge {
       throw error;
     }
     return runtime.session;
+  }
+
+  private requireLiveEndpoint(connectionId: string, expectedEndpointGeneration: number): DeskSession {
+    const session = this.requireLive(connectionId);
+    if (this.store.getConnection(connectionId)?.endpoint_generation !== expectedEndpointGeneration
+      || this.runtimes.get(connectionId)?.endpointGeneration !== expectedEndpointGeneration) {
+      throw new Error("Paseo 连接端点已变更。");
+    }
+    return session;
   }
 
   private scheduleSummary(connectionId: string, connectionName: string, raw: ScheduleRecordRaw): ScheduleSummaryDto {
@@ -707,6 +887,7 @@ export class PaseoBridge {
         nextRetryAt: null,
         watchGen: 0,
         endpointGeneration: -1,
+        sessionEpoch: 0,
       };
       this.runtimes.set(id, runtime);
     }
@@ -736,12 +917,14 @@ export class PaseoBridge {
       const latest = this.store.getConnection(id);
       if (!latest || latest.watch_enabled !== 1) {
         runtime.nextRetryAt = null;
+        this.emitWorkflowState(id);
         return;
       }
       const task = this.retryWatch(id, expectedGen);
       this.track(task);
     }, delayMs);
     runtime.retryTimer.unref?.();
+    this.emitWorkflowState(id);
   }
 
   private async retryWatch(id: string, expectedGen: number): Promise<void> {
@@ -751,6 +934,9 @@ export class PaseoBridge {
     if (!connection || connection.watch_enabled !== 1) return;
     runtime.nextRetryAt = null;
     runtime.connection = "connecting";
+    runtime.snapshotReady = false;
+    runtime.announced = false;
+    this.emitWorkflowState(id);
     let session: DeskSession | null = null;
     try {
       session = this.opener(this.openConfig(id, connection, `folio-watch-${id}`));
@@ -759,6 +945,7 @@ export class PaseoBridge {
         return;
       }
       runtime.session = session;
+      runtime.sessionEpoch += 1;
       runtime.endpointGeneration = connection.endpoint_generation;
       await session.connect();
       if (this.closed || runtime.watchGen !== expectedGen) {
@@ -767,8 +954,9 @@ export class PaseoBridge {
       }
       this.rememberServerId(id, session, connection.endpoint_generation);
       runtime.connection = this.phase(session.getConnectionState().status);
+      this.emitWorkflowState(id);
       const release = await session.subscribeAgents(
-        (agents) => this.publish(id, agents, "healthy", expectedGen),
+        (agents, complete) => this.publish(id, agents, "healthy", expectedGen, complete),
         (phase, warning) => {
           const current = this.runtimes.get(id);
           if (!current || current.watchGen !== expectedGen) return;
@@ -781,13 +969,20 @@ export class PaseoBridge {
         await session.close().catch(() => undefined);
         return;
       }
+      const current = this.store.getConnection(id);
+      if (!current || current.endpoint_generation !== runtime.endpointGeneration) {
+        await release().catch(() => undefined);
+        await session.close().catch(() => undefined);
+        return;
+      }
       runtime.release = release;
       runtime.compatWarning = session.compatWarning;
-      runtime.connection = "connected";
-      runtime.snapshotReady = true;
       runtime.lastError = null;
+      runtime.disconnectReason = undefined;
       runtime.retryAttempt = 0;
       runtime.nextRetryAt = null;
+      runtime.connection = this.phase(session.getConnectionState().status);
+      this.emitWorkflowState(id);
       this.notifyOnline(id);
       this.poll(id);
     } catch (error) {
@@ -797,10 +992,12 @@ export class PaseoBridge {
       runtime.subscription = "error";
       runtime.lastError = explained;
       runtime.session = null;
+      runtime.sessionEpoch += 1;
       if (isTerminalConnectError(explained)) {
         runtime.connection = "error";
         runtime.retryAttempt = 0;
         runtime.nextRetryAt = null;
+        this.emitWorkflowState(id);
         this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       } else {
         runtime.connection = "connecting";
@@ -809,17 +1006,20 @@ export class PaseoBridge {
     }
   }
 
-  private publish(id: string, agents: NormalizedAgent[], subscription: SubscriptionPhase, watchGen: number): void {
+  private publish(id: string, agents: NormalizedAgent[], subscription: SubscriptionPhase, watchGen: number, complete = true): void {
     const runtime = this.runtimes.get(id);
-    if (!runtime || runtime.watchGen !== watchGen) return;
+    if (!runtime || runtime.watchGen !== watchGen || !runtime.session) return;
     const current = this.store.getConnection(id);
     if (!current || current.endpoint_generation !== runtime.endpointGeneration) return;
+    this.applyConnectionState(id, runtime.session.getConnectionState());
+    if (!complete && !runtime.snapshotReady) return;
     const clean = agents.map((agent) => this.redactAgent(agent));
     runtime.agents = new Map(clean.map((agent) => [agent.id, agent]));
     runtime.observedAt = new Date().toISOString();
     runtime.subscription = subscription;
-    if (runtime.session) runtime.connection = this.phase(runtime.session.getConnectionState().status);
+    runtime.snapshotReady = runtime.connection === "connected";
     this.persist(id, runtime);
+    this.emitWorkflowState(id);
     const snapshot = clean;
     for (const listener of this.agentListeners) {
       try {
@@ -877,22 +1077,21 @@ export class PaseoBridge {
   private async sync(id: string): Promise<void> {
     const runtime = this.runtimes.get(id);
     if (!runtime?.session) return;
-    const previous = runtime.connection;
     const expectedGen = runtime.watchGen;
-    const next = runtime.session.getConnectionState();
-    runtime.connection = this.phase(next.status);
-    if (next.reason) runtime.disconnectReason = next.reason;
+    const previous = runtime.connection;
+    this.applyConnectionState(id, runtime.session.getConnectionState());
+    if (runtime.watchGen !== expectedGen) return;
     if (runtime.connection !== "connected") {
-      runtime.snapshotReady = false;
-      runtime.announced = false;
-      if (runtime.subscription === "healthy") runtime.subscription = "restoring";
       if (runtime.connection === "disposed" || runtime.connection === "error") {
         const connection = this.store.getConnection(id);
         if (connection?.watch_enabled === 1 && !runtime.retryTimer) {
           const session = runtime.session;
           const release = runtime.release;
           runtime.session = null;
+          runtime.sessionEpoch += 1;
           runtime.release = null;
+          runtime.restoringGen = undefined;
+          runtime.restoreToken = undefined;
           clearInterval(runtime.poll);
           runtime.poll = undefined;
           if (release) void release().catch(() => undefined);
@@ -903,22 +1102,63 @@ export class PaseoBridge {
       }
       return;
     }
-    if (previous !== "connected") {
-      runtime.subscription = "restoring";
-      try {
-        const endpointGeneration = runtime.endpointGeneration;
-        const agents = await runtime.session.listAgents();
-        if (runtime.watchGen !== expectedGen) return;
-        const current = this.store.getConnection(id);
-        if (!current || current.endpoint_generation !== endpointGeneration) return;
-        this.publish(id, agents, "healthy", expectedGen);
-        runtime.lastError = null;
-        runtime.connection = "connected";
-        runtime.snapshotReady = true;
-        this.notifyOnline(id);
-      } catch (error) {
-        runtime.subscription = "error";
-        runtime.lastError = this.scrub(id, error);
+    if (previous !== "connected" || !runtime.snapshotReady) {
+      await this.restoreSnapshot(id, expectedGen);
+    }
+  }
+
+  private applyConnectionState(id: string, state: DeskConnectionState): void {
+    const runtime = this.runtimes.get(id);
+    if (!runtime) return;
+    const next = this.phase(state.status);
+    const replaced = next === "connected" && runtime.connection === "connected" && runtime.sdkEpoch !== undefined
+      && state.epoch !== undefined && runtime.sdkEpoch !== state.epoch;
+    const invalidated = replaced || (runtime.connection === "connected" && next !== "connected");
+    runtime.connection = next;
+    runtime.sdkEpoch = state.epoch;
+    runtime.sdkAttempt = state.attempt;
+    if (state.reason) runtime.disconnectReason = state.reason;
+    if (replaced || next !== "connected") {
+      runtime.snapshotReady = false;
+      runtime.announced = false;
+      runtime.restoringGen = undefined;
+      runtime.restoreToken = undefined;
+      if (invalidated) runtime.sessionEpoch += 1;
+      if (runtime.subscription === "healthy") runtime.subscription = "restoring";
+    }
+    this.emitWorkflowState(id);
+  }
+
+  private async restoreSnapshot(id: string, expectedGen: number): Promise<void> {
+    const runtime = this.runtimes.get(id);
+    if (!runtime?.session) return;
+    if (runtime.restoringGen === expectedGen && runtime.restoreToken) return;
+    const token = Symbol("restore");
+    const session = runtime.session;
+    const epoch = runtime.sessionEpoch;
+    const endpointGeneration = runtime.endpointGeneration;
+    runtime.restoringGen = expectedGen;
+    runtime.restoreToken = token;
+    runtime.subscription = "restoring";
+    try {
+      const agents = await session.listAgents();
+      if (runtime.watchGen !== expectedGen || runtime.session !== session || runtime.sessionEpoch !== epoch) return;
+      if (runtime.snapshotReady) return; // A full subscription snapshot already restored this link.
+      const current = this.store.getConnection(id);
+      if (!current || current.endpoint_generation !== endpointGeneration) return;
+      runtime.lastError = null;
+      runtime.disconnectReason = undefined;
+      this.publish(id, agents, "healthy", expectedGen);
+      this.notifyOnline(id);
+    } catch (error) {
+      if (runtime.watchGen !== expectedGen || runtime.session !== session || runtime.sessionEpoch !== epoch) return;
+      runtime.subscription = "error";
+      runtime.lastError = this.scrub(id, error);
+      this.emitWorkflowState(id);
+    } finally {
+      if (runtime.restoreToken === token) {
+        runtime.restoreToken = undefined;
+        if (runtime.restoringGen === expectedGen) runtime.restoringGen = undefined;
       }
     }
   }
@@ -934,6 +1174,31 @@ export class PaseoBridge {
         console.warn("[folio] 连接恢复监听失败", error instanceof Error ? error.name : "error");
       }
     }
+  }
+
+  private emitWorkflowState(id: string): void {
+    if (this.closed || this.workflowListeners.size === 0) return;
+    const runtime = this.runtimes.get(id);
+    if (!runtime) return;
+    const state = this.workflowConnectionState(id);
+    const signature = `${state.phase}\u0000${state.ready ? 1 : 0}\u0000${state.reason ?? ""}\u0000${state.retryAttempt}`;
+    if (runtime.workflowStateSignature === signature) return;
+    runtime.workflowStateSignature = signature;
+    for (const listener of this.workflowListeners) {
+      try {
+        listener(id, { ...state });
+      } catch (error) {
+        console.warn("[folio] 连接状态监听失败", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  private safeReason(id: string, runtime: Runtime): string | null {
+    if (runtime.connection === "disconnected" && !runtime.session) return null;
+    const raw = runtime.disconnectReason ?? runtime.lastError?.message ?? null;
+    if (!raw) return null;
+    const known = [this.secrets.get(id), this.secrets.getDaemonKey(id), ...this.secrets.allValues()];
+    return redactSensitiveText(raw, known).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]");
   }
 
   private phase(status: string): ConnectionPhase {

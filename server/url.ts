@@ -74,7 +74,7 @@ const LOOPBACK_BIND: Record<string, true> = { "127.0.0.1": true, localhost: true
 export function resolveListenHost(env: { DESK_BIND?: string; DESK_CONTAINER?: string }):
   { ok: true; host: string } | { ok: false; message: string } {
   const host = (env.DESK_BIND ?? "").trim() || "127.0.0.1";
-  if (LOOPBACK_BIND[host]) return { ok: true, host };
+  if (Object.hasOwn(LOOPBACK_BIND, host)) return { ok: true, host };
   if (env.DESK_CONTAINER === "1" && host === "0.0.0.0") return { ok: true, host };
   if (host === "0.0.0.0") {
     return {

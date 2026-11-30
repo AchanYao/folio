@@ -304,7 +304,7 @@ describe("current paseo workspace", () => {
     expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_new", stageRunId: runId });
   });
 
-  it("points a retry at the new run and not the failed run", async () => {
+  it("points a retry at the new run and not the parked run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.serverId = "srv_test";
@@ -312,9 +312,13 @@ describe("current paseo workspace", () => {
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startTask(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
-    const failedRun = (await load(desk, auth, taskId)).task.currentRunId ?? "";
+    const parkedRun = (await load(desk, auth, taskId)).task.currentRunId ?? "";
+    const parkedTokens = desk.store.activeRunTokens(parkedRun).map((row) => row.id);
+    expect(parkedTokens).toHaveLength(1);
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
+    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
+    expect(desk.store.activeRunTokens(parkedRun).map((row) => row.id)).toEqual(parkedTokens);
     expect((await load(desk, auth, taskId)).currentWorkspace?.workspaceId).toBe("ws_1");
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_retry";
@@ -322,14 +326,14 @@ describe("current paseo workspace", () => {
     await until(async () => {
       const detail = await load(desk, auth, taskId);
       const run = detail.runs.find((item) => item.id === detail.task.currentRunId);
-      return Boolean(run && run.id !== failedRun && run.status === "starting" && !run.paseoAgentId);
+      return Boolean(run && run.id !== parkedRun && run.status === "starting" && !run.paseoAgentId);
     });
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
     release();
     expect((await retrying).status).toBe(200);
     const after = await load(desk, auth, taskId);
     expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_retry", stageRunId: after.task.currentRunId });
-    expect(after.currentWorkspace?.stageRunId).not.toBe(failedRun);
+    expect(after.currentWorkspace?.stageRunId).not.toBe(parkedRun);
   });
 
   it("hides the link when the current execution has no workspace to open", async () => {

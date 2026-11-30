@@ -275,6 +275,7 @@ describe("workflow schema upgrade", () => {
       name: "标准研发流程",
       description: "自定义",
       catalog_connection_id: null,
+      max_rejects: 3,
       created_at: now,
       updated_at: now,
     });
@@ -792,6 +793,7 @@ describe("workflow human API", () => {
       name: "空模板",
       description: "",
       catalog_connection_id: null,
+      max_rejects: 3,
       created_at: now,
       updated_at: now,
     });
@@ -1008,7 +1010,6 @@ describe("workflow human API", () => {
         wait_until_time: null,
         wait_timezone: null,
         auto_advance: 1,
-        max_rejects: 3,
         default_reject_position: null,
         allow_agent_edit_task: 0,
       }],

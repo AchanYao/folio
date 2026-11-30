@@ -147,7 +147,7 @@ describe("workflow M2 signoff probes", () => {
     }
   });
 
-  it("ignores a consumed 429 on the last candidate and fails only a new turn", async () => {
+  it("ignores a consumed 429 on the last candidate and parks only a new turn", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -188,9 +188,10 @@ describe("workflow M2 signoff probes", () => {
     remote.updatedAt = "2026-11-23T00:00:03.000Z";
     remote.lastError = "429 rate limit";
     session.emitAgents();
-    await until(() => desk.store.getStageRun(runId)?.status === "error");
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("failed");
+    await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    expect(desk.store.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
     expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
+    expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
   });
 
   it("keeps a cold autoStart at launching until the remote create fails", async () => {
@@ -429,7 +430,7 @@ describe("workflow M2 signoff probes", () => {
     }
   });
 
-  it("ignores a stale null-turn 429 from the previous candidate and fails the current candidate's own 429", async () => {
+  it("ignores a stale null-turn 429 from the previous candidate and parks the current candidate's own 429", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -468,9 +469,10 @@ describe("workflow M2 signoff probes", () => {
     expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
     expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("failed");
     session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: null });
-    await until(() => desk.store.getStageRun(runId)?.status === "error");
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("failed");
+    await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    expect(desk.store.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
     expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
+    expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
   });
 
   it("settles a launching external event when delivery beats the create receipt", async () => {

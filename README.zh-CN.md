@@ -6,6 +6,32 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 它不是聊天窗口，也不是模型运行器。它不替你批准工具权限，不把超时当成取消或完成，也不会在没连上守护进程时编造「正在执行」。
 
+登录页和顶栏的「界面语言」可在简体中文与 English 之间切换，选择记在当前浏览器。总览、任务板、任务详情和新建表单随之切换，字段下方已经显示的校验提示也会更新。任务内容和已记录的活动保持原文，四个管理页的正文仍是中文。
+
+## 一键安装与启动
+
+支持 macOS、Linux（含 WSL2，不支持原生 Windows）。需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
+```
+
+安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和 `folioctl` 链接到 `~/.local/bin`。如果该目录不在 `PATH`，按提示执行 `export PATH=...`；安装器不会修改 shell 配置。重跑同一条命令即可升级或重装，不删除用户数据。站点正在运行时，用 `folio stop && folio start` 切换到新版本。
+
+在任意目录运行：
+
+```bash
+folio start
+folio status
+folio stop
+```
+
+`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用 `~/.folio/data/owner-passphrase.txt` 内的口令登录。首次生成的口令文件权限为 `0600`，终端只打印路径，不打印口令。停止、重装或升级都保留 `~/.folio/data` 下的数据库、口令和附件。站点未运行时，`folio status` 返回退出码 `1`。
+
+`folio stop` 通过私有本机套接字通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
+
+可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
+
 ## 先跑示例
 
 示例模式不连接真实 Paseo，也不写日常库。当前版本 `0.1.0`，Paseo 适配器固定 `@getpaseo/client@0.17.1`。许可是 [MIT](LICENSE)，版权归 Folio contributors。
@@ -129,7 +155,19 @@ docker compose exec folio cat /data/owner-passphrase.txt
 
 在任务详情启动流程。纯人工阶段等人通过，定时阶段到期后继续。Agent 回合以 `idle` 结束且尚未交付时，流程会等待交付。可以继续对话，或由人通过或打回这个阶段。
 
+Agent 明确报告执行报错时，若未触发模型切换，阶段进入待交付，仍可在 Paseo 继续同一运行。启动中或运行中的代理与 Folio 断联时，Folio 保留原运行和并发槽，恢复连接后自动查证。查证前不能在 Folio 通过、验收、打回或重试；没有收到答复不等于远端已停止。
+
 末段 Agent 交付时，`autoAdvance: true` 会自动结单，`autoAdvance: false` 会等人验收。末段纯人工阶段等人通过，末段定时阶段到期后自动结单。
+
+在流程模板设置「自动打回上限」（1–20，默认 3），可为 Agent 阶段指定一个更早的默认打回目标。建任务时快照两项设置，之后改模板不影响已有任务。任务详情显示共享次数：额度内最后一次自动打回仍放行，下一次才挂起等人。人工「打回重做」仍可选当前或更早的阶段，也计入总次数，但不受上限拦截。阶段切换不清零；只有结单或主动「重置打回次数」才清零。重置不会恢复挂起的运行。
+
+「活动与评论」中的评论和流程正文以 Markdown 显示。编辑评论时仍显示原文。原始 HTML 只显示为文字，图片不加载，只有 `http`、`https`、`mailto` 绝对链接可以点击。
+
+流程模板可独立开启「阶段交付后自动归档 Agent」和「流程完成后自动归档 Workspace」。两项默认关闭，已建任务保留创建时的设置。归档 Workspace 会一并收起其中的 Agent 和终端，受管 worktree 目录由 Paseo 移除。Folio 在归档前核对归属，并按 Paseo 公开 Agent 目录核对共用情况；发现共用、无法确认归属或无法完成核对时跳过（例如目录超过单次返回的 200 条上限）。
+
+核对后、归档请求发出前新启动的 Agent 仍可能被一并归档。Paseo 公开目录中看不到的 Agent（例如其 provider 不可用或被隐藏，或 Paseo 内部 Agent）无法核对，会随 Workspace 一并归档。移除的 worktree 中未提交的改动可能丢失。已完成任务打回到需要复用已归档 Workspace 的阶段时，请先在 Paseo 恢复该 Workspace，再重试阶段。
+
+归档失败或结果未确认时，Folio 不会重试，可在 Paseo 手动归档。两项都开启且末段为 Agent 阶段时，只有 Paseo 确认末段 Agent 已归档，Folio 才会继续处理 Workspace 归档。
 
 没有流程的旧版关联派发：
 
@@ -141,7 +179,7 @@ docker compose exec folio cat /data/owner-passphrase.txt
    - `permission`：任务受阻，提示你去 Paseo 里处理
    - `error`：任务受阻
    - `timeout`：任务保持进行中。等待超时不会取消代理，也不会标完成
-5. 人在详情里点「验收通过」后，状态才是已完成。退回会回到进行中。
+5. 人在详情里点「验收通过」后，状态才是已完成。退回会回到进行中。已完成后编辑标题等属性不会重开任务；需要重开时，在「属性」中明确改选状态并保存。
 
 连接失败时，页面上的说明对应：地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力、握手超时。能力错误会带上 SDK 抛出的原文。
 

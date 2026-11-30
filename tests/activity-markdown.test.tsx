@@ -1,0 +1,127 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { formatWhen } from "../client/src/lib/format.js";
+import { ActivityPanel } from "../client/src/views/detail/activity.js";
+
+const commentAt = "2026-06-01T10:00:00.000Z";
+const flowAt = "2026-06-01T11:00:00.000Z";
+let view: Root | undefined;
+
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+async function render(comment: string, flow = "打回到验收：请补证据") {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  view = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => view?.render(<ActivityPanel
+    taskId="tsk_1"
+    comments={[{ id: "cmt_1", taskId: "tsk_1", stageRunId: null, actorType: "human", actorName: "审阅者", body: comment, createdAt: commentAt }]}
+    activity={[{ id: "act_1", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "实现代理", body: flow, createdAt: flowAt }]}
+    onChanged={() => undefined}
+  />));
+  return [...document.querySelectorAll("article")];
+}
+
+it("renders the same Markdown structure in comments and flow records without changing metadata", async () => {
+  const markdown = [
+    "# 结论", "## 验证", "### 三级", "#### 四级", "##### 五级", "###### 六级", "",
+    "- **通过**", "  * _窄屏_", "", "+ __桌面__", "", "3. *先核对*", "4. 再交付", "",
+    "记录 tsk_example123、run_sample-456 与 `npm run check`",
+    "查看 [报告](https://example.test/report) 或 <http://example.test/> 或 [联系](mailto:review@example.test)", "",
+    "```ts", "if (ok) {", "  done('**literal**');", "}", "```", "",
+    "~~~", "  keep indentation", "~~~",
+  ].join("\n");
+  const rows = await render(markdown, `实现已交付。\n\n${markdown}`);
+  expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
+    `审阅者 · 评论 · ${formatWhen(commentAt)}`,
+    `实现代理 · 流程 · ${formatWhen(flowAt)}`,
+  ]);
+  for (const row of rows) {
+    expect(row.querySelector("h1, h2")).toBeNull();
+    expect([...row.querySelectorAll("h3, h4, h5, h6")].map((el) => el.textContent)).toEqual(["结论", "验证", "三级", "四级", "五级", "六级"]);
+    expect([...row.querySelectorAll("ul > li > ul > li")].map((el) => el.textContent)).toEqual(["窄屏"]);
+    expect(row.querySelectorAll("li")).toHaveLength(5);
+    expect(row.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect([...row.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["通过", "桌面"]);
+    expect([...row.querySelectorAll("em")].map((el) => el.textContent)).toEqual(["窄屏", "先核对"]);
+    expect(row.querySelector("p > code")?.textContent).toBe("npm run check");
+    expect([...row.querySelectorAll("pre > code")].map((el) => el.textContent)).toEqual([
+      "if (ok) {\n  done('**literal**');\n}\n", "  keep indentation\n",
+    ]);
+    expect([...row.querySelectorAll("a")].map((el) => [el.getAttribute("href"), el.target, el.rel])).toEqual([
+      ["https://example.test/report", "_blank", "noreferrer noopener"],
+      ["http://example.test/", "_blank", "noreferrer noopener"],
+      ["mailto:review@example.test", "_blank", "noreferrer noopener"],
+    ]);
+    expect(row.textContent).toContain("记录 tsk_example123、run_sample-456 与 npm run check");
+  }
+});
+
+it("keeps both history bodies readable and validates links without URL.canParse", async () => {
+  // The URL constructor is available in the build target even without this newer static method.
+  vi.stubGlobal("URL", Object.defineProperty(class extends URL {}, "canParse", { value: undefined }));
+  const body = "# 验证结果\n\n[报告](https://example.test/report) [旧站](http://example.test/) [联系](mailto:review@example.test) [错误](https://) [相对](//example.test)";
+  const rows = await render(body, body);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.querySelector("h4")?.textContent).toBe("验证结果");
+    expect([...row.querySelectorAll("a")].map((el) => [el.textContent, el.getAttribute("href")])).toEqual([
+      ["报告", "https://example.test/report"],
+      ["旧站", "http://example.test/"],
+      ["联系", "mailto:review@example.test"],
+    ]);
+    expect(row.querySelector("p")?.textContent).toBe("报告 旧站 联系 错误 相对");
+  }
+});
+
+it("preserves plain lines and paragraphs, and presents the stored original when editing", async () => {
+  const body = "## 旧评论\n\n第一行\n第二行\n\n第三行";
+  const [comment, flow] = await render(body, "实现已交付。\n第二行");
+  expect([...comment.querySelectorAll("p")].map((el) => el.textContent)).toEqual(["第一行\n第二行", "第三行"]);
+  expect(comment.querySelectorAll("p > br")).toHaveLength(1);
+  expect(flow.querySelector("p")?.textContent).toBe("实现已交付。\n第二行");
+  expect(flow.querySelectorAll("p > br")).toHaveLength(1);
+  const edit = [...comment.querySelectorAll("button")].find((el) => el.textContent === "编辑");
+  await act(async () => edit?.click());
+  expect(comment.querySelector("textarea")?.value).toBe(body);
+});
+
+it("displays raw HTML literally and keeps disallowed links and images inert", async () => {
+  const html = ["<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<b>HTML</b>", "<iframe>"];
+  const markdown = [
+    "[危险](javascript:alert(1))", "[混合大小写](JaVaScRiPt:alert(1))", "[实体](jav&#x61;script:alert(1))",
+    "[空白](java&#x09;script:alert(1))", "[数据](data:text/plain,test)", "[本机](file:///tmp/file)",
+    "[脚本](vbscript:msgbox(1))", "[相对](/somewhere)", "[协议相对](//example.test)",
+    "![图片](https://example.test/image.png)", "![危险图片](javascript:alert(1))", "",
+    ...html.flatMap((line) => [line, ""]),
+  ].join("\n");
+  const rows = await render(markdown, markdown);
+  for (const row of rows) {
+    expect(row.querySelector("a[href], img, script, b, iframe")).toBeNull();
+    expect(row.querySelector("p")?.textContent?.split("\n")).toEqual([
+      "危险", "混合大小写", "实体", "空白", "数据", "本机", "脚本", "相对", "协议相对", "图片", "危险图片",
+    ]);
+    for (const line of html) expect(row.textContent).toContain(line);
+  }
+});
+
+it("keeps raw HTML blocks on separate lines without splitting inline HTML", async () => {
+  const literalImage = '<img src="https://example.test/pixel.png">';
+  const literalScript = "<script>\n  alert(1)\n</script>";
+  const inline = "原文 <b>标签</b> 留在句内。";
+  const body = [literalImage, literalScript, inline].join("\n\n");
+  const rows = await render(body, body);
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    const blocks = [...(row.querySelector(".activity-markdown")?.children ?? [])];
+    expect(blocks.map((el) => el.textContent)).toEqual([literalImage, literalScript, inline]);
+    expect(blocks.every((el) => ["DIV", "P"].includes(el.tagName))).toBe(true);
+    expect(row.querySelector("img, script, b")).toBeNull();
+  }
+});

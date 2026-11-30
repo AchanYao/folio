@@ -349,6 +349,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     createdAt: "2026-11-28T00:00:00.000Z",
     updatedAt: "2026-11-28T00:00:00.000Z",
     templateId: "tpl_1",
+    archiveAgentOnStageDeliver: false,
+    archiveWorkspaceOnWorkflowComplete: false,
     currentStageId: "stg_1",
     currentRunId: "run_1",
     workflowState: "running",
@@ -356,6 +358,7 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     externalUrl: "",
     externalSourceId: null,
     autoRejectCount: 0,
+    maxRejects: 3,
     autoRejectSourceStageId: null,
   };
   const stage: TaskStageDto = {
@@ -378,7 +381,6 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     waitUntil: null,
     waitUntilTime: null,
     waitTimezone: null,
-    maxRejects: 3,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
     status: "active",
@@ -411,6 +413,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     spawnNonce: null,
     unreconciled: false,
     autoRejectParked: false,
+    paseoUnreachableAt: null,
+    paseoUnreachableReason: null,
   };
   return {
     task,

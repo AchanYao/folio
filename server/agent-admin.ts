@@ -7,7 +7,7 @@ import { HttpError } from "./errors.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { isTaskLinkDuplicate, parseCatalogConnectionId, parseStages, relationOf, retryStageOptions, templateIdForNewTask, unlockOf } from "./workflow-api.js";
+import { isTaskLinkDuplicate, maxRejectsOf, parseArchiveFlag, parseCatalogConnectionId, parseStages, relationOf, retryStageOptions, templateIdForNewTask, unlockOf } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 export type AdminOptions = {
@@ -81,6 +81,9 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>) 
     name: text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
     catalog_connection_id: body.catalogConnectionId === undefined ? null : parseCatalogConnectionId(store, body.catalogConnectionId),
+    max_rejects: maxRejectsOf(body.maxRejects),
+    archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
+    archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
     created_at: now,
     updated_at: now,
   }, stages);
@@ -94,6 +97,9 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
     name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
     catalog_connection_id: body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId),
+    max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
+    archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
+    archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
     updated_at: new Date().toISOString(),
     stages: body.stages === undefined ? undefined : parseStages(body.stages),
   });
@@ -134,6 +140,8 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
     template_id: templateId,
+    archive_agent_on_stage_deliver: 0,
+    archive_workspace_on_workflow_complete: 0,
     current_stage_id: null,
     workflow_state: "idle",
     external_ref: null,
@@ -142,6 +150,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     external_namespace: null,
     current_run_id: null,
     auto_reject_count: 0,
+    max_rejects: 3,
     auto_reject_source_stage_id: null,
     created_at: now,
     updated_at: now,

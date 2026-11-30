@@ -1,33 +1,36 @@
 import { useEffect, useRef, useState } from "react";
+import { useLanguage } from "@/lib/language";
+import { display, message as localized, type DisplayText } from "@/lib/messages";
 
-export function notify(message: string) {
+export function notify(message: DisplayText) {
   window.dispatchEvent(new CustomEvent("folio:feedback", { detail: message }));
 }
 
 export async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value);
-    notify("已复制到剪贴板");
+    notify(localized("copiedToClipboard"));
   } catch {
-    notify("未能复制，请手动选择并复制原文");
+    notify(localized("couldNotCopySelectAnd"));
   }
 }
 
 export function Feedback() {
-  const [message, setMessage] = useState("");
+  const language = useLanguage();
+  const [message, setMessage] = useState<DisplayText>("");
   const [serial, setSerial] = useState(0);
   useEffect(() => {
     let timer: number;
     const receive = (event: Event) => {
       window.clearTimeout(timer);
-      setMessage((event as CustomEvent<string>).detail);
+      setMessage((event as CustomEvent<DisplayText>).detail);
       setSerial((n) => n + 1);
       timer = window.setTimeout(() => setMessage(""), 4500);
     };
     window.addEventListener("folio:feedback", receive);
     return () => { window.clearTimeout(timer); window.removeEventListener("folio:feedback", receive); };
   }, []);
-  return <div className="feedback" role="status" aria-live="polite" aria-atomic="true">{message && <span key={serial}>{message}</span>}</div>;
+  return <div className="feedback" role="status" aria-live="polite" aria-atomic="true">{message && <span key={serial}>{display(message, language)}</span>}</div>;
 }
 
 export function usePending() {

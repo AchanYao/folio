@@ -24,6 +24,7 @@ import {
   type AdminOptions,
 } from "./agent-admin.js";
 import { mountAgentMcp } from "./agent-mcp.js";
+import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
   addTaskComment,
@@ -215,7 +216,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body);
+    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env));
     return c.json({ task: presentTask(task) });
   });
 
@@ -289,7 +290,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/accept", (c) => {
-    actorOf(c);
+    const actor = actorOf(c);
+    if (actor.kind === "agent" && actor.scope === "admin") {
+      const runId = opts.store.getTask(c.req.param("id"))?.current_run_id;
+      if (runId && opts.store.getStageRun(runId)?.paseo_unreachable_at) {
+        throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
+      }
+    }
     throw new HttpError(403, "human_accept_required", "验收只能由人在界面上完成。");
   });
 
@@ -405,6 +412,12 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c);
     const body = await readJson(c);
     return c.json({ task: presentTask(await rejectTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/reject-count/reset", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), { kind: "agent", name: actor.name }, body.reason)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/retry", async (c) => {

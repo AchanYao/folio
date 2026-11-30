@@ -35,6 +35,10 @@ export class FakeSession implements DeskSession {
   agentGate: Promise<void> | null = null;
   subscribeCalls = 0;
   creates: Array<{ agentId: string; options: CreateAgentOptions }> = [];
+  archivedAgents: string[] = [];
+  archivedWorkspaces: string[] = [];
+  archiveAgentHook?: (id: string) => Promise<void> | void;
+  archiveWorkspaceHook?: (id: string) => Promise<string | null> | string | null;
   switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
   branchSuggestions: BranchSuggestions = { branches: [], error: null };
@@ -147,6 +151,20 @@ export class FakeSession implements DeskSession {
     }));
     this.emitAgents();
     return { agentId, title: options.title, status: "running", workspaceId, cwd: options.cwd };
+  }
+
+  async archiveAgent(agentId: string) {
+    this.archivedAgents.push(agentId);
+    await this.archiveAgentHook?.(agentId);
+    this.agents = this.agents.filter((agent) => agent.id !== agentId);
+    return { archivedAt: new Date().toISOString() };
+  }
+
+  async archiveWorkspace(workspaceId: string) {
+    this.archivedWorkspaces.push(workspaceId);
+    const error = await this.archiveWorkspaceHook?.(workspaceId) ?? null;
+    if (!error) this.agents = this.agents.filter((agent) => agent.workspaceId !== workspaceId);
+    return { workspaceId, archivedAt: error ? null : new Date().toISOString(), error };
   }
 
   async switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void> {

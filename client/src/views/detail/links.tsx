@@ -1,11 +1,13 @@
+import { display, message, type DisplayText } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { STATUS_LABEL, type LinkRelation, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
+import type { LinkRelation, TaskDto, TaskLinkDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
+import { ConstraintField, Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import { WORKFLOW_LABEL, explainError, linkLabel } from "@/lib/labels";
+import { errorText, linkLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
 
 export function LinksPanel({
   taskId,
@@ -20,12 +22,14 @@ export function LinksPanel({
   onOpen: (id: string) => void;
   onChanged: () => void;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [target, setTarget] = useState("");
   const [relation, setRelation] = useState<LinkRelation>("relates_to");
   const [unlock, setUnlock] = useState("");
   const op = usePending();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [query, setQuery] = useState("");
   const projectOptions = [...new Map(tasks.map((item) => [item.projectId, item.projectName])).entries()].sort((left, right) => left[1].localeCompare(right[1], "zh"));
@@ -35,7 +39,7 @@ export function LinksPanel({
     api.request<{ tasks: TaskDto[] }>("/api/tasks").then((payload) => {
       if (!stop) setTasks(payload.tasks.filter((item) => item.id !== taskId));
     }).catch((err: unknown) => {
-      if (!stop) setError(explainError(err));
+      if (!stop) setError(errorText(err));
     });
     return () => { stop = true; };
   }, [taskId]);
@@ -55,10 +59,10 @@ export function LinksPanel({
       });
       setTarget("");
       setUnlock("");
-      notify("任务关联已添加");
+      notify(message("taskLinkAdded"));
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
@@ -70,10 +74,10 @@ export function LinksPanel({
         method: "PATCH",
         body: JSON.stringify({ relation: next, unlockStageId: next === "blocks" ? link.unlockStageId : null }),
       });
-      notify("关联关系已更新");
+      notify(message("linkRelationshipUpdated"));
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
@@ -82,74 +86,74 @@ export function LinksPanel({
     setError(null);
     try {
       await api.request(`/api/tasks/${taskId}/links/${id}`, { method: "DELETE" });
-      notify("关联已删除");
+      notify(message("linkRemoved"));
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
   return (
     <fieldset className="section" disabled={op.pending} aria-busy={op.pending}>
-      {error ? <p className="note bad">{error}</p> : null}
-      {links.length === 0 ? <p className="tiny">还没有跨项目关联。</p> : links.map((link) => {
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
+      {links.length === 0 ? <p className="tiny">{t("noCrossProjectLinksYet")}</p> : links.map((link) => {
         const outgoing = link.sourceTaskId === taskId;
         const unlockText = link.relation === "blocks"
-          ? link.unlockStageName ? `交付「${link.unlockStageName}」即解锁` : "整单完成解锁"
+          ? link.unlockStageName ? t("unlockAtStageDelivery", link.unlockStageName) : t("unlockedWhenTheTaskCompletes")
           : "";
         return (
           <article key={link.id} className="file-row">
             <div className="chips">
-              <span className="chip">{linkLabel(link.relation, outgoing)}</span>
+              <span className="chip">{linkLabel(link.relation, outgoing, language)}</span>
               <span className="tiny">{link.peer.projectName}</span>
-              <span className="chip" data-kind={link.peer.status}>{STATUS_LABEL[link.peer.status]}</span>
-              {link.peer.currentStageName ? <span className="tiny">{link.peer.currentStageName} · {WORKFLOW_LABEL[link.peer.workflowState]}</span> : null}
+              <span className="chip" data-kind={link.peer.status}>{taskStatusLabel(link.peer.status, language)}</span>
+              {link.peer.currentStageName ? <span className="tiny">{link.peer.currentStageName} · {workflowLabel(link.peer.workflowState, language)}</span> : null}
             </div>
             <button type="button" className="row-title linkish" onClick={() => onOpen(link.peer.id)}>{link.peer.title || link.peer.id}</button>
             {unlockText ? <div className="tiny">{unlockText}</div> : null}
             <div className="detail-actions">
-              <label className="tiny">关系
-                <select aria-label={`修改 ${link.peer.title} 的关系`} value={link.relation} onChange={(event) => void retarget(link, event.target.value as LinkRelation)}>
-                  <option value="relates_to">相关</option>
-                  <option value="blocks">阻塞</option>
-                  <option value="parent_of">父子</option>
+              <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void retarget(link, event.target.value as LinkRelation)}>
+                  <option value="relates_to">{t("related")}</option>
+                  <option value="blocks">{t("blocks")}</option>
+                  <option value="parent_of">{t("parentChild")}</option>
                 </select>
               </label>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void remove(link.id)}>删除</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void remove(link.id)}>{t("delete")}</Button>
             </div>
           </article>
         );
       })}
       <form className="form-grid" onSubmit={add}>
-        <Field label="目标任务">
+        <ConstraintField label={t("targetTask")} prefix={
           <div className="split">
-            <select aria-label="按项目筛选" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
-              <option value="">全部项目</option>
+            <select aria-label={t("filterByProject")} value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+              <option value="">{t("allProjects")}</option>
               {projectOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-            <input aria-label="搜索目标任务" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="标题或项目" />
+            <input aria-label={t("searchForTargetTask")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("titleOrProject")} />
           </div>
+        }>
           <select value={target} onChange={(event) => setTarget(event.target.value)} required>
-            <option value="">选择任务</option>
+            <option value="">{t("chooseATask")}</option>
             {tasks.filter((item) => (!projectFilter || item.projectId === projectFilter) && (!query.trim() || `${item.title} ${item.projectName}`.toLowerCase().includes(query.trim().toLowerCase()))).map((item) => <option key={item.id} value={item.id}>[{item.projectName}] {item.title}</option>)}
           </select>
-        </Field>
-        <Field label="关系">
+        </ConstraintField>
+        <Field label={t("relationship")}>
           <select value={relation} onChange={(event) => setRelation(event.target.value as LinkRelation)}>
-            <option value="relates_to">相关</option>
-            <option value="blocks">阻塞（本任务是上游）</option>
-            <option value="parent_of">父子</option>
+            <option value="relates_to">{t("related")}</option>
+            <option value="blocks">{t("blocksThisTaskIsUpstream")}</option>
+            <option value="parent_of">{t("parentChild")}</option>
           </select>
         </Field>
         {relation === "blocks" && stages.length > 0 ? (
-          <Field label="上游哪个阶段交付即解锁">
+          <Field label={t("upstreamStageWhoseDeliveryUnlocks")}>
             <select value={unlock} onChange={(event) => setUnlock(event.target.value)}>
-              <option value="">整单完成解锁</option>
+              <option value="">{t("unlockedWhenTheTaskCompletes")}</option>
               {stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
             </select>
           </Field>
         ) : null}
-        <Button type="submit" disabled={!target}>添加关联</Button>
+        <Button type="submit" disabled={!target}>{t("addLink")}</Button>
       </form>
     </fieldset>
   );

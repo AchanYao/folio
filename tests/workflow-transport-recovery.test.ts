@@ -1,0 +1,1032 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { NormalizedAgent } from "@shared/types.js";
+import { hashToken } from "../server/crypto.js";
+import type { OpenedDesk } from "../server/open.js";
+import { openDesk } from "../server/open.js";
+import type { WaitReceipt } from "../server/paseo/official.js";
+import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+
+type Auth = { cookie: string; csrf: string };
+type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
+
+const opened: Array<{ root: string; close: () => Promise<void> }> = [];
+
+afterEach(async () => {
+  while (opened.length) {
+    const item = opened.pop();
+    if (!item) break;
+    await item.close();
+    await cleanup(item.root);
+  }
+});
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/**
+ * The transport can lose a wait or an inspect without a daemon answer. Each call
+ * stays pending until the test settles it, so R1/R2 ordering is explicit.
+ */
+class ControlledSession extends FakeSession {
+  waitsInFlight: Array<Deferred<WaitReceipt>> = [];
+  checksInFlight: Array<{ agentId: string; deferred: Deferred<NormalizedAgent | null> }> = [];
+  createFailure: unknown = null;
+  createAck: Deferred<void> | null = null;
+
+  override async waitForFinish(): Promise<WaitReceipt> {
+    const next = deferred<WaitReceipt>();
+    this.waitsInFlight.push(next);
+    return next.promise;
+  }
+
+  override pendingWaitCount(): number {
+    return this.waitsInFlight.length;
+  }
+
+  resolveWait(receipt: WaitReceipt): void {
+    const next = this.waitsInFlight.shift();
+    if (!next) throw new Error("no wait in flight");
+    next.resolve(receipt);
+  }
+
+  rejectWait(error: unknown): void {
+    const next = this.waitsInFlight.shift();
+    if (!next) throw new Error("no wait in flight");
+    next.reject(error);
+  }
+
+  override async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
+    this.refreshCalls += 1;
+    const next = deferred<NormalizedAgent | null>();
+    this.checksInFlight.push({ agentId, deferred: next });
+    return next.promise;
+  }
+
+  pendingCheckCount(): number {
+    return this.checksInFlight.length;
+  }
+
+  resolveCheck(agent: NormalizedAgent | null): void {
+    this.settleCheckAt(0, agent);
+  }
+
+  rejectCheck(error: unknown): void {
+    this.rejectCheckAt(0, error);
+  }
+
+  settleCheckAt(index: number, agent: NormalizedAgent | null): void {
+    const [next] = this.checksInFlight.splice(index, 1);
+    if (!next) throw new Error(`no check in flight at ${index}`);
+    next.deferred.resolve(agent);
+  }
+
+  rejectCheckAt(index: number, error: unknown): void {
+    const [next] = this.checksInFlight.splice(index, 1);
+    if (!next) throw new Error(`no check in flight at ${index}`);
+    next.deferred.reject(error);
+  }
+
+  override async createAgent(options: Parameters<FakeSession["createAgent"]>[0]): ReturnType<FakeSession["createAgent"]> {
+    if (this.createFailure) {
+      const failure = this.createFailure;
+      this.createFailure = null;
+      // A create that left this process is "sent, outcome unknown": count it once and do not send again.
+      this.creates.push({ agentId: "agt_unknown", options });
+      throw failure;
+    }
+    const created = await super.createAgent(options);
+    const ack = this.createAck;
+    if (ack) {
+      this.createAck = null;
+      await ack.promise;
+    }
+    return created;
+  }
+}
+
+async function bootControlled(session: ControlledSession, dataDir?: string): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+  const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-recovery-"));
+  const dir = dataDir ?? path.join(root, "desk");
+  const desk = openDesk(
+    { DESK_DEMO: "0", DESK_DATA_DIR: dir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+    { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+  );
+  const passphrase = (await readFile(path.join(dir, "owner-passphrase.txt"), "utf8")).trim();
+  const openedDesk = { ...desk, root, passphrase, session };
+  opened.push(openedDesk);
+  return openedDesk;
+}
+
+type Desk = OpenedDesk & { root: string; passphrase: string; session: ControlledSession };
+
+type Fixture = {
+  desk: Desk;
+  auth: Auth;
+  connectionId: string;
+  projectId: string;
+  taskId: string;
+  stageId: string;
+  token: string;
+  runId: string;
+};
+
+type Prepared = {
+  desk: Desk;
+  auth: Auth;
+  connectionId: string;
+  projectId: string;
+  taskId: string;
+  stageId: string;
+};
+
+async function prepareAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"]): Promise<Prepared> {
+  const auth = await login(desk.app, desk.passphrase);
+  const connectionId = await connect(desk, auth);
+  const projectId = await makeProject(desk, auth, connectionId, 1);
+  const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0, providers)]);
+  const taskId = await makeTask(desk, auth, projectId, templateId, "恢复回归");
+  const stageId = desk.store.listTaskStages(taskId)[0]?.id ?? "";
+  expect(stageId).toBeTruthy();
+  return { desk, auth, connectionId, projectId, taskId, stageId };
+}
+
+async function startAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"]): Promise<Fixture> {
+  const prepared = await prepareAgentTask(desk, providers);
+  const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+  expect(started.status).toBe(200);
+  await until(() => desk.session.pendingWaitCount() > 0);
+  const task = desk.store.getTask(prepared.taskId)!;
+  const run = desk.store.getStageRun(task.current_run_id!)!;
+  const token = desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
+  expect(token).toMatch(/^folio_run_/);
+  return { ...prepared, token, runId: run.id };
+}
+
+function snapshot(fixture: Fixture) {
+  const task = fixture.desk.store.getTask(fixture.taskId)!;
+  // Keep the run under test even after the task releases current_run_id on completion.
+  const run = fixture.desk.store.getStageRun(fixture.runId);
+  const tokenRow = fixture.desk.store.listRunTokens(fixture.runId)
+    .find((row) => row.token_hash === hashToken(fixture.token));
+  return {
+    task: [task.status, task.workflow_state] as const,
+    currentRunId: task.current_run_id,
+    run: run ? ([run.status, run.error] as const) : null,
+    blocker: run?.paseo_unreachable_at ?? null,
+    blockerReason: run?.paseo_unreachable_reason ?? null,
+    slots: fixture.desk.store.countRunningTasks(task.project_id),
+    tokens: run ? fixture.desk.store.activeRunTokens(run.id).length : 0,
+    originalRevoked: tokenRow?.revoked_at ?? null,
+    creates: fixture.desk.session.creates.length,
+    waits: fixture.desk.session.pendingWaitCount(),
+    checks: fixture.desk.session.pendingCheckCount(),
+    unreconciled: run?.unreconciled_nonce ?? null,
+  };
+}
+
+async function disconnect(desk: Desk, connectionId: string): Promise<void> {
+  desk.session.state = { status: "disconnected", reason: "Transport closed (code 1006)" };
+  await desk.bridge.pollOnce(connectionId);
+  await tick();
+}
+
+async function reconnect(desk: Desk, connectionId: string): Promise<void> {
+  desk.session.state = { status: "connected" };
+  await desk.bridge.pollOnce(connectionId);
+  await tick();
+}
+
+async function detail(desk: Desk, auth: Auth, taskId: string) {
+  const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+  expect(response.status).toBe(200);
+  return response.json() as Promise<{
+    task: { status: string; workflowState: string };
+    acceptanceAction: { kind: string; expectedRunId: string | null } | null;
+    runs: Array<{ id: string; status: string; error: string | null }>;
+  }>;
+}
+
+async function issueAdmin({ desk, auth }: Prepared): Promise<string> {
+  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "回归管理员" });
+  expect(identity.status).toBe(201);
+  const { identity: { agentKey } } = await identity.json() as { identity: { agentKey: string } };
+  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "回归管理员", scope: "admin", canApproveHumanStages: true });
+  expect(token.status).toBe(201);
+  return (await token.json() as { secret: string }).secret;
+}
+
+async function assertRecoveryGate({ desk, auth, taskId, stageId, runId }: Fixture, admin: string): Promise<void> {
+  expect((await detail(desk, auth, taskId)).acceptanceAction).toBeNull();
+  const expected = { expectedRunId: runId };
+  for (const [route, body] of [
+    ["accept", expected],
+    [`stages/${stageId}/approve`, expected],
+    [`stages/${stageId}/reject`, { ...expected, reason: "回归测试" }],
+    ["retry", expected],
+  ] as const) {
+    const prefix = `/api/tasks/${taskId}/${route}`;
+    const human = await json(desk, auth, "POST", prefix, body);
+    expect(human.status).toBe(409);
+    expect(await human.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
+    const response = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/${route}`, {
+      method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
+  }
+}
+
+describe("Paseo workflow transport recovery", () => {
+  it("R1 null/closed then R2 idle after execution error: old read cannot terminalize the run", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+
+    // The daemon answered the turn with a non-quota execution error.
+    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      blocker: null,
+      slots: 0,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+    });
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction?.kind).toBe("approve_final_stage");
+
+    // Losing the connection while the run already waits for delivery must not change the run.
+    await disconnect(desk, fixture.connectionId);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      blocker: null,
+      tokens: 1,
+      creates: 1,
+    });
+
+    // Reconnect starts authoritative check R1 against the current connection generation.
+    // The reconnect directory has no terminal row yet; R1 is the only read in flight.
+    const run = desk.store.getStageRun(fixture.runId)!;
+    desk.session.agents = [];
+    await reconnect(desk, fixture.connectionId);
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture).checks).toBe(1);
+
+    // A same-generation directory row with archivedAt publishes while R1 is in flight and forces R2.
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 2);
+
+    // R1 answers null. R2 is the newer authority, so the old answer is discarded without clearing it.
+    desk.session.resolveCheck(null);
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      blocker: null,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      checks: 1,
+    });
+
+    // R2 answers idle without pending permissions: still awaiting delivery, token stays valid.
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "idle", archivedAt: null }));
+    await until(() => snapshot(fixture).checks === 0);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      blocker: null,
+      slots: 0,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+    });
+  });
+
+  it("holds the run, original token and slot when the wait loses its transport", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).task[1] === "blocked");
+
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+      checks: 0,
+    });
+    expect(snapshot(fixture).blocker).toBeTruthy();
+    expect(snapshot(fixture).blockerReason).toContain("通信中断");
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toBeNull();
+
+    for (const response of [
+      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/accept`, { expectedRunId: fixture.runId }),
+      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/stages/${fixture.stageId}/approve`, { expectedRunId: fixture.runId, summary: "不通过" }),
+      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/stages/${fixture.stageId}/reject`, {
+        reason: "不通过",
+        expectedRunId: fixture.runId,
+      }),
+      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/retry`, { expectedRunId: fixture.runId }),
+    ]) {
+      expect(response.status).toBe(409);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("paseo_unreachable");
+    }
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      creates: 1,
+    });
+  });
+
+  it("reconnect check running clears the marker, reuses the run and starts one new wait; idle then parks", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).task[1] === "blocked");
+
+    await disconnect(desk, fixture.connectionId);
+    expect(snapshot(fixture).blocker).toBeTruthy();
+    desk.session.agents = [];
+    await reconnect(desk, fixture.connectionId);
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({ task: ["blocked", "blocked"], slots: 1, tokens: 1, creates: 1, waits: 0 });
+
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "running" }));
+    await until(() => snapshot(fixture).blocker === null && snapshot(fixture).waits === 1);
+
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["running", null],
+      blocker: null,
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 1,
+      checks: 0,
+    });
+
+    desk.session.resolveWait({ status: "idle", error: null, lastMessage: "回合结束" });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", null],
+      slots: 0,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+    });
+  });
+
+  it("execution error parks for delivery with a live token and lets a human accept the final stage", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+
+    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      slots: 0,
+      tokens: 1,
+      creates: 1,
+      waits: 0,
+    });
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({
+      kind: "approve_final_stage",
+      stageId: expect.any(String),
+      expectedRunId: fixture.runId,
+    });
+
+    const accepted = await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/accept`, { expectedRunId: fixture.runId });
+    expect(accepted.status).toBe(200);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["done", "completed"],
+      currentRunId: null,
+      run: ["delivered", null],
+      slots: 0,
+      tokens: 0,
+      creates: 1,
+      waits: 0,
+    });
+    expect(snapshot(fixture).originalRevoked).toBeTruthy();
+  });
+
+  it("execution error lets the original agent token deliver and complete the final stage", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+
+    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+
+    const delivered = await mcpDeliver(desk, fixture.token, "错误后完成");
+    expect(delivered.result?.isError).not.toBe(true);
+    await until(() => snapshot(fixture).task[1] === "completed");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["done", "completed"],
+      currentRunId: null,
+      run: ["delivered", null],
+      slots: 0,
+      tokens: 0,
+      creates: 1,
+      waits: 0,
+    });
+  });
+
+  it("execution error resumes the same run when the directory shows it running, without a new create", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running" })];
+    desk.session.emitAgents();
+    await until(() => snapshot(fixture).task[1] === "running" && snapshot(fixture).waits === 1);
+
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 1,
+    });
+
+    desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({ slots: 0, tokens: 1, creates: 1, waits: 0 });
+  });
+
+  it("lets the original token deliver during an outage and ignores the in-flight terminal check", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const original = desk.store.getStageRun(fixture.runId)!;
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).blocker !== null);
+    expect(snapshot(fixture)).toMatchObject({ task: ["blocked", "blocked"], run: ["running", null], slots: 1, tokens: 1, creates: 1, waits: 0 });
+    desk.session.agents = [sampleAgent({ id: original.paseo_agent_id!, status: "closed" })];
+    desk.session.emitAgents();
+    await until(() => snapshot(fixture).checks === 1);
+
+    const delivery = await mcpDeliver(desk, fixture.token, "与 Folio 的链路仍正常");
+    expect(delivery.result?.isError).not.toBe(true);
+    expect(snapshot(fixture)).toMatchObject({ task: ["done", "completed"], currentRunId: null, run: ["delivered", null], blocker: null,
+      slots: 0, tokens: 0, originalRevoked: expect.any(String), creates: 1, checks: 1 });
+
+    desk.session.resolveCheck(null);
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ task: ["done", "completed"], currentRunId: null, run: ["delivered", null], blocker: null,
+      slots: 0, tokens: 0, originalRevoked: expect.any(String), creates: 1, checks: 0, waits: 0 });
+  });
+
+  it("R1 null/closed then R2 archived: only the newer check confirms remote termination", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+
+    await disconnect(desk, fixture.connectionId);
+    desk.session.agents = [];
+    await reconnect(desk, fixture.connectionId);
+    await until(() => desk.session.pendingCheckCount() === 1);
+
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 2);
+
+    desk.session.rejectCheck(new Error("Transport closed (code 1006)"));
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", "disk full"],
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      checks: 1,
+    });
+
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" }));
+    await until(() => snapshot(fixture).run?.[0] === "error");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "failed"],
+      run: ["error", expect.stringContaining("归档")],
+      slots: 0,
+      tokens: 0,
+      creates: 1,
+      waits: 0,
+    });
+    expect(snapshot(fixture).originalRevoked).toBeTruthy();
+  });
+
+  it("a scheduled retry is discarded when a newer reconnect check exists; the newer check decides", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).task[1] === "blocked");
+
+    // Directory archive starts check R1; its transport failure schedules the observation retry timer.
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    desk.session.rejectCheck(new Error("Transport closed (code 1006)"));
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({ task: ["blocked", "blocked"], slots: 1, tokens: 1, creates: 1 });
+
+    // The timer fires R2 while the connection is still marked down.
+    const retryCheck = desk.session.checksInFlight[0]!;
+    expect(retryCheck).toBeTruthy();
+
+    // Reconnect starts R3 on the new connection generation while R2 is still in flight.
+    await disconnect(desk, fixture.connectionId);
+    desk.session.agents = [];
+    await reconnect(desk, fixture.connectionId);
+    await until(() => desk.session.pendingCheckCount() === 2);
+
+    // R2 is the older timer result. It must not clear the marker or the newer check.
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "idle", archivedAt: null }));
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      checks: 1,
+    });
+    expect(snapshot(fixture).blocker).toBeTruthy();
+
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "idle", archivedAt: null }));
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", null],
+      blocker: null,
+      slots: 0,
+      tokens: 1,
+      creates: 1,
+      waits: 0,
+    });
+  });
+
+  it("restart with the connection not ready marks communication loss instead of failing the run", async () => {
+    const session = new ControlledSession();
+    const first = await bootControlled(session);
+    const fixture = await startAgentTask(first);
+    const run = first.store.getStageRun(fixture.runId)!;
+    const dataDir = path.join(first.root, "desk");
+
+    opened.splice(opened.findIndex((item) => item.root === first.root), 1);
+    await first.close();
+
+    const session2 = new ControlledSession();
+    session2.agents = [];
+    const second = await bootControlled(session2, dataDir);
+    await second.engine.start();
+
+    // The restarted session has sent no create; the one create happened before restart.
+    expect(snapshot({ ...fixture, desk: second, token: fixture.token })).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 0,
+      waits: 0,
+    });
+    expect(snapshot({ ...fixture, desk: second, token: fixture.token }).blocker).toBeTruthy();
+    expect(first.session.creates.length + session2.creates.length).toBe(1);
+
+    await second.bridge.watch(fixture.connectionId);
+    await until(() => session2.pendingCheckCount() === 1);
+    session2.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "running" }));
+    await until(() => second.store.getStageRun(run.id)?.paseo_unreachable_at == null && session2.pendingWaitCount() === 1);
+    expect(snapshot({ ...fixture, desk: second, token: fixture.token })).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["running", null],
+      slots: 1,
+      tokens: 1,
+      creates: 0,
+      waits: 1,
+    });
+    expect(first.session.creates.length + session2.creates.length).toBe(1);
+  });
+
+  it.each(["offline", "reconnected"] as const)("keeps the run blocked until live inspect when a create ACK arrives %s", async (ackAt) => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const admin = await issueAdmin(prepared);
+    const ack = deferred<void>();
+    desk.session.createAck = ack;
+    const starting = json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+    await until(() => desk.session.creates.length === 1);
+    const created = desk.session.creates[0]!;
+    const fixture = { ...prepared, runId: desk.store.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const held = {
+      task: ["blocked", "blocked"], currentRunId: fixture.runId, run: ["starting", null],
+      blocker: expect.any(String), blockerReason: expect.stringContaining("通信中断"),
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0,
+    };
+
+    await disconnect(desk, prepared.connectionId);
+    expect(snapshot(fixture)).toMatchObject({ ...held, checks: 0 });
+    const marker = snapshot(fixture).blocker;
+    if (ackAt === "reconnected") {
+      await reconnect(desk, prepared.connectionId);
+      expect(snapshot(fixture)).toMatchObject({ ...held, checks: 0, blocker: marker });
+    }
+    ack.resolve();
+    expect((await starting).status).toBe(200);
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ ...held, checks: ackAt === "offline" ? 0 : 1, blocker: marker });
+    if (ackAt === "offline") {
+      await assertRecoveryGate(fixture, admin);
+      await reconnect(desk, prepared.connectionId);
+    }
+    expect(snapshot(fixture)).toMatchObject({ ...held, checks: 1, blocker: marker });
+    expect(desk.session.checksInFlight[0]?.agentId).toBe(created.agentId);
+    await assertRecoveryGate(fixture, admin);
+    expect(snapshot(fixture)).toMatchObject({ ...held, checks: 1, blocker: marker });
+
+    desk.session.resolveCheck(sampleAgent({ id: created.agentId, status: "idle" }));
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"], currentRunId: fixture.runId,
+      run: ["awaiting_delivery", null], blocker: null, blockerReason: null,
+      slots: 0, tokens: 1, originalRevoked: null, creates: 1, checks: 0, waits: 0,
+    });
+    expect((await detail(desk, prepared.auth, prepared.taskId)).acceptanceAction?.expectedRunId).toBe(fixture.runId);
+  });
+
+  it("a create that left the process is claimed by spawn_nonce after reconnect and never resent", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    desk.session.createFailure = Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
+
+    const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+    expect(started.status).toBe(200);
+    await until(() => {
+      const task = desk.store.getTask(prepared.taskId)!;
+      const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
+      return Boolean(run?.paseo_unreachable_at);
+    });
+
+    const fixture = { ...prepared, desk, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId: desk.store.getTask(prepared.taskId)!.current_run_id! };
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["starting", null],
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+    });
+
+    const run = desk.store.getStageRun(fixture.runId)!;
+    expect(run.spawn_nonce).toBeTruthy();
+    desk.session.agents = [sampleAgent({
+      id: "agt_remote_claim",
+      status: "running",
+      labels: { "folio.spawn_nonce": run.spawn_nonce! },
+    })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"], run: ["starting", null], blocker: expect.any(String),
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0, checks: 1,
+    });
+    desk.session.resolveCheck(sampleAgent({ id: "agt_remote_claim", status: "running" }));
+    await until(() => snapshot(fixture).task[1] === "running" && snapshot(fixture).waits === 1);
+
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["running", null],
+      blocker: null,
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 1,
+    });
+  });
+
+  it("a create that was never sent because the connection was not live is sent exactly once after recovery", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+
+    await disconnect(desk, prepared.connectionId);
+    const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+    expect(started.status).toBe(200);
+    await until(() => {
+      const task = desk.store.getTask(prepared.taskId)!;
+      const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
+      return Boolean(run?.paseo_unreachable_at);
+    });
+    const task = desk.store.getTask(prepared.taskId)!;
+    const run = desk.store.getStageRun(task.current_run_id!)!;
+    const fixture = { ...prepared, desk, token: "", runId: run.id };
+
+    expect(snapshot({ ...fixture, token: "" })).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["starting", null],
+      blocker: expect.anything(),
+      slots: 1,
+      tokens: 1,
+      creates: 0,
+      waits: 0,
+    });
+
+    await reconnect(desk, prepared.connectionId);
+    await until(() => desk.session.creates.length === 1 && desk.session.pendingCheckCount() === 1);
+    const recovered = { ...fixture, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "" };
+    expect(snapshot(recovered)).toMatchObject({
+      task: ["blocked", "blocked"], run: ["starting", null], blocker: expect.any(String),
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0, checks: 1,
+    });
+    desk.session.resolveCheck(sampleAgent({ id: desk.session.creates[0]!.agentId, status: "running" }));
+    await until(() => desk.session.pendingWaitCount() === 1);
+    expect(snapshot(recovered)).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["running", null],
+      blocker: null,
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 1,
+    });
+  });
+
+  it("a stale check with no newer check in flight is discarded and a current check still decides", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).task[1] === "blocked");
+
+    // R1 is issued for the current connection generation.
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+
+    // Hold the normal reconnect reconciliation, e.g. when creation still owns
+    // the launch. Restore it before R1 settles so only the stale path can reissue.
+    await disconnect(desk, fixture.connectionId);
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running" })];
+    const reconnectReconcile = vi.spyOn(desk.engine as unknown as { reconcileRun: () => Promise<void> }, "reconcileRun")
+      .mockResolvedValueOnce(undefined);
+    await reconnect(desk, fixture.connectionId);
+    expect(reconnectReconcile).toHaveBeenCalledTimes(1);
+    reconnectReconcile.mockRestore();
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      blocker: expect.anything(),
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      checks: 1,
+    });
+
+    // The old null may neither fail the run nor leave it without a current check.
+    desk.session.resolveCheck(null);
+    await flush();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"], run: ["running", null], blocker: expect.any(String),
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0, checks: 1,
+    });
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" }));
+    await until(() => snapshot(fixture).run?.[0] === "error");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "failed"],
+      run: ["error", expect.stringContaining("归档")],
+      slots: 0,
+      tokens: 0,
+      originalRevoked: expect.anything(),
+      creates: 1,
+    });
+  });
+
+  it("an old R1 result does not clear a newer failed check that already has a retry pending", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const run = desk.store.getStageRun(fixture.runId)!;
+
+    desk.session.rejectWait(new Error("Transport closed (code 1006)"));
+    await until(() => snapshot(fixture).task[1] === "blocked");
+
+    // R1 is the reconnect/current check.
+    await disconnect(desk, fixture.connectionId);
+    desk.session.agents = [];
+    await reconnect(desk, fixture.connectionId);
+    await until(() => desk.session.pendingCheckCount() === 1);
+
+    // A terminal directory row starts newer check R2 before R1 answers.
+    desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running", archivedAt: "2026-11-28T03:56:38.000Z" })];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 2);
+
+    // R2 fails with a transport error; that schedules a second pending timer.
+    desk.session.rejectCheckAt(1, new Error("Transport closed (code 1006)"));
+    await flush();
+    await until(() => desk.session.pendingCheckCount() === 2);
+
+    // R1 finally answers null while R1 itself is stale and R2's retry R3 is in flight.
+    desk.session.settleCheckAt(0, null);
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["blocked", "blocked"],
+      run: ["running", null],
+      blocker: expect.anything(),
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      checks: 1,
+    });
+
+    // R3 is still the authority and can park without a terminal answer.
+    desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "idle", archivedAt: null }));
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "awaiting_delivery"],
+      run: ["awaiting_delivery", null],
+      blocker: null,
+      slots: 0,
+      tokens: 1,
+      creates: 1,
+      waits: 0,
+    });
+  });
+
+  it("a complete directory without the spawn nonce marks spawn_unreconciled and does not create again", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    desk.session.createFailure = Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
+
+    const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+    expect(started.status).toBe(200);
+    await until(() => {
+      const task = desk.store.getTask(prepared.taskId)!;
+      const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
+      return Boolean(run?.paseo_unreachable_at);
+    });
+    const task = desk.store.getTask(prepared.taskId)!;
+    const run = desk.store.getStageRun(task.current_run_id!)!;
+    const fixture = { ...prepared, desk, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId: run.id };
+
+    // A complete current-generation directory without this nonce is still only an unreconciled spawn.
+    desk.session.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
+    desk.session.emitAgents();
+    await until(() => snapshot(fixture).unreconciled === run.spawn_nonce);
+
+    // The connection is verified again, so the temporary blocked marker is gone; the
+    // starting run keeps its unreconciled nonce and can still be rebuilt after manual confirmation.
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "running"],
+      run: ["starting", null],
+      blocker: null,
+      slots: 1,
+      tokens: 1,
+      originalRevoked: null,
+      creates: 1,
+      waits: 0,
+    });
+    expect(desk.store.listActivity(prepared.taskId).some((row) => row.kind === "spawn_unreconciled")).toBe(true);
+
+    // An explicit human-confirmed rebuild remains reachable instead of being wedged by the marker.
+    const retry = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/retry`, { expectedRunId: run.id });
+    expect(retry.status).toBe(400);
+    expect(((await retry.json()) as { error: { code: string } }).error.code).toBe("confirm_unreconciled_required");
+    expect(snapshot(fixture)).toMatchObject({ creates: 1, unreconciled: run.spawn_nonce });
+  });
+});
+
+async function connect(desk: Desk, auth: Auth): Promise<string> {
+  const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as { connection: { id: string } };
+  const watched = await json(desk, auth, "POST", `/api/connections/${body.connection.id}/watch`, {});
+  expect(watched.status).toBe(200);
+  return body.connection.id;
+}
+
+async function makeProject(desk: Desk, auth: Auth, connectionId: string, maxConcurrency: number): Promise<string> {
+  const response = await json(desk, auth, "POST", "/api/projects", {
+    name: "恢复项目",
+    defaultConnectionId: connectionId,
+    defaultCwd: "/work/app",
+    maxConcurrency,
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { project: { id: string } }).project.id;
+}
+
+async function makeTemplate(desk: Desk, auth: Auth, stages: Array<ReturnType<typeof stage>>): Promise<string> {
+  const catalogConnectionId = stages.some((item) => item.kind === "agent") ? catalogConnectionFor(desk.store) : undefined;
+  const response = await json(desk, auth, "POST", "/api/templates", {
+    name: `模板-${stages[0]?.name}`,
+    ...(catalogConnectionId ? { catalogConnectionId } : {}),
+    stages,
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { template: { id: string } }).template.id;
+}
+
+async function mcpDeliver(desk: Desk, token: string, summary: string) {
+  const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "deliver_stage", arguments: { summary } },
+    }),
+  });
+  expect(response.status).toBe(200);
+  return response.json() as Promise<{ result?: { isError?: boolean; content?: Array<{ text?: string }> } }>;
+}
+
+function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[]) {
+  return {
+    name,
+    kind,
+    position,
+    promptTemplate: `${name}角色`,
+    modelCandidates: providers.map((provider) => ({ provider, modeId: null as string | null, thinkingOptionId: null })),
+    autoAdvance: true,
+    isolateWorkspace: false,
+  };
+}
+
+async function makeTask(desk: Desk, auth: Auth, projectId: string, templateId: string | null, title: string): Promise<string> {
+  const response = await json(desk, auth, "POST", "/api/tasks", {
+    projectId,
+    title,
+    description: "覆盖断联恢复",
+    acceptanceCriteria: "人能验收",
+    ...(templateId ? { templateId } : {}),
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { task: { id: string } }).task.id;
+}
+
+function json(desk: Desk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
+  return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })));
+}
+
+async function tick(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) await tick();
+}
+
+async function until(ready: () => boolean | Promise<boolean>, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await ready())) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for workflow recovery state");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}

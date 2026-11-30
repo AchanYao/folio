@@ -58,14 +58,17 @@ export function presentTask(row: TaskRow): TaskDto {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     templateId: row.template_id,
+    archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
+    archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
     currentStageId: row.current_stage_id,
     currentRunId: row.current_run_id,
     workflowState: row.workflow_state,
     externalRef: row.external_ref,
     externalUrl: row.external_url,
     externalSourceId: row.external_source_id,
+    maxRejects: row.max_rejects,
     autoRejectCount: row.auto_reject_count,
-    autoRejectSourceStageId: row.auto_reject_source_stage_id,
+    autoRejectSourceStageId: null,
   };
 }
 
@@ -145,6 +148,9 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
     name: row.name,
     description: row.description,
     catalogConnectionId: row.catalog_connection_id,
+    maxRejects: row.max_rejects,
+    archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
+    archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     stages: store.listWorkflowStages(row.id).map(presentWorkflowStage),
@@ -171,7 +177,6 @@ export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
-    maxRejects: row.max_rejects,
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     createdAt: row.created_at,
@@ -200,7 +205,6 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
-    maxRejects: row.max_rejects,
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     status: row.status,
@@ -235,6 +239,8 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     spawnNonce: row.spawn_nonce,
     unreconciled: row.status === "starting" && row.unreconciled_nonce != null && row.unreconciled_nonce === row.spawn_nonce,
     autoRejectParked: row.auto_reject_parked === 1,
+    paseoUnreachableAt: row.paseo_unreachable_at ?? null,
+    paseoUnreachableReason: row.paseo_unreachable_reason ?? null,
   };
 }
 

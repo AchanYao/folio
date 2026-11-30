@@ -76,7 +76,7 @@ export function openDesk(
     sdkPin: SDK_PIN,
     waitTimeoutMs: extras?.waitTimeoutMs,
     serveClient: extras?.serveClient,
-    clientDir: path.resolve("dist/client"),
+    clientDir: extras?.serveClient ? path.resolve(import.meta.dirname, "../dist/client") : undefined,
     allowedHosts: allowedRequestHosts(env.DESK_ALLOWED_HOSTS),
     storage,
     engine,

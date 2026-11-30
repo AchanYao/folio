@@ -6,7 +6,31 @@ Folio is a local task desk shared by a person and several coding agents. A task 
 
 It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
 
-The interface itself is Chinese. Labels quoted below are the words on screen, not an English UI.
+Use **Language** on the sign-in page or in the top bar to choose English or Simplified Chinese. Folio remembers the choice in this browser. The overview, task board, task details, and creation forms switch languages, including validation messages already shown below a field. Task content and recorded activity stay in their original language. The four management pages still have Chinese body text. Labels quoted below use the Simplified Chinese interface.
+
+## Install and run Folio
+
+Supported: macOS and Linux (including WSL2, not native Windows) with Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
+```
+
+The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and `folioctl` into `~/.local/bin`. If that directory is not on `PATH`, follow the printed `export PATH=...` instruction. The installer does not edit shell profiles. Rerun the same command to upgrade or reinstall without deleting user data. If Folio is running, use `folio stop && folio start` to load the new version.
+
+From any directory:
+
+```bash
+folio start
+folio status
+folio stop
+```
+
+`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `~/.folio/data/owner-passphrase.txt` to sign in. The file is created with mode `0600`; only its path is printed. The database, attachments, and passphrase stay in `~/.folio/data` when you stop or upgrade. `folio status` exits with code `1` if the site is not running.
+
+`folio stop` asks the managed instance to shut down through a private local socket. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
+
+Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.
 
 ## Try the demo first
 
@@ -131,7 +155,19 @@ The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start
 
 Start the workflow from the task detail. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
 
+A reported execution error also waits for delivery unless model failover applies. The same agent can continue. If Folio loses contact while the agent is starting or running, it keeps the run and its concurrency slot and checks the same agent when the connection recovers. Workflow controls are unavailable during that check; a lost reply is not evidence that the agent stopped.
+
 When the last agent stage delivers, `autoAdvance: true` closes the task and `autoAdvance: false` waits for a person. A final human-only stage waits for approval. A final delay stage closes the task when it expires.
+
+Set 「自动打回上限」 once per template (1–20, default 3), and optionally set an earlier default send-back target on each agent stage. New tasks snapshot both; template edits do not change existing tasks. The task detail shows the shared count. Stage-agent requests can use the last available attempt; the next request stops for human action. Manual 「打回重做」 still accepts the current or an earlier stage and counts toward the same total without being blocked by the limit. The count survives stage changes and clears only on task completion or explicit 「重置打回次数」. Resetting the count does not resume a parked run.
+
+In 「活动与评论」, comments and workflow history display Markdown. Editing a comment still shows the original text. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
+
+Workflow templates can independently archive each stage's Paseo Agent after successful delivery and archive the task's dedicated Paseo Workspaces when the workflow completes. Both are off by default; existing tasks keep the settings they were created with. Workspace archival also archives its Agents and terminals, and Paseo removes managed worktree directories. Folio skips archival if it detects shared use or cannot confirm ownership or complete the sharing check against Paseo's public Agent directory (for example, if the directory exceeds the single-response limit of 200).
+
+Agents started between the sharing check and the archive request can still be archived. Agents not listed in Paseo's public directory (for example, Agents whose provider is unavailable or hidden, or internal Agents) cannot be checked and are archived with the Workspace. Uncommitted changes in a removed worktree may be lost. If you send a completed task back to a stage that needs an archived Workspace, restore that Workspace in Paseo before retrying the stage.
+
+Folio does not retry failed or unconfirmed archive requests; you can archive the resource manually in Paseo. If both options are enabled and the final stage is an Agent stage, Folio only proceeds with Workspace archival after Paseo confirms that Agent's archival.
 
 The older attach-and-dispatch path, for a task with no workflow:
 
@@ -143,7 +179,7 @@ The older attach-and-dispatch path, for a task with no workflow:
    - `permission`: the task is blocked, and you are told to handle it in Paseo
    - `error`: the task is blocked
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
-5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress.
+5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
 Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
 

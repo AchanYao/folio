@@ -1,7 +1,7 @@
-import { createPaseoApi, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
+import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
-import { explainConnectError, isCapabilityError } from "./explain.js";
+import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import {
   createDaemonSchedule,
@@ -26,14 +26,18 @@ import {
  * `@getpaseo/client/internal/daemon-client` because `applyAgentConfig` is not
  * on the public client. Permission answers stay with the human inside Paseo. This adapter never sends one.
  */
+export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
+
 export type DeskSession = {
   connect(): Promise<void>;
   close(): Promise<void>;
-  getConnectionState(): { status: string; reason?: string };
+  getConnectionState(): DeskConnectionState;
   getServerId?(): string | null;
-  listAgents(): Promise<NormalizedAgent[]>;
+  listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]>;
+  archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   subscribeAgents(
-    onAgents: (agents: NormalizedAgent[]) => void,
+    onAgents: (agents: NormalizedAgent[], complete?: boolean) => void,
     onSubscription: (phase: "healthy" | "error", warning?: string) => void,
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
@@ -58,6 +62,12 @@ export type DeskSession = {
   runScheduleOnce(scheduleId: string): Promise<ScheduleRunOnceResult>;
   deleteSchedule(scheduleId: string): Promise<void>;
 };
+
+export class IncompleteArchiveDirectory extends Error {
+  constructor() {
+    super("Paseo Agent 目录不是单次完整回包（分页、超出上限或格式异常）");
+  }
+}
 
 /** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
 export type FinalActivity = {
@@ -244,6 +254,8 @@ type DirectoryPage = {
 export class OfficialSession implements DeskSession {
   compatWarning: string | null = null;
   private includeBackground = true;
+  private connectionSample: ConnectionState | undefined;
+  private connectionEpoch = 0;
 
   constructor(
     private client: PaseoClient,
@@ -271,8 +283,15 @@ export class OfficialSession implements DeskSession {
     return this.client.close();
   }
 
-  getConnectionState(): { status: string; reason?: string } {
-    return this.client.getConnectionState();
+  getConnectionState(): DeskConnectionState {
+    // SDK 0.17.1 replaces the state object at each transition. A different
+    // connected sample still invalidates in-flight reads if polling missed the gap.
+    const state = this.client.getConnectionState();
+    if (state !== this.connectionSample) {
+      this.connectionSample = state;
+      this.connectionEpoch += 1;
+    }
+    return { ...state, epoch: this.connectionEpoch };
   }
 
   getServerId(): string | null {
@@ -281,11 +300,32 @@ export class OfficialSession implements DeskSession {
     return trimmed || null;
   }
 
-  async listAgents(): Promise<NormalizedAgent[]> {
-    return this.readPages(false);
+  async listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]> {
+    if (options?.includeBackground !== true) return this.readPages();
+
+    // Require one complete reply from the public directory, not a union of
+    // mutable pages. Even a complete reply only covers directory-visible Agents.
+    const limit = 200;
+    const page = await this.client.agents.list({
+      filter: { includeArchived: false, includeBackground: true },
+      page: { limit },
+    });
+    if (!Array.isArray(page.entries) || page.entries.length > limit || page.pageInfo?.hasMore !== false
+      || page.pageInfo.nextCursor !== null || page.pageInfo.prevCursor !== null) {
+      throw new IncompleteArchiveDirectory();
+    }
+    return pageToAgents(page);
   }
 
-  async subscribeAgents(onAgents: (agents: NormalizedAgent[]) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
+  async archiveAgent(agentId: string) {
+    return this.client.agents.ref(agentId).archive();
+  }
+
+  async archiveWorkspace(workspaceId: string) {
+    return this.client.workspaces.archive(workspaceId);
+  }
+
+  async subscribeAgents(onAgents: (agents: NormalizedAgent[], complete?: boolean) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
     let page: DirectoryPage;
     try {
       page = await this.readSubscribed(true);
@@ -325,7 +365,7 @@ export class OfficialSession implements DeskSession {
         } else {
           return;
         }
-        onAgents([...map.values()]);
+        onAgents([...map.values()], false);
       },
       error: () => onSubscription("error"),
     });
@@ -335,9 +375,12 @@ export class OfficialSession implements DeskSession {
   }
 
   async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
+    // Public handle refresh issues a daemon `fetch_agent_request`; it never
+    // falls back to the client's last snapshot. `null` means the daemon does
+    // not have this agent, not that this adapter lacks a cached copy.
     const handle = this.client.agents.ref(agentId);
     const result = await handle.refresh();
-    if (!result?.agent) return null;
+    if (!result) return null;
     return normalizeAgent(result.agent as RawAgentSnapshot);
   }
 
@@ -402,7 +445,8 @@ export class OfficialSession implements DeskSession {
     try {
       await daemon.applyAgentConfig(agentId, config);
       return;
-    } catch {
+    } catch (error) {
+      if (commandFailureKind(error) !== "rejected") throw error;
       await daemon.setAgentModel(agentId, modelId);
       if (config.thinkingOptionId) await daemon.setAgentThinkingOption(agentId, config.thinkingOptionId);
       if (config.modeId) await daemon.setAgentMode(agentId, config.modeId);
@@ -507,12 +551,12 @@ export class OfficialSession implements DeskSession {
     return projectsFromWorkspaceEntries(workspaces.entries);
   }
 
-  private async readPages(includeBackground: boolean): Promise<NormalizedAgent[]> {
+  private async readPages(): Promise<NormalizedAgent[]> {
     const map = new Map<string, NormalizedAgent>();
     let cursor: string | undefined;
     for (let pageIndex = 0; pageIndex < 5; pageIndex += 1) {
       const page = (await this.client.agents.list({
-        filter: { includeArchived: false, ...(includeBackground ? { includeBackground: true } : {}) },
+        filter: { includeArchived: false },
         page: { limit: 200, ...(cursor ? { cursor } : {}) },
       })) as DirectoryPage;
       for (const agent of pageToAgents(page)) map.set(agent.id, agent);
@@ -552,7 +596,7 @@ export class OfficialSession implements DeskSession {
   }
 }
 
-function pageToAgents(page: DirectoryPage): NormalizedAgent[] {
+function pageToAgents(page: Pick<DirectoryPage, "entries">): NormalizedAgent[] {
   return (page.entries ?? []).map((entry) => normalizeAgent(entry.agent));
 }
 

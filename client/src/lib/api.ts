@@ -1,23 +1,46 @@
+import { FOLIO_LANGUAGE_HEADER, type ErrorTranslationsDto, type LocalizedTextDto } from "@shared/types";
+import { display, message as localized, type DisplayText, type Language } from "./messages";
+
+type ErrorBody = { error?: Partial<LocalizedTextDto> & { code?: string; translations?: ErrorTranslationsDto } };
+
 export class ApiError extends Error {
   status: number;
   code: string;
   hint?: string;
+  displayText: DisplayText;
 
-  constructor(status: number, code: string, message: string, hint?: string) {
-    super(message);
+  constructor(status: number, code: string, message: DisplayText, hint?: string) {
+    super(display(message, "zh-CN"));
     this.status = status;
     this.code = code;
     this.hint = hint;
+    this.displayText = typeof message === "string" && hint ? `${message} ${hint}` : message;
+  }
+
+  static fromResponse(status: number, data: ErrorBody, fallback: DisplayText) {
+    const error = data.error;
+    const copies = error?.translations;
+    const result = new ApiError(status, error?.code ?? "error", copies?.["zh-CN"].message ?? error?.message ?? fallback, copies?.["zh-CN"].hint ?? error?.hint);
+    if (copies) {
+      const full = (copy: LocalizedTextDto) => copy.hint ? `${copy.message} ${copy.hint}` : copy.message;
+      result.displayText = { "zh-CN": full(copies["zh-CN"]), en: full(copies.en) };
+    }
+    return result;
   }
 }
 
-type ErrorBody = { error?: { code?: string; message?: string; hint?: string } };
-
 export class DeskApi {
   csrf: string | null = null;
+  language: Language = "zh-CN";
+
+  headers(init?: HeadersInit): Headers {
+    const headers = new Headers(init);
+    headers.set(FOLIO_LANGUAGE_HEADER, this.language);
+    return headers;
+  }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const headers = new Headers(init.headers);
+    const headers = this.headers(init.headers);
     if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
     }
@@ -26,8 +49,7 @@ export class DeskApi {
     const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
     const data = (await response.json().catch(() => ({}))) as T & ErrorBody;
     if (!response.ok) {
-      const error = data.error;
-      throw new ApiError(response.status, error?.code ?? "error", error?.message ?? "请求失败", error?.hint);
+      throw ApiError.fromResponse(response.status, data, localized("requestFailed"));
     }
     return data;
   }
@@ -37,12 +59,13 @@ export class DeskApi {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", path);
       xhr.withCredentials = true;
+      xhr.setRequestHeader(FOLIO_LANGUAGE_HEADER, this.language);
       if (this.csrf) xhr.setRequestHeader("x-desk-csrf", this.csrf);
       xhr.upload.onprogress = (event) => {
         if (!onProgress || !event.lengthComputable || event.total <= 0) return;
         onProgress(event.loaded / event.total);
       };
-      xhr.onerror = () => reject(new ApiError(0, "network", "上传没有完成"));
+      xhr.onerror = () => reject(new ApiError(0, "network", localized("uploadDidNotComplete")));
       xhr.onload = () => {
         let data: T & ErrorBody;
         try {
@@ -51,8 +74,7 @@ export class DeskApi {
           data = {} as T & ErrorBody;
         }
         if (xhr.status < 200 || xhr.status >= 300) {
-          const error = data.error;
-          reject(new ApiError(xhr.status, error?.code ?? "error", error?.message ?? "上传失败", error?.hint));
+          reject(ApiError.fromResponse(xhr.status, data, localized("uploadFailed")));
           return;
         }
         resolve(data);

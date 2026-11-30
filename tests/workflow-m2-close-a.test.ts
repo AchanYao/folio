@@ -281,20 +281,23 @@ describe("workflow M2 close A", () => {
     session.connectGate = new Promise<void>((resolve) => {
       releaseConnect = resolve;
     });
-    const restore = desk.bridge.restoreWatches();
-    const engine2 = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0, connectionGraceMs: 5_000 });
+    const restoringBridge = new PaseoBridge(desk.store, desk.secrets, () => session);
+    const restore = restoringBridge.restoreWatches();
+    const engine2 = new WorkflowEngine(desk.store, restoringBridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await engine2.start();
-      expect((await load(desk, auth, taskId)).runs[0]?.status).toBe("running");
-      expect((await load(desk, auth, taskId)).task.workflowState).not.toBe("failed");
+      expect((await load(desk, auth, taskId)).runs[0]).toMatchObject({ status: "running", paseoUnreachableAt: expect.any(String) });
+      expect((await load(desk, auth, taskId)).task.workflowState).toBe("blocked");
       releaseConnect();
       await restore;
+      await until(() => desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
       await engine2.deliverStage(taskId, runId, { kind: "agent", name: "开发 #1", stageRunId: runId }, { summary: "慢连接后交付" });
       expect((await load(desk, auth, taskId)).runs[0]?.status).toBe("delivered");
     } finally {
       releaseConnect();
       await restore.catch(() => undefined);
       await engine2.close();
+      await restoringBridge.shutdown();
     }
 
     const missing = new FakeSession();
@@ -505,7 +508,7 @@ describe("workflow M2 close A", () => {
     expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/start`, {})).status).toBe(200);
     const firstRun = (await load(versionDesk, versionAuth, runTask)).runs[0]!.id;
     versionSession.releaseWait({ status: "error", error: "boom", lastMessage: null });
-    await until(async () => (await load(versionDesk, versionAuth, runTask)).task.workflowState === "failed");
+    await until(async () => (await load(versionDesk, versionAuth, runTask)).task.workflowState === "awaiting_delivery");
     expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/retry`, {})).status).toBe(200);
     const current = versionDesk.store.getTask(runTask)?.current_run_id ?? "";
     expect(current).not.toBe(firstRun);
@@ -608,7 +611,7 @@ describe("workflow M2 close A", () => {
     agent.lastError = `still ${secret}`;
     agent.updatedAt = "2026-11-25T00:00:02.000Z";
     session.emitAgents();
-    await until(async () => (await load(desk, auth, taskId)).runs[0]?.status === "error");
+    await until(async () => (await load(desk, auth, taskId)).runs[0]?.status === "awaiting_delivery");
     const listed = await desk.app.request("http://localhost/api/connections", authed(auth));
     expect(listed.status).toBe(200);
     const observations = desk.store.db.prepare("SELECT payload_json FROM agent_observations").all();

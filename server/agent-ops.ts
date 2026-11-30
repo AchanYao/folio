@@ -178,6 +178,7 @@ export async function deliverForActor(
   actor: FolioActor,
   taskId: string,
   body: Record<string, unknown>,
+  responseFinished?: Promise<boolean>,
 ): Promise<TaskRow> {
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
@@ -185,13 +186,13 @@ export async function deliverForActor(
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw new HttpError(403, "forbidden", "阶段令牌只能交付自己的阶段运行。");
-    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary });
+    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, responseFinished });
     return store.getTask(task.id) ?? task;
   }
   const run = requested ? store.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
   if (actor.scope === "task_worker") {
-    await engine.deliverStage(task.id, run.id, { kind: "agent", name: actor.name, stageRunId: run.id }, { summary });
+    await engine.deliverStage(task.id, run.id, { kind: "agent", name: actor.name, stageRunId: run.id }, { summary, responseFinished });
     return store.getTask(task.id) ?? task;
   }
   if (run.kind === "human_only" && !actor.canApproveHumanStages) {
@@ -203,7 +204,7 @@ export async function deliverForActor(
     stageRunId: run.id,
     allowWorkflowAdmin: true,
     allowHumanStage: actor.canApproveHumanStages,
-  }, { summary });
+  }, { summary, responseFinished });
   return store.getTask(task.id) ?? task;
 }
 

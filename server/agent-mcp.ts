@@ -27,6 +27,7 @@ import {
 import { ingestFromBody } from "./domain/events.js";
 import { buildInbox } from "./domain/inbox.js";
 import { HttpError } from "./errors.js";
+import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "./http-body.js";
 import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
@@ -58,6 +59,7 @@ const ADMIN_TOOLS = [
   "start_workflow",
   "approve_stage",
   "reject_stage",
+  "reset_reject_count",
   "retry_stage",
   "link_tasks",
   "list_connections",
@@ -137,7 +139,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
         if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
-        const payload = await callTool(opts, actor, name, args);
+        const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
         return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
       }
       return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "方法不存在" } });
@@ -151,7 +153,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
   });
 }
 
-async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>, deliveryResponse?: Promise<boolean>): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
     await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
@@ -189,7 +191,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
-  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args)) };
+  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
   if (actor.kind !== "agent" || actor.scope !== "admin") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
@@ -230,6 +232,9 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
   }
   if (name === "retry_stage") return { task: presentTask(await retryTask(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "reset_reject_count") {
+    return { task: presentTask(opts.engine.resetRejectCount(taskIdOf(actor, args), { kind: "agent", name: actor.name }, args.reason)) };
+  }
   if (name === "link_tasks") {
     const row = await createLink(opts, actor, taskIdOf(actor, args), args);
     return { link: presentTaskLink(opts.store, row, row.source_task_id) };
@@ -342,7 +347,6 @@ const STAGE_ITEM: JsonField = {
     cwd: { type: "string", description: "工作目录，可省略则用项目默认" },
     isolateWorkspace: { type: "boolean", description: "是否隔离工作区" },
     autoAdvance: { type: "boolean", description: "交付后是否自动进入下一阶段" },
-    maxRejects: { type: "number", description: "自动打回上限，1 到 20，默认 3" },
     defaultRejectPosition: { type: "number", description: "省略目标时打回的阶段 position，必须更早" },
     allowAgentEditTask: { type: "boolean", description: "是否允许阶段 Agent 编辑任务需求正文，默认 false" },
     delaySeconds: { type: "number", description: "相对等待秒数" },
@@ -387,8 +391,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),
-  create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }, ["name", "stages"]),
-  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }),
+  create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，默认 3"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，默认关闭") }, ["name", "stages"]),
+  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，省略不变") }),
   list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
   create_task: schema("创建任务。仅 admin。autoStart 为 true 且任务已有阶段快照时立刻启动流程。", {
     projectId: field("string", "项目"),
@@ -415,6 +419,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   start_workflow: schema("启动任务流程。仅 admin。", { taskId: field("string", "任务 id") }, ["taskId"]),
   approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
   reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
+  reset_reject_count: schema("清零任务打回次数，不会恢复已挂起的流程。仅 admin。", { taskId: field("string", "任务 id"), reason: field("string", "重置原因（选填）") }, ["taskId"]),
   retry_stage: schema("重试当前阶段。仅 admin。待对账的 starting 运行必须确认远端未启动，并绑定当前 run 与 spawn nonce。", {
     taskId: field("string", "任务 id"),
     confirmUnreconciled: field("boolean", "确认真的要重建仍待对账的运行。未确认时拒绝，且不吊销原令牌"),
