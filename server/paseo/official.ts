@@ -33,7 +33,9 @@ export type DeskSession = {
   close(): Promise<void>;
   getConnectionState(): DeskConnectionState;
   getServerId?(): string | null;
-  listAgents(): Promise<NormalizedAgent[]>;
+  listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]>;
+  archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   subscribeAgents(
     onAgents: (agents: NormalizedAgent[], complete?: boolean) => void,
     onSubscription: (phase: "healthy" | "error", warning?: string) => void,
@@ -60,6 +62,12 @@ export type DeskSession = {
   runScheduleOnce(scheduleId: string): Promise<ScheduleRunOnceResult>;
   deleteSchedule(scheduleId: string): Promise<void>;
 };
+
+export class IncompleteArchiveDirectory extends Error {
+  constructor() {
+    super("Paseo Agent 目录不是单次完整回包（分页、超出上限或格式异常）");
+  }
+}
 
 /** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
 export type FinalActivity = {
@@ -292,8 +300,29 @@ export class OfficialSession implements DeskSession {
     return trimmed || null;
   }
 
-  async listAgents(): Promise<NormalizedAgent[]> {
-    return this.readPages(false);
+  async listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]> {
+    if (options?.includeBackground !== true) return this.readPages();
+
+    // Require one complete reply from the public directory, not a union of
+    // mutable pages. Even a complete reply only covers directory-visible Agents.
+    const limit = 200;
+    const page = await this.client.agents.list({
+      filter: { includeArchived: false, includeBackground: true },
+      page: { limit },
+    });
+    if (!Array.isArray(page.entries) || page.entries.length > limit || page.pageInfo?.hasMore !== false
+      || page.pageInfo.nextCursor !== null || page.pageInfo.prevCursor !== null) {
+      throw new IncompleteArchiveDirectory();
+    }
+    return pageToAgents(page);
+  }
+
+  async archiveAgent(agentId: string) {
+    return this.client.agents.ref(agentId).archive();
+  }
+
+  async archiveWorkspace(workspaceId: string) {
+    return this.client.workspaces.archive(workspaceId);
   }
 
   async subscribeAgents(onAgents: (agents: NormalizedAgent[], complete?: boolean) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
@@ -522,12 +551,12 @@ export class OfficialSession implements DeskSession {
     return projectsFromWorkspaceEntries(workspaces.entries);
   }
 
-  private async readPages(includeBackground: boolean): Promise<NormalizedAgent[]> {
+  private async readPages(): Promise<NormalizedAgent[]> {
     const map = new Map<string, NormalizedAgent>();
     let cursor: string | undefined;
     for (let pageIndex = 0; pageIndex < 5; pageIndex += 1) {
       const page = (await this.client.agents.list({
-        filter: { includeArchived: false, ...(includeBackground ? { includeBackground: true } : {}) },
+        filter: { includeArchived: false },
         page: { limit: 200, ...(cursor ? { cursor } : {}) },
       })) as DirectoryPage;
       for (const agent of pageToAgents(page)) map.set(agent.id, agent);
@@ -567,7 +596,7 @@ export class OfficialSession implements DeskSession {
   }
 }
 
-function pageToAgents(page: DirectoryPage): NormalizedAgent[] {
+function pageToAgents(page: Pick<DirectoryPage, "entries">): NormalizedAgent[] {
   return (page.entries ?? []).map((entry) => normalizeAgent(entry.agent));
 }
 

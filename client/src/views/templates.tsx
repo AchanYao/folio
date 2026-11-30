@@ -49,7 +49,13 @@ type StageDraft = {
   waitTimezone: string;
 };
 
-type EditorState = { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
+type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
+type EditorState = ArchivePolicy & { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
+
+const ARCHIVE_OPTIONS = [
+  { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档该次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
+  { key: "archiveWorkspaceOnWorkflowComplete", label: "流程完成后自动归档 Workspace", hint: "整条流程完成后，归档本任务新建的 Paseo Workspace，一并收起其中的 Agent 和终端，worktree 目录由 Paseo 移除。归档前按 Paseo 列表核对共用情况，发现他人的 Agent 或无法确认时跳过。Paseo 列表中看不到的 Agent（如其 provider 已卸载或被隐藏）无法核对，会被一并收起。打回时如需复用已归档的 Workspace，请先在 Paseo 恢复。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
+] as const;
 
 let draftSeq = 0;
 function nextKey(): string {
@@ -187,6 +193,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button></div>
             <p className="muted">{selected.description || "未填写说明"}</p>
             <p>自动打回上限：{selected.maxRejects} 次（整张任务共享）</p>
+            <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => label).join(" · ") || "不自动归档"}</p>
             <h3>流程阶段 · {selected.stages.length}</h3>
             {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
           </div> : (
@@ -321,6 +328,19 @@ function TemplateForm({
       <Field label="自动打回上限" hint="整张任务共享。用完后再自动打回会挂起等待人工。人工打回计入次数，但不受上限拦截。">
         <input aria-label="自动打回上限" className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
       </Field>
+      <fieldset className="template-archive">
+        <legend className="tiny">Paseo 自动归档</legend>
+        <div className="split">
+          {ARCHIVE_OPTIONS.map(({ key, label, hint }) => (
+            <label className="template-archive-option" key={key}>
+              <input type="checkbox" checked={editor[key]} aria-labelledby={`${key}-label`} aria-describedby={`${key}-hint`}
+                onChange={(event) => onChange({ ...editor, [key]: event.target.checked })} />
+              <span id={`${key}-label`}>{label}</span>
+              <small className="tiny" id={`${key}-hint`}>{hint}</small>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
           <span>选择宿主机以加载模型列表</span>
@@ -722,7 +742,7 @@ function blankStage(kind: StageKind): StageDraft {
 }
 
 function blankEditor(): EditorState {
-  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", stages: [blankStage("agent")] };
+  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, stages: [blankStage("agent")] };
 }
 
 function fromTemplate(template: WorkflowTemplateDto): EditorState {
@@ -739,6 +759,8 @@ function fromTemplate(template: WorkflowTemplateDto): EditorState {
     description: template.description,
     maxRejects: String(template.maxRejects),
     catalogConnectionId: template.catalogConnectionId ?? "",
+    archiveAgentOnStageDeliver: template.archiveAgentOnStageDeliver,
+    archiveWorkspaceOnWorkflowComplete: template.archiveWorkspaceOnWorkflowComplete,
     stages: withIsolation(stages),
   };
 }
@@ -811,6 +833,8 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
     name: editor.name.trim(),
     description: editor.description,
     maxRejects: Number(editor.maxRejects),
+    archiveAgentOnStageDeliver: editor.archiveAgentOnStageDeliver,
+    archiveWorkspaceOnWorkflowComplete: editor.archiveWorkspaceOnWorkflowComplete,
     ...catalogConnectionPatch(editor.catalogConnectionId, connectionIds),
     stages,
   };

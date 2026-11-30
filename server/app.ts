@@ -236,6 +236,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
       template_id: templateId,
+      archive_agent_on_stage_deliver: 0,
+      archive_workspace_on_workflow_complete: 0,
       current_stage_id: null,
       workflow_state: "idle",
       external_ref: null,

@@ -349,6 +349,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     createdAt: "2026-11-28T00:00:00.000Z",
     updatedAt: "2026-11-28T00:00:00.000Z",
     templateId: "tpl_1",
+    archiveAgentOnStageDeliver: false,
+    archiveWorkspaceOnWorkflowComplete: false,
     currentStageId: "stg_1",
     currentRunId: "run_1",
     workflowState: "running",

@@ -1,0 +1,283 @@
+import { setImmediate } from "node:timers/promises";
+import { isolationGroupKey } from "@shared/workspace-isolation.js";
+import { newId } from "../crypto.js";
+import type { DeskStore, StageRunRow } from "../db.js";
+import type { PaseoBridge } from "../paseo/bridge.js";
+import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { IncompleteArchiveDirectory } from "../paseo/official.js";
+import { redactSensitiveText } from "../redact.js";
+
+// Record the nonce before sending a create without workspaceId. Discovery of that
+// exact spawn (including after restart) can establish ownership; ordinary reuse cannot.
+export function spawnWorkspaceBinding(run: StageRunRow, workspaceId: string | null | undefined) {
+  const id = workspaceId?.trim() || null;
+  const createsWorkspace = run.workspace_creation_nonce !== null && run.workspace_creation_nonce === run.spawn_nonce;
+  return {
+    paseo_workspace_id: id ?? (createsWorkspace ? null : run.paseo_workspace_id),
+    workspace_created_by_folio: id && createsWorkspace ? 1
+      : !createsWorkspace && (!id || id === run.paseo_workspace_id) ? run.workspace_created_by_folio : 0,
+  };
+}
+
+export class WorkflowArchive {
+  private closed = false;
+  private readonly deliveryResponses = new Map<string, Set<Promise<boolean>>>();
+  private readonly pendingAgents = new Map<string, Promise<boolean>>();
+  private readonly interruptWrites = new Set<() => void>();
+
+  constructor(private store: DeskStore, private bridge: PaseoBridge, private stamp: () => string) {}
+
+  enqueue(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void {
+    if (this.closed) return;
+    const task = this.store.getTask(taskId);
+    if (!task) return;
+    const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.getStageRun(deliveredRunId) : null;
+    const agent = delivered?.kind === "agent" && delivered.status === "delivered" ? delivered : null;
+    if (response && task.archive_workspace_on_workflow_complete === 1) this.protectDelivery(taskId, response);
+
+    if (agent) {
+      const attempt = (async () => {
+        if (!await this.afterResponse(response)) {
+          this.skip(taskId, "Agent", "交付响应未发送完成");
+          return false;
+        }
+        // A successor may still need this Agent to discover its Workspace.
+        if (nextLaunch) await nextLaunch.catch(() => undefined);
+        return this.archiveDeliveredAgent(agent, task.archive_workspace_on_workflow_complete === 1);
+      })().finally(() => this.pendingAgents.delete(agent.id));
+      this.pendingAgents.set(agent.id, attempt);
+      this.track(attempt);
+    }
+
+    if (!completionId || task.archive_workspace_on_workflow_complete !== 1) return;
+    const sources = this.store.listStageRuns(taskId).filter((run) => run.kind === "agent");
+    const lastStage = task.current_stage_id ? this.store.getTaskStage(task.current_stage_id) : null;
+    const requiresAgent = task.archive_agent_on_stage_deliver === 1 && lastStage?.kind === "agent";
+    let terminalAgentRunId: string | undefined;
+    if (requiresAgent) {
+      for (let index = sources.length - 1; index >= 0; index--) {
+        const run = sources[index];
+        if (run.task_stage_id === lastStage.id && run.status === "delivered") {
+          terminalAgentRunId = run.id;
+          break;
+        }
+      }
+    }
+    const attempt = terminalAgentRunId ? this.pendingAgents.get(terminalAgentRunId) : undefined;
+    const deliveries = [...(this.deliveryResponses.get(taskId) ?? [])];
+    this.track((async () => {
+      if (!await this.afterResponse(response)) {
+        this.skip(taskId, "Workspace", "交付响应未发送完成");
+        return;
+      }
+      await Promise.all(deliveries);
+      if (this.closed) return;
+      // Separate acceptance can arrive before or long after the terminal Agent's
+      // attempt. Reuse its active result or existing success activity; never resend.
+      if (requiresAgent) {
+        const confirmed = attempt ? await attempt : terminalAgentRunId !== undefined
+          && this.store.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
+        if (!confirmed) {
+          this.skip(taskId, "Workspace", "末段 Agent 归档未确认");
+          return;
+        }
+      }
+      if (!this.closed) await this.archiveCompletedWorkspaces(taskId, completionId, sources);
+    })());
+  }
+
+  close(): void {
+    for (const interrupt of this.interruptWrites) interrupt();
+    this.interruptWrites.clear();
+    this.closed = true;
+  }
+
+  private protectDelivery(taskId: string, response: Promise<boolean>): void {
+    const responses = this.deliveryResponses.get(taskId) ?? new Set<Promise<boolean>>();
+    if (responses.has(response)) return;
+    responses.add(response);
+    this.deliveryResponses.set(taskId, responses);
+    const forget = () => {
+      responses.delete(response);
+      if (!responses.size) this.deliveryResponses.delete(taskId);
+    };
+    void response.then(forget, forget);
+  }
+
+  private async afterResponse(response?: Promise<boolean>): Promise<boolean> {
+    if (response) return response;
+    await setImmediate();
+    return true;
+  }
+
+  private track(work: Promise<unknown>): void {
+    this.bridge.track(work.then(() => undefined, () => console.error("[folio] 自动归档收尾失败")));
+  }
+
+  private async archiveDeliveredAgent(delivered: StageRunRow, archiveWorkspaces: boolean): Promise<boolean> {
+    if (this.closed) return false;
+    const { task_id: taskId, connection_id: connectionId, paseo_agent_id: agentId } = delivered;
+    const stage = this.store.getTaskStage(delivered.task_stage_id);
+    const name = `${stage?.name ?? "阶段"} Agent${agentId ? ` ${agentId}` : ""}`;
+    try {
+      if (!connectionId || !agentId) throw new ArchiveSkip("缺少运行关联的连接或 Agent");
+      const generation = this.onlineGeneration(delivered);
+      const fresh = this.store.getStageRun(delivered.id) ?? delivered;
+      const task = this.store.getTask(taskId);
+      const project = task ? this.store.getProject(task.project_id) : null;
+      const group = stage && isolationGroupKey(stage.connection_id ?? project?.default_connection_id ?? null, stage.cwd || project?.default_cwd || null);
+      const laterReuse = stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
+        later.position > stage.position && later.kind === "agent" && group === isolationGroupKey(later.connection_id ?? project?.default_connection_id ?? null, later.cwd || project?.default_cwd || null));
+      if (!fresh.paseo_workspace_id && (laterReuse || archiveWorkspaces)) {
+        const bound = await this.resolveWorkspace(fresh, connectionId);
+        if (!bound.paseo_workspace_id && laterReuse) throw new ArchiveSkip("无法确认后续阶段需要复用的 Workspace");
+      }
+      return await this.archiveOnce(taskId, name, async () => {
+        const result = await this.bridge.archiveAgent(connectionId, agentId, generation);
+        if (!result.archivedAt?.trim()) throw new ArchiveSkip("Paseo 未确认此 Agent 已归档");
+        this.activity(taskId, "paseo_agent_archived", `Paseo 已确认 ${name} 已归档。`, agentArchiveActivityId(delivered.id));
+      });
+    } catch (error) {
+      this.recordSkip(taskId, name, error);
+      return false;
+    }
+  }
+
+  private async archiveCompletedWorkspaces(taskId: string, completionId: string, sources: StageRunRow[]): Promise<void> {
+    const isCurrent = () => {
+      if (this.closed) return false;
+      if (this.store.isCurrentWorkflowCompletion(taskId, completionId)) return true;
+      this.activity(taskId, "paseo_archive_skipped", "跳过旧一轮流程的 Workspace 归档：流程已重新打开或再次完成。");
+      return false;
+    };
+    const candidates = new Map<string, StageRunRow>();
+    for (const source of sources) {
+      if (!isCurrent()) return;
+      const current = this.store.getStageRun(source.id);
+      if (!current || current.spawn_nonce !== source.spawn_nonce || current.connection_id !== source.connection_id) continue;
+      if (!current.connection_id || (!current.paseo_workspace_id && !current.paseo_agent_id)) continue;
+      const run = await this.resolveWorkspace(current, current.connection_id);
+      if (!run.paseo_workspace_id) {
+        this.skip(taskId, "Workspace", `运行 ${run.id} 无法确认关联的 Workspace`);
+        continue;
+      }
+      const key = JSON.stringify([run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_workspace_id]);
+      if (!candidates.has(key) || run.workspace_created_by_folio === 1) candidates.set(key, run);
+    }
+
+    for (const run of candidates.values()) {
+      if (!isCurrent()) return;
+      const { connection_id: connectionId, paseo_workspace_id: workspaceId } = run;
+      if (!connectionId || !workspaceId) continue;
+      const name = `Workspace ${workspaceId}`;
+      try {
+        const generation = this.onlineGeneration(run);
+        if (run.workspace_created_by_folio !== 1) throw new ArchiveSkip("没有本任务创建此 Workspace 的记录");
+        if (this.store.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
+        const agents = await archiveRead(this.bridge.listAgentsForWorkspaceArchive(connectionId, generation)).catch((error: unknown) => {
+          if (error instanceof ArchiveSkip) throw error;
+          if (error instanceof IncompleteArchiveDirectory) throw new ArchiveSkip(error.message);
+          throw new ArchiveSkip("无法确认 Paseo 当前的 Agent 目录");
+        });
+        // done/completed can become true again while the directory is in flight.
+        if (!isCurrent()) return;
+        let unknownWorkspace = false;
+        for (const agent of agents) {
+          if (agent.archivedAt || agent.labels?.["folio.task_id"] === taskId) continue;
+          if (agent.workspaceId === workspaceId) throw new ArchiveSkip("Paseo 中还有非本任务的未归档 Agent");
+          if (!agent.workspaceId?.trim()) unknownWorkspace = true;
+        }
+        if (unknownWorkspace) throw new ArchiveSkip("Paseo Agent 目录缺少 Workspace 关联，无法确认是否共享");
+        // A local reference can be added while the remote directory is being read.
+        if (this.store.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
+        await this.archiveOnce(taskId, name, async () => {
+          const result = await this.bridge.archiveWorkspace(connectionId, workspaceId, generation);
+          if (result.error === `Workspace not found: ${workspaceId}`) throw new ArchiveSkip("Paseo 中找不到此 Workspace");
+          if (result.error) throw new Error(result.error);
+          if (!result.archivedAt?.trim() || result.workspaceId !== workspaceId) throw new ArchiveSkip("Paseo 未确认此 Workspace 已归档");
+          this.activity(taskId, "paseo_workspace_archived", `Paseo 已确认 ${name} 已归档。`);
+        });
+      } catch (error) {
+        this.recordSkip(taskId, name, error);
+      }
+    }
+  }
+
+  private async archiveOnce(taskId: string, target: string, send: () => Promise<void>): Promise<boolean> {
+    if (this.closed) return false;
+    const interrupt = () => this.skip(taskId, target, "Folio 停机，归档结果未确认");
+    this.interruptWrites.add(interrupt);
+    try {
+      await send();
+      return !this.closed;
+    } catch (error) {
+      this.recordSkip(taskId, target, error);
+      return false;
+    } finally {
+      this.interruptWrites.delete(interrupt);
+    }
+  }
+
+  private async resolveWorkspace(run: StageRunRow, connectionId: string): Promise<StageRunRow> {
+    if (run.paseo_workspace_id || !run.paseo_agent_id) return run;
+    try {
+      this.onlineGeneration(run);
+      const cached = this.bridge.cachedAgent(connectionId, run.paseo_agent_id)?.workspaceId?.trim();
+      const workspaceId = cached || (await archiveRead(this.bridge.inspect(connectionId, run.paseo_agent_id)))?.workspaceId?.trim();
+      if (this.closed) return run;
+      const current = this.store.getStageRun(run.id);
+      if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.spawn_nonce !== run.spawn_nonce
+        || !sameEndpoint(current, this.store.getConnection(connectionId))) return run;
+      if (!current.paseo_workspace_id && workspaceId) {
+        const binding = spawnWorkspaceBinding(current, workspaceId);
+        this.store.updateStageRun(run.id, { ...binding, updated_at: this.stamp() });
+        return { ...current, ...binding };
+      }
+      return current;
+    } catch {
+      return run;
+    }
+  }
+
+  private onlineGeneration(run: StageRunRow): number {
+    const id = run.connection_id;
+    const connection = id ? this.store.getConnection(id) : null;
+    if (!id || !connection) throw new ArchiveSkip("Paseo 连接不存在");
+    if (!sameEndpoint(run, connection)) throw new ArchiveSkip("Paseo 连接端点已变更");
+    if (!this.bridge.isLive(id)) throw new ArchiveSkip("Paseo 连接未在线");
+    return connection.endpoint_generation;
+  }
+
+  private recordSkip(taskId: string, target: string, error: unknown): void {
+    // Do not persist free-form daemon errors; they may contain connection URLs or credentials.
+    this.skip(taskId, target, error instanceof ArchiveSkip ? error.message : "Paseo 归档失败或结果未确认");
+  }
+
+  private skip(taskId: string, target: string, reason: string): void {
+    this.activity(taskId, "paseo_archive_skipped", `跳过 ${target} 归档：${reason}，可在 Paseo 手动归档。`);
+  }
+
+  private activity(taskId: string, kind: string, body: string, id = newId("act")): void {
+    if (this.closed || !this.store.getTask(taskId)) return;
+    this.store.insertActivity({ id, task_id: taskId, actor_type: "system", actor_name: "Folio", kind,
+      body: redactSensitiveText(body, this.bridge.knownSecrets()), created_at: this.stamp() });
+  }
+}
+
+class ArchiveSkip extends Error {}
+
+function agentArchiveActivityId(runId: string): string {
+  return `act_archive_${runId}`;
+}
+
+async function archiveRead<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new ArchiveSkip("Paseo 请求超时，结果未确认")), 10_000);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

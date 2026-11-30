@@ -43,6 +43,53 @@ afterEach(async () => {
 });
 
 describe("template create draft", () => {
+  it("saves both archive policies independently and keeps them in a copied draft", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    api.csrf = auth.csrf;
+    globalThis.fetch = window.fetch = (input, init) => forward(desk, auth, String(input), init?.method ?? "GET", init);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => { view?.render(createElement(Templates, { connections: [] })); });
+    await act(async () => { button("新建模板").click(); });
+    const checkbox = (name: string) => {
+      const label = [...host.querySelectorAll("label")].find((item) => item.querySelector("span")?.textContent === name);
+      const input = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (!input) throw new Error(`missing checkbox ${name}`);
+      return input;
+    };
+    const agent = () => checkbox("阶段交付后自动归档 Agent");
+    const workspace = () => checkbox("流程完成后自动归档 Workspace");
+    expect([agent().checked, workspace().checked]).toEqual([false, false]);
+    const hint = document.getElementById(workspace().getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(hint).toMatch(/worktree 目录由 Paseo 移除/);
+    expect(hint).toMatch(/发现他人的 Agent 或无法确认时跳过/);
+    expect(hint).toMatch(/Paseo 列表中看不到的 Agent.*无法核对.*一并收起/);
+    expect(hint).toMatch(/打回.*已归档.*先在 Paseo 恢复/);
+    expect(hint).toMatch(/未确认.*不重试.*手动归档/);
+    expect(document.getElementById(agent().getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/未确认.*不重试.*手动归档/);
+    await act(async () => {
+      setControl("模板名称", "归档设置");
+      setControl("阶段名称", "人工处理");
+      setControl("阶段类型", "human_only");
+      agent().click();
+    });
+    await act(async () => { button("创建模板").click(); });
+    expect(host.textContent).toContain("阶段交付后自动归档 Agent");
+    expect(host.textContent).not.toContain("流程完成后自动归档 Workspace");
+    await act(async () => { button("编辑模板").click(); });
+    expect([agent().checked, workspace().checked]).toEqual([true, false]);
+    await act(async () => { workspace().click(); });
+    await act(async () => { button("保存模板").click(); });
+    expect(host.textContent).toContain("流程完成后自动归档 Workspace");
+    await act(async () => { button("编辑模板").click(); });
+    await act(async () => { button("复制").click(); });
+    expect([agent().checked, workspace().checked]).toEqual([true, true]);
+    expect(control("模板名称").value).toBe("归档设置 副本");
+  });
+
   it("retains stage drafts across selection and opens a hidden stage with an error", async () => {
     const desk = await boot();
     opened.push(desk);

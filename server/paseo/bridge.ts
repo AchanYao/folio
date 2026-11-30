@@ -480,6 +480,24 @@ export class PaseoBridge {
     return { ...created, endpointGeneration };
   }
 
+  async archiveAgent(connectionId: string, agentId: string, expectedEndpointGeneration: number) {
+    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).archiveAgent(agentId);
+  }
+
+  async archiveWorkspace(connectionId: string, workspaceId: string, expectedEndpointGeneration: number) {
+    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).archiveWorkspace(workspaceId);
+  }
+
+  async listAgentsForWorkspaceArchive(connectionId: string, expectedEndpointGeneration: number): Promise<NormalizedAgent[]> {
+    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    const watchGen = this.runtimes.get(connectionId)?.watchGen;
+    const agents = await session.listAgents({ includeBackground: true });
+    if (this.requireLiveEndpoint(connectionId, expectedEndpointGeneration) !== session || this.runtimes.get(connectionId)?.watchGen !== watchGen) {
+      throw new Error("Paseo 连接已变更，不能确认 Agent 目录。");
+    }
+    return agents;
+  }
+
   async getBranchSuggestions(connectionId: string, cwd: string): Promise<BranchSuggestions> {
     return this.requireLive(connectionId).getBranchSuggestions({ cwd, limit: 200 });
   }
@@ -708,6 +726,15 @@ export class PaseoBridge {
       throw error;
     }
     return runtime.session;
+  }
+
+  private requireLiveEndpoint(connectionId: string, expectedEndpointGeneration: number): DeskSession {
+    const session = this.requireLive(connectionId);
+    if (this.store.getConnection(connectionId)?.endpoint_generation !== expectedEndpointGeneration
+      || this.runtimes.get(connectionId)?.endpointGeneration !== expectedEndpointGeneration) {
+      throw new Error("Paseo 连接端点已变更。");
+    }
+    return session;
   }
 
   private scheduleSummary(connectionId: string, connectionName: string, raw: ScheduleRecordRaw): ScheduleSummaryDto {

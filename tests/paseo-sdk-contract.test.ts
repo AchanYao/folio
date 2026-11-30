@@ -1,10 +1,13 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import {
   AgentConfigApplyRequestMessageSchema,
+  ArchiveAgentRequestMessageSchema,
+  ArchiveWorkspaceRequestSchema,
   CreateAgentRequestMessageSchema,
+  FetchAgentsRequestMessageSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
 } from "@getpaseo/protocol/messages";
@@ -33,6 +36,81 @@ afterEach(async () => {
 });
 
 describe("locked Paseo SDK wire contract", () => {
+  it.each(["complete", "more pages", "unexpected next cursor", "unexpected previous cursor", "oversized reply"] as const)("checks a single directory reply for Workspace archival (%s)", async (shape) => {
+    const project = { projectKey: "project", projectName: "Contract", checkout: {
+      cwd: "/work/app", isGit: false, currentBranch: null, remoteUrl: null, isPaseoOwnedWorktree: false, mainRepoRoot: null,
+    } };
+    const firstPage = Array.from({ length: shape === "oversized reply" ? 201 : 200 }, (_, i) => ({
+      agent: { ...agentSnapshot(), id: `agt_${i}`, workspaceId: "other", labels: { "folio.task_id": "tsk_contract" } }, project,
+    }));
+    // If a cursor is requested, the existing 201st (unlabelled) Agent has moved
+    // ahead of it after an updatedAt change. Page two falsely appears empty.
+    const directory = (hasCursor: boolean) => ({
+      entries: hasCursor ? [] : firstPage,
+      pageInfo: {
+        nextCursor: !hasCursor && (shape === "more pages" || shape === "unexpected next cursor") ? "cursor" : null,
+        prevCursor: hasCursor || shape === "unexpected previous cursor" ? "prev" : null,
+        hasMore: shape === "more pages" && !hasCursor,
+      },
+    });
+    const daemon = await host(true, directory);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const check = session.listAgents({ includeBackground: true });
+      if (shape !== "complete") await expect(check).rejects.toThrow();
+      else await expect(check).resolves.toMatchObject(firstPage.map(({ agent }) => ({ id: agent.id, workspaceId: "other", labels: agent.labels })));
+      const requests = daemon.inbound.filter((item) => item.type === "fetch_agents_request").map((item) => FetchAgentsRequestMessageSchema.parse(item));
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.filter).toEqual({ includeArchived: false, includeBackground: true });
+      expect(requests[0]?.page).toEqual({ limit: 200 });
+      if (shape === "more pages") {
+        await expect(session.listAgents()).resolves.toHaveLength(200);
+        expect(daemon.inbound.filter((item) => item.type === "fetch_agents_request").at(-1)?.page).toEqual({ limit: 200, cursor: "cursor" });
+      }
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("sends archive RPCs and preserves a Workspace rejection for the caller", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      await expect(session.archiveAgent("agt_contract")).resolves.toEqual({ archivedAt: "2026-11-30T00:00:00.000Z" });
+      const agent = ArchiveAgentRequestMessageSchema.parse(message(daemon.inbound, "archive_agent_request"));
+      expect(agent.agentId).toBe("agt_contract");
+      await expect(session.archiveWorkspace("ws_contract")).resolves.toMatchObject({ workspaceId: "ws_contract", archivedAt: "2026-11-30T00:00:00.000Z", error: null });
+      const workspace = ArchiveWorkspaceRequestSchema.parse(message(daemon.inbound, "archive_workspace_request"));
+      expect(workspace.workspaceId).toBe("ws_contract");
+      await expect(session.archiveWorkspace("ws_missing")).resolves.toMatchObject({ workspaceId: "ws_missing", archivedAt: null, error: "Workspace not found" });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("surfaces the locked SDK Agent write deadline as an unconfirmed request", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const write = session.archiveAgent("agt_no_confirmation");
+      const result = expect(write).rejects.toMatchObject({ code: "DAEMON_REQUEST_TIMEOUT" });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await result;
+      expect(daemon.inbound.filter((item) => item.type === "archive_agent_request").map((item) => item.agentId))
+        .toEqual(["agt_no_confirmation"]);
+    } finally {
+      vi.useRealTimers();
+      await session.close();
+      await daemon.close();
+    }
+  });
+
   it("sends a schema-valid create and keeps null mode fields off the apply and fallback model calls", async () => {
     const modern = await host(true);
     const legacy = await host(false);
@@ -236,7 +314,10 @@ function message(inbound: Array<Record<string, unknown>>, type: string): Record<
   return found;
 }
 
-async function host(allowApply: boolean): Promise<Host> {
+async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
+  entries: unknown[];
+  pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
+}): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -254,7 +335,7 @@ async function host(allowApply: boolean): Promise<Host> {
               status: "server_info",
               protocolVersion: 1,
               serverId: "srv_folio_contract",
-              features: { agentConfigApply: allowApply, creationLifecycle: false, workspaceMultiplicity: true },
+              features: { agentConfigApply: allowApply, creationLifecycle: false, workspaceMultiplicity: true, backgroundWorkspaces: true },
             },
           },
         }));
@@ -281,6 +362,20 @@ async function host(allowApply: boolean): Promise<Host> {
         // keeps the response off the inbound handler stack.
         setTimeout(() => socket.send(JSON.stringify(body)), 15);
       };
+      if (inner.type === "archive_agent_request" || inner.type === "archive_workspace_request") {
+        if (inner.type === "archive_agent_request" && inner.agentId === "agt_no_confirmation") return;
+        const archivedAt = "2026-11-30T00:00:00.000Z";
+        const result = inner.type === "archive_agent_request"
+          ? { type: "agent_archived", payload: { requestId, agentId: inner.agentId, archivedAt } }
+          : { type: "archive_workspace_response", payload: { requestId, workspaceId: inner.workspaceId, archivedAt: inner.workspaceId === "ws_missing" ? null : archivedAt, error: inner.workspaceId === "ws_missing" ? "Workspace not found" : null } };
+        reply({ type: "session", message: result });
+        return;
+      }
+      if (inner.type === "fetch_agents_request" && directory) {
+        const request = FetchAgentsRequestMessageSchema.parse(inner);
+        reply({ type: "session", message: { type: "fetch_agents_response", payload: { requestId, ...directory(Boolean(request.page?.cursor)) } } });
+        return;
+      }
       if (inner.type === "create_agent_request") {
         const agent = agentSnapshot();
         if (typeof inner.workspaceId === "string") {
@@ -302,26 +397,27 @@ async function host(allowApply: boolean): Promise<Host> {
         return;
       }
       if (inner.type === "fetch_workspaces_request") {
+        const active = {
+          id: "ws_contract",
+          projectId: "prj_contract",
+          projectDisplayName: "合同",
+          projectRootPath: "/work/app",
+          workspaceDirectory: "/work/app/.paseo/worktrees/folio",
+          projectKind: "git",
+          workspaceKind: "worktree",
+          name: "folio",
+          status: "running",
+          activityAt: null,
+          archivingAt: null,
+          scripts: [],
+        };
         reply({
           type: "session",
           message: {
             type: "fetch_workspaces_response",
             payload: {
               requestId,
-              entries: [{
-                id: "ws_contract",
-                projectId: "prj_contract",
-                projectDisplayName: "合同",
-                projectRootPath: "/work/app",
-                workspaceDirectory: "/work/app/.paseo/worktrees/folio",
-                projectKind: "git",
-                workspaceKind: "worktree",
-                name: "folio",
-                status: "running",
-                activityAt: null,
-                archivingAt: null,
-                scripts: [],
-              }],
+              entries: [active],
               pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
             },
           },

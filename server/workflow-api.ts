@@ -67,6 +67,8 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: maxRejectsOf(body.maxRejects),
+      archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver") ?? 0,
+      archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete") ?? 0,
       created_at: now,
       updated_at: now,
     };
@@ -101,6 +103,8 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
+      archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
+      archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
       updated_at: new Date().toISOString(),
       stages,
     });
@@ -652,6 +656,13 @@ function canonicalWaitUntil(value: unknown): string {
 export function relationOf(value: string): "relates_to" | "blocks" | "parent_of" {
   if (value === "relates_to" || value === "blocks" || value === "parent_of") return value;
   throw new HttpError(400, "bad_relation", "关联类型只能是 relates_to、blocks 或 parent_of。");
+}
+
+export function parseArchiveFlag(body: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete"): number | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${key} 必须是布尔值。`);
+  return value ? 1 : 0;
 }
 
 function autoAdvanceOf(value: unknown): number {

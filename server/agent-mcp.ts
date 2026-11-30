@@ -27,6 +27,7 @@ import {
 import { ingestFromBody } from "./domain/events.js";
 import { buildInbox } from "./domain/inbox.js";
 import { HttpError } from "./errors.js";
+import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "./http-body.js";
 import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
@@ -138,7 +139,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
         if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
-        const payload = await callTool(opts, actor, name, args);
+        const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
         return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
       }
       return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "方法不存在" } });
@@ -152,7 +153,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
   });
 }
 
-async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>, deliveryResponse?: Promise<boolean>): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
     await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
@@ -190,7 +191,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
-  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args)) };
+  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
   if (actor.kind !== "agent" || actor.scope !== "admin") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
@@ -390,8 +391,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),
-  create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，默认 3"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }, ["name", "stages"]),
-  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }),
+  create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，默认 3"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，默认关闭") }, ["name", "stages"]),
+  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的自动打回上限，整数 1 到 20，仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，省略不变") }),
   list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
   create_task: schema("创建任务。仅 admin。autoStart 为 true 且任务已有阶段快照时立刻启动流程。", {
     projectId: field("string", "项目"),

@@ -163,6 +163,12 @@ Set 「自动打回上限」 once per template (1–20, default 3), and optional
 
 In 「活动与评论」, comments and workflow history display Markdown. Editing a comment still shows the original text. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
 
+Workflow templates can independently archive each stage's Paseo Agent after successful delivery and archive the task's dedicated Paseo Workspaces when the workflow completes. Both are off by default; existing tasks keep the settings they were created with. Workspace archival also archives its Agents and terminals, and Paseo removes managed worktree directories. Folio skips archival if it detects shared use or cannot confirm ownership or complete the sharing check against Paseo's public Agent directory (for example, if the directory exceeds the single-response limit of 200).
+
+Agents started between the sharing check and the archive request can still be archived. Agents not listed in Paseo's public directory (for example, Agents whose provider is unavailable or hidden, or internal Agents) cannot be checked and are archived with the Workspace. Uncommitted changes in a removed worktree may be lost. If you send a completed task back to a stage that needs an archived Workspace, restore that Workspace in Paseo before retrying the stage.
+
+Folio does not retry failed or unconfirmed archive requests; you can archive the resource manually in Paseo. If both options are enabled and the final stage is an Agent stage, Folio only proceeds with Workspace archival after Paseo confirms that Agent's archival.
+
 The older attach-and-dispatch path, for a task with no workflow:
 
 1. Attach the task to a live session. Attaching does not send a prompt.

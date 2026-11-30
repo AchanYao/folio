@@ -161,6 +161,12 @@ Agent 明确报告执行报错时，若未触发模型切换，阶段进入待�
 
 「活动与评论」中的评论和流程正文以 Markdown 显示。编辑评论时仍显示原文。原始 HTML 只显示为文字，图片不加载，只有 `http`、`https`、`mailto` 绝对链接可以点击。
 
+流程模板可独立开启「阶段交付后自动归档 Agent」和「流程完成后自动归档 Workspace」。两项默认关闭，已建任务保留创建时的设置。归档 Workspace 会一并收起其中的 Agent 和终端，受管 worktree 目录由 Paseo 移除。Folio 在归档前核对归属，并按 Paseo 公开 Agent 目录核对共用情况；发现共用、无法确认归属或无法完成核对时跳过（例如目录超过单次返回的 200 条上限）。
+
+核对后、归档请求发出前新启动的 Agent 仍可能被一并归档。Paseo 公开目录中看不到的 Agent（例如其 provider 不可用或被隐藏，或 Paseo 内部 Agent）无法核对，会随 Workspace 一并归档。移除的 worktree 中未提交的改动可能丢失。已完成任务打回到需要复用已归档 Workspace 的阶段时，请先在 Paseo 恢复该 Workspace，再重试阶段。
+
+归档失败或结果未确认时，Folio 不会重试，可在 Paseo 手动归档。两项都开启且末段为 Agent 阶段时，只有 Paseo 确认末段 Agent 已归档，Folio 才会继续处理 Workspace 归档。
+
 没有流程的旧版关联派发：
 
 1. 把任务关联到某个实时会话。关联不会发提示。

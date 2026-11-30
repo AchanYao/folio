@@ -176,6 +176,8 @@ export type TaskDto = {
   createdAt: string;
   updatedAt: string;
   templateId: string | null;
+  archiveAgentOnStageDeliver: boolean;
+  archiveWorkspaceOnWorkflowComplete: boolean;
   currentStageId: string | null;
   currentRunId: string | null;
   workflowState: WorkflowState;
@@ -285,6 +287,8 @@ export type WorkflowTemplateDto = {
   description: string;
   catalogConnectionId: string | null;
   maxRejects: number;
+  archiveAgentOnStageDeliver: boolean;
+  archiveWorkspaceOnWorkflowComplete: boolean;
   createdAt: string;
   updatedAt: string;
   stages: WorkflowStageDto[];

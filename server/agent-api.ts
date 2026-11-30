@@ -24,6 +24,7 @@ import {
   type AdminOptions,
 } from "./agent-admin.js";
 import { mountAgentMcp } from "./agent-mcp.js";
+import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
   addTaskComment,
@@ -215,7 +216,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body);
+    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env));
     return c.json({ task: presentTask(task) });
   });
 
