@@ -6,7 +6,7 @@ Folio is a local task desk shared by a person and several coding agents. A task 
 
 It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
 
-The interface itself is Chinese. Labels quoted below are the words on screen, not an English UI.
+Use **Language** on the sign-in page or in the top bar to choose English or Simplified Chinese. Folio remembers the choice in this browser. The overview, task board, task details, and creation forms switch languages, including validation messages already shown below a field. Task content and recorded activity stay in their original language. The four management pages still have Chinese body text. Labels quoted below use the Simplified Chinese interface.
 
 ## Install and run Folio
 

@@ -1,9 +1,12 @@
+import { display, message, type DisplayText } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useState } from "react";
 import type { StageRunDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { ApiError } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { RUN_STATUS_LABEL, STAGE_KIND_LABEL, STAGE_STATUS_LABEL } from "@/lib/labels";
+import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
 
 export function Pipeline({
   stages,
@@ -30,6 +33,8 @@ export function Pipeline({
   resetPending?: boolean;
   onSavePolicy: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [openId, setOpenId] = useState<string | null>(currentStageId ?? stages[0]?.id ?? null);
   const open = stages.find((stage) => stage.id === openId) ?? stages.find((stage) => stage.id === currentStageId) ?? stages[0];
   if (!open) return null;
@@ -40,34 +45,34 @@ export function Pipeline({
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   return (
-    <section className="console-frame" aria-label="流程运行">
+    <section className="console-frame" aria-label={t("workflowRun")}>
       <header className="console-top pipeline-top">
-        <div className="chips"><strong>流程运行</strong><span className="tiny">{stages.length} 个阶段</span></div>
+        <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span></div>
         <div className="chips">
-          <span className="tiny" aria-live="polite">打回次数：已用 {autoRejectCount} / {maxRejects} 次</span>
-          {autoRejectCount > 0 && <Button type="button" variant="outline" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>重置打回次数</Button>}
+          <span className="tiny" aria-live="polite">{t("sendBacksUsed", autoRejectCount, maxRejects)}</span>
+          {autoRejectCount > 0 && <Button type="button" variant="outline" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
         </div>
       </header>
       <div className="console-grid">
-        <nav className="console-index" aria-label="流程阶段">
-          <p className="console-label">流程阶段</p>
+        <nav className="console-index" aria-label={t("workflowStages")}>
+          <p className="console-label">{t("workflowStages")}</p>
           {stages.map((stage) => (
-            <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : STAGE_STATUS_LABEL[stage.status])}${stage.id === currentStageId ? " · 当前阶段" : ""}`} onClick={() => setOpenId(stage.id)}>
+            <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}${stage.id === currentStageId ? t("currentStage322") : ""}`} onClick={() => setOpenId(stage.id)}>
               <span className="stage-index" aria-hidden="true">{stage.status === "delivered" ? "✓" : number(stage.position + 1)}</span>
-              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : STAGE_STATUS_LABEL[stage.status])}{stage.id === currentStageId ? " · 当前阶段" : ""}</small></span>
+              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}{stage.id === currentStageId ? t("currentStage322") : ""}</small></span>
             </button>
           ))}
         </nav>
         <article className="console-body" key={open.id}>
-          <p className="console-label">阶段 {number(open.position + 1)} / {number(stages.length)}&#x3000;·&#x3000;{STAGE_KIND_LABEL[open.kind]}</p>
+          <p className="console-label">{t("stagePositionAndKind", number(open.position + 1), number(stages.length), stageKindLabel(open.kind, language))}</p>
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status}>
-            <div className="chips"><strong>{featured ? `${current ? "当前尝试" : "最近一次运行"} · ${RUN_STATUS_LABEL[featured.status]}` : "尚未运行"}</strong>{featured && <span className="tiny">第 {featured.attempt} 次尝试 · {formatWhen(featured.finishedAt ?? featured.startedAt)}</span>}</div>
-            {featured && <><p className="break">{featured.error || featured.deliverySummary || featured.lastMessage}</p><details><summary>运行信息</summary><RunInfo run={featured} omit={featured.error || featured.deliverySummary || featured.lastMessage} /></details></>}
+            <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}</div>
+            {featured && <><p className="break">{featured.error || featured.deliverySummary || featured.lastMessage}</p><details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featured.error || featured.deliverySummary || featured.lastMessage} /></details></>}
           </div>}
-          <div className="console-block"><header><h4>历史运行</h4><small>{history.length} 次</small></header>
-            {history.length === 0 && <p className="tiny">暂无历史尝试。</p>}
-            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{RUN_STATUS_LABEL[run.status]}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} omit={run.id === featuredErrorRunId ? run.error : null} /></details>)}
+          <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
+            {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
+            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} omit={run.id === featuredErrorRunId ? run.error : null} /></details>)}
           </div>
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} />}
         </article>
@@ -79,10 +84,12 @@ export function Pipeline({
 function number(value: number) { return String(value).padStart(2, "0"); }
 
 function RunInfo({ run, omit }: { run: StageRunDto; omit?: string | null }) {
+  const language = useLanguage();
+  const t = useTranslator();
   return <div className="run-info">
-    <div className="kv"><span>Provider</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>复制</button>}</span></div>
-    {run.wakeAt && <p>预计唤醒 {formatWhen(run.wakeAt)}（{run.wakeAt}）</p>}
-    {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? "原地" : "重建"} · {item.reason} · {formatWhen(item.switchedAt)}</p>)}
+    <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button>}</span></div>
+    {run.wakeAt && <p>{t("scheduledWakeTime", formatWhen(run.wakeAt, language), formatWhen(run.wakeAt, language, "absolute"))}</p>}
+    {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
     {[...new Set([run.deliverySummary, run.lastMessage, run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
   </div>;
 }
@@ -92,9 +99,10 @@ type PolicyProps = {
   onSave: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
 };
 function PolicySection({target, ...props}: PolicyProps & {target?: string}) {
+  const t = useTranslator();
   const [editing, setEditing] = useState(false);
-  return <section className="console-block"><header><h4>阶段策略</h4>{!editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>编辑策略</Button>}</header>
-    {editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>编辑任务正文</dt><dd>{props.stage.allowAgentEditTask ? "允许" : "不允许"}</dd></div><div><dt>默认打回目标</dt><dd>{target ?? "未指定"}</dd></div></dl>}
+  return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
+    {editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
   </section>;
 }
 
@@ -103,8 +111,10 @@ function StagePolicy({
   onSave,
   onClose,
 }: PolicyProps & {onClose: () => void}) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [editTask, setEditTask] = useState(stage.allowAgentEditTask);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const op = usePending();
   return (
     <form className="form-grid" onSubmit={(event) => {
@@ -112,13 +122,13 @@ function StagePolicy({
       if (!op.begin()) return;
       setError(null);
       void onSave(stage.id, { allowAgentEditTask: editTask })
-        .then(() => { notify("阶段策略已保存"); onClose(); })
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : "保存失败"))
+        .then(() => { notify(message("stagePolicySaved")); onClose(); })
+        .catch((err: unknown) => setError(err instanceof ApiError ? errorText(err) : message("couldNotSave")))
         .finally(op.end);
     }}>
-      <label className="tiny"><input type="checkbox" checked={editTask} onChange={(event) => setEditTask(event.target.checked)} /> 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）</label>
-      {error ? <p className="note bad">{error}</p> : null}
-      <div className="detail-actions"><Button type="submit" size="sm" disabled={op.pending}>{op.pending ? "保存中…" : "保存阶段策略"}</Button><Button type="button" size="sm" variant="ghost" disabled={op.pending} onClick={onClose}>取消</Button></div>
+      <label className="tiny"><input type="checkbox" checked={editTask} onChange={(event) => setEditTask(event.target.checked)} />{t("allowAgentEditing")}</label>
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
+      <div className="detail-actions"><Button type="submit" size="sm" disabled={op.pending}>{op.pending ? t("saving") : t("saveStagePolicy")}</Button><Button type="button" size="sm" variant="ghost" disabled={op.pending} onClick={onClose}>{t("cancel")}</Button></div>
     </form>
   );
 }

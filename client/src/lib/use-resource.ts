@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "./api";
-import { explainError } from "./labels";
+import type { DisplayText } from "./messages";
+import { errorText } from "./labels";
 
 export function useResource<T>(
   path: string,
@@ -11,7 +12,7 @@ export function useResource<T>(
   poll = true,
 ) {
   const [data, setData] = useState<T[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
 
@@ -34,7 +35,7 @@ export function useResource<T>(
         if (controller.signal.aborted || ticket < settled) return;
         settled = ticket;
         if (err instanceof ApiError && err.status === 401) onExpired();
-        else setError(explainError(err));
+        else setError(errorText(err));
       }
     };
     void load();

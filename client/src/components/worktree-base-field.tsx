@@ -1,7 +1,9 @@
+import { display, type DisplayText } from "@/lib/messages";
+import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import { explainError } from "@/lib/labels";
+import { errorText } from "@/lib/labels";
 
 export function WorktreeBaseField({
   connectionId,
@@ -14,8 +16,10 @@ export function WorktreeBaseField({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [branches, setBranches] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [listed, setListed] = useState(false);
   const seq = useRef(0);
 
@@ -40,7 +44,7 @@ export function WorktreeBaseField({
       if (ticket !== seq.current) return;
       setBranches([]);
       setListed(false);
-      setError(explainError(err));
+      setError(errorText(err));
     });
   }, [connectionId, cwd]);
 
@@ -48,19 +52,19 @@ export function WorktreeBaseField({
   const absent = value !== "" && !branches.includes(value);
   const missing = listed && absent;
   return (
-    <Field label="worktree 基线分支" hint={missing ? "当前仓库列表里没有这根分支" : undefined}>
+    <Field label={t("worktreeBaseBranch")} hint={missing ? t("branchNotFoundInThe") : undefined}>
       <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value="">不指定（沿用 Paseo 默认）</option>
-        {absent ? <option value={value}>{missing ? `${branchLabel(value)}（当前仓库列表里没有这根分支）` : branchLabel(value)}</option> : null}
-        {branches.map((branch, index) => <option key={`${branch}:${index}`} value={branch}>{branchLabel(branch)}</option>)}
+        <option value="">{t("notSpecifiedUsePaseoDefault")}</option>
+        {absent ? <option value={value}>{missing ? t("missingBranchOption", branchLabel(value, t)) : branchLabel(value, t)}</option> : null}
+        {branches.map((branch, index) => <option key={`${branch}:${index}`} value={branch}>{branchLabel(branch, t)}</option>)}
       </select>
-      {error ? <p className="note bad">{error}</p> : null}
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
     </Field>
   );
 }
 
-function branchLabel(ref: string): string {
+function branchLabel(ref: string, t: Translator): string {
   const slash = ref.indexOf("/");
-  if (slash < 0) return `本地 ${ref}`;
-  return `远端 ${ref.slice(slash + 1)}`;
+  if (slash < 0) return t("local373", ref);
+  return t("remote", ref.slice(slash + 1));
 }

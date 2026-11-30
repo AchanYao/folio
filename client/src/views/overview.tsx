@@ -1,26 +1,28 @@
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
+import { LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { STATUS_LABEL, type ConnectionDto, type InboxItemDto, type ProjectDto, type WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
+import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
-import { explainError, inboxBadge } from "@/lib/labels";
+import { errorText, inboxBadge, taskStatusLabel } from "@/lib/labels";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 
-const inboxNext: Record<InboxItemDto["reason"], string> = {
-  permission: "在 Paseo 检查权限或回合",
-  blocked: "打开任务确认受阻原因",
-  needs_check: "打开任务核对派发结果",
-  awaiting_review: "查看交付并作出决定",
-  awaiting_delivery: "补交付，或在任务中通过或打回",
-  workflow_failed: "检查失败原因并决定是否重试",
-  execution_error: "在 Paseo 继续，或在任务中通过、打回、重试",
-  paseo_unreachable: "等待自动查证，恢复后再操作",
+const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
+  permission: "checkPermissionsOrTheTurn",
+  blocked: "openTheTaskToSee",
+  needs_check: "openTheTaskToVerify",
+  awaiting_review: "reviewTheDeliveryAndDecide",
+  awaiting_delivery: "deliverApproveOrSendBack",
+  workflow_failed: "checkWhyItFailedAnd",
+  execution_error: "continueInPaseoOrApprove",
+  paseo_unreachable: "waitForAutomaticVerificationBefore",
 };
 
 export function Overview({
@@ -50,6 +52,8 @@ export function Overview({
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [editing, setEditing] = useState<ProjectDto | null>(null);
   const [deleting, setDeleting] = useState<ProjectDto | null>(null);
   const [restoreEditor, setRestoreEditor] = useState<ProjectDto | null>(null);
@@ -68,63 +72,63 @@ export function Overview({
   return (
     <div className="stack page-wrap">
       <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
-        <header className="inbox-head"><div><p className="console-label">工作 / 总览</p><h2 id="overview-inbox-heading" tabIndex={-1}>需要你处理</h2></div><span className="chip">{inbox.length} 项</span></header>
+        <header className="inbox-head"><div><p className="console-label">{t("workOverview")}</p><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2></div><span className="chip">{t("items", inbox.length)}</span></header>
         {inbox.length === 0 ? (
           <div className="empty">
-            <h2>现在没有等你拍板的事</h2>
-            <p>待人工阶段、受阻任务、权限请求和结果不明的派发会出现在这里。没有连接时，这里也不会编造代理动态。</p>
+            <h2>{t("nothingNeedsYourDecisionRight")}</h2>
+            <p>{t("humanStagesBlockedTasksPermission")}</p>
           </div>
         ) : (
           inbox.map((item) => (
             <button key={item.taskId} type="button" className="row-link" onClick={() => onOpenTask(item.taskId)}>
               <div className="row-title">{item.title}</div>
-              <div className="inbox-reason">{item.stageName && <strong>{item.stageName} · </strong>}{item.detail}</div>
-              <div className="inbox-next">下一步 · {inboxNext[item.reason]}</div>
+              <div className="inbox-reason">{item.stageName && <strong>{item.stageName} · </strong>}{item.detailByLanguage?.[language] ?? item.detail}</div>
+              <div className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</div>
               <div className="chips">
-                <span className="chip" data-kind={item.reason}>{inboxBadge(item)}</span>
+                <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
                 <span className="tiny">{item.projectName}</span>
-                <span className="tiny">{formatWhen(item.updatedAt)}</span>
+                <span className="tiny">{formatWhen(item.updatedAt, language)}</span>
               </div>
             </button>
           ))
         )}
       </section>
-      <div className="metric-row" role="group" aria-label="工作摘要">
+      <div className="metric-row" role="group" aria-label={t("workSummary")}>
         <button type="button" className="metric" data-hot={inbox.length > 0 ? "true" : undefined} onClick={() => document.getElementById("overview-inbox-heading")?.focus()}>
           <span className="metric-value">{inbox.length}</span>
-          <span className="metric-label">待处理</span>
+          <span className="metric-label">{t("needsAttention")}</span>
         </button>
         <button type="button" className="metric" onClick={() => onOpenStatus("in_progress")}>
           <span className="metric-value">{inProgress}</span>
-          <span className="metric-label">进行中</span>
+          <span className="metric-label">{t("inProgress")}</span>
         </button>
         <button type="button" className="metric" onClick={() => onOpenStatus("awaiting_review")}>
           <span className="metric-value">{awaiting}</span>
-          <span className="metric-label">待验收</span>
+          <span className="metric-label">{t("awaitingAcceptance")}</span>
         </button>
         <button type="button" className="metric" onClick={onOpenAgents}>
           <span className="metric-value">{liveHosts}</span>
-          <span className="metric-label">{connections.length > 0 ? `在线宿主 / ${connections.length}` : "在线宿主"}</span>
+          <span className="metric-label">{connections.length > 0 ? t("hostsOnline", connections.length) : t("hostsOnline97")}</span>
         </button>
       </div>
       <section className="panel" id="overview-projects">
-        <h3 id="overview-projects-heading" tabIndex={-1}>项目</h3>
+        <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
         {projects.length === 0 ? (
           <div className="empty">
-            <h2>还没有项目</h2>
-            <p>先建一个项目，把验收标准写清楚，再决定交给哪一个本机代理。</p>
+            <h2>{t("noProjectsYet")}</h2>
+            <p>{t("createAProjectFirstDefine")}</p>
           </div>
         ) : (
           <div className="table-wrap">
             <table className="project-table">
               <thead>
                 <tr>
-                  <th>项目</th>
-                  <th>默认模板</th>
-                  <th>并发</th>
-                  <th>进行中</th>
-                  <th>待验收</th>
-                  <th>操作</th>
+                  <th>{t("project")}</th>
+                  <th>{t("defaultTemplate")}</th>
+                  <th>{t("concurrency")}</th>
+                  <th>{t("inProgress")}</th>
+                  <th>{t("awaitingAcceptance")}</th>
+                  <th>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -132,16 +136,16 @@ export function Overview({
                   <tr key={project.id}>
                     <td>
                       <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
-                      <div className="tiny">{project.summary || "没有简介"}</div>
+                      <div className="tiny">{project.summary || t("noSummary")}</div>
                     </td>
-                    <td>{project.defaultTemplateId ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? "模板已删除" : "模板尚未载入") : "未设置"}</td>
-                    <td>{project.maxConcurrency === 0 ? "不限" : project.maxConcurrency}</td>
-                    <td>{project.counts.in_progress}</td>
-                    <td>{project.counts.awaiting_review}</td>
+                    <td><span className="project-cell-label">{t("template")} </span>{project.defaultTemplateId ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded")) : t("notSet")}</td>
+                    <td><span className="project-cell-label">{t("concurrency")} </span>{project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency}</td>
+                    <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
+                    <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
                     <td className="row-actions">
                       <div className="detail-actions">
-                        <Button type="button" size="sm" variant="outline" onClick={() => setEditing(project)}>编辑</Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={(event) => { deleteTriggerRef.current = event.currentTarget; setDeleting(project); }}>删除</Button>
+                        <Button type="button" size="sm" variant="outline" onClick={() => setEditing(project)}>{t("edit")}</Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={(event) => { deleteTriggerRef.current = event.currentTarget; setDeleting(project); }}>{t("delete")}</Button>
                       </div>
                     </td>
                   </tr>
@@ -153,27 +157,27 @@ export function Overview({
       </section>
       <section className="panel">
         <div className="pool-head">
-          <h3>Paseo 宿主机</h3>
-          <button type="button" className="linkish" onClick={onOpenAgents}>查看宿主机</button>
+          <h3>{t("paseoHosts")}</h3>
+          <button type="button" className="linkish" onClick={onOpenAgents}>{t("viewHosts")}</button>
         </div>
         {connections.length === 0 ? (
-          <p className="muted">还没有连接。本机填 WebSocket，其他设备粘贴中继配对链接。</p>
+          <p className="muted">{t("noConnectionsYetUseWebSocket")}</p>
         ) : (
           connections.map((connection) => (
             <div key={connection.id} className="plain-row">
               <div className="chips">
                 <strong>{connection.name}</strong>
                 <span className="chip" data-kind={connection.freshness === "live" ? "live" : connection.lastError ? "error" : "stale"}>
-                  {connection.freshness === "live" ? "在线" : connection.retrying ? `重连中 #${connection.retryAttempt}` : connection.freshness === "stale" ? "离线快照" : "未连接"}
+                  {connection.freshness === "live" ? t("online") : connection.retrying ? t("reconnecting", connection.retryAttempt) : connection.freshness === "stale" ? t("offlineSnapshot") : t("disconnected")}
                 </span>
-                <span className="chip">{connection.transport === "relay" ? "中继" : "本机"}</span>
-                <span className="tiny">{connection.agents.length} 个会话</span>
+                <span className="chip">{connection.transport === "relay" ? t("relay") : t("local")}</span>
+                <span className="tiny">{t("sessions", connection.agents.length)}</span>
               </div>
-              <div className="tiny">{connection.lastError?.message ?? connection.place}</div>
+              <div className="tiny">{connection.overviewText?.[language] ?? connection.lastError?.message ?? connection.place}</div>
             </div>
           ))
         )}
-        <p className="tiny">状态 {STATUS_LABEL.in_progress} 只表示任务在做，不表示某个代理的心跳。</p>
+        <p className="tiny">{t("statusIsNotHeartbeat", taskStatusLabel("in_progress", language))}</p>
       </section>
       <ProjectEditor
         project={editing}
@@ -235,14 +239,16 @@ function ProjectEditor({
   onSaved: () => void;
   onRequestDelete: (project: ProjectDto, trigger: HTMLElement) => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
+  const language = useLanguage();
+  const t = useTranslator();
+  const [error, setError] = useState<DisplayText | null>(null);
   const [templateId, setTemplateId] = useState(project?.defaultTemplateId ?? "");
   const [connectionId, setConnectionId] = useState(project?.defaultConnectionId ?? "");
   const [defaultCwd, setDefaultCwd] = useState(project?.defaultCwd ?? "");
   const [worktreeBase, setWorktreeBase] = useState(project?.worktreeBase ?? "");
   const op = usePending();
   const worktreeBaseTouched = useRef(false);
-  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: string }>({ connectionId: "", projects: [] });
+  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const keepCwd = useRef(true);
   useEffect(() => {
@@ -271,7 +277,7 @@ function ProjectEditor({
       setCwdCatalog({ connectionId: requested, projects: catalogProjects(payload) });
     }).catch((err: unknown) => {
       if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: [], error: explainError(err) });
+      setCwdCatalog({ connectionId: requested, projects: [], error: errorText(err) });
     });
   }, [connectionId]);
   const cwdProjects = cwdCatalog.connectionId === connectionId ? cwdCatalog.projects : [];
@@ -296,18 +302,18 @@ function ProjectEditor({
           maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
         }),
       });
-      notify("项目已保存");
+      notify(message("projectSaved"));
       onSaved();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
   return (
     <Dialog
       open={project !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
-      title="编辑项目"
-      description="默认模板会带给新建任务，仍可在创建时改掉。并发 0 表示不限。"
+      title={t("editProject")}
+      description={t("newTasksInheritTheDefault")}
       onOpenAutoFocus={(event) => {
         if (!focusDeleteButton) return;
         event.preventDefault();
@@ -315,27 +321,28 @@ function ProjectEditor({
         onFocusedDelete();
       }}
     >
+      <div className="dialog-language"><LanguageSelect /></div>
       {project ? (
         <form className="form-grid" onSubmit={submit}>
-          <Field label="名称"><input name="name" required defaultValue={project.name} /></Field>
-          <Field label="简介"><input name="summary" defaultValue={project.summary} /></Field>
-          <Field label="默认模板">
+          <ConstraintField label={t("name")}><input name="name" required defaultValue={project.name} /></ConstraintField>
+          <Field label={t("summary")}><input name="summary" defaultValue={project.summary} /></Field>
+          <Field label={t("defaultTemplate")}>
             <select name="defaultTemplateId" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-              <option value="">不设默认模板</option>
+              <option value="">{t("noDefaultTemplate")}</option>
               {templateId && !templates.some((item) => item.id === templateId) ? (
-                <option value={templateId}>{templatesLoaded ? "当前模板不可用" : "当前模板尚未载入"}</option>
+                <option value={templateId}>{templatesLoaded ? t("currentTemplateIsUnavailable") : t("currentTemplateIsNotLoaded")}</option>
               ) : null}
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </Field>
-          <Field label="默认 Paseo 连接">
+          <Field label={t("defaultPaseoConnection")}>
             <select name="defaultConnectionId" value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
-              <option value="">不设默认连接</option>
+              <option value="">{t("noDefaultConnection")}</option>
               {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </Field>
-          <Field label="绑定 Paseo 项目" hint="选填">
-            <select aria-label="绑定 Paseo 项目" value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
+          <Field label={t("linkAPaseoProject")} hint={t("optional")}>
+            <select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
               const id = event.target.value;
               if (!id) {
                 if (cwdProjects.some((item) => item.rootPath === defaultCwd)) setDefaultCwd("");
@@ -344,23 +351,23 @@ function ProjectEditor({
               const found = cwdProjects.find((item) => item.id === id);
               if (found) setDefaultCwd(found.rootPath);
             }}>
-              <option value="">不绑定</option>
+              <option value="">{t("doNotLink")}</option>
               {cwdProjects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
             </select>
           </Field>
-          <Field label="默认工作目录" hint="可手工修改">
-            <input name="defaultCwd" value={defaultCwd} placeholder="可空，阶段也可单独覆写" onChange={(event) => setDefaultCwd(event.target.value)} />
+          <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
+            <input name="defaultCwd" value={defaultCwd} placeholder={t("optionalEachStageCanOverride")} onChange={(event) => setDefaultCwd(event.target.value)} />
           </Field>
-          {catalogError ? <p className="note bad">{catalogError}</p> : null}
+          {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
           <WorktreeBaseField connectionId={connectionId} cwd={defaultCwd} value={worktreeBase} onChange={(value) => {
             worktreeBaseTouched.current = true;
             setWorktreeBase(value);
           }} />
-          <Field label="最大并发数"><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></Field>
-          {error ? <p className="note bad">{error}</p> : null}
+          <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
+          {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
-            <Button type="submit" disabled={op.pending}>{op.pending ? "保存中…" : "保存项目"}</Button>
-            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="danger" onClick={(event) => onRequestDelete(project, event.currentTarget)}>删除项目</Button>
+            <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
+            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="danger" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
           </div>
         </form>
       ) : null}
@@ -381,8 +388,10 @@ function DeleteProjectDialog({
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const deletedRef = useRef(false);
   useEffect(() => {
@@ -401,10 +410,10 @@ function DeleteProjectDialog({
     try {
       await api.request(`/api/projects/${targetId}`, { method: "DELETE" });
       deletedRef.current = true;
-      notify("项目已删除");
+      notify(message("projectDeleted"));
       onDeleted(targetId);
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -413,8 +422,8 @@ function DeleteProjectDialog({
     <Dialog
       open={project !== null}
       onOpenChange={(open) => { if (!open && !busy) onClose(); }}
-      title="删除项目"
-      description="删除项目会同时删除它名下的全部任务、运行历史、评论和附件，且无法撤销。"
+      title={t("deleteProject")}
+      description={t("deletingAProjectAlsoDeletes")}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         cancelRef.current?.focus();
@@ -431,17 +440,16 @@ function DeleteProjectDialog({
         else focusProjectSection();
       }}
     >
+      <div className="dialog-language"><LanguageSelect /></div>
       {project ? (
         <div className="stack">
-          <p className="note bad">
-            即将删除项目「{project.name}」（ID：{project.id}），共包含 {taskTotal} 个任务。流程模板和宿主机连接不会被删掉。
-          </p>
-          {error ? <p className="note bad">{error}</p> : null}
+          <p className="note bad">{t("deleteProjectPrompt", project.name, project.id, taskTotal)}</p>
+          {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="button" variant="danger" disabled={busy} onClick={() => void confirmDelete()}>
-              {busy ? "正在删除…" : "确认删除项目"}
+              {busy ? t("deleting") : t("confirmProjectDeletion")}
             </Button>
-            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
           </div>
         </div>
       ) : null}

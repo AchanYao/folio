@@ -7,6 +7,7 @@ import {
   parseRelayConnectionUri,
   shouldUseTlsForDefaultHostedRelay,
 } from "@getpaseo/protocol/daemon-endpoints";
+import type { FolioLanguage } from "@shared/types.js";
 import { validateDaemonUrl } from "../url.js";
 
 export type ResolvedConnection =
@@ -55,16 +56,17 @@ export function resolveConnectionTarget(input: string): ResolvedConnection {
   return { ok: true, transport: "direct", url: direct.url };
 }
 
-export function relayPlace(url: string): string {
+export function relayPlace(url: string, language: FolioLanguage = "zh-CN"): string {
+  const label = language === "en" ? "Relay" : "中继";
   try {
     const parsed = new URL(url);
     const serverId = parsed.searchParams.get("serverId") ?? "";
     const port = parsed.port || (parsed.protocol === "wss:" ? "443" : "80");
     const host = parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname;
-    const short = serverId ? serverId.slice(0, 8) : "未知会话";
-    return `中继 ${host}:${port} · ${short}`;
+    const short = serverId ? serverId.slice(0, 8) : language === "en" ? "Unknown session" : "未知会话";
+    return `${label} ${host}:${port} · ${short}`;
   } catch {
-    return "中继";
+    return label;
   }
 }
 

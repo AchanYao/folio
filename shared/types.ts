@@ -9,6 +9,17 @@ export const TASK_STATUSES = [
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+export const FOLIO_LANGUAGES = ["zh-CN", "en"] as const;
+
+export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
+
+/** Request header carrying the human UI language to Folio's human API. */
+export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
+
+export type LocalizedTextDto = { message: string; hint?: string };
+
+export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
+
 export type WorkflowState =
   | "idle"
   | "waiting_dependencies"
@@ -84,24 +95,6 @@ export function normalizeStageModels(input: {
   };
   return { provider: single.provider, modeId: single.modeId ?? null, thinkingOptionId: single.thinkingOptionId ?? null, modelCandidates: [single] };
 }
-
-export const STATUS_LABEL: Record<TaskStatus, string> = {
-  backlog: "待办",
-  ready: "可开始",
-  in_progress: "进行中",
-  blocked: "受阻",
-  awaiting_review: "待验收",
-  done: "已完成",
-};
-
-export const STATUS_HINT: Record<TaskStatus, string> = {
-  backlog: "还没排进当前工作",
-  ready: "可以交给人或代理",
-  in_progress: "正在做",
-  blocked: "需要人看一看",
-  awaiting_review: "等人验收，还不算完成",
-  done: "已经完成",
-};
 
 export function isTaskStatus(value: string): value is TaskStatus {
   return (TASK_STATUSES as readonly string[]).includes(value);
@@ -499,6 +492,7 @@ export type ConnectionDto = {
   nextRetryAt: string | null;
   retryAttempt: number;
   lastError: ExplainedError | null;
+  overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];
 };
@@ -573,6 +567,8 @@ export type InboxItemDto = {
   status: TaskStatus;
   reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
   detail: string;
+  /** Present only for an explicit supported language header on `/api/inbox`. */
+  detailByLanguage?: { "zh-CN": string; en: string };
   updatedAt: string;
   stageKind: StageKind | null;
   stageName: string | null;
@@ -587,30 +583,4 @@ export type MetaDto = {
   sdkPin: string;
   sdkOk: boolean;
   suggestedUrl: string;
-};
-
-export const INBOX_LABEL: Record<InboxItemDto["reason"], string> = {
-  permission: "权限",
-  blocked: "受阻",
-  needs_check: "要确认",
-  awaiting_review: "待验收",
-  awaiting_delivery: "待交付",
-  workflow_failed: "流程失败",
-  execution_error: "待人工处理",
-  paseo_unreachable: "通信中断",
-};
-
-export const DISPATCH_LABEL: Record<DispatchState, string> = {
-  reserved: "准备发送",
-  running: "回合进行中",
-  turn_finished: "回合结束，待验收",
-  permission: "停在权限请求",
-  error: "回合错误",
-  timeout: "等待超时，未取消",
-  send_failed: "没有送达",
-  unknown: "结果未知，未重发",
-  rejected_busy: "对方正忙，未发送",
-  rejected_permission: "有权限请求，未发送",
-  rejected_closed: "会话已关闭，未发送",
-  rejected_unsafe: "状态不明，未发送",
 };

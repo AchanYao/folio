@@ -1,9 +1,9 @@
+import { display, message, type DisplayText } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import {
-  DISPATCH_LABEL,
-  STATUS_LABEL,
   TASK_STATUSES,
   type AgentIdentityDto,
   type AssociationDto,
@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import { explainError } from "@/lib/labels";
+import { dispatchLabel, taskStatusLabel, errorText } from "@/lib/labels";
 
 export function PropertiesPanel({
   task,
@@ -41,7 +41,9 @@ export function PropertiesPanel({
   idempotencyKey: string;
   onChanged: () => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
+  const language = useLanguage();
+  const t = useTranslator();
+  const [error, setError] = useState<DisplayText | null>(null);
   const op = usePending();
   const [editing, setEditing] = useState(false);
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
@@ -70,11 +72,11 @@ export function PropertiesPanel({
     setError(null);
     try {
       await api.request(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      notify("任务属性已保存");
+      notify(message("taskPropertiesSaved"));
       setEditing(false);
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
@@ -83,31 +85,31 @@ export function PropertiesPanel({
     setError(null);
     try {
       await api.request(path, { method, body: body ? JSON.stringify(body) : method === "DELETE" ? undefined : "{}" });
-      notify(path.endsWith("/dispatch") ? "派发请求已提交" : method === "DELETE" ? "已取消关联" : "会话已关联");
+      notify(path.endsWith("/dispatch") ? message("dispatchRequested") : method === "DELETE" ? message("sessionUnlinked") : message("sessionLinked"));
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
   return (
     <section className="section">
-      {error ? <p className="note bad">{error}</p> : null}
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
       {editing ? <form className="form-grid" onSubmit={save}>
-        <Field label="标题"><input name="title" defaultValue={task.title} /></Field>
+        <Field label={t("title")}><input name="title" defaultValue={task.title} /></Field>
         <div className="split">
-          <Field label="项目">
+          <Field label={t("project")}>
             <select name="projectId" defaultValue={task.projectId}>
               {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </Field>
-          {locked ? <p className="tiny">已完成的流程任务不能从看板上改状态。要重开，请打回阶段。</p> : (
-            <Field label="状态">
+          {locked ? <p className="tiny">{t("completedWorkflowTasksCannotChange")}</p> : (
+            <Field label={t("status")}>
               <select name="status" value={statusEdit ?? task.status} onChange={(event) => setStatusEdit(event.target.value === task.status ? null : event.target.value)}>
-                {task.status === "done" ? <option value="done" disabled>{STATUS_LABEL.done}（当前）</option> : null}
+                {task.status === "done" ? <option value="done" disabled>{t("currentValue", taskStatusLabel("done", language))}</option> : null}
                 {TASK_STATUSES.filter((status) => status !== "done").map((status) => (
                   <option key={status} value={status} disabled={stages.length > 0 && status === "awaiting_review"}>
-                    {STATUS_LABEL[status]}{stages.length > 0 && status === "awaiting_review" ? "（由流程推进）" : ""}
+                    {taskStatusLabel(status, language)}{stages.length > 0 && status === "awaiting_review" ? t("managedByWorkflow") : ""}
                   </option>
                 ))}
               </select>
@@ -115,16 +117,16 @@ export function PropertiesPanel({
           )}
         </div>
         <OwnerFields task={task} identities={identities} humanName={humanName} />
-        <Field label="验收人"><input name="reviewerName" defaultValue={task.reviewerName} /></Field>
-        <Field label="下一步"><input name="nextAction" defaultValue={task.nextAction} /></Field>
-        <Field label="说明"><textarea name="description" defaultValue={task.description} /></Field>
-        <Field label="验收标准"><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
-        <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? "保存中…" : "保存修改"}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setError(null); }}>取消</Button></div>
-      </form> : <div className="section"><div className="pool-head"><h3>任务属性</h3><Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>编辑属性</Button></div>
-        <dl className="read-values">{[["项目", task.projectName], ["状态", STATUS_LABEL[task.status]], ["负责人", task.ownerName], ["验收人", task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
-        {[["说明",task.description],["下一步",task.nextAction],["验收标准",task.acceptanceCriteria]].map(([label,value]) => <div key={label}><h3>{label}</h3><p className="break">{value || "未填写"}</p></div>)}
+        <Field label={t("reviewer")}><input name="reviewerName" defaultValue={task.reviewerName} /></Field>
+        <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
+        <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
+        <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
+        <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setError(null); }}>{t("cancel")}</Button></div>
+      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3><Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>{t("editProperties")}</Button></div>
+        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
+        {[[t("description"),task.description],[t("nextStep"),task.nextAction],[t("acceptanceCriteria"),task.acceptanceCriteria]].map(([label,value]) => <div key={label}><h3>{label}</h3><p className="break">{value || t("notProvided")}</p></div>)}
       </div>}
-      {stages.length > 0 ? <p className="tiny">流程任务由工作流引擎派发，这里不再手工派发到旧会话。</p> : (
+      {stages.length > 0 ? <p className="tiny">{t("theWorkflowEngineDispatchesThis")}</p> : (
         <fieldset disabled={op.pending}><LegacyDispatch
           taskId={task.id}
           associations={associations}
@@ -139,20 +141,21 @@ export function PropertiesPanel({
 }
 
 function OwnerFields({ task, identities, humanName }: { task: TaskDto; identities: AgentIdentityDto[]; humanName: string }) {
+  const t = useTranslator();
   const [type, setType] = useState(task.ownerType);
   const [agentKey, setAgentKey] = useState(task.ownerAgentKey ?? identities[0]?.agentKey ?? "");
   return (
     <div className="split">
-      <Field label="负责人">
+      <Field label={t("owner")}>
         <select name="ownerType" value={type} onChange={(event) => setType(event.target.value as "human" | "agent")}>
-          <option value="human">人</option>
-          <option value="agent">代理身份</option>
+          <option value="human">{t("human")}</option>
+          <option value="agent">{t("agentIdentity")}</option>
         </select>
       </Field>
       {type === "human" ? (
-        <Field label="人名"><input name="ownerName" defaultValue={task.ownerType === "human" ? task.ownerName : humanName} /></Field>
+        <Field label={t("personSName")}><input name="ownerName" defaultValue={task.ownerType === "human" ? task.ownerName : humanName} /></Field>
       ) : (
-        <Field label="代理身份">
+        <Field label={t("agentIdentity")}>
           <select name="ownerAgentKey" value={agentKey} onChange={(event) => setAgentKey(event.target.value)}>
             {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
           </select>
@@ -177,18 +180,20 @@ function LegacyDispatch({
   idempotencyKey: string;
   onAct: (path: string, body?: unknown, method?: string) => Promise<void>;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [value, setValue] = useState("");
   const [target, setTarget] = useState(associations[0] ? `${associations[0].connectionId}|${associations[0].agentId}` : "");
   const [allowInterrupt, setAllowInterrupt] = useState(false);
   return (
     <div className="section">
-      <h3>关联的会话</h3>
-      <p className="tiny">关联只记住任务和哪个 Paseo 会话有关。派发是另一步，默认不打断正在跑的回合。</p>
+      <h3>{t("linkedSessions")}</h3>
+      <p className="tiny">{t("aLinkOnlyIdentifiesA")}</p>
       {associations.map((link) => (
         <div key={link.id} className="chips">
           <span>{link.agentTitle}</span>
           <span className="mono break">{link.agentId}</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void onAct(`/api/tasks/${taskId}/associations/${link.id}`, undefined, "DELETE")}>取消关联</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void onAct(`/api/tasks/${taskId}/associations/${link.id}`, undefined, "DELETE")}>{t("unlink")}</Button>
         </div>
       ))}
       <form className="form-grid" onSubmit={(event) => {
@@ -196,9 +201,9 @@ function LegacyDispatch({
         const [connectionId, agentId] = value.split("|");
         if (connectionId && agentId) void onAct(`/api/tasks/${taskId}/associations`, { connectionId, agentId });
       }}>
-        <Field label="从实时目录关联">
+        <Field label={t("linkFromLiveDirectory")}>
           <select value={value} onChange={(event) => setValue(event.target.value)}>
-            <option value="">{options.length ? "选择会话" : "没有实时会话"}</option>
+            <option value="">{options.length ? t("chooseSession") : t("noLiveSessions")}</option>
             {options.map((option) => (
               <option key={`${option.connection.id}:${option.agent.id}`} value={`${option.connection.id}|${option.agent.id}`}>
                 {option.connection.name} · {option.agent.title || option.agent.id}
@@ -206,7 +211,7 @@ function LegacyDispatch({
             ))}
           </select>
         </Field>
-        <Button type="submit" variant="outline" size="sm" disabled={!value}>只关联，不发送</Button>
+        <Button type="submit" variant="outline" size="sm" disabled={!value}>{t("linkWithoutSending")}</Button>
       </form>
       <form className="form-grid" onSubmit={(event) => {
         event.preventDefault();
@@ -214,21 +219,21 @@ function LegacyDispatch({
         if (!connectionId || !agentId) return;
         void onAct(`/api/tasks/${taskId}/dispatch`, { connectionId, agentId, idempotencyKey, allowInterrupt });
       }}>
-        <Field label="派发到已关联的会话">
+        <Field label={t("dispatchToALinkedSession")}>
           <select value={target} onChange={(event) => setTarget(event.target.value)}>
-            {associations.length === 0 ? <option value="">先关联会话</option> : null}
+            {associations.length === 0 ? <option value="">{t("linkASessionFirst")}</option> : null}
             {associations.map((link) => <option key={link.id} value={`${link.connectionId}|${link.agentId}`}>{link.agentTitle}</option>)}
           </select>
         </Field>
-        <label className="tiny"><input type="checkbox" checked={allowInterrupt} onChange={(event) => setAllowInterrupt(event.target.checked)} /> 对方正在执行时，明确打断并发送</label>
-        <Button type="submit" disabled={!target}>派发这条任务</Button>
+        <label className="tiny"><input type="checkbox" checked={allowInterrupt} onChange={(event) => setAllowInterrupt(event.target.checked)} />{t("explicitlyInterrupt")}</label>
+        <Button type="submit" disabled={!target}>{t("dispatchTask")}</Button>
       </form>
-      <h3>派发记录</h3>
-      {dispatches.length === 0 ? <p className="tiny">还没有派发。</p> : dispatches.map((item) => (
+      <h3>{t("dispatchHistory")}</h3>
+      {dispatches.length === 0 ? <p className="tiny">{t("noDispatchesYet")}</p> : dispatches.map((item) => (
         <article key={item.id}>
           <div className="chips">
             <strong>{item.agentTitle}</strong>
-            <span className="chip">{DISPATCH_LABEL[item.state]}</span>
+            <span className="chip">{dispatchLabel(item.state, language)}</span>
           </div>
           {item.lastMessage ? <p className="break">{item.lastMessage}</p> : null}
           {item.error ? <p className="tiny break">{item.error}</p> : null}

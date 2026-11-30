@@ -1,70 +1,74 @@
+import type { DispatchState, InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/types";
 import { ApiError } from "@/lib/api";
-import type { InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskStageStatus, WorkflowState } from "@shared/types";
+import { display, message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 
-export const WORKFLOW_LABEL: Record<WorkflowState, string> = {
-  idle: "未启动",
-  waiting_dependencies: "等前置",
-  waiting_slot: "等槽位",
-  waiting_timer: "定时等待",
-  running: "运行中",
-  waiting_human: "待人工",
-  awaiting_delivery: "待补交付",
-  blocked: "受阻",
-  completed: "已完成",
-  failed: "失败",
+const workflow: Record<WorkflowState, MessageKey> = {
+  idle: "notStarted",
+  waiting_dependencies: "waitingOnDependencies193",
+  waiting_slot: "waitingForASlot",
+  waiting_timer: "timedWait",
+  running: "running",
+  waiting_human: "needsHuman",
+  awaiting_delivery: "awaitingDelivery",
+  blocked: "blocked",
+  completed: "completed",
+  failed: "failed",
 };
+
+const task: Record<TaskStatus, MessageKey> = {
+  backlog: "backlog", ready: "ready", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done",
+};
+const hints: Record<TaskStatus, MessageKey> = {
+  backlog: "backlogHint", ready: "readyHint", in_progress: "inProgressHint", blocked: "blockedHint",
+  awaiting_review: "awaitingAcceptanceHint", done: "doneHint",
+};
+const stageKind: Record<StageKind, MessageKey> = { agent: "agent", human_only: "humanOnly", delay: "timedWait" };
+const stageStatus: Record<TaskStageStatus, MessageKey> = {
+  pending: "pending", active: "inProgress", delivered: "delivered", rejected: "sentBack", skipped: "skipped",
+};
+const runStatus: Record<StageRunStatus, MessageKey> = {
+  starting: "starting", running: "running", waiting_human: "needsHuman", waiting_timer: "timedWait", awaiting_delivery: "awaitingDelivery",
+  delivered: "delivered", rejected: "sentBack", error: "failed", canceled: "canceled",
+};
+const dispatch: Record<DispatchState, MessageKey> = {
+  reserved: "dispatchReserved", running: "dispatchRunning", turn_finished: "dispatchFinished", permission: "dispatchPermission",
+  error: "dispatchError", timeout: "dispatchTimeout", send_failed: "dispatchSendFailed", unknown: "dispatchUnknown", rejected_busy: "dispatchBusy",
+  rejected_permission: "dispatchRejectedPermission", rejected_closed: "dispatchClosed", rejected_unsafe: "dispatchUnsafe",
+};
+const inbox: Record<InboxItemDto["reason"], MessageKey> = {
+  paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
+  workflow_failed: "workflowFailed", awaiting_review: "awaitingAcceptance", blocked: "blocked", needs_check: "needsConfirmation",
+};
+
+export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);
+export const taskStatusHint = (status: TaskStatus, language: Language) => translate(language, hints[status]);
+export const workflowLabel = (state: WorkflowState, language: Language) => translate(language, workflow[state]);
+export const stageKindLabel = (kind: StageKind, language: Language) => translate(language, stageKind[kind]);
+export const stageStatusLabel = (status: TaskStageStatus, language: Language) => translate(language, stageStatus[status]);
+export const runStatusLabel = (status: StageRunStatus, language: Language) => translate(language, runStatus[status]);
+export const dispatchLabel = (state: DispatchState, language: Language) => translate(language, dispatch[state]);
 
 export const STAGE_KIND_LABEL: Record<StageKind, string> = {
-  agent: "Agent",
-  human_only: "纯人工",
-  delay: "定时等待",
+  agent: stageKindLabel("agent", "zh-CN"), human_only: stageKindLabel("human_only", "zh-CN"), delay: stageKindLabel("delay", "zh-CN"),
 };
+export const PASEO_UNREACHABLE_BANNER = translate("zh-CN", "paseoUnreachableBanner");
+export const EXECUTION_ERROR_HELP = translate("zh-CN", "executionErrorHelp");
 
-export const STAGE_STATUS_LABEL: Record<TaskStageStatus, string> = {
-  pending: "待开始",
-  active: "进行中",
-  delivered: "已交付",
-  rejected: "被打回",
-  skipped: "已跳过",
-};
-
-export const RUN_STATUS_LABEL: Record<StageRunStatus, string> = {
-  starting: "启动中",
-  running: "运行中",
-  waiting_human: "待人工",
-  waiting_timer: "定时等待",
-  awaiting_delivery: "待补交付",
-  delivered: "已交付",
-  rejected: "被打回",
-  error: "失败",
-  canceled: "已取消",
-};
-
-export const PASEO_UNREACHABLE_BANNER = "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。";
-export const PASEO_UNREACHABLE_DETAIL = "Folio 尚未收到当前运行的远端状态。";
-export const EXECUTION_ERROR_HELP = "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。";
-
-export function inboxBadge(item: InboxItemDto): string {
-  if (item.reason === "paseo_unreachable") return "通信中断";
-  if (item.reason === "execution_error") return "待人工处理";
-  if (item.reason === "awaiting_delivery") return "待补交付";
-  if (item.reason === "permission") return "权限阻塞";
-  if (item.reason === "workflow_failed") return "流程失败";
-  if (item.reason === "awaiting_review" && item.stageKind === "human_only") return "待人工审核";
-  if (item.reason === "awaiting_review") return "待验收";
-  if (item.reason === "blocked") return "受阻";
-  return "要确认";
+export function inboxBadge(item: InboxItemDto, language: Language = "zh-CN"): string {
+  return translate(language, item.reason === "awaiting_review" && item.stageKind === "human_only" ? "needsHumanReview" : inbox[item.reason]);
 }
 
-export function linkLabel(relation: LinkRelation, outgoing: boolean): string {
-  if (relation === "relates_to") return "相关";
-  if (relation === "parent_of") return outgoing ? "父子" : "父子";
-  return outgoing ? "阻塞" : "被阻塞";
+export function linkLabel(relation: LinkRelation, outgoing: boolean, language: Language): string {
+  return translate(language, relation === "relates_to" ? "related" : relation === "parent_of" ? "parentChild" : outgoing ? "blocks" : "blockedBy");
 }
 
+export function errorText(err: unknown): DisplayText {
+  return err instanceof ApiError ? err.displayText : message("actionFailed");
+}
+
+// Management bodies still use Chinese, including errors from shared endpoints.
 export function explainError(err: unknown): string {
-  if (err instanceof ApiError) return err.hint ? `${err.message} ${err.hint}` : err.message;
-  return "操作失败";
+  return display(errorText(err), "zh-CN");
 }
 
 export function formatBytes(size: number): string {
@@ -80,11 +84,11 @@ export function workflowChip(task: {
   stageCount?: number;
   currentStageName?: string | null;
   currentStagePosition?: number | null;
-}): string | null {
+}, language: Language): string | null {
   if (!task.stageCount) return null;
-  const state = WORKFLOW_LABEL[task.workflowState];
+  const state = workflowLabel(task.workflowState, language);
   if (task.currentStageName && task.currentStagePosition) {
     return `${task.currentStagePosition}/${task.stageCount} ${task.currentStageName} · ${state}`;
   }
-  return `${task.stageCount} 阶段 · ${state}`;
+  return translate(language, "workflowChipWithoutStage", task.stageCount, state);
 }

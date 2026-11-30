@@ -1,3 +1,5 @@
+import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
+import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
@@ -6,11 +8,11 @@ import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Se
 import type { AgentIdentityDto, ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
+import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
-import { explainError } from "@/lib/labels";
+import { errorText } from "@/lib/labels";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
@@ -23,15 +25,20 @@ import { Templates } from "./views/templates";
 
 type View = "overview" | "board" | "templates" | "events" | "schedules" | "agents";
 
-const management = [["templates", "流程模板", GitBranch], ["events", "外部事件", Radio], ["schedules", "定时任务", Clock], ["agents", "宿主机", Server]] as const;
+const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 
 function taskListKey(query: string, projectId: string, status: string, owner: string): string {
   return `${query.trim()}\n${projectId}\n${status}\n${owner}`;
 }
 
 export function App() {
+  return <LanguageProvider><SessionGate /></LanguageProvider>;
+}
+
+function SessionGate() {
+  const t = useTranslator();
   const [meta, setMeta] = useState<MetaDto | null>(null);
-  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootError, setBootError] = useState(false);
   const [session, setSession] = useState<{ id: number; name: string } | null>(null);
   const generation = useRef(0);
 
@@ -52,19 +59,21 @@ export function App() {
     const initial = generation.current;
     api.request<MetaDto>("/api/meta").then((data) => {
       if (!stop) setMeta(data);
-    }).catch(() => { if (!stop) setBootError("Folio 没有响应。"); });
+    }).catch(() => { if (!stop) setBootError(true); });
     api.request<{ humanName: string; csrf: string }>("/api/auth/me").then((me) => {
       if (!stop && generation.current === initial) signIn(me.csrf, me.humanName);
     }).catch(() => {});
     return () => { stop = true; };
   }, [signIn]);
 
-  if (!meta) return <main className="login"><p className="muted">{bootError ?? "正在读取本机数据…"}</p></main>;
+  if (!meta) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
   if (!session) return <Login meta={meta} onIn={signIn} />;
   return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} />;
 }
 
 function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string; onExpired: () => void }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<View>("overview");
@@ -77,11 +86,11 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const [revision, setRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [tasksPhase, setTasksPhase] = useState<"loading" | "ready" | "error">("loading");
-  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [tasksError, setTasksError] = useState<DisplayText | null>(null);
   const [taskReload, setTaskReload] = useState(0);
   const [searchHits, setSearchHits] = useState<TaskDto[]>([]);
   const [searchPhase, setSearchPhase] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<DisplayText | null>(null);
   const [searchFor, setSearchFor] = useState("");
   const [searchReload, setSearchReload] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -148,7 +157,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
           return;
         }
         setTasksPhase("error");
-        setTasksError(explainError(err));
+        setTasksError(errorText(err));
         if (tasksKeyRef.current !== key) {
           tasksKeyRef.current = key;
           setTasks([]);
@@ -195,7 +204,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
       setSearchHits([]);
       setSearchFor("");
       setSearchPhase("error");
-      setSearchError(explainError(err));
+      setSearchError(errorText(err));
     });
     return () => {
       stop = true;
@@ -349,23 +358,23 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     }
   }
 
-  const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={label} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
+  const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
 
   return (
     <div className="app-root">
-      {meta.demo ? <div className="demo-banner">示例数据 · 未连接真实 Paseo · 不会写入日常数据库</div> : null}
+      {meta.demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
       <div className={meta.demo ? "shell with-banner" : "shell"}>
         <aside className="rail">
           <div className="brand">
             <h1>Folio</h1>
-            <p>任务、流程和验收留在你这里。</p>
+            <p>{t("keepYourTasksWorkflowsAnd")}</p>
           </div>
-          <nav className="nav" aria-label="主导航">
-            <p className="rail-heading">工作</p>
-            <NavButton current={view === "overview"} icon={<Inbox size={16} aria-hidden="true" />} label="总览" count={inboxCount || undefined} onClick={() => go("overview")} />
-            <NavButton current={view === "board"} icon={<ListTodo size={16} aria-hidden="true" />} label="任务" onClick={showOnBoard} />
-            <div className="manage-links"><p className="rail-heading">管理</p>{managementLinks}</div>
-            <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>管理</span></button>
+          <nav className="nav" aria-label={t("mainNavigation")}>
+            <p className="rail-heading">{t("work")}</p>
+            <NavButton current={view === "overview"} icon={<Inbox size={16} aria-hidden="true" />} label={t("overview")} count={inboxCount || undefined} onClick={() => go("overview")} />
+            <NavButton current={view === "board"} icon={<ListTodo size={16} aria-hidden="true" />} label={t("tasks")} onClick={showOnBoard} />
+            <div className="manage-links"><p className="rail-heading">{t("manage")}</p>{managementLinks}</div>
+            <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>{t("manage")}</span></button>
           </nav>
           <div className="rail-foot">
             <div>{humanName}</div>
@@ -379,12 +388,12 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 ref={searchRef}
                 className="search"
                 role="combobox"
-                aria-label="搜索任务、说明、项目"
+                aria-label={t("searchTasks")}
                 aria-expanded={searchPanel}
                 aria-controls="global-search-results"
                 aria-autocomplete="list"
                 aria-activedescendant={searchPanel && searchShown[searchActive] ? `search-opt-${searchShown[searchActive].id}` : undefined}
-                placeholder="搜索任务、说明、项目"
+                placeholder={t("searchPlaceholder")}
                 autoComplete="off"
                 value={query}
                 onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
@@ -394,19 +403,19 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onKeyDown={onSearchKey}
               />
               {query ? (
-                <button type="button" className="search-clear" aria-label="清除搜索" onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
+                <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
                   <X size={14} aria-hidden="true" />
                 </button>
               ) : <kbd className="search-kbd">/</kbd>}
               {searchPanel ? (
-                <div id="global-search-results" role="listbox" aria-label="搜索结果" className="search-panel" onMouseDown={(event) => event.preventDefault()}>
-                  <p className="visually-hidden" aria-live="polite">{searchReady ? `${searchHits.length} 条匹配` : "正在搜索"}</p>
-                  {searchPhase === "error" && searchQuery === debouncedQuery.trim() ? <p className="search-status">{searchError ?? "搜索失败"} <button type="button" className="linkish" onClick={() => setSearchReload((value) => value + 1)}>重试</button></p> : null}
-                  {!searchReady && !(searchPhase === "error" && searchQuery === debouncedQuery.trim()) ? <p className="search-status">正在搜索…</p> : null}
+                <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
+                  <p className="visually-hidden" aria-live="polite">{searchReady ? t("matches", searchHits.length) : t("searching")}</p>
+                  {searchPhase === "error" && searchQuery === debouncedQuery.trim() ? <p className="search-status">{searchError ? display(searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
+                  {!searchReady && !(searchPhase === "error" && searchQuery === debouncedQuery.trim()) ? <p className="search-status">{t("searching20")}</p> : null}
                   {searchReady && searchHits.length === 0 ? (
                     <div className="search-status">
-                      <p>没有匹配的任务</p>
-                      <button type="button" className="linkish" onClick={clearQuery}>清除搜索</button>
+                      <p>{t("noMatchingTasks")}</p>
+                      <button type="button" className="linkish" onClick={clearQuery}>{t("clearSearch")}</button>
                     </div>
                   ) : null}
                   {searchShown.map((task, index) => (
@@ -425,27 +434,26 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                       <span className="tiny">{task.projectName} · {task.ownerName}</span>
                     </button>
                   ))}
-                  <button type="button" className="search-foot" onClick={showSearchOnBoard}>
-                    在任务板查看{searchReady ? ` ${searchHits.length} 条` : ""}
-                  </button>
+                  <button type="button" className="search-foot" onClick={showSearchOnBoard}>{t("viewOnTaskBoard", searchReady ? t("boardSearchResultCount", searchHits.length) : "")}</button>
                 </div>
               ) : null}
             </div>
+            <LanguageSelect />
             <div className="topbar-actions">
-              <Button type="button" variant="outline" onClick={() => setCreating("project")}>新建项目</Button>
-              <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>新建任务</Button>
+              <Button type="button" variant="outline" onClick={() => setCreating("project")}>{t("newProject")}</Button>
+              <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>{t("newTask")}</Button>
               <Button type="button" variant="ghost" onClick={() => {
                 void api.request("/api/auth/logout", { method: "POST" }).then(onExpired, onExpired);
-            }}><LogOut size={16} aria-hidden="true" />退出</Button>
+            }}><LogOut size={16} aria-hidden="true" />{t("signOut")}</Button>
             </div>
           </header>
           <div className="content" ref={contentRef}>
-            <ResourceError label="项目" resource={projectResource} />
-            <ResourceError label="宿主机连接" resource={connectionResource} />
-            {view === "overview" ? <ResourceError label="待办" resource={inboxResource} /> : null}
-            {view === "overview" && needsTemplates ? <ResourceError label="流程模板" resource={templateResource} /> : null}
-            {view === "board" || view === "agents" ? <ResourceError label="代理身份" resource={identityResource} /> : null}
-            {view === "agents" ? <ResourceError label="令牌" resource={tokenResource} /> : null}
+            <ResourceError label={t("project")} resource={projectResource} />
+            <ResourceError label={t("hostConnections")} resource={connectionResource} />
+            {view === "overview" ? <ResourceError label={t("backlog")} resource={inboxResource} /> : null}
+            {view === "overview" && needsTemplates ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
+            {view === "board" || view === "agents" ? <ResourceError label={t("agentIdentity")} resource={identityResource} /> : null}
+            {view === "agents" ? <ResourceError label={t("tokens")} resource={tokenResource} /> : null}
             {view === "overview" ? (
               <Overview
                 projects={projects}
@@ -499,15 +507,18 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onRetry={() => setTaskReload((value) => value + 1)}
               />
             ) : null}
-            {view === "templates" ? <Templates connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
-            {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
-            {view === "schedules" ? <Schedules connections={connections} /> : null}
-            {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view !== "overview" && view !== "board" ? <ChineseManagementBody>
+              {view === "templates" ? <Templates connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
+              {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
+              {view === "schedules" ? <Schedules connections={connections} /> : null}
+              {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            </ChineseManagementBody> : null}
           </div>
         </section>
       </div>
-      <Dialog open={manageOpen} onOpenChange={setManageOpen} title="管理" description="选择要查看的管理页面" onCloseAutoFocus={(event) => { event.preventDefault(); manageButton.current?.focus(); }}>
-        <nav className="manage-menu" aria-label="管理页面">{managementLinks}</nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>取消</Button>
+      <Dialog open={manageOpen} onOpenChange={setManageOpen} title={t("manage")} description={t("chooseAManagementPage")} onCloseAutoFocus={(event) => { event.preventDefault(); manageButton.current?.focus(); }}>
+        <div className="dialog-language"><LanguageSelect /></div>
+        <nav className="manage-menu" aria-label={t("managementPages")}>{managementLinks}</nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>{t("cancel")}</Button>
       </Dialog>
       <Feedback />
       <CreateDialog
@@ -521,7 +532,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
         onClose={() => setCreating(null)}
         onRefresh={() => setRevision((value) => value + 1)}
         onCreated={(id) => {
-          notify(id ? "任务已创建" : "项目已创建");
+          notify(id ? message("taskCreated") : message("projectCreated"));
           setCreating(null);
           setRevision((value) => value + 1);
           if (id) openTask(id);
@@ -531,9 +542,11 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   );
 }
 
-function ResourceError({ label, resource }: { label: string; resource: { error: string | null; retry: () => void } }) {
+function ResourceError({ label, resource }: { label: string; resource: { error: DisplayText | null; retry: () => void } }) {
+  const language = useLanguage();
+  const t = useTranslator();
   if (!resource.error) return null;
-  return <p className="note bad" role="status">{label}读取失败。{resource.error} <button type="button" className="linkish" onClick={resource.retry}>重试</button></p>;
+  return <p className="note bad" role="status">{t("resourceLoadFailed", label, display(resource.error, language))}<button type="button" className="linkish" onClick={resource.retry}>{t("retry")}</button></p>;
 }
 
 function NavButton({ current, icon, label, short = label, count, onClick }: { current: boolean; icon: ReactNode; label: string; short?: string; count?: number; onClick: () => void }) {
@@ -560,7 +573,7 @@ function CreateDialog({
   kind: "project" | "task" | null;
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
-  templateResource: { loaded: boolean; error: string | null; retry: () => void };
+  templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
   identities: AgentIdentityDto[];
   humanName: string;
@@ -568,7 +581,9 @@ function CreateDialog({
   onRefresh: () => void;
   onCreated: (taskId?: string) => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
+  const language = useLanguage();
+  const t = useTranslator();
+  const [error, setError] = useState<DisplayText | null>(null);
   const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
   const [templateId, setTemplateId] = useState("");
   const [startNow, setStartNow] = useState(false);
@@ -577,7 +592,7 @@ function CreateDialog({
   const [projectConnection, setProjectConnection] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
   const [worktreeBase, setWorktreeBase] = useState("");
-  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: string }>({ connectionId: "", projects: [] });
+  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const opened = useRef<string | null>(null);
 
@@ -601,7 +616,7 @@ function CreateDialog({
       setCwdCatalog({ connectionId: requested, projects: catalogProjects(payload) });
     }).catch((err: unknown) => {
       if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: [], error: explainError(err) });
+      setCwdCatalog({ connectionId: requested, projects: [], error: errorText(err) });
     });
   }, [projectConnection]);
   const cwdProjects = cwdCatalog.connectionId === projectConnection ? cwdCatalog.projects : [];
@@ -675,13 +690,13 @@ function CreateDialog({
         } catch (err) {
           setCreatedId(created.task.id);
           onRefresh();
-          setError(`任务已建立，但没有启动流程。${explainError(err)}`);
+          setError(wrapMessage("taskCreatedWithoutStarting", errorText(err)));
           return;
         }
       }
       onCreated(created.task.id);
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -689,28 +704,29 @@ function CreateDialog({
 
   const chosen = projects.find((item) => item.id === projectChoice);
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? "新建项目" : "新建任务"} description={kind === "task" ? "选了模板可以马上启动。没有人工门禁时，最后一段交付后直接完成。" : "并发 0 表示不限制同时运行的流程任务。"}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} description={kind === "task" ? t("createTaskHelp") : t("createProjectHelp")}>
+      <div className="dialog-language"><LanguageSelect /></div>
       <form className="form-grid" onSubmit={submit}>
-        {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">正在读取流程模板…</p> : null}
-        <ResourceError label="流程模板" resource={templateResource} />
+        {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
+        <ResourceError label={t("workflowTemplates")} resource={templateResource} />
         {kind === "project" ? (
           <>
-            <Field label="名称"><input name="name" required /></Field>
-            <Field label="简介"><input name="summary" /></Field>
-            <Field label="默认模板">
+            <ConstraintField label={t("name")}><input name="name" required /></ConstraintField>
+            <Field label={t("summary")}><input name="summary" /></Field>
+            <Field label={t("defaultTemplate")}>
               <select name="defaultTemplateId" defaultValue="">
-                <option value="">不设</option>
+                <option value="">{t("none")}</option>
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
-            <Field label="默认 Paseo 连接">
+            <Field label={t("defaultPaseoConnection")}>
               <select name="defaultConnectionId" value={projectConnection} onChange={(event) => setProjectConnection(event.target.value)}>
-                <option value="">不设</option>
+                <option value="">{t("none")}</option>
                 {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
-            <Field label="绑定 Paseo 项目" hint="选填">
-              <select aria-label="绑定 Paseo 项目" value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
+            <Field label={t("linkAPaseoProject")} hint={t("optional")}>
+              <select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
                 const id = event.target.value;
                 if (!id) {
                   if (cwdProjects.some((item) => item.rootPath === defaultCwd)) setDefaultCwd("");
@@ -719,20 +735,20 @@ function CreateDialog({
                 const project = cwdProjects.find((item) => item.id === id);
                 if (project) setDefaultCwd(project.rootPath);
               }}>
-                <option value="">不绑定</option>
+                <option value="">{t("doNotLink")}</option>
                 {cwdProjects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
               </select>
             </Field>
-            <Field label="默认工作目录" hint="可手工修改">
+            <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
               <input name="defaultCwd" value={defaultCwd} onChange={(event) => setDefaultCwd(event.target.value)} />
             </Field>
-            {catalogError ? <p className="note bad">{catalogError}</p> : null}
+            {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
-            <Field label="最大并发数"><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></Field>
+            <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
           </>
         ) : (
           <>
-            <Field label="项目">
+            <Field label={t("project")}>
               <select value={projectChoice} onChange={(event) => {
                 const next = event.target.value;
                 setProjectChoice(next);
@@ -741,43 +757,43 @@ function CreateDialog({
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </Field>
-            <Field label="流程模板">
+            <Field label={t("workflowTemplate")}>
               <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-                <option value="">无流程模板</option>
+                <option value="">{t("noWorkflowTemplate")}</option>
                 {templateId && !templates.some((item) => item.id === templateId) ? (
-                  <option value={templateId}>{templateResource.loaded ? "项目默认模板不可用" : "正在读取项目默认模板…"}</option>
+                  <option value={templateId}>{templateResource.loaded ? t("theProjectSDefaultTemplate") : t("loadingTheProjectSDefault")}</option>
                 ) : null}
-                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? "（项目默认）" : ""}</option>)}
+                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} onChange={(event) => setStartNow(event.target.checked)} /> 创建后立即启动流程</label>
-            <Field label="标题"><input name="title" required /></Field>
-            <Field label="说明"><textarea name="description" /></Field>
-            <Field label="下一步"><input name="nextAction" /></Field>
-            <Field label="验收标准"><textarea name="acceptanceCriteria" /></Field>
-            <Field label="验收人"><input name="reviewerName" defaultValue={humanName} /></Field>
+            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
+            <Field label={t("description")}><textarea name="description" /></Field>
+            <Field label={t("nextStep")}><input name="nextAction" /></Field>
+            <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
+            <Field label={t("reviewer")}><input name="reviewerName" defaultValue={humanName} /></Field>
             <div className="split">
-              <Field label="负责人类型">
+              <Field label={t("ownerType")}>
                 <select name="ownerType" defaultValue="human">
-                  <option value="human">人</option>
-                  <option value="agent">代理身份</option>
+                  <option value="human">{t("human")}</option>
+                  <option value="agent">{t("agentIdentity")}</option>
                 </select>
               </Field>
-              <Field label="人名"><input name="ownerName" defaultValue={humanName} /></Field>
+              <Field label={t("personSName")}><input name="ownerName" defaultValue={humanName} /></Field>
             </div>
             {identities.length > 0 ? (
-              <Field label="若负责人是代理">
+              <Field label={t("ifOwnedByAnAgent")}>
                 <select name="ownerAgentKey" defaultValue={identities[0]?.agentKey}>
                   {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
                 </select>
               </Field>
-            ) : <p className="tiny">还没有代理身份。可以先记在人身上。</p>}
+            ) : <p className="tiny">{t("noAgentIdentitiesYetYou")}</p>}
           </>
         )}
-        {error ? <p className="note bad">{error}</p> : null}
+        {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
-          <Button type="submit" disabled={submitting}>{createdId ? "重试启动流程" : "保存"}</Button>
-          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated(createdId)}>打开任务</Button> : null}
+          <Button type="submit" disabled={submitting}>{createdId ? t("retryStartingWorkflow") : t("save")}</Button>
+          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated(createdId)}>{t("openTask")}</Button> : null}
         </div>
       </form>
     </Dialog>

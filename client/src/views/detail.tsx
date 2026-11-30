@@ -1,12 +1,14 @@
+import { display, message, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
+import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { STATUS_LABEL, type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowState } from "@shared/types";
+import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowState } from "@shared/types";
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
+import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen, newIdempotencyKey } from "@/lib/format";
-import { EXECUTION_ERROR_HELP, PASEO_UNREACHABLE_BANNER, PASEO_UNREACHABLE_DETAIL, explainError } from "@/lib/labels";
+import { errorText, taskStatusLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
@@ -34,20 +36,20 @@ function retrySnapshot({ task, runs }: DetailPayload) {
   return JSON.stringify([task.currentStageId, task.currentRunId, task.workflowState, latest?.id, latest?.status]);
 }
 
-function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | null, last: StageRunDto | undefined, hasStages: boolean) {
-  const name = stage?.name ?? "当前阶段";
-  if (!hasStages) return { title: task.status === "awaiting_review" ? `等待 ${task.reviewerName} 验收` : `任务${STATUS_LABEL[task.status]}`, detail: task.nextAction || "这条任务未挂载流程。", label: "无流程" };
-  if (run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running")) return { title: `${name}与 Paseo 通信中断`, detail: PASEO_UNREACHABLE_DETAIL, label: "通信中断" };
-  if (run?.unreconciled) return { title: `${name}的代理状态尚待核对`, detail: "暂不能判断远端是否仍在执行。请先在 Paseo 确认，不要重复启动。", label: "待对账" };
-  if (task.workflowState === "failed") return { title: `${name}上次运行失败，流程停在这里`, detail: last?.error || "请检查阶段配置，再决定重试或打回。", label: "已停止" };
-  if (run?.autoRejectParked) return { title: `${name}需要人工决定`, detail: task.autoRejectCount >= task.maxRejects
-    ? `自动打回已达上限（${task.autoRejectCount}/${task.maxRejects}），请选择通过或打回。`
-    : "此前因自动打回达到上限而挂起。仍需人工通过或打回。", label: "待人工" };
-  if (task.workflowState === "waiting_timer" || run?.status === "waiting_timer") return {title: `${name}正在等待定时唤醒`, detail: run?.wakeAt ? `到 ${formatWhen(run.wakeAt)} 自动继续，也可以手动跳过等待。` : "定时等待是正常流程，无需重试。", label: "定时等待"};
-  if (task.workflowState === "awaiting_delivery" && run?.error) return { title: `${name}执行报错，待人工处理`, detail: `${run.error} ${EXECUTION_ERROR_HELP}`, label: "待人工处理" };
-  if (task.workflowState === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) return {title: `${name}待补交付`, detail: "代理已停下，回合结束不等于交付。可在 Paseo 继续对话，或在这里通过或打回。", label: "待补交付"};
+function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | null, last: StageRunDto | undefined, hasStages: boolean, language: Language, t: Translator) {
+  const name = stage?.name ?? t("currentStage");
+  if (!hasStages) return { title: task.status === "awaiting_review" ? t("awaitingReviewer", task.reviewerName) : t("taskWithStatus", taskStatusLabel(task.status, language)), detail: task.nextAction || t("thisTaskHasNoWorkflow"), label: t("noWorkflow") };
+  if (run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running")) return { title: t("stageConnectionInterrupted", name), detail: t("paseoUnreachableDetail"), label: t("connectionInterrupted") };
+  if (run?.unreconciled) return { title: t("stageNeedsVerification", name), detail: t("itIsUnclearWhetherThe"), label: t("awaitingVerification") };
+  if (task.workflowState === "failed") return { title: t("lastStageRunFailed", name), detail: last?.error || t("checkTheStageConfigurationBefore"), label: t("stopped") };
+  if (run?.autoRejectParked) return { title: t("needsAHumanDecision", name), detail: task.autoRejectCount >= task.maxRejects
+    ? t("autoSendBackLimitReached", task.autoRejectCount, task.maxRejects)
+    : t("parkedByAutoSendBackLimit"), label: t("needsHuman") };
+  if (task.workflowState === "waiting_timer" || run?.status === "waiting_timer") return {title: t("stageWaitingForTimer", name), detail: run?.wakeAt ? t("resumeAtTime", formatWhen(run.wakeAt, language)) : t("timedWaitsArePartOf"), label: t("timedWait")};
+  if (task.workflowState === "awaiting_delivery" && run?.error) return { title: t("stageExecutionError", name), detail: `${run.error} ${t("executionErrorHelp")}`, label: t("needsManualAction") };
+  if (task.workflowState === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) return {title: t("stageAwaitingDelivery", name), detail: t("awaitingDeliveryHelp"), label: t("awaitingDelivery")};
   const states: Record<WorkflowState, [string,string,string]> = {
-    idle:["流程尚未启动","准备好后启动第一个阶段。","未启动"], waiting_dependencies:["等待前置依赖","上游交付或完成后会自动继续。","等前置"], waiting_slot:["等待项目并发槽位","空出槽位后继续，不需要重试。","排队中"], blocked:[`${name}受阻，需要确认`,"先在 Paseo 检查当前回合和权限请求，Folio 不会代批。","受阻"], waiting_human:[`${name}等待人工确认`,"检查交付后选择通过、推进或打回。","待人工"], completed:["流程已完成","各阶段的交付和尝试可在下方查看。","已完成"], running: run?.status === "running" ? [`${name}正在运行`,"当前尝试仍在执行，尚无交付结果。","运行中"] : run?.status === "starting" ? [`${name}正在启动`,"代理尚未进入运行状态。","启动中"] : [`${name}等待状态更新`,"尚未确认当前尝试正在执行。","待确认"], failed:["流程失败","","已停止"], awaiting_delivery:["待补交付","","待补交付"],waiting_timer:["定时等待","","定时等待"]
+    idle:[t("workflowNotStarted"),t("startTheFirstStageWhen"),t("notStarted")], waiting_dependencies:[t("waitingOnDependencies"),t("theWorkflowResumesWhenThe"),t("waitingOnDependencies193")], waiting_slot:[t("waitingForAProjectSlot"),t("itResumesWhenASlot"),t("queued")], blocked:[t("stageBlocked", name),t("checkTheCurrentTurnAnd"),t("blocked")], waiting_human:[t("stageAwaitingHuman", name),t("reviewTheDeliveryThenApprove"),t("needsHuman")], completed:[t("workflowCompleted"),t("reviewDeliveriesAndAttemptsFor"),t("completed")], running: run?.status === "running" ? [t("stageRunning", name),t("theCurrentAttemptIsStill"),t("running")] : run?.status === "starting" ? [t("stageStarting", name),t("theAgentHasNotStarted"),t("starting")] : [t("stageAwaitingUpdate", name),t("theCurrentAttemptHasNot"),t("awaitingConfirmation")], failed:[t("workflowFailed"),"",t("stopped")], awaiting_delivery:[t("awaitingDelivery"),"",t("awaitingDelivery")],waiting_timer:[t("timedWait"),"",t("timedWait")]
   };
   const [title, detail, label] = states[task.workflowState]; return { title, detail, label };
 }
@@ -68,6 +70,10 @@ const REJECT_STATES: Record<string, true> = {
   blocked: true,
   failed: true,
   completed: true,
+};
+
+const workflowNotices: Partial<Record<string, MessageKey>> = {
+  start: "workflowStartRequested", approve: "stageApprovalSubmitted", reject: "sendBackSubmitted", accept: "taskAccepted",
 };
 
 const OPEN_RUN: Record<string, true> = {
@@ -99,8 +105,10 @@ export function TaskDetail({
   onClose: () => void;
   onOpenTask: (id: string) => void;
 }) {
+  const language = useLanguage();
+  const t = useTranslator();
   const [data, setData] = useState<DetailPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [tab, setTab] = useState<Tab>("activity");
   const [receipt, setReceipt] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
@@ -125,7 +133,7 @@ export function TaskDetail({
       if (!held) setWorkspaceHold(false);
       return true;
     } catch (err: unknown) {
-      if (showError && fetchSeq.current === seq) setError(explainError(err));
+      if (showError && fetchSeq.current === seq) setError(errorText(err));
       return false;
     }
   }, [taskId]);
@@ -170,11 +178,11 @@ export function TaskDetail({
     setError(null);
     try {
       await api.request(`/api/tasks/${data.task.id}/reject-count/reset`, { method: "POST", body: "{}" });
-      notify("打回次数已重置");
+      notify(message("sendBackCountReset"));
       await refreshDetail(false);
       onChanged();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { workflow.end(); }
   }
   async function act(path: string, body?: unknown) {
@@ -188,21 +196,30 @@ export function TaskDetail({
     try {
       await api.request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
       if (path.endsWith("/retry") && data) setReceipt(retrySnapshot(data));
-      else notify(({ start: "已提交流程启动", approve: "已提交阶段通过", reject: "已提交打回", accept: "任务已验收" } as Record<string, string>)[path.split("/").pop() ?? ""] ?? "操作已提交");
+      else notify(message(workflowNotices[path.split("/").pop() ?? ""] ?? "actionSubmitted"));
       setRejecting(false);
       setReason("");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) conflict = err;
-      else setError(explainError(err));
+      else setError(errorText(err));
     } finally { setPosting(false); }
     suppressWorkspace.current = false;
     const refreshed = await refreshDetail(false);
-    if (conflict) setError(`${explainError(conflict)} ${refreshed ? "已重新读取当前状态。" : "暂未能读取当前状态，请刷新后再操作。"}`);
+    if (conflict) {
+      const previous = conflict.displayText;
+      const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
+      setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
+    }
     workflow.end();
     if (!conflict) onChanged();
   }
 
-  if (!data) return <div className="detail detail-page page-wrap"><p className="muted">{error ?? "正在读取任务…"}</p></div>;
+  if (!data) return <div className="detail detail-page page-wrap">
+    <div className="chips">
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+    </div>
+    <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
+  </div>;
   const task = data.task;
   const stages = data.stages;
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
@@ -218,22 +235,22 @@ export function TaskDetail({
   const workspace = workspaceHold ? null : data.currentWorkspace;
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a,b) => b.attempt - a.attempt)[0];
-  const action = decision(task, current, run, latest, stages.length > 0);
+  const action = decision(task, current, run, latest, stages.length > 0, language, t);
   return (
     <div className="detail detail-page page-wrap">
       <div className="chips">
-        <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />返回任务</Button>
-        <span className="chip" data-kind={task.status}>{STATUS_LABEL[task.status]}</span>
+        <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+        <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
         <span className="tiny">{task.projectName}</span>
-        <span className="tiny">{formatWhen(task.updatedAt)}</span>
+        <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
       </div>
       <h2 className="break">{task.title}</h2>
-      <section className="decision-panel" data-stopped={!awaitingRetry && task.workflowState === "failed"} aria-label="当前行动">
-        <div className="decision-caption"><span>当前行动</span><span>{current ? `阶段 ${current.position + 1} / ${stages.length}` : task.projectName}</span></div>
-        <h3>{awaitingRetry ? "重试已提交，等待服务端新状态" : action.title}</h3>
-        <p>{awaitingRetry ? "新尝试尚未确认，下方运行记录属于此前的尝试。" : action.detail}</p>
-        {posting && <p role="status">正在提交，请稍候…</p>}
-        {error && <p className="note bad" role="alert">{error}</p>}
+      <section className="decision-panel" data-stopped={!awaitingRetry && task.workflowState === "failed"} aria-label={t("currentAction")}>
+        <div className="decision-caption"><span>{t("currentAction")}</span><span>{current ? t("stagePosition", current.position + 1, stages.length) : task.projectName}</span></div>
+        <h3>{awaitingRetry ? t("retryPending") : action.title}</h3>
+        <p>{awaitingRetry ? t("retryPendingHelp") : action.detail}</p>
+        {posting && <p role="status">{t("submitting")}</p>}
+        {error && <p className="note bad" role="alert">{display(error, language)}</p>}
       <fieldset disabled={workflow.pending || awaitingRetry} aria-busy={workflow.pending} className="workflow-controls">
       <WorkflowBar
         task={task}
@@ -267,21 +284,19 @@ export function TaskDetail({
               href={workspace.url}
               target="_blank"
               rel="noreferrer noopener"
-              title={`在 Paseo Web 打开 ${workspace.connectionName} 的当前 workspace`}
+              title={t("openWorkspaceForHost", workspace.connectionName)}
             >
-              <ExternalLink size={14} aria-hidden="true" />
-              打开 Paseo Workspace
-            </a>
+              <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
           </Button>
           <span className="tiny workspace-host">{workspace.connectionName}</span>
         </div>
       ) : null}
       {task.externalRef || task.externalUrl ? (
         <section className="panel flat">
-          <h3>外部来源</h3>
+          <h3>{t("externalSource")}</h3>
           <div className="chips">
             {task.externalRef ? <span className="chip">{task.externalRef}</span> : null}
-            {task.externalUrl ? <a href={task.externalUrl} target="_blank" rel="noreferrer noopener">打开外部链接</a> : null}
+            {task.externalUrl ? <a href={task.externalUrl} target="_blank" rel="noreferrer noopener">{t("openExternalLink")}</a> : null}
           </div>
         </section>
       ) : null}
@@ -299,13 +314,13 @@ export function TaskDetail({
           await api.request(`/api/tasks/${task.id}/stages/${stageId}`, { method: "PATCH", body: JSON.stringify(body) });
           onChanged();
         }}
-        currentLabel={awaitingRetry ? "等待新状态" : action.label}
+        currentLabel={awaitingRetry ? t("waitingForAnUpdate") : action.label}
       />
-      <div className="tabs" role="tablist" aria-label="任务分区">
-        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>活动与评论</button>
-        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => setTab("files")}>附件与产物</button>
-        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>关联</button>
-        <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>属性</button>
+      <div className="tabs" role="tablist" aria-label={t("taskSections")}>
+        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>{t("activityComments")}</button>
+        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => setTab("files")}>{t("attachmentsArtifacts")}</button>
+        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{t("links")}</button>
+        <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
       </div>
       {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} onChanged={onChanged} /> : null}
       {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} onChanged={onChanged} /> : null}
@@ -373,6 +388,7 @@ function WorkflowBar({
   onReason: (value: string) => void;
   onAct: (path: string, body?: unknown) => Promise<void>;
 }) {
+  const t = useTranslator();
   const state = task.workflowState;
   const outageDescription = useId();
   const [confirmTarget, setConfirmTarget] = useState<{ runId: string; spawnNonce: string } | null>(null);
@@ -403,34 +419,34 @@ function WorkflowBar({
   }
   return (
     <section className="section">
-      {paseoUnreachable ? <p className="note" id={outageDescription} role="status">{PASEO_UNREACHABLE_BANNER}</p> : null}
+      {paseoUnreachable ? <p className="note" id={outageDescription} role="status">{t("paseoUnreachableBanner")}</p> : null}
       {state === "idle" && stageCount > 0 ? (
-        <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>启动流程</Button>
+        <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>{t("startWorkflow")}</Button>
       ) : null}
       {paseoUnreachable ? (
-        <div className="detail-actions unavailable-actions" role="group" aria-label="通信中断期间不可操作" aria-describedby={outageDescription}>
-          <Button type="button" variant="outline" disabled>通过并推进</Button>
-          <Button type="button" variant="outline" disabled>验收完成</Button>
-          <Button type="button" variant="outline" disabled>打回重做</Button>
-          <Button type="button" variant="outline" disabled>重试当前阶段</Button>
+        <div className="detail-actions unavailable-actions" role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
+          <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
+          <Button type="button" variant="outline" disabled>{t("accept")}</Button>
+          <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
+          <Button type="button" variant="outline" disabled>{t("retryCurrentStage")}</Button>
         </div>
       ) : (showPrimary || showReject || (retry && !unreconciled)) ? (
         <div className="form-grid">
           {showPrimary ? (
-            <Field label="交付或验收备注">
+            <Field label={t("deliveryOrAcceptanceNote")}>
               <textarea value={summary} onChange={(event) => onSummary(event.target.value)} />
             </Field>
           ) : null}
           <div className="detail-actions">
-            {retry && !unreconciled ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/retry`, {})}>重试当前阶段</Button> : null}
+            {retry && !unreconciled ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/retry`, {})}>{t("retryCurrentStage")}</Button> : null}
             {(approval || canAdvance || advanceDelivered) && stageId ? (
               <Button type="button" variant={executionError ? "outline" : "default"} onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
                 summary,
                 expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
-              })}>{approval ? "验收完成" : advanceDelivered ? "进入下一阶段" : state === "waiting_timer" ? "跳过等待并推进" : "通过并推进"}</Button>
+              })}>{approval ? t("accept") : advanceDelivered ? t("advanceToNextStage") : state === "waiting_timer" ? t("skipWaitAdvance") : t("approveAdvance")}</Button>
             ) : null}
             {showReject ? (
-              <Button type="button" variant="outline" aria-expanded={rejecting} onClick={() => rejecting ? cancelReject() : onRejecting(true)}>打回重做</Button>
+              <Button type="button" variant="outline" aria-expanded={rejecting} onClick={() => rejecting ? cancelReject() : onRejecting(true)}>{t("sendBack")}</Button>
             ) : null}
           </div>
         </div>
@@ -446,15 +462,15 @@ function WorkflowBar({
             expectedRunId: task.currentRunId,
           });
         }}>
-          <Field label="打回到">
+          <Field label={t("sendBackTo")}>
             <select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => onTarget(event.target.value)}>
               {prior.map((stage) => <option key={stage.id} value={stage.id}>{stage.position + 1}. {stage.name}</option>)}
             </select>
           </Field>
-          <Field label="打回原因"><textarea required value={reason} onChange={(event) => onReason(event.target.value)} /></Field>
+          <ConstraintField label={t("sendBackReason")}><textarea required value={reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
           <div className="detail-actions">
-            <Button type="button" variant="outline" onClick={cancelReject}>取消</Button>
-            <Button type="submit" variant="danger">确认打回</Button>
+            <Button type="button" variant="outline" onClick={cancelReject}>{t("cancel")}</Button>
+            <Button type="submit" variant="danger">{t("confirmSendBack")}</Button>
           </div>
         </form>
       ) : null}
@@ -462,10 +478,10 @@ function WorkflowBar({
         <div className="form-grid">
           <Button type="button" variant="outline" onClick={() => {
             if (runId && spawnNonce) setConfirmTarget({ runId, spawnNonce });
-          }}>重建当前阶段</Button>
+          }}>{t("recreateCurrentStage")}</Button>
           {confirmActive && confirmTarget ? (
             <div className="form-grid">
-              <p className="note">该代理在远端可能仍在运行，重建会吊销原令牌并新建代理，请确认远端未启动</p>
+              <p className="note">{t("confirmRecreationHelp")}</p>
               <div className="detail-actions">
                 <Button type="button" variant="danger" onClick={() => {
                   const target = confirmTarget;
@@ -475,8 +491,8 @@ function WorkflowBar({
                     expectedRunId: target.runId,
                     expectedSpawnNonce: target.spawnNonce,
                   });
-                }}>确认远端未启动并重建</Button>
-                <Button type="button" variant="ghost" onClick={() => setConfirmTarget(null)}>取消</Button>
+                }}>{t("confirmAgentDidNotStart")}</Button>
+                <Button type="button" variant="ghost" onClick={() => setConfirmTarget(null)}>{t("cancel")}</Button>
               </div>
             </div>
           ) : null}
@@ -484,11 +500,11 @@ function WorkflowBar({
       ) : null}
       {!paseoUnreachable && (acceptance || rejectPlain) ? (
         <div className="detail-actions">
-          {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>验收通过</Button> : null}
+          {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>{t("accept254")}</Button> : null}
           {rejectPlain ? <Button type="button" variant="outline" onClick={() => {
-            const note = window.prompt("退回时要写明还差什么");
+            const note = window.prompt(t("explainWhatIsStillMissing"));
             if (note) void onAct(`/api/tasks/${task.id}/reject`, { note });
-          }}>退回</Button> : null}
+          }}>{t("returnForChanges")}</Button> : null}
         </div>
       ) : null}
     </section>

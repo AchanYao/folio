@@ -1,13 +1,48 @@
-import type { TaskStatus } from "@shared/types.js";
+import type { FolioLanguage, TaskStatus } from "@shared/types.js";
 import type { StageKind, WorkflowState } from "@shared/types.js";
 import type { DeskStore, TaskRow } from "../db.js";
 import { humanAcceptanceAction } from "./workflow.js";
 
 export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
 
-const AWAITING_DELIVERY_DETAIL = "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。";
-const EXECUTION_ERROR_HELP = "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。";
-const PASEO_UNREACHABLE_DETAIL = "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。";
+type LocalizedDetail = { "zh-CN": string; en: string };
+
+const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
+  "zh-CN": "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。",
+  en: "The agent stopped without delivering. Continue the conversation in Paseo, or approve or send back in Folio; it will not advance on its own.",
+};
+const EXECUTION_ERROR_HELP: LocalizedDetail = {
+  "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。",
+  en: "Continue in Paseo, or approve, send back, or retry in Folio.",
+};
+const PASEO_UNREACHABLE_DETAIL: LocalizedDetail = {
+  "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。",
+  en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve, send back, or retry.",
+};
+const FOLIO_OUTAGE_PREFIX = "与 Paseo 通信中断：";
+const OUTAGE_REASON_EN: Record<string, string> = {
+  "配对钥匙无法使用。": "The pairing key cannot be used.",
+  "中继没有接通。": "The relay did not connect.",
+  "连不上这个地址。": "Cannot reach this address.",
+  "守护进程拒绝了认证。": "The daemon rejected authentication.",
+  "守护进程缺少当前 SDK 需要的能力。": "The daemon lacks a capability required by the current SDK.",
+  "连接超时。": "Connection timed out.",
+  "连接失败。": "Connection failed.",
+  "未收到 Paseo 答复。": "Paseo did not respond.",
+  "连接尚未就绪。": "The connection is not ready.",
+  "连接尚未就绪，创建尚未发出。": "The connection is not ready. The create request was not sent.",
+  "连接端点已变更，无法继续这次运行。": "The connection endpoint changed. This run cannot resume.",
+  "创建回执跨连接代，等待查证。": "The create response arrived after reconnecting. Waiting for verification.",
+  "查证期间连接已变化。": "The connection changed during verification.",
+  "当前运行缺少可用于查证的代理标识。": "The current run has no Agent ID to verify.",
+  "Paseo 连接尚未就绪，没有查证代理。": "The Paseo connection is not ready. The Agent was not verified.",
+  "Paseo 端点已变化，没有查证代理。": "The Paseo endpoint changed. The Agent was not verified.",
+  "查证期间连接或端点已变化，代理状态未知。": "The connection or endpoint changed during verification. The Agent status is unknown.",
+  "查证期间连接会话已变化，代理状态未知。": "The session changed during verification. The Agent status is unknown.",
+  "查证期间连接已断开，代理状态未知。": "The connection closed during verification. The Agent status is unknown.",
+  "Paseo 连接尚未就绪，没有读取目录。": "The Paseo connection is not ready. The directory was not read.",
+  "读取目录期间连接或端点已变化。": "The connection or endpoint changed while reading the directory.",
+};
 
 export type InboxItem = {
   taskId: string;
@@ -16,6 +51,7 @@ export type InboxItem = {
   status: TaskStatus;
   reason: InboxReason;
   detail: string;
+  detailByLanguage?: LocalizedDetail;
   updatedAt: string;
   stageKind: StageKind | null;
   stageName: string | null;
@@ -33,9 +69,17 @@ const RANK: Record<InboxReason, number> = {
   awaiting_review: 3,
 };
 
-type InboxCore = Omit<InboxItem, "stageKind" | "stageName" | "workflowState">;
+type InboxCore = {
+  taskId: string;
+  title: string;
+  projectName: string;
+  status: TaskStatus;
+  reason: InboxReason;
+  detail: LocalizedDetail;
+  updatedAt: string;
+};
 
-export function buildInbox(store: DeskStore): InboxItem[] {
+export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItem[] {
   const items: InboxItem[] = [];
   for (const task of store.listTasks({})) {
     if (task.status === "done") continue;
@@ -46,33 +90,58 @@ export function buildInbox(store: DeskStore): InboxItem[] {
       && (currentRun.status === "starting" || currentRun.status === "running");
     const candidates: InboxCore[] = [];
     if (unreachable) {
-      candidates.push(item(task, "paseo_unreachable", currentRun.paseo_unreachable_reason
-        ? `${PASEO_UNREACHABLE_DETAIL}（${currentRun.paseo_unreachable_reason}）`
+      const reason = currentRun.paseo_unreachable_reason;
+      // The history field keeps its original wrapper; only the inbox wrapper changes.
+      const inner = reason?.startsWith(FOLIO_OUTAGE_PREFIX) ? reason.slice(FOLIO_OUTAGE_PREFIX.length) : null;
+      const englishReason = inner !== null && Object.hasOwn(OUTAGE_REASON_EN, inner) ? OUTAGE_REASON_EN[inner] : inner ?? reason;
+      candidates.push(item(task, "paseo_unreachable", reason
+        ? {
+          "zh-CN": `${PASEO_UNREACHABLE_DETAIL["zh-CN"]}（${reason}）`,
+          en: englishReason ? `${PASEO_UNREACHABLE_DETAIL.en} (${englishReason})` : PASEO_UNREACHABLE_DETAIL.en,
+        }
         : PASEO_UNREACHABLE_DETAIL));
     }
     if (!unreachable && (dispatches.some((row) => row.state === "permission") || task.workflow_state === "blocked")) {
-      candidates.push(item(task, "permission", "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。"));
+      candidates.push(item(task, "permission", {
+        "zh-CN": "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。",
+        en: "A Paseo permission or turn needs a human to handle it in Paseo; Folio will not approve on your behalf.",
+      }));
     }
     if (!unreachable && task.workflow_state !== "failed" && task.workflow_state !== "blocked" && task.status === "blocked") {
-      candidates.push(item(task, "blocked", "任务受阻。"));
+      candidates.push(item(task, "blocked", { "zh-CN": "任务受阻。", en: "The task is blocked." }));
     }
     if (dispatches.some((row) => row.state === "unknown" || row.state === "timeout" || row.state === "error")) {
-      candidates.push(item(task, "needs_check", "有一次派发的结果需要人确认。超时和中断都不是完成。"));
+      candidates.push(item(task, "needs_check", {
+        "zh-CN": "有一次派发的结果需要人确认。超时和中断都不是完成。",
+        en: "A dispatch result needs human confirmation. A timeout or interruption is not completion.",
+      }));
     }
     if (task.workflow_state === "failed") {
-      candidates.push(item(task, "workflow_failed", "流程失败，可以重试当前阶段。"));
+      candidates.push(item(task, "workflow_failed", {
+        "zh-CN": "流程失败，可以重试当前阶段。",
+        en: "The workflow failed. You can retry the current stage.",
+      }));
     }
-    const parked = currentRun?.auto_reject_parked === 1
+    const parked: LocalizedDetail | null = currentRun?.auto_reject_parked === 1
       ? task.auto_reject_count >= task.max_rejects
-        ? `自动打回已达上限（${task.auto_reject_count}/${task.max_rejects}），需要人工通过或打回。`
-        : "此前因自动打回达到上限而挂起。仍需人工通过或打回。"
+        ? {
+          "zh-CN": `自动打回已达上限（${task.auto_reject_count}/${task.max_rejects}），需要人工通过或打回。`,
+          en: `Automatic send-backs have reached the limit (${task.auto_reject_count}/${task.max_rejects}); a human must approve or send back.`,
+        }
+        : {
+          "zh-CN": "此前因自动打回达到上限而挂起。仍需人工通过或打回。",
+          en: "Paused earlier because automatic send-backs reached the limit. A human still needs to approve or send back.",
+        }
       : null;
     const executionError = task.workflow_state === "awaiting_delivery"
       && currentRun?.status === "awaiting_delivery"
       && currentRun.error != null
       && currentRun.error !== "";
     if (executionError) {
-      candidates.push(item(task, "execution_error", `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP}`));
+      candidates.push(item(task, "execution_error", {
+        "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
+        en: `Execution error: ${currentRun.error}. ${EXECUTION_ERROR_HELP.en}`,
+      }));
     } else if (task.workflow_state === "awaiting_delivery") {
       candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL));
     }
@@ -86,7 +155,10 @@ export function buildInbox(store: DeskStore): InboxItem[] {
     // 末段非人工阶段在 auto_advance=1（或 delay）交付或到期后直接完成，不再为结单进入待验收。
     // 末段显式 auto_advance=0 仍停在 waiting_human，继续出现在待验收。
     if (task.workflow_state === "waiting_human" && !legacyAgentIdle) {
-      candidates.push(item(task, "awaiting_review", parked ?? "流程停在人工节点，需要在 Folio 里通过或打回。"));
+      candidates.push(item(task, "awaiting_review", parked ?? {
+        "zh-CN": "流程停在人工节点，需要在 Folio 里通过或打回。",
+        en: "The workflow is waiting at a human stage. Approve or send back in Folio.",
+      }));
     }
     if (
       task.workflow_state !== "waiting_slot"
@@ -94,14 +166,20 @@ export function buildInbox(store: DeskStore): InboxItem[] {
       && currentRun.unreconciled_nonce != null
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
-      candidates.push(item(task, "needs_check", "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账（如确认未启动可点击重试）。"));
+      candidates.push(item(task, "needs_check", {
+        "zh-CN": "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账（如确认未启动可点击重试）。",
+        en: "After a restart, the original agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation (click retry if you confirm it never started).",
+      }));
     }
     if (task.status === "awaiting_review") {
-      candidates.push(item(task, "awaiting_review", parked ?? `等 ${task.reviewer_name} 验收。回合结束不等于通过。`));
+      candidates.push(item(task, "awaiting_review", parked ?? {
+        "zh-CN": `等 ${task.reviewer_name} 验收。回合结束不等于通过。`,
+        en: `Waiting for ${task.reviewer_name} to accept. A finished turn is not an approval.`,
+      }));
     }
     candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
     const chosen = candidates[0];
-    if (chosen) items.push(enrich(store, task, chosen));
+    if (chosen) items.push(enrich(store, task, chosen, language));
   }
   return items.sort((a, b) => RANK[a.reason] - RANK[b.reason] || b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -110,15 +188,25 @@ function enrich(
   store: DeskStore,
   task: TaskRow,
   chosen: InboxCore,
+  language: FolioLanguage | undefined,
 ): InboxItem {
   const stages = store.listTaskStages(task.id);
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const deliveredFinal = chosen.reason === "awaiting_review"
     && stages.at(-1)?.status === "delivered"
     && humanAcceptanceAction(store, task, stages, null)?.kind === "accept_task";
+  const detail = deliveredFinal
+    ? { "zh-CN": "最后阶段已交付，等待人工验收。", en: "The final stage has been delivered and awaits human acceptance." }
+    : chosen.detail;
   return {
-    ...chosen,
-    detail: deliveredFinal ? "最后阶段已交付，等待人工验收。" : chosen.detail,
+    taskId: chosen.taskId,
+    title: chosen.title,
+    projectName: chosen.projectName,
+    status: chosen.status,
+    reason: chosen.reason,
+    updatedAt: chosen.updatedAt,
+    detail: language === undefined ? detail["zh-CN"] : detail[language],
+    ...(language === undefined ? {} : { detailByLanguage: detail }),
     stageKind: current?.kind ?? null,
     stageName: current?.name ?? null,
     workflowState: task.workflow_state,
@@ -128,7 +216,7 @@ function enrich(
 function item(
   task: { id: string; title: string; project_name?: string; status: TaskStatus; updated_at: string },
   reason: InboxReason,
-  detail: string,
+  detail: LocalizedDetail,
 ): InboxCore {
   return {
     taskId: task.id,
