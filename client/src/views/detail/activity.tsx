@@ -7,6 +7,7 @@ import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
+import { ActivityMarkdown } from "./activity-markdown";
 
 type Filter = "all" | "comments" | "flow";
 
@@ -90,7 +91,7 @@ export function ActivityPanel({
                   <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
                 </div>
               </form>
-            ) : <div className="break">{row.body}</div>}
+            ) : <ActivityMarkdown body={row.body} />}
             {row.kind === "comment" && row.commentId && editing !== row.commentId ? (
               <div className="detail-actions">
                 <Button type="button" size="sm" variant="ghost" onClick={() => { setEditing(row.commentId ?? null); setDraft(row.body); }}>编辑</Button>

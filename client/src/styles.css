@@ -368,8 +368,22 @@ select { width: auto; max-width: 100%; }
 .section { display: grid; gap: 8px; }
 .section h3 { margin: 0; font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 600; }
 .kv { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 8px; font-size: 13px; }
-.activity { display: grid; gap: 8px; }
+.activity { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .activity article { border-top: 1px solid hsl(var(--border)); padding-top: 8px; }
+.activity-markdown { overflow-wrap: anywhere; }
+.activity-markdown > * + * { margin-top: 0.45em; }
+.activity-markdown-html { white-space: pre-wrap; }
+.activity-markdown :is(h4, h5, h6) { font-size: inherit; font-weight: 650; }
+.activity-markdown h4 { font-size: 1.08em; }
+.activity-markdown :is(ul, ol) { padding-inline-start: 1.5em; }
+.activity-markdown ul { list-style: disc; }
+.activity-markdown ol { list-style: decimal; }
+.activity-markdown ul ul { list-style: circle; }
+.activity-markdown a { color: hsl(var(--primary)); text-decoration: underline; }
+.activity-markdown :is(:not(pre) > code, pre) { background: hsl(var(--muted)); border-radius: 4px; }
+.activity-markdown :not(pre) > code { padding: 0.08em 0.25em; }
+.activity-markdown pre { max-width: 100%; overflow-x: auto; padding: 6px 8px; white-space: pre; }
+.activity-markdown blockquote { border-inline-start: 2px solid hsl(var(--border)); padding-inline-start: 0.65em; }
 .break { overflow-wrap: anywhere; white-space: pre-wrap; }
 .visually-hidden {
   position: absolute;

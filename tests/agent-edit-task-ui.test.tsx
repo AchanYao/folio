@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -125,9 +123,6 @@ describe("agent edit task controls", () => {
     });
     expect(saved.at(-1)?.allowAgentEditTask).toBe(true);
 
-    const style = document.createElement("style");
-    style.textContent = readFileSync(path.join(process.cwd(), "client/src/styles.css"), "utf8");
-    document.head.append(style);
     const body = "【说明】\n改前：\n旧稿全文\n改后：\n新稿全文";
     await render(createElement(ActivityPanel, {
       taskId: "tsk_1",
@@ -143,9 +138,9 @@ describe("agent edit task controls", () => {
       activity: [],
       onChanged: () => undefined,
     }));
-    const trail = [...document.querySelectorAll(".break")].find((item) => item.textContent?.includes("改前"));
+    const trail = [...document.querySelectorAll("article p")].find((item) => item.textContent?.includes("改前"));
     expect(trail?.textContent).toBe(body);
-    expect(trail ? getComputedStyle(trail).whiteSpace : "").toBe("pre-wrap");
+    expect(trail?.querySelectorAll("br")).toHaveLength(4);
   });
 });
 
