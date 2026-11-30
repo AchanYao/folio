@@ -21,6 +21,7 @@
     "folioctl": "tsx cli/folioctl.ts"
   },
   "bin": {
+    "folio": "./cli/folio",
     "folioctl": "./cli/folioctl"
   },
   "dependencies": {

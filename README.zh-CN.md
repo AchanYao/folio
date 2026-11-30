@@ -6,6 +6,30 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 它不是聊天窗口，也不是模型运行器。它不替你批准工具权限，不把超时当成取消或完成，也不会在没连上守护进程时编造「正在执行」。
 
+## 一键安装与启动
+
+支持 macOS、Linux（含 WSL2，不支持原生 Windows）。需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
+```
+
+安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和 `folioctl` 链接到 `~/.local/bin`。如果该目录不在 `PATH`，按提示执行 `export PATH=...`；安装器不会修改 shell 配置。重跑同一条命令即可升级或重装，不删除用户数据。站点正在运行时，用 `folio stop && folio start` 切换到新版本。
+
+在任意目录运行：
+
+```bash
+folio start
+folio status
+folio stop
+```
+
+`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用 `~/.folio/data/owner-passphrase.txt` 内的口令登录。首次生成的口令文件权限为 `0600`，终端只打印路径，不打印口令。停止、重装或升级都保留 `~/.folio/data` 下的数据库、口令和附件。站点未运行时，`folio status` 返回退出码 `1`。
+
+`folio stop` 通过私有本机套接字通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
+
+可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
+
 ## 先跑示例
 
 示例模式不连接真实 Paseo，也不写日常库。当前版本 `0.1.0`，Paseo 适配器固定 `@getpaseo/client@0.17.1`。许可是 [MIT](LICENSE)，版权归 Folio contributors。

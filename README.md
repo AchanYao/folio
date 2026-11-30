@@ -8,6 +8,30 @@ It is not a chat window and it is not a model runner. It does not approve tool p
 
 The interface itself is Chinese. Labels quoted below are the words on screen, not an English UI.
 
+## Install and run Folio
+
+Supported: macOS and Linux (including WSL2, not native Windows) with Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
+```
+
+The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and `folioctl` into `~/.local/bin`. If that directory is not on `PATH`, follow the printed `export PATH=...` instruction. The installer does not edit shell profiles. Rerun the same command to upgrade or reinstall without deleting user data. If Folio is running, use `folio stop && folio start` to load the new version.
+
+From any directory:
+
+```bash
+folio start
+folio status
+folio stop
+```
+
+`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `~/.folio/data/owner-passphrase.txt` to sign in. The file is created with mode `0600`; only its path is printed. The database, attachments, and passphrase stay in `~/.folio/data` when you stop or upgrade. `folio status` exits with code `1` if the site is not running.
+
+`folio stop` asks the managed instance to shut down through a private local socket. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
+
+Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.
+
 ## Try the demo first
 
 Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.17.1`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.

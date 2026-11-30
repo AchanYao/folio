@@ -1,12 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
+import { once } from "node:events";
 import path from "node:path";
 import { getRequestListener } from "@hono/node-server";
-import { serve } from "@hono/node-server";
 import type { ViteDevServer } from "vite";
-import { openDesk } from "./open.js";
+import { openDesk, type OpenedDesk } from "./open.js";
 import { resolveListenHost, resolvePaseoWebBaseUrl } from "./url.js";
 import { assertAttachmentStorageEnv } from "./storage/attachments.js";
+import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, writeSite, type SiteControl } from "./site-instance.js";
 
 const listen = resolveListenHost(process.env);
 if (!listen.ok) {
@@ -30,9 +31,8 @@ try {
   console.error(error instanceof Error ? error.message : "附件存储配置无效。");
   process.exit(1);
 }
-const desk = openDesk(process.env, { serveClient: !dev });
-
 if (dev) {
+  const desk = openDesk(process.env, { serveClient: false });
   const viteHolder: { current?: ViteDevServer } = {};
   const listener = getRequestListener(desk.app.fetch);
   const server = createServer((req, res) => {
@@ -58,27 +58,108 @@ if (dev) {
   };
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
-} else {
-  const server = serve({ fetch: desk.app.fetch, hostname: host, port });
-  console.log(`[folio] http://${shownHost}:${port}`);
-  if (host === "0.0.0.0") {
-    console.log("[folio] 容器模式在容器内监听所有接口。宿主端口应只映射到 127.0.0.1。非环回 Host 仍会被拒绝。");
-  }
   void desk.start();
-  let stopping = false;
-  const shutdown = () => {
-    if (stopping) return;
-    stopping = true;
-    void desk.close().finally(() => {
-      server.close();
-      process.exit(0);
-    });
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+} else {
+  await runProduction();
 }
 
-if (dev) void desk.start();
+async function runProduction(): Promise<void> {
+  // Only the site CLI launches main with both an IPC channel and these arguments.
+  const nonce = process.argv[2]?.slice(instanceFlag.length);
+  const dataDir = process.env.DESK_DATA_DIR;
+  const instanceId = process.send && dataDir && nonce && instanceIdPattern.test(nonce) &&
+    process.argv[2] === `${instanceFlag}${nonce}` && process.argv[3] === `${dataFlag}${dataFingerprint(dataDir)}`
+    ? nonce : undefined;
+  const url = siteUrl(host, port);
+  let desk: OpenedDesk | undefined;
+  let ready = false;
+  let stopping = false;
+  let release: (() => void) | undefined;
+  let control: SiteControl | undefined;
+  let published = false;
+  const server = createServer(getRequestListener(async (req) => {
+    if (!ready || !desk) return new Response("Folio is not ready", { status: 503 });
+    const response = await desk.app.fetch(req);
+    if (instanceId && response.ok && new URL(req.url).pathname === "/health") response.headers.set(instanceHeader, instanceId);
+    return response;
+  }, { hostname: host }));
+
+  async function shutdown(code: number) {
+    if (stopping) return;
+    stopping = true;
+    ready = false;
+    try {
+      control?.close();
+      if (server.listening) {
+        const closed = once(server, "close");
+        server.close();
+        // A request that becomes idle after close() can otherwise keep the listener open.
+        const drainDeadline = setTimeout(() => server.closeAllConnections(), 1_000).unref();
+        try { await closed; } finally { clearTimeout(drainDeadline); }
+      } else {
+        server.close();
+      }
+      await desk?.close();
+    } finally {
+      try {
+        if (published && dataDir) removeSite(dataDir);
+      } finally {
+        release?.();
+        process.exit(code);
+      }
+    }
+  }
+
+  process.on("SIGINT", () => void shutdown(0));
+  process.on("SIGTERM", () => void shutdown(0));
+  if (instanceId) {
+    let retained = false;
+    process.on("message", (message) => { if (message === "retain") retained = true; });
+    process.on("disconnect", () => { if (!retained) void shutdown(1); });
+    // The channel can already be closed by the time module loading finishes.
+    if (!process.connected) return shutdown(1);
+  }
+
+  try {
+    if (instanceId && dataDir) {
+      process.umask(0o077);
+      release = lockSite(dataDir);
+      if (!release) throw new Error("该数据目录的 Folio 正在启动、运行或停止；请先运行 folio status。");
+      removeSite(dataDir);
+    }
+    const listening = once(server, "listening");
+    server.listen(port, host);
+    await listening;
+    if (stopping) return;
+    // An occupied port must not open, reconcile or migrate the daily database.
+    desk = openDesk(process.env, { serveClient: true });
+    if (instanceId && dataDir) {
+      const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
+        commandHint: process.argv[1], logFile: siteLog(dataDir) };
+      control = openSiteControl(state, () => void shutdown(0));
+      await control.listening;
+      if (stopping) return;
+      writeSite(state);
+      published = true;
+    }
+    ready = true;
+    console.log(`[folio] ${url}`);
+    console.log(`[folio] 数据目录 ${desk.dataDir}`);
+    if (host === "0.0.0.0") {
+      console.log("[folio] 容器模式在容器内监听所有接口。宿主端口应只映射到 127.0.0.1。非环回 Host 仍会被拒绝。");
+    }
+    if (instanceId && process.connected) process.send?.({ ready: true });
+    void desk.start();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const message = code === "EADDRINUSE" ? `端口 ${host}:${port} 已被占用；请更换端口。`
+      : code ? `无法启动 ${url}（${code}）。`
+      : error instanceof Error ? error.message : "启动失败。";
+    console.error(`[folio] ${message}`);
+    if (instanceId && process.connected) process.send?.({ error: message });
+    await shutdown(1);
+  }
+}
 
 async function route(
   req: IncomingMessage,
