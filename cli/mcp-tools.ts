@@ -1,0 +1,221 @@
+export type ToolEnv = { base: string; token: string; fetchImpl?: typeof fetch };
+
+const discoveredServerTools = new Map<string, Set<string>>();
+const toolDiscovery = new Map<string, "remote" | "legacy">();
+const ADMIN_DISCOVERY: Record<string, true> = {
+  get_inbox: true,
+  list_projects: true,
+  create_project: true,
+  update_project: true,
+  list_templates: true,
+  create_template: true,
+  update_template: true,
+  approve_stage: true,
+  reject_stage: true,
+  list_connections: true,
+};
+
+export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> {
+  const legacy = tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
+  const runToken = env.token.startsWith("folio_run_");
+  try {
+    const body = await api(env, "POST", "/api/agent/v1/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {},
+    }) as { result?: { tools?: Array<{ name: string; description?: string; inputSchema?: unknown }> } };
+    const listed = body.result?.tools;
+    if (Array.isArray(listed) && listed.length > 0 && listed.every((tool) => typeof tool?.name === "string")) {
+      discoveredServerTools.set(env.token, new Set(listed.map((tool) => tool.name)));
+      toolDiscovery.set(env.token, "remote");
+      if (runToken) return listed;
+      const keepLegacy = !listed.some((tool) => ADMIN_DISCOVERY[tool.name] === true);
+      const head = tools.flatMap((tool) => {
+        const remote = listed.find((item) => item.name === tool.name);
+        if (remote) return [remote];
+        if (!keepLegacy) return [];
+        return [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }];
+      });
+      return [...head, ...listed.filter((tool) => !tools.some((item) => item.name === tool.name))];
+    }
+  } catch {
+    discoveredServerTools.delete(env.token);
+    if (runToken) throw new Error("阶段工具目录暂时不可用。");
+    toolDiscovery.set(env.token, "legacy");
+    return legacy;
+  }
+  discoveredServerTools.delete(env.token);
+  if (runToken) throw new Error("阶段工具目录暂时不可用。");
+  toolDiscovery.set(env.token, "legacy");
+  return legacy;
+}
+
+export function toolEnvFromProcess(source: NodeJS.ProcessEnv = process.env): ToolEnv {
+  return {
+    base: (source.FOLIO_BASE_URL || source.DESK_URL || "http://127.0.0.1:47321").replace(/\/$/, ""),
+    token: source.FOLIO_TOKEN || source.DESK_TOKEN || "",
+  };
+}
+
+export const tools = [
+  {
+    name: "list_my_tasks",
+    description: "列出这个令牌所属代理被分配的任务。不能看到别人的任务，也不能验收。",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "post_progress",
+    description: "为自己的任务记下进度和下一步。不会把任务标成完成。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string" },
+        note: { type: "string" },
+        nextAction: { type: "string" },
+      },
+      required: ["taskId", "note"],
+    },
+  },
+  {
+    name: "add_artifact",
+    description: "为自己的任务加上产物链接。",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: { type: "string" }, label: { type: "string" }, href: { type: "string" } },
+      required: ["taskId", "label", "href"],
+    },
+  },
+  {
+    name: "submit_for_review",
+    description: "把自己的任务提交给人验收。这不是完成。",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: { type: "string" }, note: { type: "string" } },
+      required: ["taskId"],
+    },
+  },
+] as const;
+
+export const extendedTools = [
+  { name: "get_task_context", description: "读取任务上下文。评论和阶段运行是最近 20 条预览。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "get_task_comments", description: "按 id 读取评论原文，或分页读取更早的评论。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, commentId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
+  { name: "get_stage_runs", description: "按 id 读取阶段运行原文，或分页读取更早的运行。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, runId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
+  { name: "get_linked_task", description: "读取本任务已关联的另一张任务。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, linkedTaskId: { type: "string" } }, required: ["linkedTaskId"] } },
+  { name: "add_comment", description: "给任务追加评论。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, body: { type: "string" } }, required: ["body"] } },
+  { name: "deliver_stage", description: "声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageRunId: { type: "string" }, summary: { type: "string" } } } },
+  { name: "get_inbox", description: "读取收件箱。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
+  { name: "list_projects", description: "列出项目。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
+  { name: "create_project", description: "创建项目。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
+  { name: "update_project", description: "更新项目。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id"] } },
+  { name: "list_templates", description: "列出流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
+  { name: "create_template", description: "创建流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" }, stages: { type: "array" } }, required: ["name", "stages"] } },
+  { name: "update_template", description: "更新流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" } }, required: ["id"] } },
+  { name: "list_tasks", description: "按条件列出任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, status: { type: "string" }, q: { type: "string" } } } },
+  { name: "create_task", description: "创建任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, title: { type: "string" } }, required: ["projectId", "title"] } },
+  { name: "update_task", description: "更新任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "start_workflow", description: "启动任务流程。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "approve_stage", description: "通过当前阶段。纯人工阶段需要令牌授权。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, summary: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "expectedRunId"] } },
+  { name: "reject_stage", description: "打回阶段。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, reason: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "reason", "expectedRunId"] } },
+  { name: "retry_stage", description: "重试当前阶段。仅 admin 令牌。待对账运行需 confirmUnreconciled、expectedRunId 与 expectedSpawnNonce。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, confirmUnreconciled: { type: "boolean" }, expectedRunId: { type: ["string", "null"] }, expectedSpawnNonce: { type: ["string", "null"] } }, required: ["taskId"] } },
+  { name: "link_tasks", description: "关联两张任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, targetTaskId: { type: "string" }, relation: { type: "string" } }, required: ["taskId", "targetTaskId", "relation"] } },
+  { name: "list_connections", description: "列出 Paseo 连接，不包含密码。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
+  { name: "ingest_external_event", description: "投递一条标准化外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { externalKey: { type: "string" }, eventType: { type: "string" }, title: { type: "string" } }, required: ["externalKey", "eventType", "title"] } },
+  { name: "list_external_events", description: "查看最近的外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { sourceId: { type: "string" }, status: { type: "string" }, limit: { type: "number" } } } },
+] as const;
+
+export async function callTool(name: string, args: Record<string, unknown>, env: ToolEnv): Promise<string> {
+  if (!env.token) throw new Error("缺少 FOLIO_TOKEN 或 DESK_TOKEN。");
+  if (name === "mark_done" || name === "accept_task") {
+    throw new Error("代理不能把任务标成完成。");
+  }
+  if (env.token.startsWith("folio_run_")) return forwardMcpTool(name, args, env);
+  if (name === "list_my_tasks") return JSON.stringify(await api(env, "GET", "/api/agent/v1/tasks"), null, 2);
+  if (name === "post_progress") {
+    return JSON.stringify(
+      await api(env, "POST", `/api/agent/v1/tasks/${need(args.taskId)}/progress`, {
+        note: need(args.note),
+        nextAction: args.nextAction,
+      }),
+      null,
+      2,
+    );
+  }
+  if (name === "submit_for_review") {
+    return JSON.stringify(
+      await api(env, "POST", `/api/agent/v1/tasks/${need(args.taskId)}/submit`, { note: args.note ?? "提交验收。" }),
+      null,
+      2,
+    );
+  }
+  if (name === "add_artifact") return callDeskRecord(args, env);
+  return forwardMcpTool(name, args, env);
+}
+
+async function callDeskRecord(args: Record<string, unknown>, env: ToolEnv): Promise<string> {
+  const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
+  const legacy = toolDiscovery.get(env.token) === "legacy";
+  if (!legacy) {
+    try {
+      return await forwardMcpTool("add_artifact", args, env);
+    } catch (error) {
+      if (!taskId || !mcpNotExecuted(error)) throw error;
+    }
+  } else if (!taskId) {
+    throw new Error("参数不完整。");
+  }
+  return JSON.stringify(await api(env, "POST", `/api/agent/v1/tasks/${taskId}/artifacts`, {
+    label: args.label,
+    href: args.href,
+  }), null, 2);
+}
+
+async function forwardMcpTool(name: string, args: Record<string, unknown>, env: ToolEnv): Promise<string> {
+  const body = await api(env, "POST", "/api/agent/v1/mcp", {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: args },
+  }) as { result?: { content?: Array<{ text?: string }>; isError?: boolean }; error?: { message?: string } };
+  if (body.error) throw new Error(body.error.message ?? "调用失败");
+  const text = body.result?.content?.[0]?.text ?? "";
+  if (body.result?.isError) throw new Error(text || "调用失败");
+  return text;
+}
+
+async function api(env: ToolEnv, method: string, pathname: string, body?: unknown): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await (env.fetchImpl ?? fetch)(`${env.base}${pathname}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${env.token}`,
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    throw httpFailure(error instanceof Error ? error.message : "网络错误", 0);
+  }
+  const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+  if (!response.ok) throw httpFailure(data.error?.message ?? `HTTP ${response.status}`, response.status);
+  return data;
+}
+
+function httpFailure(message: string, status: number): Error {
+  const error = new Error(message) as Error & { status: number };
+  error.status = status;
+  return error;
+}
+
+function mcpNotExecuted(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("status" in error)) return false;
+  const status = error.status;
+  return status === 404 || status === 501;
+}
+
+function need(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error("参数不完整。");
+  return value.trim();
+}
+

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source=${BASH_SOURCE[0]}
+while [ -L "$source" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$source")" && pwd -P)
+  target=$(readlink "$source")
+  case $target in
+    /*) source=$target ;;
+    *) source=$dir/$target ;;
+  esac
+done
+here=$(CDPATH= cd -- "$(dirname -- "$source")" && pwd -P)
+root=$(CDPATH= cd -- "$here/.." && pwd -P)
+exec "$root/node_modules/.bin/tsx" "$here/folioctl.ts" "$@"

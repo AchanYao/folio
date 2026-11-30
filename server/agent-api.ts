@@ -1,0 +1,550 @@
+import { rm } from "node:fs/promises";
+import type { Context, Hono } from "hono";
+import type { TaskStatus } from "@shared/types.js";
+import type { DeskAgentActor, FolioActor, FolioVariables } from "./actors.js";
+import {
+  approveTaskStage,
+  createLink,
+  createProject,
+  createTaskAndMaybeStart,
+  createTemplate,
+  deleteLink,
+  deleteProject,
+  deleteTask,
+  deleteTemplate,
+  filteredTasks,
+  rejectTaskStage,
+  retryTask,
+  seedTemplates,
+  startTask,
+  updateLink,
+  updateProject,
+  saveTaskUpdate,
+  updateTemplate,
+  type AdminOptions,
+} from "./agent-admin.js";
+import { mountAgentMcp } from "./agent-mcp.js";
+import { assertStageRunCurrent } from "./workflow-api.js";
+import {
+  addTaskComment,
+  buildTaskContext,
+  deliverForActor,
+  linkedTaskContext,
+  listVisibleTasks,
+  readStageRuns,
+  readTaskComments,
+  requireTaskAccess,
+} from "./agent-ops.js";
+import { hashToken, newId } from "./crypto.js";
+import type { DeskStore } from "./db.js";
+import { HttpError } from "./errors.js";
+import { readExplained } from "./paseo/explain.js";
+import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
+import { buildInbox } from "./domain/inbox.js";
+import {
+  presentActivity,
+  presentArtifact,
+  presentAssociation,
+  presentAttachment,
+  presentComment,
+  presentDispatch,
+  presentProject,
+  presentStageRun,
+  presentTask,
+  presentTaskLink,
+  presentTaskStage,
+  presentTemplate,
+} from "./present.js";
+import type { ConnectionSecrets } from "./secrets.js";
+import { SUGGESTED_DAEMON_URL } from "@shared/types.js";
+import { AttachmentStorageError } from "./storage/attachments.js";
+import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
+import { persistTaskAttachment, sendTaskAttachment } from "./workflow-api.js";
+
+export type AgentApiOptions = AdminOptions & EventApiOptions & {
+  secrets: ConnectionSecrets;
+};
+
+export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono<E>, opts: AgentApiOptions): void {
+  app.use("/api/agent/v1/*", async (c, next) => {
+    if (c.req.method === "GET" && c.req.path === "/api/agent/v1/mcp") {
+      c.header("Allow", "POST");
+      return c.body(null, 405);
+    }
+    const header = c.req.header("authorization") ?? "";
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    if (!match?.[1]) throw new HttpError(401, "agent_auth", "代理接口需要 Bearer 令牌。浏览器会话不能代替它。");
+    const raw = match[1].trim();
+    if (raw.startsWith("folio_run_")) {
+      const run = opts.store.findRunTokenByHash(hashToken(raw));
+      if (!run) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+      assertStageRunCurrent(opts.store, run.task_id, run.stage_run_id, run.id);
+      c.set("folioActor", { kind: "run", taskId: run.task_id, stageRunId: run.stage_run_id, tokenId: run.id, name: run.actor_name });
+      await next();
+      return;
+    }
+    const token = opts.store.findTokenByHash(hashToken(raw));
+    if (!token) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    const identity = opts.store.getIdentityByKey(token.agent_key);
+    if (!identity) throw new HttpError(401, "agent_auth", "令牌对应的代理身份不存在。");
+    if (token.scope !== "task_worker" && token.scope !== "admin") throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    c.set("folioActor", {
+      kind: "agent",
+      scope: token.scope,
+      name: identity.display_name,
+      agentKey: identity.agent_key,
+      tokenId: token.id,
+      canApproveHumanStages: token.scope === "admin" && token.can_approve_human_stages === 1,
+    });
+    await next();
+  });
+
+  app.get("/api/agent/v1/tasks", (c) => {
+    const actor = actorOf(c);
+    const tasks = actor.kind === "agent" && actor.scope === "admin"
+      ? filteredTasks(opts.store, {
+          projectId: queryOf(c.req.query("projectId")),
+          status: queryOf(c.req.query("status")),
+          q: queryOf(c.req.query("q")),
+        })
+      : listVisibleTasks(opts.store, actor, {});
+    return c.json({ tasks: tasks.map(presentTask) });
+  });
+
+  app.get("/api/agent/v1/tasks/:id/context", (c) => {
+    const actor = actorOf(c);
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    return c.json(buildTaskContext(opts.store, task.id));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
+    const actor = actorOf(c);
+    return c.json(readTaskComments(opts.store, actor, c.req.param("id"), { commentId: c.req.param("commentId") }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/comments", (c) => {
+    const actor = actorOf(c);
+    return c.json(readTaskComments(opts.store, actor, c.req.param("id"), {
+      limit: c.req.query("limit"),
+      beforeId: c.req.query("beforeId"),
+      full: c.req.query("full"),
+    }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/runs/:runId", (c) => {
+    const actor = actorOf(c);
+    return c.json(readStageRuns(opts.store, actor, c.req.param("id"), { runId: c.req.param("runId") }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/runs", (c) => {
+    const actor = actorOf(c);
+    return c.json(readStageRuns(opts.store, actor, c.req.param("id"), {
+      limit: c.req.query("limit"),
+      beforeId: c.req.query("beforeId"),
+      full: c.req.query("full"),
+    }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId", (c) => {
+    const actor = actorOf(c);
+    return c.json(linkedTaskContext(opts.store, actor, c.req.param("id"), c.req.param("linkedTaskId")));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId", async (c) => {
+    const actor = actorOf(c);
+    const taskId = c.req.param("id");
+    const linkedTaskId = c.req.param("linkedTaskId");
+    requireTaskAccess(opts.store, taskId, actor);
+    const linked = opts.store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
+    if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
+    const row = opts.store.getAttachment(c.req.param("attId"));
+    if (!row || row.task_id !== linkedTaskId) throw new HttpError(404, "not_found", "附件不存在。");
+    return sendTaskAttachment(c, opts, linkedTaskId, row.id);
+  });
+
+  app.get("/api/agent/v1/tasks/:id", (c) => {
+    const actor = actorOf(c);
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    return c.json(taskDetail(opts.store, task.id));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/comments", async (c) => {
+    const actor = actorOf(c);
+    const body = await readJson(c);
+    recheckRun(opts.store, actor);
+    return c.json({ comment: presentComment(addTaskComment(opts.store, actor, c.req.param("id"), body.body)) }, 201);
+  });
+
+  app.post("/api/agent/v1/tasks/:id/attachments", async (c) => {
+    const actor = actorOf(c);
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    let parsed;
+    try {
+      parsed = await parseStreamingUpload(c.req.raw);
+    } catch (error) {
+      throw uploadFailure(error);
+    }
+    try {
+      if (parsed.size === 0) throw new HttpError(400, "bad_file", "附件是空的。");
+      const row = await persistTaskAttachment(opts, {
+        taskId: task.id,
+        stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+        uploadedByType: "agent",
+        uploadedByName: actor.name,
+        filename: parsed.filename,
+        mime: parsed.mime,
+        filePath: parsed.filePath,
+        size: parsed.size,
+        sha256: parsed.sha256,
+        tokenId: actor.kind === "run" ? actor.tokenId : null,
+      });
+      return c.json({ attachment: presentAttachment(row) }, 201);
+    } finally {
+      await rm(parsed.dir, { recursive: true, force: true });
+    }
+  });
+
+  app.get("/api/agent/v1/tasks/:id/attachments/:attId", async (c) => {
+    const actor = actorOf(c);
+    requireTaskAccess(opts.store, c.req.param("id"), actor);
+    return sendTaskAttachment(c, opts, c.req.param("id"), c.req.param("attId"));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/deliver", async (c) => {
+    const actor = actorOf(c);
+    const body = await readJson(c);
+    recheckRun(opts.store, actor);
+    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body);
+    return c.json({ task: presentTask(task) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/reject", async (c) => {
+    const actor = actorOf(c);
+    if (actor.kind !== "run") throw new HttpError(403, "forbidden", "只有阶段令牌可以自动打回。");
+    if (actor.taskId !== c.req.param("id")) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    const body = await readJson(c);
+    await opts.engine.rejectByRunToken(actor, { reason: body.reason, targetStageId: body.targetStageId });
+    const task = opts.store.getTask(actor.taskId);
+    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    return c.json({ task: presentTask(task) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/progress", async (c) => {
+    const actor = actorOf(c);
+    const body = await readLoose(c);
+    recheckRun(opts.store, actor);
+    if ("status" in body || body.done === true) throw new HttpError(403, "human_accept_required", "代理不能改任务状态，也不能把自己标成完成。");
+    const note = text(body.note, "进度", 1, 4000);
+    const now = new Date().toISOString();
+    const taskId = c.req.param("id");
+    opts.store.transaction(() => {
+      const task = requireTaskAccess(opts.store, taskId, actor);
+      if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
+      const nextStatus: TaskStatus = task.status === "backlog" || task.status === "ready" ? "in_progress" : task.status;
+      opts.store.updateTask(task.id, {
+        status: nextStatus,
+        ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
+        updated_at: now,
+      });
+      record(opts.store, task.id, actor, "progress", note);
+    });
+    return c.json({ task: presentTask(opts.store.getTask(taskId)!) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/artifacts", async (c) => {
+    const actor = actorOf(c);
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    const body = await readLoose(c);
+    recheckRun(opts.store, actor);
+    const row = {
+      id: newId("art"),
+      task_id: task.id,
+      label: text(body.label, "产物名称", 1, 120),
+      href: hrefOf(body.href),
+      created_by: actor.name,
+      created_at: new Date().toISOString(),
+    };
+    opts.store.insertArtifact(row);
+    record(opts.store, task.id, actor, "artifact", `提交产物：${row.label}`);
+    return c.json({ artifact: presentArtifact(row) }, 201);
+  });
+
+  app.post("/api/agent/v1/tasks/:id/submit", async (c) => {
+    const actor = actorOf(c);
+    const body = await readLoose(c);
+    const note = text(body.note ?? "提交验收。", "说明", 0, 2000);
+    const now = new Date().toISOString();
+    const taskId = c.req.param("id");
+    opts.store.transaction(() => {
+      const task = requireTaskAccess(opts.store, taskId, actor);
+      if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，不能再次提交成完成。");
+      if (opts.store.taskHasStages(task.id)) {
+        throw new HttpError(409, "workflow_managed", "有流程的任务不能用旧提交入口改成待验收。");
+      }
+      opts.store.updateTask(task.id, { status: "awaiting_review", updated_at: now });
+      record(opts.store, task.id, actor, "submitted", note || "提交验收。等待人决定，不是完成。");
+    });
+    return c.json({ task: presentTask(opts.store.getTask(taskId)!) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/accept", (c) => {
+    actorOf(c);
+    throw new HttpError(403, "human_accept_required", "验收只能由人在界面上完成。");
+  });
+
+  app.post("/api/agent/v1/tasks/:id/done", (c) => {
+    actorOf(c);
+    throw new HttpError(403, "human_accept_required", "没有把任务标成完成的代理接口。");
+  });
+
+  app.get("/api/agent/v1/inbox", (c) => {
+    requireAdmin(c);
+    return c.json({ items: buildInbox(opts.store) });
+  });
+
+  app.get("/api/agent/v1/projects", (c) => {
+    requireAdmin(c);
+    return c.json({ projects: opts.store.listProjects().map((row) => presentProject(opts.store, row)) });
+  });
+
+  app.post("/api/agent/v1/projects", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ project: presentProject(opts.store, createProject(opts.store, body)) }, 201);
+  });
+
+  app.patch("/api/agent/v1/projects/:id", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ project: presentProject(opts.store, await updateProject(opts, c.req.param("id"), body)) });
+  });
+
+  app.delete("/api/agent/v1/projects/:id", async (c) => {
+    requireAdmin(c);
+    await deleteProject(opts, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/agent/v1/templates", (c) => {
+    requireAdmin(c);
+    return c.json({ templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
+  });
+
+  app.post("/api/agent/v1/templates/seed-defaults", (c) => {
+    requireAdmin(c);
+    const seeded = seedTemplates(opts.store);
+    return c.json({ template: presentTemplate(opts.store, seeded.row), created: seeded.created }, seeded.created ? 201 : 200);
+  });
+
+  app.post("/api/agent/v1/templates", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ template: presentTemplate(opts.store, createTemplate(opts.store, body)) }, 201);
+  });
+
+  app.get("/api/agent/v1/templates/:id", (c) => {
+    requireAdmin(c);
+    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json({ template: presentTemplate(opts.store, row) });
+  });
+
+  app.patch("/api/agent/v1/templates/:id", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ template: presentTemplate(opts.store, updateTemplate(opts.store, c.req.param("id"), body)) });
+  });
+
+  app.delete("/api/agent/v1/templates/:id", (c) => {
+    requireAdmin(c);
+    deleteTemplate(opts.store, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/agent/v1/tasks", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    const created = await createTaskAndMaybeStart(opts, actor, body);
+    return c.json({
+      task: presentTask(created.task),
+      started: created.started,
+      ...(created.startError ? { startError: created.startError } : {}),
+    }, 201);
+  });
+
+  app.patch("/api/agent/v1/tasks/:id", async (c) => {
+    const body = await readJson(c);
+    const actor = actorOf(c);
+    if (actor.kind === "run") {
+      if (c.req.param("id") !== actor.taskId) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+      return c.json(await opts.engine.updateTaskContentByRun(actor, body));
+    }
+    const admin = requireAdmin(c);
+    return c.json({ task: presentTask(await saveTaskUpdate(opts, admin, c.req.param("id"), body)) });
+  });
+
+  app.delete("/api/agent/v1/tasks/:id", async (c) => {
+    requireAdmin(c);
+    await deleteTask(opts, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/start", async (c) => {
+    const actor = requireAdmin(c);
+    return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"))) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/stages/:stageId/approve", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(await approveTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/stages/:stageId/reject", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(await rejectTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/retry", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(await retryTask(opts, actor, c.req.param("id"), body)) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/links", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    const row = await createLink(opts, actor, c.req.param("id"), body);
+    return c.json({ link: presentTaskLink(opts.store, row, c.req.param("id")) }, 201);
+  });
+
+  app.patch("/api/agent/v1/tasks/:id/links/:linkId", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    const row = await updateLink(opts, c.req.param("id"), c.req.param("linkId"), body);
+    return c.json({ link: presentTaskLink(opts.store, row, c.req.param("id")) });
+  });
+
+  app.delete("/api/agent/v1/tasks/:id/links/:linkId", async (c) => {
+    requireAdmin(c);
+    await deleteLink(opts, c.req.param("id"), c.req.param("linkId"));
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/agent/v1/connections", (c) => {
+    requireAdmin(c);
+    return c.json({ connections: opts.bridge.view(), suggestedUrl: SUGGESTED_DAEMON_URL });
+  });
+
+  app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
+    requireAdmin(c);
+    const id = c.req.param("id");
+    if (!opts.store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    try {
+      return c.json(await opts.bridge.listCatalog(id));
+    } catch (error) {
+      const explained = readExplained(error);
+      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      throw new HttpError(502, "paseo_unavailable", "暂时读不到这台 Paseo 的目录。");
+    }
+  });
+
+  app.get("/api/agent/v1/schedules", async (c) => {
+    requireAdmin(c);
+    const connectionId = queryOf(c.req.query("connectionId"));
+    if (connectionId && !opts.store.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
+    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
+  });
+
+  mountAgentEventRoutes(app, opts, (c) => requireAdmin(c));
+  mountAgentMcp(app, opts);
+}
+
+function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioActor {
+  return c.get("folioActor");
+}
+
+function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>): DeskAgentActor {
+  const actor = actorOf(c);
+  if (actor.kind !== "agent" || actor.scope !== "admin") throw new HttpError(403, "admin_required", "这个接口只对 admin 令牌开放。");
+  return actor;
+}
+
+function taskDetail(store: DeskStore, id: string) {
+  const task = store.getTask(id);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return {
+    task: presentTask(task),
+    artifacts: store.listArtifacts(id).map(presentArtifact),
+    activity: store.listActivity(id).map(presentActivity),
+    associations: store.listAssociations(id).map(presentAssociation),
+    dispatches: store.listDispatches(id).map(presentDispatch),
+    stages: store.listTaskStages(id).map(presentTaskStage),
+    runs: store.listStageRuns(id).map(presentStageRun),
+    comments: store.listComments(id).map(presentComment),
+    attachments: store.listAttachments(id).map(presentAttachment),
+    links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
+  };
+}
+
+function record(store: DeskStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
+  store.insertActivity({
+    id: newId("act"),
+    task_id: taskId,
+    actor_type: "agent",
+    actor_name: actor.name,
+    kind,
+    body,
+    created_at: new Date().toISOString(),
+  });
+}
+
+function uploadFailure(error: unknown): HttpError {
+  if (error instanceof HttpError) return error;
+  if (error instanceof MultipartReadError) return new HttpError(error.status, error.code, error.message);
+  if (error instanceof AttachmentStorageError) {
+    const tooLarge = error.message.includes("25");
+    return new HttpError(tooLarge ? 413 : 400, tooLarge ? "too_large" : "bad_file", error.message);
+  }
+  return new HttpError(502, "storage_unavailable", "附件存储暂时不可用。");
+}
+
+function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
+  return readJsonObject(c.req.raw, MAX_JSON_BYTES);
+}
+
+function recheckRun(store: DeskStore, actor: FolioActor): void {
+  if (actor.kind !== "run") return;
+  assertStageRunCurrent(store, actor.taskId, actor.stageRunId, actor.tokenId);
+}
+
+async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
+  try {
+    return await readJsonObject(c.req.raw, MAX_JSON_BYTES);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 413) throw error;
+    return {};
+  }
+}
+
+function text(value: unknown, label: string, min: number, max: number): string {
+  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
+  const trimmed = value.trim();
+  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
+  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
+  return trimmed;
+}
+
+function hrefOf(value: unknown): string {
+  const href = text(value, "链接", 1, 2000);
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+  return href;
+}
+
+function queryOf(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}

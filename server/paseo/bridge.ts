@@ -1,0 +1,956 @@
+import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
+import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
+import type { HostSchedulesDto, NormalizedAgent, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
+import type { DeskStore } from "../db.js";
+import { HttpError } from "../errors.js";
+import type { ConnectionSecrets } from "../secrets.js";
+import { redactSensitiveText } from "../redact.js";
+import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
+import { completeCatalogProjects, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, SwitchAgentModelOptions } from "./official.js";
+import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
+import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
+import { relayPlace } from "./target.js";
+
+export type AgentView = NormalizedAgent & {
+  snapshot: SnapshotFreshness;
+  execution: ExecutionKind;
+  label: string;
+};
+
+export type ConnectionRuntimeView = {
+  id: string;
+  name: string;
+  url: string;
+  transport: "direct" | "relay";
+  place: string;
+  hasPassword: boolean;
+  hasRelayKey: boolean;
+  watchEnabled: boolean;
+  injectFolioMcp: boolean;
+  connection: ConnectionPhase;
+  subscription: SubscriptionPhase;
+  freshness: SnapshotFreshness;
+  observedAt: string | null;
+  retrying: boolean;
+  nextRetryAt: string | null;
+  retryAttempt: number;
+  lastError: ExplainedError | null;
+  compatWarning: string | null;
+  agents: AgentView[];
+};
+
+type Runtime = {
+  session: DeskSession | null;
+  release: (() => Promise<void>) | null;
+  connection: ConnectionPhase;
+  disconnectReason?: string;
+  snapshotReady: boolean;
+  announced: boolean;
+  subscription: SubscriptionPhase;
+  observedAt: string | null;
+  agents: Map<string, NormalizedAgent>;
+  lastError: ExplainedError | null;
+  compatWarning: string | null;
+  poll?: NodeJS.Timeout;
+  retryTimer?: NodeJS.Timeout;
+  retryAttempt: number;
+  nextRetryAt: string | null;
+  watchGen: number;
+  // Endpoint generation of the watch session and its cached snapshots.
+  endpointGeneration: number;
+};
+
+const PHASES = new Set<ConnectionPhase>(["idle", "connecting", "connected", "disconnected", "disposed", "error"]);
+const TERMINAL_CONNECT_CODES: Record<string, true> = {
+  auth_rejected: true,
+  relay_key_missing: true,
+  relay_key_invalid: true,
+  daemon_capability: true,
+};
+const RETRY_BASE_MS = 2_000;
+const RETRY_MAX_MS = 60_000;
+
+function isTerminalConnectError(error: ExplainedError): boolean {
+  return Boolean(TERMINAL_CONNECT_CODES[error.code]);
+}
+
+function isListTimeout(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "schedule_list_timeout");
+}
+
+export type PaseoBridgeOptions = {
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+  scheduleListTimeoutMs?: number;
+};
+
+export class PaseoBridge {
+  private runtimes = new Map<string, Runtime>();
+  private tails = new Set<Promise<void>>();
+  private agentListeners = new Set<(connectionId: string, agents: NormalizedAgent[]) => void>();
+  private onlineListeners = new Set<(connectionId: string) => void>();
+  private opener: (config: OpenConfig) => DeskSession;
+  private retryBaseMs: number;
+  private retryMaxMs: number;
+  private scheduleListTimeoutMs: number;
+  private closed = false;
+
+  constructor(
+    private store: DeskStore,
+    private secrets: ConnectionSecrets,
+    opener: (config: OpenConfig) => DeskSession = openLiveSession,
+    options: PaseoBridgeOptions = {},
+  ) {
+    this.opener = opener;
+    this.retryBaseMs = Math.max(10, options.retryBaseMs ?? RETRY_BASE_MS);
+    this.retryMaxMs = Math.max(this.retryBaseMs, options.retryMaxMs ?? RETRY_MAX_MS);
+    this.scheduleListTimeoutMs = Math.max(1, options.scheduleListTimeoutMs ?? 8_000);
+  }
+
+  track(work: Promise<void>): void {
+    this.tails.add(work);
+    void work.finally(() => this.tails.delete(work));
+  }
+
+  async drain(): Promise<void> {
+    await Promise.all([...this.tails]);
+  }
+
+  knownSecrets(): string[] {
+    return this.secrets.allValues();
+  }
+
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    await Promise.all([...this.runtimes.keys()].map((id) => this.unwatch(id, false)));
+  }
+
+  async restoreWatches(): Promise<void> {
+    const jobs = this.store
+      .listConnections()
+      .filter((connection) => connection.watch_enabled)
+      .map(async (connection) => {
+        try {
+          await this.watch(connection.id);
+        } catch (error) {
+          const runtime = this.runtime(connection.id);
+          runtime.lastError = this.scrub(connection.id, error);
+          if (runtime.connection !== "connecting") runtime.connection = "error";
+          runtime.snapshotReady = false;
+          runtime.announced = false;
+        }
+      });
+    await Promise.allSettled(jobs);
+  }
+
+  view(): ConnectionRuntimeView[] {
+    return this.store.listConnections().map((connection) => this.viewOne(connection.id));
+  }
+
+  viewOne(id: string): ConnectionRuntimeView {
+    const connection = this.store.getConnection(id);
+    if (!connection) {
+      throw new Error("missing connection");
+    }
+    const runtime = this.runtimes.get(id);
+    const stored = this.store.listObservations(id);
+    const agents = runtime && runtime.agents.size > 0 ? [...runtime.agents.values()] : stored.map((row) => JSON.parse(row.payload_json) as NormalizedAgent);
+    const observedAt = runtime?.observedAt ?? stored[0]?.observed_at ?? null;
+    const connectionPhase = runtime?.connection ?? "idle";
+    const subscription = runtime?.subscription ?? "none";
+    const ever = agents.length > 0 || Boolean(observedAt);
+    const freshness: SnapshotFreshness = !ever
+      ? "none"
+      : connectionPhase === "connected" && subscription === "healthy"
+        ? "live"
+        : "stale";
+    const transport = connection.transport === "relay" ? "relay" : "direct";
+    const place = transport === "relay" ? relayPlace(connection.url) : connection.url;
+    return {
+      id: connection.id,
+      name: connection.name,
+      url: place,
+      transport,
+      place,
+      hasPassword: this.secrets.has(connection.id),
+      hasRelayKey: Boolean(this.secrets.getDaemonKey(connection.id)),
+      watchEnabled: connection.watch_enabled === 1,
+      injectFolioMcp: connection.inject_folio_mcp === 1,
+      connection: connectionPhase,
+      subscription,
+      freshness,
+      observedAt,
+      retrying: Boolean(runtime?.retryTimer || runtime?.nextRetryAt),
+      nextRetryAt: runtime?.nextRetryAt ?? null,
+      retryAttempt: runtime?.retryAttempt ?? 0,
+      lastError: runtime?.lastError ?? null,
+      compatWarning: runtime?.compatWarning ?? null,
+      agents: agents.map((agent) => {
+        const safe = this.redactAgent(agent);
+        const liveness = deriveLiveness({
+          connection: connectionPhase,
+          subscription,
+          everObserved: true,
+          agent: safe,
+        });
+        return { ...safe, snapshot: liveness.snapshot, execution: liveness.execution, label: liveness.label };
+      }),
+    };
+  }
+
+  async test(id: string): Promise<{ ok: true; agentCount: number; compatWarning: string | null } | { ok: false; error: ExplainedError }> {
+    const connection = this.requireConnection(id);
+    let session: DeskSession;
+    try {
+      session = this.opener(this.openConfig(id, connection, `folio-test-${id}`, false));
+    } catch (error) {
+      return { ok: false, error: this.scrub(id, error) };
+    }
+    try {
+      await session.connect();
+      this.rememberServerId(id, session, connection.endpoint_generation);
+      const agents = await session.listAgents();
+      return { ok: true, agentCount: agents.length, compatWarning: session.compatWarning };
+    } catch (error) {
+      return { ok: false, error: this.scrub(id, error) };
+    } finally {
+      await session.close().catch(() => undefined);
+    }
+  }
+
+  async watch(id: string): Promise<void> {
+    const connection = this.requireConnection(id);
+    this.store.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
+    await this.unwatch(id, false);
+    const runtime = this.runtime(id);
+    const gen = ++runtime.watchGen;
+    this.clearRetry(runtime);
+    runtime.connection = "connecting";
+    runtime.subscription = "none";
+    runtime.lastError = null;
+    runtime.snapshotReady = false;
+    runtime.announced = false;
+    let session: DeskSession | null = null;
+    try {
+      session = this.opener(this.openConfig(id, connection, `folio-watch-${id}`));
+      if (this.closed || runtime.watchGen !== gen) {
+        await session.close().catch(() => undefined);
+        return;
+      }
+      runtime.session = session;
+      runtime.endpointGeneration = connection.endpoint_generation;
+      await session.connect();
+      if (this.closed || runtime.watchGen !== gen) {
+        await session.close().catch(() => undefined);
+        return;
+      }
+      this.rememberServerId(id, session, connection.endpoint_generation);
+      runtime.connection = this.phase(session.getConnectionState().status);
+      const release = await session.subscribeAgents(
+        (agents) => this.publish(id, agents, "healthy", gen),
+        (phase, warning) => {
+          const current = this.runtimes.get(id);
+          if (!current || current.watchGen !== gen) return;
+          current.subscription = phase;
+          if (warning) current.compatWarning = warning;
+        },
+      );
+      if (this.closed || runtime.watchGen !== gen) {
+        await release().catch(() => undefined);
+        await session.close().catch(() => undefined);
+        return;
+      }
+      runtime.release = release;
+      runtime.compatWarning = session.compatWarning;
+      runtime.connection = "connected";
+      runtime.snapshotReady = true;
+      runtime.retryAttempt = 0;
+      runtime.nextRetryAt = null;
+      this.notifyOnline(id);
+      this.store.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
+      this.poll(id);
+    } catch (error) {
+      const explained = this.scrub(id, error);
+      if (session) await session.close().catch(() => undefined);
+      if (this.closed || runtime.watchGen !== gen) return;
+      runtime.subscription = "error";
+      runtime.lastError = explained;
+      runtime.session = null;
+      if (isTerminalConnectError(explained)) {
+        runtime.connection = "error";
+        runtime.retryAttempt = 0;
+        runtime.nextRetryAt = null;
+        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+      } else {
+        runtime.connection = "connecting";
+        this.scheduleRetry(id, gen);
+      }
+      throw Object.assign(new Error(explained.message), { explained });
+    }
+  }
+
+  async unwatch(id: string, persist = true): Promise<void> {
+    const runtime = this.runtimes.get(id);
+    if (!runtime) {
+      if (persist && this.store.getConnection(id)) {
+        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+      }
+      return;
+    }
+    runtime.watchGen += 1;
+    this.clearRetry(runtime);
+    runtime.retryAttempt = 0;
+    clearInterval(runtime.poll);
+    runtime.poll = undefined;
+    const release = runtime.release;
+    const session = runtime.session;
+    runtime.release = null;
+    runtime.session = null;
+    runtime.subscription = "none";
+    runtime.connection = "disconnected";
+    runtime.snapshotReady = false;
+    runtime.announced = false;
+    runtime.agents.clear();
+    runtime.observedAt = null;
+    runtime.endpointGeneration = -1;
+    if (release) await release().catch(() => undefined);
+    if (session) await session.close().catch(() => undefined);
+    if (persist && this.store.getConnection(id)) {
+      this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+    }
+  }
+
+  async inspect(connectionId: string, agentId: string): Promise<NormalizedAgent | null> {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!connection || (runtime && runtime.endpointGeneration !== connection.endpoint_generation)) return null;
+    if (!runtime?.session || runtime.connection !== "connected") {
+      const stored = this.store.getObservation(connectionId, agentId);
+      return stored ? this.redactAgent(JSON.parse(stored.payload_json) as NormalizedAgent) : null;
+    }
+    const watchGen = runtime.watchGen;
+    const endpointGeneration = runtime.endpointGeneration;
+    const fresh = await runtime.session.refreshAgent(agentId);
+    const still = this.runtimes.get(connectionId);
+    const current = this.store.getConnection(connectionId);
+    if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return null;
+    if (!fresh) return null;
+    const clean = this.redactAgent(fresh);
+    still.agents.set(clean.id, clean);
+    this.persist(connectionId, still);
+    return clean;
+  }
+
+  cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null {
+    const runtime = this.runtimes.get(connectionId);
+    if (!runtime) return null;
+    const current = this.store.getConnection(connectionId);
+    if (!current || current.endpoint_generation !== runtime.endpointGeneration) return null;
+    return runtime.agents.get(agentId) ?? null;
+  }
+
+  async send(
+    connectionId: string,
+    agentId: string,
+    text: string,
+    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
+  ): Promise<void> {
+    const session = this.requireLive(connectionId);
+    await session.send(agentId, text, options);
+  }
+
+  async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
+    const session = this.requireLive(connectionId);
+    return session.waitForFinish(agentId, timeoutMs);
+  }
+
+  async createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }> {
+    const session = this.requireLive(connectionId);
+    const endpointGeneration = this.runtimes.get(connectionId)?.endpointGeneration ?? -1;
+    if (endpointGeneration !== expectedEndpointGeneration || this.store.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) {
+      throw new Error("连接端点已变更，这次创建没有发送。");
+    }
+    const created = await session.createAgent(options);
+    return { ...created, endpointGeneration };
+  }
+
+  async getBranchSuggestions(connectionId: string, cwd: string): Promise<BranchSuggestions> {
+    return this.requireLive(connectionId).getBranchSuggestions({ cwd, limit: 200 });
+  }
+
+  async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions): Promise<void> {
+    await this.requireLive(connectionId).switchAgentModel(agentId, options);
+  }
+
+  async listCatalog(connectionId: string): Promise<PaseoCatalog> {
+    try {
+      const live = this.runtimes.get(connectionId);
+      if (live?.session && live.connection === "connected") {
+        const current = this.store.getConnection(connectionId);
+        if (current && live.endpointGeneration === current.endpoint_generation) {
+          this.rememberServerId(connectionId, live.session, live.endpointGeneration);
+        }
+        return this.redactCatalog(await live.session.listCatalog());
+      }
+      const connection = this.requireConnection(connectionId);
+      const session = this.opener(this.openConfig(connectionId, connection, `folio-catalog-${connectionId}`, false));
+      try {
+        await session.connect();
+        this.rememberServerId(connectionId, session, connection.endpoint_generation);
+        return this.redactCatalog(await session.listCatalog());
+      } finally {
+        await session.close().catch(() => undefined);
+      }
+    } catch (error) {
+      const explained = this.scrub(connectionId, error);
+      throw Object.assign(new Error(explained.message), { explained, code: explained.code });
+    }
+  }
+
+  async listAllSchedules(connectionId?: string): Promise<HostSchedulesDto[]> {
+    const connections = this.store.listConnections().filter((item) => !connectionId || item.id === connectionId);
+    return Promise.all(connections.map(async (connection) => {
+      if (!this.isLive(connection.id)) {
+        return { connectionId: connection.id, connectionName: connection.name, online: false, error: "宿主机当前未连接。", schedules: [] };
+      }
+      try {
+        const schedules = await this.listSchedulesBounded(this.requireLive(connection.id));
+        return {
+          connectionId: connection.id,
+          connectionName: connection.name,
+          online: true,
+          error: null,
+          schedules: schedules.map((item) => this.scheduleSummary(connection.id, connection.name, item)),
+        };
+      } catch (error) {
+        if (isListTimeout(error)) {
+          return {
+            connectionId: connection.id,
+            connectionName: connection.name,
+            online: false,
+            error: "读取定时任务超时，该宿主机未及时应答。",
+            schedules: [],
+          };
+        }
+        const code = this.readCode(error);
+        return {
+          connectionId: connection.id,
+          connectionName: connection.name,
+          online: false,
+          error: code === "not_live" ? "宿主机当前未连接。" : this.scheduleFailureText(error),
+          schedules: [],
+        };
+      }
+    }));
+  }
+
+  async listHostSchedules(connectionId: string): Promise<ScheduleSummaryDto[]> {
+    const connection = this.requireConnection(connectionId);
+    const schedules = await this.withSchedule(connectionId, (session) => session.listSchedules());
+    return schedules.map((item) => this.scheduleSummary(connection.id, connection.name, item));
+  }
+
+  async inspectSchedule(connectionId: string, scheduleId: string): Promise<ScheduleDetailDto> {
+    const connection = this.requireConnection(connectionId);
+    const schedule = await this.withSchedule(connectionId, (session) => session.inspectSchedule(scheduleId));
+    return presentSchedule(connection.id, connection.name, schedule, this.knownSecrets());
+  }
+
+  async scheduleLogs(connectionId: string, scheduleId: string): Promise<ScheduleRunDto[]> {
+    this.requireConnection(connectionId);
+    const runs = await this.withSchedule(connectionId, (session) => session.scheduleLogs(scheduleId));
+    return runs.map((run) => presentRun(run, this.knownSecrets()));
+  }
+
+  async createSchedule(connectionId: string, input: ScheduleCreateInput): Promise<ScheduleSummaryDto> {
+    const connection = this.requireConnection(connectionId);
+    const schedule = await this.withSchedule(connectionId, (session) => session.createSchedule(input), "write");
+    return this.scheduleSummary(connection.id, connection.name, schedule);
+  }
+
+  async updateSchedule(connectionId: string, scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleSummaryDto> {
+    const connection = this.requireConnection(connectionId);
+    const schedule = await this.withSchedule(connectionId, (session) => session.updateSchedule(scheduleId, input), "write");
+    return this.scheduleSummary(connection.id, connection.name, schedule);
+  }
+
+  async pauseSchedule(connectionId: string, scheduleId: string): Promise<ScheduleSummaryDto> {
+    const connection = this.requireConnection(connectionId);
+    const schedule = await this.withSchedule(connectionId, (session) => session.pauseSchedule(scheduleId), "write");
+    return this.scheduleSummary(connection.id, connection.name, schedule);
+  }
+
+  async resumeSchedule(connectionId: string, scheduleId: string): Promise<ScheduleSummaryDto> {
+    const connection = this.requireConnection(connectionId);
+    const schedule = await this.withSchedule(connectionId, (session) => session.resumeSchedule(scheduleId), "write");
+    return this.scheduleSummary(connection.id, connection.name, schedule);
+  }
+
+  async runScheduleOnce(connectionId: string, scheduleId: string): Promise<{ schedule: ScheduleSummaryDto; triggered: true; run: ScheduleRunDto | null }> {
+    const connection = this.requireConnection(connectionId);
+    const result = await this.withSchedule(connectionId, (session) => session.runScheduleOnce(scheduleId), "write");
+    return {
+      schedule: this.scheduleSummary(connection.id, connection.name, result.schedule),
+      triggered: true,
+      run: result.run ? presentRun(result.run, this.knownSecrets()) : null,
+    };
+  }
+
+  async deleteSchedule(connectionId: string, scheduleId: string): Promise<void> {
+    this.requireConnection(connectionId);
+    await this.withSchedule(connectionId, (session) => session.deleteSchedule(scheduleId), "write");
+  }
+
+  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void {
+    this.agentListeners.add(listener);
+    return () => {
+      this.agentListeners.delete(listener);
+    };
+  }
+
+  onConnectionOnline(listener: (connectionId: string) => void): () => void {
+    this.onlineListeners.add(listener);
+    return () => {
+      this.onlineListeners.delete(listener);
+    };
+  }
+
+  isRestoring(connectionId: string): boolean {
+    const connection = this.store.getConnection(connectionId);
+    if (!connection || connection.watch_enabled !== 1) return false;
+    const runtime = this.runtimes.get(connectionId);
+    if (!runtime) return true;
+    if (runtime.connection === "error" || runtime.connection === "disposed") return false;
+    if (runtime.connection === "connected" && runtime.snapshotReady) return false;
+    return true;
+  }
+
+  async listAgents(connectionId: string): Promise<NormalizedAgent[]> {
+    const session = this.requireLive(connectionId);
+    const runtime = this.runtimes.get(connectionId);
+    const endpointGeneration = runtime?.endpointGeneration ?? -1;
+    const watchGen = runtime?.watchGen;
+    const agents = await session.listAgents();
+    const still = this.runtimes.get(connectionId);
+    const current = this.store.getConnection(connectionId);
+    if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return [];
+    return agents;
+  }
+
+  async pollOnce(connectionId: string): Promise<void> {
+    await this.sync(connectionId);
+  }
+
+  isLive(connectionId: string): boolean {
+    const runtime = this.runtimes.get(connectionId);
+    return Boolean(runtime?.session && runtime.connection === "connected");
+  }
+
+  private requireLive(connectionId: string): DeskSession {
+    const runtime = this.runtimes.get(connectionId);
+    if (!runtime?.session || runtime.connection !== "connected") {
+      const error = new Error("这条连接当前不是实时的，没有发送。");
+      (error as { code?: string }).code = "not_live";
+      throw error;
+    }
+    return runtime.session;
+  }
+
+  private scheduleSummary(connectionId: string, connectionName: string, raw: ScheduleRecordRaw): ScheduleSummaryDto {
+    return presentSummary(connectionId, connectionName, raw, this.knownSecrets());
+  }
+
+  private async withSchedule<T>(connectionId: string, run: (session: DeskSession) => Promise<T>, kind: "read" | "write" = "read"): Promise<T> {
+    try {
+      return await run(this.requireLive(connectionId));
+    } catch (error) {
+      throw this.scheduleHttpError(error, kind);
+    }
+  }
+
+  private listSchedulesBounded(session: DeskSession): Promise<ScheduleRecordRaw[]> {
+    const work = session.listSchedules();
+    void work.catch(() => undefined);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(Object.assign(new Error("schedule list timed out"), { code: "schedule_list_timeout" }));
+      }, this.scheduleListTimeoutMs);
+      work.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private scheduleHttpError(error: unknown, kind: "read" | "write"): HttpError {
+    if (error instanceof HttpError) return error;
+    const code = this.readCode(error);
+    if (code === "not_live") return new HttpError(409, "not_live", "宿主机当前未连接。");
+    if (code === "mcp_injection_disabled") return new HttpError(400, "mcp_injection_disabled", "定时任务不接受注入 MCP。");
+    if (error instanceof Error && error.message.includes("定时任务不存在")) return new HttpError(404, "not_found", "定时任务不存在。");
+    const attached = readExplained(error);
+    if (kind === "write" && (attached?.code === "schedule_timeout" || isScheduleTimeout(error))) {
+      return new HttpError(504, "schedule_timeout", "请求超时，结果未知，请刷新确认后再操作，避免重复执行", attached?.hint);
+    }
+    if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
+      const explained = this.cleanScheduleError(attached ?? explainScheduleError(error));
+      return new HttpError(502, explained.code, explained.message, explained.hint);
+    }
+    const safe = redactSensitiveText(error instanceof Error ? error.message : "定时任务操作失败。", this.knownSecrets());
+    return new HttpError(502, "paseo_unavailable", safe || "定时任务操作失败。");
+  }
+
+  private scheduleFailureText(error: unknown): string {
+    const attached = readExplained(error);
+    if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
+      return this.cleanScheduleError(attached ?? explainScheduleError(error)).message;
+    }
+    return redactSensitiveText(error instanceof Error ? error.message : "定时任务读取失败。", this.knownSecrets());
+  }
+
+  private cleanScheduleError(error: ExplainedError): ExplainedError {
+    const clean = scrubExplained(error, this.knownSecrets());
+    return {
+      ...clean,
+      message: redactSensitiveText(clean.message, this.knownSecrets()),
+      hint: redactSensitiveText(clean.hint, this.knownSecrets()),
+    };
+  }
+
+  private readCode(error: unknown): string {
+    if (!error || typeof error !== "object" || !("code" in error)) return "";
+    return typeof error.code === "string" ? error.code : "";
+  }
+
+  private openConfig(
+    id: string,
+    connection: { url: string; transport: string; relay_security: string | null },
+    clientId: string,
+    reconnect = true,
+  ): OpenConfig {
+    if (connection.transport === "relay") {
+      const key = this.secrets.getDaemonKey(id);
+      if (!key) {
+        const explained: ExplainedError = {
+          code: "relay_key_missing",
+          message: "这条中继连接没有配对钥匙。",
+          hint: "重新粘贴那台设备的配对链接。钥匙只写在 secrets 文件里，不会回到浏览器。",
+        };
+        throw Object.assign(new Error(explained.message), { explained });
+      }
+      return {
+        url: connection.url,
+        password: this.secrets.get(id),
+        clientId,
+        connectTimeoutMs: 15_000,
+        reconnect,
+        e2ee: {
+          enabled: true,
+          daemonPublicKeyB64: key,
+          ...(connection.relay_security === "protected" ? { minimumMode: "protected" as const } : {}),
+        },
+      };
+    }
+    return {
+      url: connection.url,
+      password: this.secrets.get(id),
+      clientId,
+      reconnect,
+    };
+  }
+
+  private scrub(id: string, error: unknown): ExplainedError {
+    const explained = (error as { explained?: ExplainedError }).explained ?? explainConnectError(error);
+    return scrubExplained(explained, [this.secrets.get(id), this.secrets.getDaemonKey(id)]);
+  }
+
+  private requireConnection(id: string) {
+    const connection = this.store.getConnection(id);
+    if (!connection) {
+      const error = new Error("连接不存在。");
+      (error as { status?: number }).status = 404;
+      throw error;
+    }
+    return connection;
+  }
+
+  private runtime(id: string): Runtime {
+    let runtime = this.runtimes.get(id);
+    if (!runtime) {
+      const stored = this.store.listObservations(id);
+      runtime = {
+        session: null,
+        release: null,
+        connection: "idle",
+        snapshotReady: false,
+        announced: false,
+        subscription: "none",
+        observedAt: stored[0]?.observed_at ?? null,
+        agents: new Map(stored.map((row) => [row.agent_id, JSON.parse(row.payload_json) as NormalizedAgent])),
+        lastError: null,
+        compatWarning: null,
+        retryAttempt: 0,
+        nextRetryAt: null,
+        watchGen: 0,
+        endpointGeneration: -1,
+      };
+      this.runtimes.set(id, runtime);
+    }
+    return runtime;
+  }
+
+  private clearRetry(runtime: Runtime): void {
+    clearTimeout(runtime.retryTimer);
+    runtime.retryTimer = undefined;
+    runtime.nextRetryAt = null;
+  }
+
+  private scheduleRetry(id: string, expectedGen: number): void {
+    if (this.closed) return;
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.watchGen !== expectedGen) return;
+    const connection = this.store.getConnection(id);
+    if (!connection || connection.watch_enabled !== 1) return;
+    this.clearRetry(runtime);
+    const attempt = runtime.retryAttempt;
+    const delayMs = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** Math.min(attempt, 10));
+    runtime.retryAttempt = attempt + 1;
+    runtime.nextRetryAt = new Date(Date.now() + delayMs).toISOString();
+    runtime.retryTimer = setTimeout(() => {
+      runtime.retryTimer = undefined;
+      if (this.closed || runtime.watchGen !== expectedGen) return;
+      const latest = this.store.getConnection(id);
+      if (!latest || latest.watch_enabled !== 1) {
+        runtime.nextRetryAt = null;
+        return;
+      }
+      const task = this.retryWatch(id, expectedGen);
+      this.track(task);
+    }, delayMs);
+    runtime.retryTimer.unref?.();
+  }
+
+  private async retryWatch(id: string, expectedGen: number): Promise<void> {
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.watchGen !== expectedGen || this.closed) return;
+    const connection = this.store.getConnection(id);
+    if (!connection || connection.watch_enabled !== 1) return;
+    runtime.nextRetryAt = null;
+    runtime.connection = "connecting";
+    let session: DeskSession | null = null;
+    try {
+      session = this.opener(this.openConfig(id, connection, `folio-watch-${id}`));
+      if (this.closed || runtime.watchGen !== expectedGen) {
+        await session.close().catch(() => undefined);
+        return;
+      }
+      runtime.session = session;
+      runtime.endpointGeneration = connection.endpoint_generation;
+      await session.connect();
+      if (this.closed || runtime.watchGen !== expectedGen) {
+        await session.close().catch(() => undefined);
+        return;
+      }
+      this.rememberServerId(id, session, connection.endpoint_generation);
+      runtime.connection = this.phase(session.getConnectionState().status);
+      const release = await session.subscribeAgents(
+        (agents) => this.publish(id, agents, "healthy", expectedGen),
+        (phase, warning) => {
+          const current = this.runtimes.get(id);
+          if (!current || current.watchGen !== expectedGen) return;
+          current.subscription = phase;
+          if (warning) current.compatWarning = warning;
+        },
+      );
+      if (this.closed || runtime.watchGen !== expectedGen) {
+        await release().catch(() => undefined);
+        await session.close().catch(() => undefined);
+        return;
+      }
+      runtime.release = release;
+      runtime.compatWarning = session.compatWarning;
+      runtime.connection = "connected";
+      runtime.snapshotReady = true;
+      runtime.lastError = null;
+      runtime.retryAttempt = 0;
+      runtime.nextRetryAt = null;
+      this.notifyOnline(id);
+      this.poll(id);
+    } catch (error) {
+      const explained = this.scrub(id, error);
+      if (session) await session.close().catch(() => undefined);
+      if (this.closed || runtime.watchGen !== expectedGen) return;
+      runtime.subscription = "error";
+      runtime.lastError = explained;
+      runtime.session = null;
+      if (isTerminalConnectError(explained)) {
+        runtime.connection = "error";
+        runtime.retryAttempt = 0;
+        runtime.nextRetryAt = null;
+        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+      } else {
+        runtime.connection = "connecting";
+        this.scheduleRetry(id, expectedGen);
+      }
+    }
+  }
+
+  private publish(id: string, agents: NormalizedAgent[], subscription: SubscriptionPhase, watchGen: number): void {
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.watchGen !== watchGen) return;
+    const current = this.store.getConnection(id);
+    if (!current || current.endpoint_generation !== runtime.endpointGeneration) return;
+    const clean = agents.map((agent) => this.redactAgent(agent));
+    runtime.agents = new Map(clean.map((agent) => [agent.id, agent]));
+    runtime.observedAt = new Date().toISOString();
+    runtime.subscription = subscription;
+    if (runtime.session) runtime.connection = this.phase(runtime.session.getConnectionState().status);
+    this.persist(id, runtime);
+    const snapshot = clean;
+    for (const listener of this.agentListeners) {
+      try {
+        listener(id, snapshot);
+      } catch (error) {
+        console.warn("[folio] 代理快照监听失败", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  private persist(id: string, runtime: Runtime): void {
+    const observedAt = runtime.observedAt ?? new Date().toISOString();
+    this.store.replaceObservations(
+      id,
+      [...runtime.agents.values()].map((agent) => ({
+        connection_id: id,
+        agent_id: agent.id,
+        payload_json: JSON.stringify(this.redactAgent(agent)),
+        observed_at: observedAt,
+      })),
+    );
+  }
+
+  private rememberServerId(id: string, session: DeskSession, endpointGeneration: number): void {
+    const next = session.getServerId?.()?.trim() ?? "";
+    const current = this.store.getConnection(id);
+    if (!current || current.endpoint_generation !== endpointGeneration) return;
+    if (!next || current.server_id === next) return;
+    this.store.updateConnection(id, { server_id: next, updated_at: new Date().toISOString() });
+  }
+
+  private redactAgent(agent: NormalizedAgent): NormalizedAgent {
+    const known = this.secrets.allValues();
+    const clean = (value: string | null): string | null => (value == null ? value : redactSensitiveText(value, known));
+    return {
+      ...agent,
+      lastError: clean(agent.lastError),
+      pendingPermissions: agent.pendingPermissions.map((item) => ({
+        ...item,
+        title: clean(item.title),
+        description: clean(item.description),
+      })),
+    };
+  }
+
+  private poll(id: string): void {
+    const runtime = this.runtime(id);
+    clearInterval(runtime.poll);
+    runtime.poll = setInterval(() => {
+      void this.sync(id);
+    }, 2000);
+    runtime.poll.unref?.();
+  }
+
+  private async sync(id: string): Promise<void> {
+    const runtime = this.runtimes.get(id);
+    if (!runtime?.session) return;
+    const previous = runtime.connection;
+    const expectedGen = runtime.watchGen;
+    const next = runtime.session.getConnectionState();
+    runtime.connection = this.phase(next.status);
+    if (next.reason) runtime.disconnectReason = next.reason;
+    if (runtime.connection !== "connected") {
+      runtime.snapshotReady = false;
+      runtime.announced = false;
+      if (runtime.subscription === "healthy") runtime.subscription = "restoring";
+      if (runtime.connection === "disposed" || runtime.connection === "error") {
+        const connection = this.store.getConnection(id);
+        if (connection?.watch_enabled === 1 && !runtime.retryTimer) {
+          const session = runtime.session;
+          const release = runtime.release;
+          runtime.session = null;
+          runtime.release = null;
+          clearInterval(runtime.poll);
+          runtime.poll = undefined;
+          if (release) void release().catch(() => undefined);
+          if (session) void session.close().catch(() => undefined);
+          runtime.connection = "connecting";
+          this.scheduleRetry(id, expectedGen);
+        }
+      }
+      return;
+    }
+    if (previous !== "connected") {
+      runtime.subscription = "restoring";
+      try {
+        const endpointGeneration = runtime.endpointGeneration;
+        const agents = await runtime.session.listAgents();
+        if (runtime.watchGen !== expectedGen) return;
+        const current = this.store.getConnection(id);
+        if (!current || current.endpoint_generation !== endpointGeneration) return;
+        this.publish(id, agents, "healthy", expectedGen);
+        runtime.lastError = null;
+        runtime.connection = "connected";
+        runtime.snapshotReady = true;
+        this.notifyOnline(id);
+      } catch (error) {
+        runtime.subscription = "error";
+        runtime.lastError = this.scrub(id, error);
+      }
+    }
+  }
+
+  private notifyOnline(id: string): void {
+    const runtime = this.runtimes.get(id);
+    if (!runtime || runtime.connection !== "connected" || !runtime.snapshotReady || runtime.announced) return;
+    runtime.announced = true;
+    for (const listener of this.onlineListeners) {
+      try {
+        listener(id);
+      } catch (error) {
+        console.warn("[folio] 连接恢复监听失败", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  private phase(status: string): ConnectionPhase {
+    return PHASES.has(status as ConnectionPhase) ? (status as ConnectionPhase) : "error";
+  }
+
+  private redactCatalog(catalog: PaseoCatalog): PaseoCatalog {
+    const secrets = this.secrets.allValues();
+    return {
+      ...catalog,
+      projects: completeCatalogProjects(catalog),
+      providers: catalog.providers.map((item) => ({
+        ...item,
+        status: redactSensitiveText(item.status, secrets),
+        ...(item.error !== undefined ? { error: item.error == null ? null : redactSensitiveText(item.error, secrets) } : {}),
+        ...(item.message !== undefined ? { message: item.message == null ? null : redactSensitiveText(item.message, secrets) } : {}),
+      })),
+    };
+  }
+}

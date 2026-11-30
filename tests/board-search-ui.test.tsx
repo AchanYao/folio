@@ -1,0 +1,426 @@
+// @vitest-environment happy-dom
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../client/src/app.js";
+import { Board } from "../client/src/views/board.js";
+import type { MetaDto, ProjectDto, TaskDto } from "../shared/types.js";
+
+let view: Root | null = null;
+
+afterEach(() => {
+  view?.unmount();
+  view = null;
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function mount(node: ReactElement) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  view = createRoot(host);
+  act(() => {
+    view?.render(node);
+  });
+}
+
+function task(partial: Partial<TaskDto> = {}): TaskDto {
+  return {
+    id: "tsk_1",
+    projectId: "prj_1",
+    projectName: "北窗",
+    title: "修栏杆",
+    description: "",
+    status: "ready",
+    ownerType: "human",
+    ownerName: "阿婵",
+    ownerAgentKey: null,
+    reviewerName: "阿婵",
+    nextAction: "先量尺寸",
+    acceptanceCriteria: "",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    templateId: null,
+    currentStageId: null,
+    currentRunId: null,
+    workflowState: "running",
+    externalRef: null,
+    externalUrl: "",
+    externalSourceId: null,
+    autoRejectCount: 0,
+    autoRejectSourceStageId: null,
+    currentStageName: "实现",
+    currentStagePosition: 1,
+    stageCount: 3,
+    linkCount: 2,
+    ...partial,
+  };
+}
+
+function project(): ProjectDto {
+  return {
+    id: "prj_1",
+    name: "北窗",
+    summary: "",
+    defaultTemplateId: null,
+    defaultConnectionId: null,
+    defaultCwd: "",
+    maxConcurrency: 0,
+    worktreeBase: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0 },
+  };
+}
+
+function board(extra: {
+  tasks?: TaskDto[];
+  mode?: "board" | "list";
+  projectId?: string;
+  query?: string;
+  onClearFilters?: () => void;
+} = {}) {
+  return createElement(Board, {
+    tasks: [task()],
+    projects: [],
+    identities: [],
+    projectId: "",
+    status: "",
+    owner: "",
+    query: "",
+    mode: "board",
+    activeId: null,
+    phase: "ready",
+    error: null,
+    onProject: () => {},
+    onStatus: () => {},
+    onOwner: () => {},
+    onMode: () => {},
+    onOpen: () => {},
+    onClearQuery: () => {},
+    onClearFilters: () => {},
+    onRetry: () => {},
+    ...extra,
+  });
+}
+
+function clickNav(label: string) {
+  const button = [...document.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === label);
+  act(() => {
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+function pressEnter(input: HTMLInputElement | null) {
+  act(() => {
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+}
+
+function defer(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function tick(ms = 0) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+describe("dashboard resources", () => {
+  it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const delayed = defer();
+    let projects = 0;
+    const fetch = vi.fn(async (path: string) => {
+      if (path === "/api/projects") {
+        projects += 1;
+        if (projects === 2) {
+          await delayed.promise;
+          return Response.json({ projects: [{ ...project(), name: "落后的项目" }] });
+        }
+        if (projects === 3) return Response.json({ error: { message: "项目暂不可用" } }, { status: 500 });
+        return Response.json({ projects: [{ ...project(), name: projects === 1 ? "当前项目" : "更新后的项目" }] });
+      }
+      if (path === "/api/inbox") return Response.json({ error: { message: "待办暂不可用" } }, { status: 500 });
+      return resourceResponse(path);
+    });
+    vi.stubGlobal("fetch", fetch);
+    mount(createElement(App));
+    await tick();
+    expect(document.body.textContent).toContain("当前项目");
+    expect(document.body.textContent).toContain("待办暂不可用");
+    expect(fetch.mock.calls.some(([path]) => path === "/api/tokens")).toBe(false);
+    expect(fetch.mock.calls.some(([path]) => path === "/api/templates")).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(document.body.textContent).toContain("项目暂不可用");
+    expect(document.body.textContent).toContain("当前项目");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    delayed.resolve();
+    await tick();
+    expect(document.body.textContent).toContain("更新后的项目");
+    expect(document.body.textContent).not.toContain("落后的项目");
+    expect(document.body.textContent).not.toContain("项目暂不可用");
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
+    });
+    expect(fetch.mock.calls.filter(([path]) => path === "/api/templates")).toHaveLength(1);
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "取消")?.click();
+    });
+    clickNav("宿主机");
+    await tick();
+    expect(fetch.mock.calls.filter(([path]) => path === "/api/tokens")).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fetch.mock.calls.filter(([path]) => path === "/api/tokens")).toHaveLength(1);
+  });
+
+  it("clears session data and ignores an old 401 after signing in again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const oldInbox = defer();
+    const newProjects = defer();
+    let nextSession = false;
+    vi.stubGlobal("fetch", async (path: string) => {
+      if (path === "/api/inbox" && !nextSession) {
+        await oldInbox.promise;
+        return Response.json({}, { status: 401 });
+      }
+      if (path === "/api/projects") {
+        const fresh = nextSession;
+        if (fresh) await newProjects.promise;
+        return Response.json({ projects: [{ ...project(), name: fresh ? "新会话项目" : "旧会话项目" }] });
+      }
+      if (path === "/api/auth/logout") return Response.json({ ok: true });
+      if (path === "/api/auth/login") {
+        nextSession = true;
+        return Response.json({ humanName: "下一位", csrf: "new" });
+      }
+      return resourceResponse(path);
+    });
+    mount(createElement(App));
+    await tick();
+    expect(document.body.textContent).toContain("旧会话项目");
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "退出")?.click();
+    });
+    expect(document.querySelector("input[type=password]")).toBeTruthy();
+    await act(async () => {
+      document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(document.body.textContent).toContain("下一位");
+    expect(document.body.textContent).not.toContain("旧会话项目");
+    oldInbox.resolve();
+    newProjects.resolve();
+    await tick();
+    expect(document.body.textContent).toContain("新会话项目");
+    expect(document.querySelector("input[type=password]")).toBeNull();
+  });
+});
+
+function resourceResponse(path: string) {
+  const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+  if (path === "/api/meta") return Response.json(meta);
+  if (path === "/api/auth/me") return Response.json({ humanName: "阿婵", csrf: "csrf" });
+  if (path === "/api/inbox") return Response.json({ items: [] });
+  const field = path.split("/").at(-1) ?? "";
+  return Response.json({ [field]: [] });
+}
+
+describe("board search and filters", () => {
+  it("shows the project name once on a card", () => {
+    mount(board());
+    const card = document.querySelector(".task-card");
+    expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
+    expect(card?.textContent).toContain("修栏杆");
+    expect(card?.textContent).toContain("先量尺寸");
+  });
+
+  it("shows the project name once in the list", () => {
+    mount(board({ mode: "list" }));
+    const row = document.querySelector("tbody tr");
+    expect(row?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
+  });
+
+  it("offers a way back when filters match nothing", () => {
+    const onClearFilters = vi.fn();
+    mount(board({ tasks: [], projectId: "prj_1", query: "不存在", onClearFilters }));
+    const clear = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === "清除筛选");
+    expect(clear).toBeTruthy();
+    act(() => {
+      clear?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(onClearFilters).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer clear when the board is simply empty", () => {
+    mount(board({ tasks: [] }));
+    expect([...document.querySelectorAll("button")].some((item) => item.textContent?.includes("清除筛选"))).toBe(false);
+  });
+
+  it("hides the previous board rows while a new filter is in flight or failed", async () => {
+    const gates: Array<{ promise: Promise<void>; resolve: () => void }> = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const path = raw.split("?")[0] ?? raw;
+      const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      if (path.endsWith("/api/meta")) return body(meta);
+      if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
+      if (path.endsWith("/api/projects")) return body({ projects: [project()] });
+      if (path.endsWith("/api/inbox")) return body({ items: [] });
+      if (path.endsWith("/api/connections")) return body({ connections: [] });
+      if (path.endsWith("/api/identities")) return body({ identities: [] });
+      if (path.endsWith("/api/tokens")) return body({ tokens: [] });
+      if (path.endsWith("/api/templates")) return body({ templates: [] });
+      if (path.endsWith("/api/tasks")) {
+        const decoded = decodeURIComponent(raw);
+        if (!decoded.includes("q=") && !decoded.includes("status=")) return body({ tasks: [task({ id: "tsk_old", title: "旧任务" })] });
+        const gate = defer();
+        gates.push(gate);
+        await gate.promise;
+        return body({ error: { message: "列表失败" } }, 500);
+      }
+      return body({});
+    });
+    mount(createElement(App));
+    for (let i = 0; i < 20 && !document.body.textContent?.includes("需要你处理"); i += 1) await tick();
+    clickNav("任务");
+    for (let i = 0; i < 20 && !document.body.textContent?.includes("旧任务"); i += 1) await tick();
+    expect(document.querySelector(".task-card")?.textContent).toContain("旧任务");
+
+    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、说明、项目']");
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "失败");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await tick();
+    expect(document.body.textContent).not.toContain("旧任务");
+    expect(document.querySelector(".task-card")).toBeNull();
+
+    const status = document.querySelector<HTMLSelectElement>("select[aria-label='状态']");
+    await act(async () => {
+      if (!status) return;
+      status.value = "done";
+      status.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    expect(document.body.textContent).not.toContain("旧任务");
+    await tick(320);
+    expect(document.body.textContent).not.toContain("旧任务");
+    gates.at(-1)?.resolve();
+    for (let i = 0; i < 20 && !document.body.textContent?.includes("列表失败"); i += 1) await tick();
+    expect(document.body.textContent).not.toContain("旧任务");
+    expect(document.querySelector(".task-card")).toBeNull();
+    expect(document.body.textContent).toContain("列表失败");
+  });
+
+  it("searches from the overview without a hidden project filter, stale hit, or IME enter", async () => {
+    const paths: string[] = [];
+    const taskGates: Array<{ promise: Promise<void>; resolve: () => void }> = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      paths.push(raw);
+      const path = raw.split("?")[0] ?? raw;
+      const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      if (path.endsWith("/api/meta")) return body(meta);
+      if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
+      if (path.endsWith("/api/projects")) return body({ projects: [project()] });
+      if (path.endsWith("/api/tasks") && raw.includes("q=")) {
+        if (decodeURIComponent(raw).includes("q=坏")) return body({ error: { message: "搜索失败" } }, 500);
+        const gate = defer();
+        taskGates.push(gate);
+        await gate.promise;
+        const title = decodeURIComponent(raw).includes("新栏杆") ? "新栏杆" : "旧栏杆";
+        return body({ tasks: [task({ id: title === "新栏杆" ? "tsk_new" : "tsk_old", title, projectId: "prj_2", projectName: "南窗" })] });
+      }
+      if (path.endsWith("/api/tasks")) return body({ tasks: [task()] });
+      if (path.endsWith("/api/inbox")) return body({ items: [] });
+      if (path.endsWith("/api/connections")) return body({ connections: [] });
+      if (path.endsWith("/api/identities")) return body({ identities: [] });
+      if (path.endsWith("/api/tokens")) return body({ tokens: [] });
+      if (path.endsWith("/api/templates")) return body({ templates: [] });
+      if (path.includes("/api/tasks/")) return body({ task: task(), artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      return body({});
+    });
+    mount(createElement(App));
+    for (let i = 0; i < 20 && !paths.some((item) => item.endsWith("/api/projects")); i += 1) await tick();
+    const projectsBefore = paths.filter((item) => item.endsWith("/api/projects")).length;
+    expect(document.querySelector("h2")?.textContent).toBe("需要你处理");
+
+    clickNav("任务");
+    const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']");
+    expect(projectSelect).toBeTruthy();
+    await act(async () => {
+      if (!projectSelect) return;
+      projectSelect.value = "prj_1";
+      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    clickNav("总览");
+    expect(document.querySelector("h2")?.textContent).toBe("需要你处理");
+
+    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、说明、项目']");
+    expect(input).toBeTruthy();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      for (const value of ["旧", "旧栏", "旧栏杆"]) {
+        setter?.call(input, value);
+        input?.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    expect(document.getElementById("global-search-results")?.textContent).toContain("正在搜索");
+    await tick(80);
+    expect(paths.filter((item) => item.includes("q="))).toHaveLength(0);
+    await tick(280);
+    const searched = paths.filter((item) => item.includes("/api/tasks?") && item.includes("q="));
+    expect(decodeURIComponent(searched.at(-1) ?? "")).toContain("q=旧栏杆");
+    expect(searched.at(-1)).not.toContain("projectId=");
+    expect(paths.filter((item) => item.endsWith("/api/projects"))).toHaveLength(projectsBefore);
+    expect(document.getElementById("global-search-results")?.textContent).not.toContain("旧栏杆");
+    pressEnter(input);
+    expect(paths.some((item) => item.includes("/api/tasks/tsk_"))).toBe(false);
+
+    taskGates[0]?.resolve();
+    for (let i = 0; i < 10 && !document.getElementById("global-search-results")?.textContent?.includes("旧栏杆"); i += 1) await tick();
+    expect(document.getElementById("global-search-results")?.textContent).toContain("南窗");
+
+    await act(async () => {
+      setter?.call(input, "新栏杆");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await tick(320);
+    expect(document.getElementById("global-search-results")?.textContent).not.toContain("旧栏杆");
+    pressEnter(input);
+    expect(paths.some((item) => item.includes("/api/tasks/tsk_old"))).toBe(false);
+    taskGates.at(-1)?.resolve();
+    for (let i = 0; i < 10 && !document.getElementById("global-search-results")?.textContent?.includes("新栏杆"); i += 1) await tick();
+
+    input?.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    input?.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    pressEnter(input);
+    expect(paths.some((item) => item.includes("/api/tasks/tsk_new"))).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    pressEnter(input);
+    expect(paths.some((item) => item.includes("/api/tasks/tsk_new"))).toBe(true);
+
+    clickNav("总览");
+    await act(async () => {
+      setter?.call(input, "坏");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await tick(320);
+    for (let i = 0; i < 10 && !document.getElementById("global-search-results")?.textContent?.includes("搜索失败"); i += 1) await tick();
+    const detailCalls = paths.filter((item) => item.includes("/api/tasks/tsk_")).length;
+    pressEnter(input);
+    expect(paths.filter((item) => item.includes("/api/tasks/tsk_"))).toHaveLength(detailCalls);
+    expect(document.getElementById("global-search-results")?.textContent).toContain("搜索失败");
+  });
+});

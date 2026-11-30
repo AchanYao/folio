@@ -1,0 +1,976 @@
+import { notify } from "@/components/ui/feedback";
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { ApiError, api } from "@/lib/api";
+import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
+import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
+import {
+  catalogConnectionPatch,
+  clearRejectedCatalog,
+  knownCatalogConnectionId,
+  templateSaveDecision,
+  stageCatalogConnectionId,
+  upsertTemplate,
+} from "./template-catalog";
+
+type Catalog = ModelCatalog & {
+  workspaces: Array<{ id?: string; cwd: string; title: string | null }>;
+  projects?: CatalogProject[];
+};
+
+type CandidateDraft = { provider: string; modeId: string; thinkingOptionId: string };
+
+type DelayMode = "relative" | "absolute" | "daily";
+
+type StageDraft = {
+  key: string;
+  name: string;
+  kind: StageKind;
+  promptTemplate: string;
+  connectionId: string;
+  cwd: string;
+  isolateWorkspace: boolean;
+  autoAdvance: boolean;
+  allowAgentEditTask: boolean;
+  maxRejects: number;
+  defaultRejectKey: string | null;
+  candidates: CandidateDraft[];
+  delayMode: DelayMode;
+  delayAmount: string;
+  delayUnit: "seconds" | "minutes" | "hours" | "days";
+  waitUntil: string;
+  waitUntilOriginal: string;
+  waitUntilEdited: boolean;
+  waitUntilTime: string;
+  waitTimezone: string;
+};
+
+type EditorState = { id: string | null; name: string; description: string; catalogConnectionId: string; stages: StageDraft[] };
+
+let draftSeq = 0;
+function nextKey(): string {
+  draftSeq += 1;
+  return `stg_${draftSeq}`;
+}
+
+export function Templates({ connections, onChanged }: { connections: ConnectionDto[]; onChanged?: () => void }) {
+  const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sessionRef = useRef(0);
+  const draftRef = useRef(0);
+  const [catalogCache] = useState(() => new Map<string, Catalog>());
+
+  function updateEditor(next: EditorState | null | ((current: EditorState | null) => EditorState | null)) {
+    draftRef.current += 1;
+    setEditor(next);
+  }
+
+  function selectEditor(next: EditorState | null) {
+    sessionRef.current += 1;
+    draftRef.current += 1;
+    setEditor(next);
+  }
+
+  async function load(selectId?: string) {
+    const payload = await api.request<{ templates: WorkflowTemplateDto[] }>("/api/templates");
+    setTemplates(payload.templates);
+    if (selectId) {
+      const found = payload.templates.find((item) => item.id === selectId);
+      if (found) { setSelectedId(found.id); selectEditor(null); }
+    }
+    return payload.templates;
+  }
+
+  useEffect(() => {
+    load().catch((err: unknown) => setError(explainError(err)));
+  }, []);
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      if (err instanceof ApiError) setError(explainError(err));
+      else if (err instanceof Error && err.message) setError(err.message);
+      else setError("操作失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack page-wrap wide">
+      <header className="page-head">
+        <div>
+          <h2>流程模板</h2>
+          <p>阶段按顺序执行。Agent 阶段可以排一组模型，429 时按这个顺序切换。</p>
+        </div>
+        <div className="detail-actions">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
+            const seeded = await api.request<{ template: WorkflowTemplateDto }>("/api/templates/seed-defaults", { method: "POST", body: "{}" });
+            onChanged?.();
+            await load(seeded.template.id);
+            notify("标准研发模板已就绪");
+          })}>一键生成标准研发 5 阶段</Button>
+          <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>新建模板</Button>
+        </div>
+      </header>
+      {error ? <p className="note bad">{error}</p> : null}
+      <div className="master">
+        <section className="panel">
+          <h3>模板</h3>
+          {templates.length === 0 ? <p className="tiny">还没有模板。可以生成标准研发流程，或从空白新建。</p> : templates.map((item) => (
+            <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
+              <div className="row-title">{item.name}</div>
+              <div className="tiny">{item.stages.length} 个阶段</div>
+            </button>
+          ))}
+        </section>
+        <section className="panel">
+          {editor ? (
+            <TemplateForm
+              key={editor.id ?? "draft"}
+              editor={editor}
+              connections={connections}
+              catalogCache={catalogCache}
+              busy={busy}
+              onChange={updateEditor}
+              onSave={(body) => void run(async () => {
+                const snapshot = editor;
+                const request = { session: sessionRef.current, draft: draftRef.current, templateId: snapshot.id };
+                try {
+                  const saved = snapshot.id
+                    ? await api.request<{ template: WorkflowTemplateDto }>(`/api/templates/${snapshot.id}`, { method: "PATCH", body: JSON.stringify(body) })
+                    : await api.request<{ template: WorkflowTemplateDto }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
+                  setTemplates((current) => upsertTemplate(current, saved.template));
+                  onChanged?.();
+                  notify(snapshot.id ? "模板已保存" : "模板已创建");
+                  if (sessionRef.current === request.session) setSelectedId(saved.template.id);
+                  setEditor((current) => {
+                    const decision = templateSaveDecision(current, sessionRef.current, draftRef.current, request);
+                    if (decision === "reset") return null;
+                    if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id };
+                    return current;
+                  });
+                } catch (err) {
+                  const sameDraft = sessionRef.current === request.session && draftRef.current === request.draft;
+                  if (err instanceof ApiError && err.code === "bad_catalog_connection" && sameDraft) {
+                    draftRef.current += 1;
+                    setEditor((current) => current && current.id === snapshot.id && current.catalogConnectionId ? clearRejectedCatalog(current) : current);
+                  }
+                  throw err;
+                }
+              })}
+              onCancel={() => { selectEditor(null); setError(null); }}
+              onCopy={() => selectEditor({ ...editor, id: null, name: `${editor.name} 副本`.slice(0, 80) })}
+              onDelete={() => void run(async () => {
+                if (!editor.id) { selectEditor(null); return; }
+                if (!window.confirm(`删除模板「${editor.name}」？已挂上的任务不会被删掉。`)) return;
+                await api.request(`/api/templates/${editor.id}`, { method: "DELETE" });
+                onChanged?.();
+                selectEditor(null);
+                notify("模板已删除");
+                await load();
+              })}
+            />
+          ) : selected ? <div className="section">
+            <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button></div>
+            <p className="muted">{selected.description || "未填写说明"}</p><h3>流程阶段 · {selected.stages.length}</h3>
+            {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
+          </div> : (
+            <div className="empty">
+              <h2>选择或新建一个模板</h2>
+              <p>标准研发流程是需求澄清、方案设计、开发实现、独立审查、人工验收。</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function TemplateForm({
+  editor,
+  connections,
+  catalogCache,
+  busy,
+  onChange,
+  onSave,
+  onCancel,
+  onCopy,
+  onDelete,
+}: {
+  editor: EditorState;
+  connections: ConnectionDto[];
+  catalogCache: Map<string, Catalog>;
+  busy: boolean;
+  onChange: (next: EditorState | null | ((current: EditorState | null) => EditorState | null)) => void;
+  onSave: (body: ReturnType<typeof serialize>) => void;
+  onCancel: () => void;
+  onCopy: () => void;
+  onDelete: () => void;
+}) {
+  const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
+  const [invalidKey, setInvalidKey] = useState<string>();
+  const [validationError, setValidationError] = useState("");
+  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() => Object.fromEntries(catalogCache));
+  const [catalogError, setCatalogError] = useState<{ id: string; message: string } | null>(null);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const catalogTicket = useRef(0);
+  const connectionIds = connections.map((item) => item.id);
+  const catalogSelectedId = knownCatalogConnectionId(editor.catalogConnectionId, connectionIds);
+  const needsCatalog = editor.stages.some((stage) => stage.kind === "agent");
+  const catalogBlocked = needsCatalog && !catalogSelectedId;
+  const showCatalogControl = needsCatalog || (editor.catalogConnectionId !== "" && catalogSelectedId === "");
+  function rememberCatalog(id: string, payload: Catalog) {
+    catalogCache.set(id, payload);
+    setCatalogs((current) => ({ ...current, [id]: payload }));
+  }
+  function fetchCatalog(id: string) {
+    if (!id) return;
+    const cached = catalogCache.get(id);
+    if (cached) {
+      setCatalogs((current) => current[id] ? current : { ...current, [id]: cached });
+      setCatalogError(null);
+      return;
+    }
+    const mine = catalogTicket.current + 1;
+    catalogTicket.current = mine;
+    setCatalogBusy(true);
+    setCatalogError(null);
+    api.request<Catalog>(`/api/connections/${id}/catalog`).then((payload) => {
+      if (mine !== catalogTicket.current) return;
+      rememberCatalog(id, payload);
+    }).catch((err: unknown) => {
+      if (mine !== catalogTicket.current) return;
+      setCatalogError({ id, message: explainError(err) });
+    }).finally(() => {
+      if (mine === catalogTicket.current) setCatalogBusy(false);
+    });
+  }
+  function chooseCatalog(id: string) {
+    if (!id) return;
+    onChange((current) => current ? { ...current, catalogConnectionId: id } : current);
+    const cached = catalogCache.get(id);
+    if (cached) setCatalogs((current) => ({ ...current, [id]: cached }));
+  }
+  function patchStage(key: string, patch: Partial<StageDraft>) {
+    onChange((current) => current ? { ...current, stages: withIsolation(current.stages.map((stage) => stage.key === key ? { ...stage, ...patch } : stage)) } : current);
+  }
+  function move(index: number, delta: number) {
+    onChange((current) => {
+      if (!current) return current;
+      const next = current.stages.slice();
+      const target = index + delta;
+      const item = next[index];
+      const other = next[target];
+      if (!item || !other || target < 0 || target >= next.length) return current;
+      next[index] = other;
+      next[target] = item;
+      return { ...current, stages: withIsolation(next) };
+    });
+  }
+  const roles = draftRoles(editor.stages);
+  const index = Math.max(0, editor.stages.findIndex((item) => item.key === stageKey));
+  const stage = editor.stages[index];
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || catalogBlocked) return;
+    setValidationError("");
+    setInvalidKey(undefined);
+    if (!editor.name.trim() || editor.name.trim().length > 80) {
+      setValidationError("模板名称须为 1 到 80 个字符。");
+      return;
+    }
+    const stages = [];
+    for (const [position, item] of editor.stages.entries()) {
+      try {
+        stages.push(stagePayload(item, position, editor.stages));
+      } catch (err) {
+        setStageKey(item.key);
+        setInvalidKey(item.key);
+        setValidationError(`阶段 ${position + 1}（${item.name.trim() || "未命名"}） · ${err instanceof Error ? err.message : explainError(err)}`);
+        return;
+      }
+    }
+    onSave(serialize(editor, connectionIds, stages));
+  }
+  return (
+    <form className="form-grid" noValidate onSubmit={submit}>
+      <div className="split template-head">
+        <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
+        <Field label="说明" hint="选填"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
+      </div>
+      {showCatalogControl ? (
+        <label className="tiny pool-host template-catalog">
+          <span>选择宿主机以加载模型列表</span>
+          <select aria-label="选择宿主机以加载模型列表" value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
+            {catalogSelectedId === "" ? <option value="">请选择宿主机</option> : null}
+            {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          {catalogSelectedId === "" ? <span className="pool-host-hint">该模板还未保存加载模型列表的宿主机，请选择后保存。</span> : null}
+        </label>
+      ) : null}
+      {validationError && <p className="note bad" role="alert">{validationError}</p>}
+      <section className="console-frame" aria-label="模板阶段">
+        <div className="console-grid">
+          <nav className="console-index template-stage-index" aria-label="阶段索引">
+            {editor.stages.map((item, position) => (
+              <button key={item.key} type="button" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
+                <span className="stage-index">{position + 1}</span>
+                <span><strong>{item.name.trim() || "未命名阶段"}</strong><small>{invalidKey === item.key ? "需修正" : STAGE_KIND_LABEL[item.kind]}</small></span>
+              </button>
+            ))}
+          </nav>
+          {stage && (
+        <StageEditor
+          key={stage.key}
+          index={index}
+          stage={stage}
+          followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || `阶段 ${(roles.get(index)?.ownerPosition ?? index) + 1}`) : null}
+          connections={connections}
+          catalogConnectionId={editor.catalogConnectionId}
+          catalogs={catalogs}
+          catalogError={catalogError}
+          catalogBusy={catalogBusy}
+          canDelete={editor.stages.length > 1}
+          onChange={(patch) => patchStage(stage.key, patch)}
+          onMove={(delta) => move(index, delta)}
+          onDelete={() => {
+            setStageKey((editor.stages[index + 1] ?? editor.stages[index - 1])?.key);
+            if (invalidKey === stage.key) {
+              setInvalidKey(undefined);
+              setValidationError("");
+            }
+            onChange((current) => current ? { ...current, stages: withIsolation(current.stages.filter((item) => item.key !== stage.key)) } : current);
+          }}
+          earlier={editor.stages.slice(0, index)}
+          onFetch={fetchCatalog}
+        />
+          )}
+        </div>
+      </section>
+      <Button type="button" variant="outline" disabled={editor.stages.length >= 30} onClick={() => {
+        const next = blankStage("agent");
+        setStageKey(next.key);
+        onChange({ ...editor, stages: withIsolation([...editor.stages, next]) });
+      }}>新增阶段</Button>
+      <div className="detail-actions">
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>
+        <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>
+        {catalogBlocked ? <span className="tiny">{connections.length === 0 ? "先在宿主机页添加连接" : "先选择加载模型列表的宿主机"}</span> : null}
+        <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
+        <Button type="button" variant="danger" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
+      </div>
+    </form>
+  );
+}
+
+function StageEditor({
+  index,
+  stage,
+  followerName,
+  connections,
+  catalogConnectionId,
+  catalogs,
+  catalogError,
+  catalogBusy,
+  canDelete,
+  onChange,
+  onMove,
+  onDelete,
+  earlier,
+  onFetch,
+}: {
+  index: number;
+  stage: StageDraft;
+  followerName: string | null;
+  connections: ConnectionDto[];
+  catalogConnectionId: string;
+  catalogs: Record<string, Catalog>;
+  catalogError: { id: string; message: string } | null;
+  catalogBusy: boolean;
+  canDelete: boolean;
+  onChange: (patch: Partial<StageDraft>) => void;
+  onMove: (delta: number) => void;
+  onDelete: () => void;
+  earlier: StageDraft[];
+  onFetch: (connectionId: string) => void;
+}) {
+  const agent = stage.kind === "agent";
+  const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
+  const catalog = activeConnectionId ? catalogs[activeConnectionId] ?? null : null;
+  const projects = catalogProjects(catalog ?? {});
+  const choices = modelChoices(catalog);
+  return (
+    <fieldset className="stage-box">
+      <div className="stage-head">
+        <span className="stage-title">阶段 {index + 1}</span>
+        <div className="detail-actions">
+          <Button type="button" size="sm" variant="ghost" onClick={() => onMove(-1)}>上移</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => onMove(1)}>下移</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={!canDelete} onClick={onDelete}>删除</Button>
+        </div>
+      </div>
+      {agent ? <p className="tiny break">{rejectSummary(stage, earlier)}</p> : null}
+      <div className="split stage-pair">
+        <Field label="阶段名称" required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
+        <Field label="阶段类型" required>
+          <select value={stage.kind} onChange={(event) => onChange({ kind: event.target.value as StageKind })}>
+            {(Object.keys(STAGE_KIND_LABEL) as StageKind[]).map((kind) => <option key={kind} value={kind}>{STAGE_KIND_LABEL[kind]}</option>)}
+          </select>
+        </Field>
+      </div>
+      {stage.kind === "human_only" ? (
+        <Field label="评审说明" hint="选填">
+          <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
+        </Field>
+      ) : null}
+      {agent ? (
+        <>
+          <div className="section">
+            <div className="pool-head">
+              <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
+              <div className="pool-tools">
+                {stage.connectionId ? <span className="tiny">使用本阶段覆写的宿主机</span> : null}
+                {activeConnectionId && !catalog ? (
+                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : "拉取可用模型"}</Button>
+                ) : null}
+              </div>
+            </div>
+            {catalogError && catalogError.id === activeConnectionId ? <p className="note bad">{catalogError.message}</p> : null}
+            {choices.length > 0 ? (
+              <div className="candidate-head" aria-hidden="true">
+                <span>模型 <abbr className="req" title="必填">*</abbr></span>
+                <span>模式</span>
+                <span>思考档位</span>
+                <span />
+              </div>
+            ) : null}
+            {stage.candidates.map((candidate, candidateIndex) => (
+              <CandidateRow
+                key={`${stage.key}:${candidateIndex}`}
+                index={candidateIndex}
+                candidate={candidate}
+                catalog={catalog}
+                choices={choices}
+                onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider })) })}
+                onMode={(modeId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, modeId }) })}
+                onThinking={(thinkingOptionId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, thinkingOptionId }) })}
+                onMove={(delta) => onChange({ candidates: moveAt(stage.candidates, candidateIndex, delta) })}
+                onDelete={() => onChange({ candidates: stage.candidates.filter((_, item) => item !== candidateIndex) })}
+              />
+            ))}
+            <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { provider: "", modeId: "", thinkingOptionId: "" }] })}>添加模型</Button>
+          </div>
+          <Field label="角色指令" hint="选填">
+            <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
+          </Field>
+          <details className="stage-advanced">
+            <summary>{advancedSummary(stage, followerName, connections, projects, earlier)}</summary>
+            <div className="stack">
+              <Field label="覆写 Paseo 宿主机连接" hint="选填，默认沿用项目">
+                <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
+                  <option value="">沿用项目默认连接</option>
+                  {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </Field>
+              <Field label="选择 Paseo 项目" hint="选填">
+                <select aria-label="选择 Paseo 项目" value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
+                  const id = event.target.value;
+                  if (!id) {
+                    if (projects.some((item) => item.rootPath === stage.cwd)) onChange({ cwd: "" });
+                    return;
+                  }
+                  const project = projects.find((item) => item.id === id);
+                  if (project) onChange({ cwd: project.rootPath });
+                }}>
+                  <option value="">不绑定</option>
+                  {projects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
+                </select>
+              </Field>
+              <Field label="或自定义目录路径">
+                <input value={stage.cwd} placeholder="可留空，沿用项目默认目录" onChange={(event) => onChange({ cwd: event.target.value })} />
+              </Field>
+              <label className="tiny"><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> 并行隔离（独立 worktree 启动）</label>
+              {followerName ? <p className="tiny">沿用「{followerName}」在本项目的 worktree</p> : null}
+              <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成（默认勾选）</label>
+              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）</label>
+              <Field label="自动打回上限">
+                <input aria-label="自动打回上限" type="number" min={1} max={20} value={stage.maxRejects} onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isInteger(next)) onChange({ maxRejects: next });
+                }} />
+              </Field>
+              <Field label="默认打回目标">
+                <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
+                  <option value="">不指定</option>
+                  {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || "未命名"}</option>)}
+                </select>
+              </Field>
+            </div>
+          </details>
+        </>
+      ) : null}
+      {stage.kind === "delay" ? (
+        <DelayFields stage={stage} onChange={onChange} />
+      ) : null}
+    </fieldset>
+  );
+}
+
+function CandidateRow({
+  index,
+  candidate,
+  catalog,
+  choices,
+  onProvider,
+  onMode,
+  onThinking,
+  onMove,
+  onDelete,
+}: {
+  index: number;
+  candidate: CandidateDraft;
+  catalog: Catalog | null;
+  choices: string[];
+  onProvider: (provider: string) => void;
+  onMode: (modeId: string) => void;
+  onThinking: (thinkingOptionId: string) => void;
+  onMove: (delta: number) => void;
+  onDelete: () => void;
+}) {
+  const located = locateModel(catalog, candidate.provider);
+  const modeKnown = located.provider?.modes.some((mode) => mode.id === candidate.modeId) ?? false;
+  const thinkingOptions = located.model?.thinkingOptions ?? [];
+  const thinkingKnown = thinkingOptions.some((option) => option.id === candidate.thinkingOptionId);
+  return (
+    <div className="candidate-row">
+      <Field label={`模型 ${index + 1}`} required>
+        {choices.length > 0 ? (
+          <select aria-label={`模型 ${index + 1}`} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
+            <option value="">选择模型</option>
+            {candidate.provider && !choices.includes(candidate.provider) ? <option value={candidate.provider}>{candidate.provider}</option> : null}
+            {choices.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        ) : (
+          <input aria-label={`模型 ${index + 1}`} value={candidate.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => onProvider(event.target.value)} />
+        )}
+      </Field>
+      <Field label="模式">
+        {located.provider ? (
+          <select aria-label={`模式 ${index + 1}`} value={candidate.modeId} onChange={(event) => onMode(event.target.value)}>
+            <option value="">默认</option>
+            {candidate.modeId && !modeKnown ? <option value={candidate.modeId}>{candidate.modeId}</option> : null}
+            {located.provider.modes.map((mode) => <option key={mode.id} value={mode.id}>{mode.label || mode.id}</option>)}
+          </select>
+        ) : (
+          <input aria-label={`模式 ${index + 1}`} value={candidate.modeId} onChange={(event) => onMode(event.target.value)} />
+        )}
+      </Field>
+      <Field label="思考档位">
+        {located.model && thinkingOptions.length === 0 ? (
+          <select aria-label={`思考档位 ${index + 1}`} disabled value=""><option value="">该模型无思考档位</option></select>
+        ) : located.model ? (
+          <select aria-label={`思考档位 ${index + 1}`} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
+            <option value="">默认</option>
+            {candidate.thinkingOptionId && !thinkingKnown ? <option value={candidate.thinkingOptionId}>{candidate.thinkingOptionId}</option> : null}
+            {thinkingOptions.map((option) => <option key={option.id} value={option.id}>{option.label || option.id}</option>)}
+          </select>
+        ) : (
+          <input aria-label={`思考档位 ${index + 1}`} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)} />
+        )}
+      </Field>
+      <div className="candidate-ops">
+        <Button type="button" size="sm" variant="ghost" aria-label="上移模型" onClick={() => onMove(-1)}>↑</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label="下移模型" onClick={() => onMove(1)}>↓</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label="删除模型" onClick={onDelete}>×</Button>
+      </div>
+    </div>
+  );
+}
+
+function sanitizeOnSwitch(catalog: Catalog | null, candidate: CandidateDraft): CandidateDraft {
+  const located = locateModel(catalog, candidate.provider);
+  if (!located.model || !located.provider) return candidate;
+  const modes = new Set(located.provider.modes.map((mode) => mode.id));
+  const thinking = new Set((located.model.thinkingOptions ?? []).map((option) => option.id));
+  return {
+    ...candidate,
+    modeId: candidate.modeId && modes.has(candidate.modeId) ? candidate.modeId : "",
+    thinkingOptionId: candidate.thinkingOptionId && thinking.has(candidate.thinkingOptionId) ? candidate.thinkingOptionId : "",
+  };
+}
+
+function advancedSummary(stage: StageDraft, followerName: string | null, connections: ConnectionDto[], projects: CatalogProject[], earlier: StageDraft[]): string {
+  const tags: string[] = [];
+  if (stage.connectionId) tags.push(connections.find((item) => item.id === stage.connectionId)?.name ?? "指定宿主机");
+  if (stage.cwd.trim()) tags.push(projects.find((item) => item.rootPath === stage.cwd)?.name ?? "自定义目录");
+  if (followerName) tags.push("沿用 worktree");
+  else if (stage.isolateWorkspace) tags.push("worktree");
+  if (!stage.autoAdvance) tags.push("不自动推进");
+  tags.push(rejectSummary(stage, earlier));
+  if (stage.allowAgentEditTask) tags.push("允许改需求");
+  if (tags.length === 0) return "高级设置（选填 · 默认继承项目配置）";
+  return `高级设置（已覆写：${tags.join(" · ")}）`;
+}
+
+function rejectSummary(stage: StageDraft, earlier: StageDraft[]): string {
+  const target = earlier.find((item) => item.key === stage.defaultRejectKey);
+  return `自动打回 · ${target ? `默认${target.name || "未命名"}` : "未指定"} · 上限 ${stage.maxRejects}`;
+}
+
+function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void }) {
+  const [localHint, setLocalHint] = useState<{ tone: "bad" | "warn"; text: string } | null>(null);
+  const [offsetChoices, setOffsetChoices] = useState<Array<{ offset: string; iso: string }>>([]);
+  function clearLocal() {
+    setLocalHint(null);
+    setOffsetChoices([]);
+  }
+  return (
+    <fieldset className="stage-box">
+      <legend>等待方式</legend>
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "relative"} onChange={() => { clearLocal(); onChange({ delayMode: "relative" }); }} /> 相对延时</label>
+      {stage.delayMode === "relative" ? (
+        <div className="split">
+          <Field label="数值" required><input type="number" min={1} value={stage.delayAmount} onChange={(event) => onChange({ delayAmount: event.target.value })} /></Field>
+          <Field label="单位" required>
+            <select value={stage.delayUnit} onChange={(event) => onChange({ delayUnit: event.target.value as StageDraft["delayUnit"] })}>
+              <option value="seconds">秒</option>
+              <option value="minutes">分钟</option>
+              <option value="hours">小时</option>
+              <option value="days">天</option>
+            </select>
+          </Field>
+        </div>
+      ) : null}
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "absolute"} onChange={() => { clearLocal(); onChange({ delayMode: "absolute" }); }} /> 绝对时间点</label>
+      {stage.delayMode === "absolute" ? (
+        <>
+          <Field label="等待至的 ISO 时间" required>
+            <input value={stage.waitUntil} onChange={(event) => { clearLocal(); onChange({ waitUntil: event.target.value, waitUntilEdited: true }); }} placeholder="2026-12-01T09:00:45.123+08:00" />
+          </Field>
+          <Field label="用本地时间填充，会改写上面的 ISO">
+            <input type="datetime-local" step={1} onChange={(event) => {
+              const parsed = localDateTimeToIso(event.target.value);
+              if (!parsed.ok) {
+                setOffsetChoices(parsed.choices ?? []);
+                setLocalHint({ tone: parsed.choices?.length ? "warn" : "bad", text: parsed.error });
+                return;
+              }
+              setOffsetChoices([]);
+              onChange({ waitUntil: parsed.iso, waitUntilEdited: true });
+              setLocalHint(null);
+            }} />
+          </Field>
+          {localHint ? <p className={localHint.tone === "bad" ? "note bad" : "note"}>{localHint.text}</p> : null}
+          {offsetChoices.length > 0 ? (
+            <div className="detail-actions">
+              {offsetChoices.map((choice) => (
+                <Button key={choice.iso} type="button" size="sm" variant="outline" onClick={() => {
+                  onChange({ waitUntil: choice.iso, waitUntilEdited: true });
+                  setOffsetChoices([]);
+                  setLocalHint(null);
+                }}>{choice.offset}</Button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "daily"} onChange={() => { clearLocal(); onChange({ delayMode: "daily" }); }} /> 每日固定时刻</label>
+      {stage.delayMode === "daily" ? (
+        <div className="split">
+          <Field label="时刻" required><input type="time" value={stage.waitUntilTime} onChange={(event) => onChange({ waitUntilTime: event.target.value })} /></Field>
+          <Field label="时区" required><input value={stage.waitTimezone} onChange={(event) => onChange({ waitTimezone: event.target.value })} /></Field>
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
+function blankStage(kind: StageKind): StageDraft {
+  return {
+    key: nextKey(),
+    name: "",
+    kind,
+    promptTemplate: "",
+    connectionId: "",
+    cwd: "",
+    isolateWorkspace: false,
+    autoAdvance: true,
+    allowAgentEditTask: false,
+    maxRejects: 3,
+    defaultRejectKey: null,
+    candidates: [{ provider: "", modeId: "", thinkingOptionId: "" }],
+    delayMode: "relative",
+    delayAmount: "30",
+    delayUnit: "minutes",
+    waitUntil: "",
+    waitUntilOriginal: "",
+    waitUntilEdited: false,
+    waitUntilTime: "09:00",
+    waitTimezone: "Asia/Shanghai",
+  };
+}
+
+function blankEditor(): EditorState {
+  return { id: null, name: "", description: "", catalogConnectionId: "", stages: [blankStage("agent")] };
+}
+
+function fromTemplate(template: WorkflowTemplateDto): EditorState {
+  const stages = template.stages.map(fromStage);
+  for (const [index, stage] of template.stages.entries()) {
+    const position = stage.defaultRejectPosition;
+    const target = position == null ? null : stages[position];
+    const draft = stages[index];
+    if (draft && target && position != null && position < index) draft.defaultRejectKey = target.key;
+  }
+  return {
+    id: template.id,
+    name: template.name,
+    description: template.description,
+    catalogConnectionId: template.catalogConnectionId ?? "",
+    stages: withIsolation(stages),
+  };
+}
+
+function withIsolation(stages: StageDraft[]): StageDraft[] {
+  const input = stages.map((stage, position) => ({
+    ...stage,
+    position,
+    connectionId: stage.connectionId.trim() || null,
+    cwd: stage.cwd,
+  }));
+  const normalized = normalizeIsolation(input);
+  return stages.map((original, index) => {
+    const item = normalized[index];
+    if (!item || item.isolateWorkspace === original.isolateWorkspace) return original;
+    return { ...original, isolateWorkspace: item.isolateWorkspace };
+  });
+}
+
+function draftRoles(stages: StageDraft[]) {
+  return isolationRoles(stages.map((stage, position) => ({
+    position,
+    kind: stage.kind,
+    isolateWorkspace: stage.isolateWorkspace,
+    groupKey: isolationGroupKey(stage.connectionId.trim() || null, stage.cwd),
+  })));
+}
+
+function fromStage(stage: WorkflowStageDto): StageDraft {
+  const draft = blankStage(stage.kind);
+  draft.name = stage.name;
+  draft.promptTemplate = stage.promptTemplate;
+  draft.connectionId = stage.connectionId ?? "";
+  draft.cwd = stage.cwd ?? "";
+  draft.isolateWorkspace = stage.isolateWorkspace;
+  draft.autoAdvance = stage.autoAdvance;
+  draft.allowAgentEditTask = stage.allowAgentEditTask;
+  draft.maxRejects = stage.maxRejects;
+  draft.candidates = (stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : []).map((item: ModelCandidate) => ({
+    provider: item.provider,
+    modeId: item.modeId ?? "",
+    thinkingOptionId: item.thinkingOptionId ?? "",
+  }));
+  if (stage.delaySeconds) {
+    draft.delayMode = "relative";
+    const split = splitDelay(stage.delaySeconds);
+    draft.delayAmount = split.amount;
+    draft.delayUnit = split.unit;
+  } else if (stage.waitUntil) {
+    draft.delayMode = "absolute";
+    draft.waitUntil = stage.waitUntil;
+    draft.waitUntilOriginal = stage.waitUntil;
+    draft.waitUntilEdited = false;
+  } else if (stage.waitUntilTime) {
+    draft.delayMode = "daily";
+    draft.waitUntilTime = stage.waitUntilTime;
+    draft.waitTimezone = stage.waitTimezone || "Asia/Shanghai";
+  }
+  return draft;
+}
+
+function splitDelay(seconds: number): { amount: string; unit: StageDraft["delayUnit"] } {
+  if (seconds % 86400 === 0) return { amount: String(seconds / 86400), unit: "days" };
+  if (seconds % 3600 === 0) return { amount: String(seconds / 3600), unit: "hours" };
+  if (seconds % 60 === 0) return { amount: String(seconds / 60), unit: "minutes" };
+  return { amount: String(seconds), unit: "seconds" };
+}
+
+function serialize(editor: EditorState, connectionIds: readonly string[], stages: ReturnType<typeof stagePayload>[]) {
+  return {
+    name: editor.name.trim(),
+    description: editor.description,
+    ...catalogConnectionPatch(editor.catalogConnectionId, connectionIds),
+    stages,
+  };
+}
+
+function stagePayload(stage: StageDraft, position: number, stages: StageDraft[]) {
+  const name = stage.name.trim();
+  if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
+  if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
+  if (stage.kind === "agent" && (!Number.isInteger(stage.maxRejects) || stage.maxRejects < 1 || stage.maxRejects > 20)) {
+    throw new Error("自动打回上限必须是 1 到 20 的整数。");
+  }
+  const base = {
+    position,
+    name,
+    kind: stage.kind,
+    promptTemplate: stage.promptTemplate,
+    allowAgentEditTask: stage.allowAgentEditTask,
+    ...rejectFields(stage, position, stages),
+  };
+  if (stage.kind === "delay") {
+    if (stage.delayMode === "absolute") {
+      if (!stage.waitUntilEdited && stage.waitUntilOriginal) return { ...base, waitUntil: stage.waitUntilOriginal };
+      const text = stage.waitUntil.trim();
+      const civilDate = new Date(`${text.slice(0, 10)}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(text)
+        || Number.isNaN(Date.parse(text)) || Number.isNaN(civilDate.getTime()) || !civilDate.toISOString().startsWith(text.slice(0, 10))) {
+        throw new Error("请填写等待至的 ISO 时间");
+      }
+      return { ...base, waitUntil: text };
+    }
+    if (stage.delayMode === "daily") {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(stage.waitUntilTime)) throw new Error("每日时刻必须是 HH:mm。");
+      const waitTimezone = stage.waitTimezone.trim() || "Asia/Shanghai";
+      try {
+        new Intl.DateTimeFormat(undefined, { timeZone: waitTimezone });
+      } catch {
+        throw new Error("请填写有效的时区。");
+      }
+      return { ...base, waitUntilTime: stage.waitUntilTime, waitTimezone };
+    }
+    const amount = Number(stage.delayAmount);
+    if (!Number.isInteger(amount) || amount < 1) throw new Error("相对延时必须是正整数。");
+    const factor = stage.delayUnit === "days" ? 86400 : stage.delayUnit === "hours" ? 3600 : stage.delayUnit === "minutes" ? 60 : 1;
+    if (amount * factor > 365 * 86400) throw new Error("相对延时不能超过 365 天。");
+    return { ...base, delaySeconds: amount * factor };
+  }
+  if (stage.kind === "human_only") return base;
+  const candidates = stage.candidates.filter((item) => item.provider.trim()).map((item) => ({
+    provider: item.provider.trim(),
+    modeId: item.modeId.trim() || null,
+    thinkingOptionId: item.thinkingOptionId.trim() || null,
+  }));
+  if (candidates.length > 16) throw new Error("最多可填写 16 个候选模型。");
+  if (stage.cwd.trim().length > 2000) throw new Error("自定义目录路径不能超过 2000 个字符。");
+  const seen = new Set<string>();
+  for (const item of candidates) {
+    const slash = item.provider.indexOf("/");
+    if (!item.provider.split("/", 1)[0]?.trim() || slash < 0 || !item.provider.slice(slash + 1).trim() || item.provider.length > 200) {
+      throw new Error("候选模型须使用 provider/model 格式且不能超过 200 个字符。");
+    }
+    if ((item.modeId?.length ?? 0) > 2000 || (item.thinkingOptionId?.length ?? 0) > 2000) {
+      throw new Error("候选模型的模式和思考档位不能超过 2000 个字符。");
+    }
+    const key = JSON.stringify(item);
+    if (seen.has(key)) throw new Error("候选模型不能重复。");
+    seen.add(key);
+  }
+  return {
+    ...base,
+    connectionId: stage.connectionId || null,
+    cwd: stage.cwd || null,
+    isolateWorkspace: stage.isolateWorkspace,
+    autoAdvance: stage.autoAdvance,
+    modelCandidates: candidates,
+  };
+}
+
+function rejectFields(stage: StageDraft, position: number, stages: StageDraft[]) {
+  if (!Number.isInteger(stage.maxRejects) || stage.maxRejects < 1 || stage.maxRejects > 20) {
+    throw new Error("自动打回上限必须是 1 到 20 的整数。");
+  }
+  const targetIndex = stages.findIndex((item) => item.key === stage.defaultRejectKey);
+  return {
+    maxRejects: stage.maxRejects,
+    defaultRejectPosition: targetIndex >= 0 && targetIndex < position ? targetIndex : null,
+  };
+}
+
+function localDateTimeToIso(value: string): { ok: true; iso: string } | { ok: false; error: string; choices?: Array<{ offset: string; iso: string }> } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/.exec(value);
+  if (!match?.[1] || !match[2] || !match[3] || !match[4] || !match[5]) return { ok: false, error: "无法解析本地时间。" };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] ?? "0");
+  const fraction = match[7] ?? "";
+  const ms = fraction ? Number(fraction.padEnd(3, "0")) : 0;
+  const anchor = new Date(year, month - 1, day, hour, minute, second, ms);
+  if (Number.isNaN(anchor.getTime())) return { ok: false, error: "无法解析本地时间。" };
+  const seen = new Set<string>();
+  const zoneOffsets = new Set<number>();
+  for (let delta = -180; delta <= 180; delta += 15) {
+    zoneOffsets.add(new Date(anchor.getTime() + delta * 60 * 1000).getTimezoneOffset());
+  }
+  const found: Array<{ at: number; iso: string; offset: string }> = [];
+  for (const tzOffset of zoneOffsets) {
+    if (!Number.isFinite(tzOffset)) continue;
+    const at = Date.UTC(year, month - 1, day, hour, minute, second, ms) + tzOffset * 60 * 1000;
+    const date = new Date(at);
+    if (date.getTimezoneOffset() !== tzOffset) continue;
+    if (
+      date.getFullYear() !== year
+      || date.getMonth() !== month - 1
+      || date.getDate() !== day
+      || date.getHours() !== hour
+      || date.getMinutes() !== minute
+      || date.getSeconds() !== second
+      || date.getMilliseconds() !== ms
+    ) continue;
+    const offset = formatOffset(date);
+    const iso = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${String(second).padStart(2, "0")}${ms ? `.${String(ms).padStart(3, "0")}` : ""}${offset}`;
+    if (seen.has(iso)) continue;
+    seen.add(iso);
+    found.push({ at, iso, offset });
+  }
+  found.sort((left, right) => left.at - right.at || left.offset.localeCompare(right.offset));
+  const only = found[0];
+  if (!only) return { ok: false, error: "该本地时间因夏令时跳变不存在，请重新选择或直接填写带时区的 ISO 时间" };
+  if (found.length === 1) return { ok: true, iso: only.iso };
+  return {
+    ok: false,
+    error: `该时刻处于夏令时重叠，请选择偏移后再写入。可选 ${found.map((item) => item.offset).join(" 或 ")}。确认前不会写入。`,
+    choices: found.map((item) => ({ offset: item.offset, iso: item.iso })),
+  };
+}
+
+function formatOffset(date: Date): string {
+  const offsetMin = -date.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const pad = (item: number) => String(item).padStart(2, "0");
+  return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+function replaceAt<T>(items: T[], index: number, next: T): T[] {
+  return items.map((item, itemIndex) => itemIndex === index ? next : item);
+}
+
+function moveAt<T>(items: T[], index: number, delta: number): T[] {
+  const next = items.slice();
+  const target = index + delta;
+  const current = next[index];
+  const other = next[target];
+  if (!current || !other) return items;
+  next[index] = other;
+  next[target] = current;
+  return next;
+}

@@ -1,0 +1,249 @@
+# Folio
+
+[English](README.md)
+
+Folio（案牍）是本机上的人和多个编码代理共用的任务台。任务可以走由 Agent、纯人工和定时等待组成的线性流程。人在界面上启动、通过、打回和验收，Folio 按流程配置推进和结单。
+
+它不是聊天窗口，也不是模型运行器。它不替你批准工具权限，不把超时当成取消或完成，也不会在没连上守护进程时编造「正在执行」。
+
+## 先跑示例
+
+示例模式不连接真实 Paseo，也不写日常库。当前版本 `0.1.0`，Paseo 适配器固定 `@getpaseo/client@0.17.1`。许可是 [MIT](LICENSE)，版权归 Folio contributors。
+
+种子任务停在人工验收，可以点「验收完成」或「打回重做」。顶上的红条表示没有连接真实守护进程。
+
+![示例任务停在人工验收，可以验收完成或打回重做](docs/screenshots/demo-task.png)
+
+```bash
+npm ci
+npm run demo
+```
+
+浏览器打开 <http://127.0.0.1:47321>。口令是 `demo-owner`。
+
+- 数据在 `data/demo`，和 `data/desk` 分开
+- 顶栏红条：**示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
+- 有两个示例项目。其中一个提到 X 和抖音，只为看清看板，不是业务逻辑
+- 代理目录保持空白，直到你真的连上 Paseo。空状态不是心跳
+
+`DESK_DEMO=1` 如果指向的路径里没有 `demo` 这一级，进程会拒绝启动。
+
+![示例总览。红条还在，项目和任务都是种子数据，在线宿主是 0](docs/screenshots/demo-overview.png)
+
+![示例登录。口令是 demo-owner，数据在独立的 demo 目录](docs/screenshots/demo-login.png)
+
+示例库里的名字、链接和任务都是种子数据。下面的「日常本机」才会生成只属于你这台机器的口令。
+
+## 日常本机
+
+```bash
+npm run dev
+```
+
+监听 `127.0.0.1:47321`，数据在 `data/desk`。没有红条。这仍然不是 Paseo，只是 Folio 的日常库。
+
+第一次启动把口令写到 `data/desk/owner-passphrase.txt`，权限 `0600`。终端只打印文件路径，不打印口令。你填写的 Paseo 密码在 `data/desk/secrets.json`。两者都不回给浏览器，也不进 git。
+
+不用 Vite 热更新时：
+
+```bash
+npm run build
+npm start
+```
+
+没有 `DESK_CONTAINER=1` 时，`DESK_BIND=0.0.0.0` 会直接退出。
+
+检查：
+
+```bash
+npm run check
+```
+
+顺序是类型检查、lint、测试、前端构建。
+
+## 能跑哪些 Node
+
+`package.json` 的 `engines.node` 是 `>=22`，这只是仓库自己声明的下限，不是「任何 22 或更新的版本都能用」。按锁文件里的 eslint 10.15.0（`^20.19.0 || ^22.13.0 || >=24`）和 vitest 5.1.1（`^22.12.0 || ^24.0.0 || >=26.0.0`）取交集，并丢掉 Node 20 之后，实际能跑的是：
+
+- Node 22.13.0 或该分支上更高的 22（不到 23）。22.12 不够：eslint 10 把 22 这条线定在 22.13
+- Node 24（推荐，当前 LTS）
+- Node 26 或更新
+
+Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: true` 只阻止误发到 npm，不改变 MIT 许可。依赖各自的许可证随包走；制作部署镜像时仍要保留这些第三方许可证，本次源码树不另附汇编。
+
+## 示例和真实 Paseo
+
+| | 示例 `npm run demo` | 日常库连真实 Paseo |
+| --- | --- | --- |
+| 数据 | `data/demo` | `data/desk` 或 `DESK_DATA_DIR` |
+| 口令 | 固定 `demo-owner` | `owner-passphrase.txt`，每台机器一份 |
+| 页面 | 红条，代理目录为空 | 没有红条 |
+| 守护进程 | 不连接，也不会伪造会话 | 你自己的 Paseo。本仓库开发时没有连上你的守护进程 |
+
+本机直连的文档建议端点是 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，以及 `@getpaseo/client@0.17.1` 的说明）。端口和密码以那台机器为准。官方客户端的启动方式是 `npx @getpaseo/cli`。
+
+其他设备走 Paseo relay。配对链接的解析和中继 WebSocket 地址来自 `@getpaseo/protocol@0.17.1` 的 `parseConnectionOfferFromUrl`、`parseRelayConnectionUri`、`buildRelayWebSocketUrl`。客户端把 `e2ee.daemonPublicKeyB64` 交给 `createPaseoClient`。
+
+连上你自己的守护进程：
+
+1. 确认它已经在听。改过端口或加了密码就用实际值。
+2. 启动 Folio 并登录。用日常库，不要用示例模式。
+3. 打开「宿主机」，添加一条连接。
+   - 这台电脑上的守护进程：`ws://` 或 `wss://`，主机只能是 `127.0.0.1`、`localhost` 或 `::1`，路径以 `/ws` 结尾。不要把密码写进 URL。
+   - 其他设备：先在那台设备上启用 relay（`paseo daemon pair`，或桌面端「配对设备」里勾选 Enable relay），把完整配对链接粘贴过来。也接受 `relay://主机:端口/会话?key=…`。Folio 用链接里的公钥做端到端加密，不会改去直连一个公网地址。
+4. 「测试连接」成功只说明这次探测读到了目录，还没有开始长期观察。
+5. 「开始观察」后，会话来自 `client.agents.list`，并订阅后续 `agent_update`。状态分三层：
+   - 传输：`idle / connecting / connected / disconnected / disposed`
+   - 快照：实时，或上次观察留下的过期快照
+   - 执行：`running` 且有 `activeTurn` 才是正在执行。断线后原先的 running 变成「执行未确认」，不是心跳正常
+
+公开的 `PaseoClient` 不返回守护进程版本。连上只表示和 `@getpaseo/client@0.17.1` 的握手通过，不表示已经核对过你安装的 Paseo 版本。
+
+断线后 SDK 的 `reconnect.enabled` 会重连，成功后再拉一次目录。正在等待的回合如果丢了结果，记成「结果未知」，不会自动重发。进程重启时，没确认的派发同样改成未知。
+
+可以保存多条命名连接，每台设备一条。守护进程密码和中继配对钥匙按连接放在服务器的 secrets 文件里。接口只告诉你有没有保存，不把钥匙或链接回给浏览器。改端点或更换配对钥匙会清掉这条连接的旧快照。清掉密码不会顺手删掉配对钥匙。
+
+## 容器
+
+镜像基于 `node:22`，这条标签必须落到 22.13 或该分支上更高的 22，不能是 22.12 或更旧。容器内监听 `0.0.0.0`，但不把端口发布到宿主。不要在 compose 里加 `ports:`。Cloudflare Tunnel 或其他反代和容器走同一个外部 Docker 网络 `tunnel` 时，源站用 `http://folio:47321`。浏览器的 Host 必须写进 `DESK_ALLOWED_HOSTS`。没写进名单的主机名仍然 403。不要写 `*`。
+
+`DESK_ALLOWED_HOSTS` 和 `FOLIO_AGENT_BASE_URL` 没有默认值，compose 缺了它们会失败。把值放在不提交的 `.env` 或当前 shell 里。示例主机名是 `folio.example.com`，换成你自己的隧道域名。
+
+```bash
+docker network create tunnel
+cp .env.example .env
+# 至少写成：
+# DESK_ALLOWED_HOSTS=folio.example.com
+# FOLIO_AGENT_BASE_URL=https://folio.example.com
+docker compose up --build
+docker compose exec folio cat /data/owner-passphrase.txt
+```
+
+已经在用这份 compose 的部署：服务名 `folio`、卷 `folio`、外部网络 `tunnel`、容器内 `DESK_CONTAINER=1`、`DESK_BIND=0.0.0.0`、`DESK_PORT=47321`、`DESK_DATA_DIR=/data` 都不变，仍然不映射宿主端口。以前写死在 compose 里的隧道主机名，现在要自己放进 `.env` 的 `DESK_ALLOWED_HOSTS` 和 `FOLIO_AGENT_BASE_URL`（`https://` 加同一个主机名）。数据卷里的库和口令不用搬。不要趁迁移把 Host 改成 `*`，也不要补上宿主端口。
+
+数据卷是 `/data`（SQLite、口令、`secrets.json`）。第一次启动生成口令，权限 `0600`，属主是镜像里的 `node` 用户。Paseo 守护进程不在这个镜像里。容器里的 `127.0.0.1` 不是宿主机的守护进程。宿主上的 daemon 要么开 relay，把配对链接粘到「宿主机」页，要么和 Folio 处在同一个网络命名空间里才能用环回地址。
+
+`FOLIO_AGENT_BASE_URL` 只注入给 Paseo Agent，当作回调根。界面上的 Webhook 地址仍是浏览器当前源。
+
+## 流程任务
+
+在任务详情启动流程。纯人工阶段等人通过，定时阶段到期后继续。Agent 回合以 `idle` 结束且尚未交付时，流程会等待交付。可以继续对话，或由人通过或打回这个阶段。
+
+末段 Agent 交付时，`autoAdvance: true` 会自动结单，`autoAdvance: false` 会等人验收。末段纯人工阶段等人通过，末段定时阶段到期后自动结单。
+
+没有流程的旧版关联派发：
+
+1. 把任务关联到某个实时会话。关联不会发提示。
+2. 再点「派发」。默认 `activeTurnBehavior: "steer"`。对方如果正在跑，或有未处理的权限请求，这次不会发送。只有勾上「明确打断」才会带 `interrupt`，而且有权限请求时仍然不发、也不代批。
+3. 同一轮详情共用一个幂等键，重复点击不会再送一条。守护进程侧同时带上 `messageId`。
+4. Folio 根据 `waitForFinish` 的结果更新任务。
+   - `idle`：任务改为待验收
+   - `permission`：任务受阻，提示你去 Paseo 里处理
+   - `error`：任务受阻
+   - `timeout`：任务保持进行中。等待超时不会取消代理，也不会标完成
+5. 人在详情里点「验收通过」后，状态才是已完成。退回会回到进行中。
+
+连接失败时，页面上的说明对应：地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力、握手超时。能力错误会带上 SDK 抛出的原文。
+
+## 代理怎么回报
+
+人在「宿主机」页建立身份并签发令牌。令牌只显示一次，前缀形如 `desk_`。它绑定那个身份，不看请求体里的 `role` 或 `status`。
+
+`task_worker` 可以列出分给自己的任务、记进度和产物、提交验收。不能把任务标成完成，不能验收，也看不到别人的任务。
+
+`admin` 走 `/api/agent/v1/*` 和 `POST /api/agent/v1/mcp`，可以管项目、模板、任务流程、关联、连接和事件源。默认不能代过 `human_only`。签发时打开 `canApproveHumanStages` 才允许代过纯人工终审。密钥和口令仍然不回给令牌。
+
+```bash
+export DESK_URL=http://127.0.0.1:47321
+export DESK_TOKEN=desk_...   # 不要写进仓库
+
+npm run desk -- tasks list
+npm run desk -- tasks progress --id tsk_... --note "补了测试" --next "等人看"
+npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://example.invalid/diff"
+npm run desk -- tasks submit --id tsk_... --note "请验收"
+```
+
+给别的本地代理用的 MCP 适配器是标准输入上的 JSON-RPC。它会向 Folio 要当前令牌的工具表：阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`，也不会公布必然失败的 `submit_for_review`。旧的 `task_worker` 身份在发现成功后仍追加 `list_my_tasks`、`post_progress`、`submit_for_review`；发现失败时才退回原来的四个旧工具。
+
+```bash
+DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
+```
+
+阶段执行用一次性的 `folio_run_` 令牌打 HTTP MCP。管理用 `desk_` 的 admin 令牌打同一条 `POST /api/agent/v1/mcp`。这不表示某个外部产品已经接上。
+
+## 外部事件
+
+在「外部事件」页建事件源。页面上的 Webhook 地址取浏览器当前源（`window.location.origin`），不是 `FOLIO_AGENT_BASE_URL`。密钥只显示一次：
+
+```text
+POST https://folio.example.com/api/hooks/events/<sourceId>
+X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
+```
+
+也认 `X-Hub-Signature-256` 和 `Authorization: Bearer <secret>`。签名不过返回 401。人登录后也可以 `POST /api/events/ingest` 直接投标准化事件，用来试路由。同一外部键会归并到已有任务。规则可以指定项目、模板和是否自动启动流程。
+
+## 环境变量
+
+| 变量 | 作用 |
+| --- | --- |
+| `DESK_BIND` / `DESK_PORT` | 监听地址和端口。非容器拒绝 `0.0.0.0`。默认 `127.0.0.1:47321` |
+| `DESK_CONTAINER` | `1` 才允许容器内绑定 `0.0.0.0`。仍然不要把这个端口映射到宿主 |
+| `DESK_ALLOWED_HOSTS` | 额外放行的 Host。不要写 `*`。compose 里必填 |
+| `DESK_DATA_DIR` | SQLite、口令、密钥和本地附件 |
+| `DESK_DEMO` | `1` 时用示例库，目录路径必须包含 `demo` |
+| `FOLIO_AGENT_BASE_URL` | 注入给 Paseo Agent 的回调根，例如 `https://folio.example.com`。界面上的 Webhook 仍是浏览器当前源。compose 里必填 |
+| `FOLIO_PASEO_WEB_URL` | 任务详情打开当前 Paseo workspace 的 Web 根。默认 `https://app.paseo.sh`。只接受不带账号、query、hash 的 http/https，末尾 `/` 会去掉 |
+| `FOLIO_ATTACHMENT_STORAGE` | `local`（默认）或 `s3`。Compose 里是 `${FOLIO_ATTACHMENT_STORAGE:-local}`，要在 `.env` 或 shell 里改，才会进容器 |
+| `FOLIO_S3_BUCKET` / `FOLIO_S3_REGION` | S3 必填 |
+| `FOLIO_S3_ENDPOINT` / `FOLIO_S3_FORCE_PATH_STYLE` / `FOLIO_S3_PREFIX` | 可选，兼容自建 S3 |
+| `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | 成对出现，或一起省略走环境凭证。不要写进仓库 |
+
+## 信任边界
+
+这是单人、本机、环回地址上的工具。
+
+- 谁能读 `owner-passphrase.txt`，谁就能当这个主人
+- 谁能读代理令牌，谁就能以那个代理身份写它自己的任务
+- 浏览器只留 HttpOnly 会话 cookie。CSRF 令牌在登录后由内存持有。Paseo 密码和代理令牌不进 `localStorage`
+- 变更请求要带 `x-desk-csrf`，并且 `Origin` 必须和页面同一个主机
+- 应用默认拒绝监听非环回地址。容器模式只额外允许容器内的 `0.0.0.0`。请求的 Host 默认仍必须是环回；`DESK_ALLOWED_HOSTS` 可以点名放行隧道域名。守护进程端点也不能指到公网
+- 日志会抹掉 `password=` 这一类片段。接口响应不返回密码
+
+人的验收接口和代理接口是分开的。代理路由只认 `Authorization: Bearer`。
+
+人类任务详情 `GET /api/tasks/:id` 的 `acceptanceAction` 提供当前可用的结单动作。`accept_task` 对应 `POST /api/tasks/:id/accept`，`approve_final_stage` 对应 `POST /api/tasks/:id/stages/:stageId/approve`。流程任务提交时带上动作里的 `expectedRunId`，服务端在执行时重验。字段为 `null` 时没有可用的结单动作。
+
+漏洞不要开公开 issue。私人报告入口可用之前，没有另设联系方式，见 [SECURITY.md](SECURITY.md)。
+
+## 数据
+
+SQLite 文件是 `data/desk/desk.sqlite`（示例模式是 `data/demo/desk.sqlite`）。项目、任务、产物、活动、连接、观察快照、令牌哈希和会话都在里面。观察快照在连接断开后仍会留下，但界面会标成过期，不会把它显示成实时心跳。
+
+`data/` 已在 `.gitignore` 里。
+
+## 测试覆盖了什么
+
+这些测试使用假的 Paseo 会话。它们证明适配器边界和状态机，不证明你机器上的守护进程此刻可用。
+
+- 任务写进 SQLite 后重新打开还在；日常库不会被示例数据写入
+- 代理提交后是待验收；代理调用验收或 `done` 会被拒绝；请求体里的状态和角色不会被采信
+- 人把状态直接改成完成也会被拒绝，只能走验收
+- 没登录、没有 CSRF、非环回 Host 会被挡住
+- 连接响应里没有密码
+- `idle / permission / error / timeout` 的映射
+- 忙和权限未决时不发送；重复幂等键不二次发送；连接丢失记为未知且不重发
+- 断开后 running 变成未确认，重连后重新拉目录
+- 官方客户端配置打开了重连，发送时带 `messageId` 和 `steer`
+- 适配器源码不调用权限批准，也不引用 SDK 的 internal 路径（`switchAgentModel` 是唯一例外，公开 client 没有 `applyAgentConfig`）
+- MCP 工具列表里没有完成或验收
+
+## 已知缺口
+
+- 没有对着一个真实 Paseo 守护进程跑过端到端。连上之后如果 SDK 要求更新宿主，页面会给出原文
+- 公开客户端拿不到守护进程版本
+- 回合输出只保存 `waitForFinish` 的 `lastMessage`，不是完整时间线
+- 刷新时看到空闲、发送前对方刚好开跑，这次仍可能以 `steer` 送出。忙的判断发生在发送前的 `refresh`
+- 目录超过约一千条会话时会截断，并应在 Paseo 里归档不再使用的会话
+- 没有组织、账单、自动编排或第二个模型调用
+
+参与改动见 [CONTRIBUTING.md](CONTRIBUTING.md)。

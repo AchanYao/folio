@@ -1,0 +1,574 @@
+import type { Hono } from "hono";
+import type { FolioActor, FolioVariables } from "./actors.js";
+import {
+  approveTaskStage,
+  createLink,
+  createProject,
+  createTaskAndMaybeStart,
+  createTemplate,
+  filteredTasks,
+  rejectTaskStage,
+  retryTask,
+  startTask,
+  saveTaskUpdate,
+  updateProject,
+  updateTemplate,
+  type AdminOptions,
+} from "./agent-admin.js";
+import {
+  addTaskComment,
+  buildTaskContext,
+  deliverForActor,
+  linkedTaskContext,
+  readStageRuns,
+  readTaskComments,
+  requireTaskAccess,
+} from "./agent-ops.js";
+import { ingestFromBody } from "./domain/events.js";
+import { buildInbox } from "./domain/inbox.js";
+import { HttpError } from "./errors.js";
+import { MAX_JSON_BYTES, readBoundedBody } from "./http-body.js";
+import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTemplate } from "./present.js";
+import type { ConnectionSecrets } from "./secrets.js";
+import { newId } from "./crypto.js";
+import type { DeskStore } from "./db.js";
+import { assertStageRunCurrent } from "./workflow-api.js";
+
+const STAGE_TOOLS = [
+  "get_task_context",
+  "get_task_comments",
+  "get_stage_runs",
+  "get_linked_task",
+  "add_comment",
+  "add_artifact",
+  "deliver_stage",
+] as const;
+
+const ADMIN_TOOLS = [
+  "get_inbox",
+  "list_projects",
+  "create_project",
+  "update_project",
+  "list_templates",
+  "create_template",
+  "update_template",
+  "list_tasks",
+  "create_task",
+  "update_task",
+  "start_workflow",
+  "approve_stage",
+  "reject_stage",
+  "retry_stage",
+  "link_tasks",
+  "list_connections",
+  "ingest_external_event",
+  "list_external_events",
+  "list_schedules",
+] as const;
+
+const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
+const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
+
+export function mountAgentMcp<E extends { Variables: FolioVariables }>(
+  app: Hono<E>,
+  opts: AdminOptions & { secrets: ConnectionSecrets },
+): void {
+  app.post("/api/agent/v1/mcp", async (c) => {
+    const actor = c.get("folioActor");
+    let message: JsonRpcRequest;
+    try {
+      const raw = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "JSON 请求体超过大小限制。");
+      message = JSON.parse(raw.length === 0 ? "" : raw.toString("utf8")) as JsonRpcRequest;
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "请求体不是 JSON。" } }, 400);
+    }
+    if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+      return c.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32600, message: "非法的 JSON-RPC。" } }, 400);
+    }
+    if (message.id === undefined) return c.body(null, 202);
+    const id = message.id ?? null;
+    try {
+      if (message.method === "initialize") {
+        const params = asRecord(message.params);
+        const requested = params?.protocolVersion;
+        const protocolVersion = requested === "2025-03-26" || requested === "2024-11-05" ? requested : "2025-03-26";
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: "0.1.0" } },
+        });
+      }
+      if (message.method === "ping" || message.method === "notifications/initialized") {
+        return c.json({ jsonrpc: "2.0", id, result: {} });
+      }
+      if (message.method === "tools/list") {
+        const runReject = runRejectListed(opts.store, actor);
+        const runEdit = runEditTaskAllowed(opts.store, actor);
+        const names = actor.kind === "agent" && actor.scope === "admin"
+          ? [...STAGE_TOOLS, ...ADMIN_TOOLS]
+          : [
+              ...STAGE_TOOLS,
+              ...(runReject ? ["reject_stage" as const] : []),
+              ...(runEdit ? ["update_task" as const] : []),
+            ];
+        const requireTaskId = actor.kind !== "run";
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            tools: names.map((name) => toolSchema(
+              name,
+              requireTaskId,
+              runReject && name === "reject_stage" ? "run-reject" : runEdit && name === "update_task" ? "run-edit" : "default",
+            )),
+          },
+        });
+      }
+      if (message.method === "tools/call") {
+        const params = asRecord(message.params);
+        const name = typeof params?.name === "string" ? params.name : "";
+        const args = asRecord(params?.arguments) ?? {};
+        if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "缺少工具名。" } });
+        const runRejectCall = name === "reject_stage" && actor.kind === "run";
+        const runEditCall = name === "update_task" && actor.kind === "run";
+        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && actor.scope === "admin" && ADMIN_SET[name] === true) || runRejectCall || runEditCall;
+        if (!STAGE_SET[name] && !ADMIN_SET[name]) {
+          return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
+        }
+        if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
+        const payload = await callTool(opts, actor, name, args);
+        return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+      }
+      return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "方法不存在" } });
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, error.message) });
+      }
+      console.error("[folio]", error instanceof Error ? error.name : "error");
+      return c.json({ jsonrpc: "2.0", id, result: toolError(500, "internal", "调用失败。") });
+    }
+  });
+}
+
+async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>): Promise<unknown> {
+  if (name === "reject_stage" && actor.kind === "run") {
+    taskIdOf(actor, args);
+    await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
+    const task = opts.store.getTask(actor.taskId);
+    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    return { task: presentTask(task) };
+  }
+  if (name === "update_task" && actor.kind === "run") {
+    taskIdOf(actor, args);
+    const body = { ...args };
+    delete body.taskId;
+    return opts.engine.updateTaskContentByRun(actor, body);
+  }
+  assertToolArgs(name, args, actor.kind !== "run");
+  if (name === "get_task_context") return buildTaskContext(opts.store, requireTaskAccess(opts.store, taskIdOf(actor, args), actor).id);
+  if (name === "get_task_comments") {
+    return readTaskComments(opts.store, actor, taskIdOf(actor, args), {
+      commentId: args.commentId,
+      limit: args.limit,
+      beforeId: args.beforeId,
+      full: args.full,
+    });
+  }
+  if (name === "get_stage_runs") {
+    return readStageRuns(opts.store, actor, taskIdOf(actor, args), {
+      runId: args.runId,
+      limit: args.limit,
+      beforeId: args.beforeId,
+      full: args.full,
+    });
+  }
+  if (name === "get_linked_task") {
+    const linkedTaskId = text(args.linkedTaskId, "关联任务");
+    return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId);
+  }
+  if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
+  if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
+  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args)) };
+  if (actor.kind !== "agent" || actor.scope !== "admin") {
+    throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+  }
+  if (name === "get_inbox") return { items: buildInbox(opts.store) };
+  if (name === "list_projects") return { projects: opts.store.listProjects().map((row) => presentProject(opts.store, row)) };
+  if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
+  if (name === "update_project") {
+    const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
+    return { project: presentProject(opts.store, await updateProject(opts, text(projectKey, "项目"), args)) };
+  }
+  if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
+  if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
+  if (name === "update_template") return { template: presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args)) };
+  if (name === "list_tasks") {
+    return {
+      tasks: filteredTasks(opts.store, {
+        projectId: optional(args.projectId),
+        status: optional(args.status),
+        q: optional(args.q),
+      }).map(presentTask),
+    };
+  }
+  if (name === "create_task") {
+    const created = await createTaskAndMaybeStart(opts, actor, args);
+    return {
+      task: presentTask(created.task),
+      started: created.started,
+      ...(created.startError ? { startError: created.startError } : {}),
+    };
+  }
+  if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId)) };
+  if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args))) };
+  if (name === "approve_stage") {
+    return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
+  }
+  if (name === "reject_stage") {
+    return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
+  }
+  if (name === "retry_stage") return { task: presentTask(await retryTask(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "link_tasks") {
+    const row = await createLink(opts, actor, taskIdOf(actor, args), args);
+    return { link: presentTaskLink(opts.store, row, row.source_task_id) };
+  }
+  if (name === "list_connections") return { connections: opts.bridge.view() };
+  if (name === "ingest_external_event") return ingestFromBody(opts.store, opts.engine, args);
+  if (name === "list_external_events") {
+    const status = optional(args.status);
+    if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
+      throw new HttpError(400, "bad_status", "不认识的事件状态。");
+    }
+    const events = opts.store.listExternalEvents({
+      sourceId: optional(args.sourceId),
+      status,
+      limit: typeof args.limit === "number" ? args.limit : 50,
+    }).map(presentExternalEvent);
+    return { events };
+  }
+  throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+}
+
+function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+  const task = requireTaskAccess(store, taskId, actor);
+  if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  const row = {
+    id: newId("art"),
+    task_id: task.id,
+    label: text(body.label, "产物名称"),
+    href: hrefOf(body.href),
+    created_by: actor.name,
+    created_at: new Date().toISOString(),
+  };
+  store.insertArtifact(row);
+  return { artifact: presentArtifact(row) };
+}
+
+function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
+  const requested = args.taskId;
+  if (actor.kind === "run") {
+    if (requested === undefined || requested === null || requested === "") return actor.taskId;
+    if (typeof requested !== "string" || requested.trim() !== actor.taskId) {
+      throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    }
+    return actor.taskId;
+  }
+  return text(requested, "任务");
+}
+
+function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.getTask(actor.taskId);
+  const run = store.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.getTaskStage(run.task_stage_id);
+  if (!stage) return false;
+  return store.listTaskStages(task.id).some((item) => item.position < stage.position);
+}
+
+function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.getTask(actor.taskId);
+  const run = store.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  if (task.status === "done" || task.workflow_state === "completed") return false;
+  const stage = store.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_task === 1);
+}
+
+type ToolSchema = {
+  type: "object";
+  properties: Record<string, JsonField>;
+  required?: string[];
+};
+
+type JsonField = {
+  type: string | string[];
+  description: string;
+  items?: JsonField;
+  properties?: Record<string, JsonField>;
+  required?: string[];
+};
+
+const STAGE_ITEM: JsonField = {
+  type: "object",
+  description: "流程阶段",
+  properties: {
+    name: { type: "string", description: "阶段名" },
+    kind: { type: "string", description: "agent、human_only 或 delay" },
+    promptTemplate: { type: "string", description: "阶段提示词" },
+    provider: { type: "string", description: "provider/model，也可改用 modelCandidates" },
+    modelCandidates: {
+      type: "array",
+      description: "模型候选",
+      items: {
+        type: "object",
+        description: "候选模型",
+        properties: {
+          provider: { type: "string", description: "provider/model，必填" },
+          modeId: { type: "string", description: "模式，可省略" },
+          thinkingOptionId: { type: "string", description: "思考档，可省略" },
+        },
+        required: ["provider"],
+      },
+    },
+    connectionId: { type: "string", description: "Paseo 连接，可省略则用项目默认" },
+    cwd: { type: "string", description: "工作目录，可省略则用项目默认" },
+    isolateWorkspace: { type: "boolean", description: "是否隔离工作区" },
+    autoAdvance: { type: "boolean", description: "交付后是否自动进入下一阶段" },
+    maxRejects: { type: "number", description: "自动打回上限，1 到 20，默认 3" },
+    defaultRejectPosition: { type: "number", description: "省略目标时打回的阶段 position，必须更早" },
+    allowAgentEditTask: { type: "boolean", description: "是否允许阶段 Agent 编辑任务需求正文，默认 false" },
+    delaySeconds: { type: "number", description: "相对等待秒数" },
+    waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
+    waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
+    waitTimezone: { type: "string", description: "IANA 时区，默认 Asia/Shanghai" },
+  },
+};
+
+const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
+  get_task_context: schema("读取任务上下文。评论和阶段运行只含最近 20 条、每段最多 200 字的预览。原文用 get_task_comments 或 get_stage_runs。阶段令牌可以省略 taskId。", { taskId: field("string", "任务 id") }),
+  get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论。阶段令牌可以省略 taskId。", {
+    taskId: field("string", "任务 id"),
+    commentId: field("string", "评论 id。传入时返回该条完整原文"),
+    limit: field("number", "列表条数，1 到 100，默认 20"),
+    beforeId: field("string", "只返回这条评论之前的更早评论"),
+    full: field("boolean", "列表是否返回完整原文，默认 false"),
+  }),
+  get_stage_runs: schema("按 id 读取阶段运行原文，或分页读取更早的运行。阶段令牌可以省略 taskId。", {
+    taskId: field("string", "任务 id"),
+    runId: field("string", "阶段运行 id。传入时返回该条完整原文"),
+    limit: field("number", "列表条数，1 到 100，默认 20"),
+    beforeId: field("string", "只返回这次运行之前的更早运行"),
+    full: field("boolean", "列表是否返回完整原文，默认 false"),
+  }),
+  get_linked_task: schema("读取本任务已显式关联的另一张任务，不展开二跳。", { taskId: field("string", "当前任务 id"), linkedTaskId: field("string", "关联任务 id") }, ["linkedTaskId"]),
+  add_comment: schema("给任务追加评论。", { taskId: field("string", "任务 id"), body: field("string", "评论正文") }, ["body"]),
+  add_artifact: schema("给任务加一条外链产物。", { taskId: field("string", "任务 id"), label: field("string", "名称"), href: field("string", "http(s) 链接或本机路径") }, ["label", "href"]),
+  deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
+  get_inbox: schema("读取收件箱。仅 admin。", {}),
+  list_projects: schema("列出项目。仅 admin。", {}),
+  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), maxConcurrency: field("number", "并发上限") }, ["name"]),
+  update_project: schema("更新项目。仅 admin。id 与 projectId 至少填一个，运行时校验。", {
+    id: field("string", "项目 id"),
+    projectId: field("string", "项目 id，与 id 同义"),
+    name: field("string", "项目名"),
+    summary: field("string", "简介"),
+    defaultTemplateId: field("string", "默认模板，空字符串表示清除"),
+    defaultConnectionId: field("string", "默认连接，空字符串表示清除"),
+    defaultCwd: field("string", "默认工作目录"),
+    worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不改；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
+    maxConcurrency: field("number", "并发上限，0 表示不限制"),
+  }),
+  list_templates: schema("列出流程模板。仅 admin。", {}),
+  create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }, ["name", "stages"]),
+  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }) }),
+  list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
+  create_task: schema("创建任务。仅 admin。autoStart 为 true 且任务已有阶段快照时立刻启动流程。", {
+    projectId: field("string", "项目"),
+    title: field("string", "标题"),
+    description: field("string", "说明，0 到 20000 字"),
+    templateId: field("string", "模板 id。省略时用项目默认模板"),
+    acceptanceCriteria: field("string", "验收标准，0 到 4000 字"),
+    nextAction: field("string", "下一步，0 到 500 字"),
+    autoStart: field("boolean", "为 true 时，任务已有阶段快照则立即启动流程；没有阶段则 started 为 false"),
+  }, ["projectId", "title"]),
+  update_task: schema("更新任务。仅 admin。", {
+    taskId: field("string", "任务 id"),
+    title: field("string", "标题"),
+    description: field("string", "说明"),
+    projectId: field("string", "所属项目"),
+    status: field("string", "状态"),
+    ownerType: field("string", "human 或 agent"),
+    ownerName: field("string", "负责人"),
+    ownerAgentKey: field("string", "负责人代理"),
+    reviewerName: field("string", "验收人"),
+    nextAction: field("string", "下一步"),
+    acceptanceCriteria: field("string", "验收标准"),
+  }, ["taskId"]),
+  start_workflow: schema("启动任务流程。仅 admin。", { taskId: field("string", "任务 id") }, ["taskId"]),
+  approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
+  reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
+  retry_stage: schema("重试当前阶段。仅 admin。待对账的 starting 运行必须确认远端未启动，并绑定当前 run 与 spawn nonce。", {
+    taskId: field("string", "任务 id"),
+    confirmUnreconciled: field("boolean", "确认真的要重建仍待对账的运行。未确认时拒绝，且不吊销原令牌"),
+    expectedRunId: field(["string", "null"], "页面上看到的当前运行 id"),
+    expectedSpawnNonce: field(["string", "null"], "页面上看到的当前 spawn nonce"),
+  }, ["taskId"]),
+  link_tasks: schema("关联两张任务。仅 admin。", { taskId: field("string", "源任务"), targetTaskId: field("string", "目标任务"), relation: field("string", "relates_to、blocks 或 parent_of"), unlockStageId: field("string", "解锁阶段") }, ["taskId", "targetTaskId", "relation"]),
+  list_connections: schema("列出 Paseo 连接，不包含密码。仅 admin。", {}),
+  list_schedules: schema("只读列出各宿主机上的 Paseo 定时任务，响应已脱敏。仅 admin。没有创建、修改、暂停、恢复、删除或立即运行。", {
+    connectionId: field("string", "只看这一台宿主机，可省略"),
+  }),
+  ingest_external_event: schema("投递一条标准化外部事件。仅 admin。", { sourceId: field("string", "事件源"), sourceType: field("string", "来源类型"), externalKey: field("string", "外部键"), deliveryId: field("string", "投递号"), eventType: field("string", "事件类型"), title: field("string", "标题"), body: field("string", "正文"), projectId: field("string", "项目"), templateId: field("string", "模板"), autoStart: field("boolean", "是否自动启动"), priority: field("string", "优先级") }, ["externalKey", "eventType", "title"]),
+  list_external_events: schema("查看最近的外部事件。仅 admin。", { sourceId: field("string", "事件源"), status: field("string", "状态"), limit: field("number", "条数") }),
+};
+
+function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {
+  return { type, description, ...extra };
+}
+
+function schema(
+  description: string,
+  properties: ToolSchema["properties"],
+  required?: string[],
+): { description: string; inputSchema: ToolSchema } {
+  return {
+    description,
+    inputSchema: {
+      type: "object",
+      properties,
+      ...(required ? { required } : {}),
+    },
+  };
+}
+
+function toolSchema(name: string, requireTaskId = false, variant: "default" | "run-reject" | "run-edit" = "default") {
+  if (variant === "run-reject") {
+    return {
+      name,
+      description: "把当前任务打回更早阶段。省略 targetStageId 时用本阶段的默认目标。",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          reason: { type: "string" as const, description: "打回原因" },
+          targetStageId: { type: "string" as const, description: "目标阶段 id，可省略" },
+          taskId: { type: "string" as const, description: "任务 id，可省略，传入则必须是本任务" },
+        },
+        required: ["reason"],
+      },
+    };
+  }
+  if (variant === "run-edit") {
+    return {
+      name,
+      description: "仅可更新当前任务的需求正文（title、description、acceptanceCriteria）。必须提供 reason，且至少修改其中一个字段。不可改状态或流转字段。taskId 可省略，传入必须等于本任务。",
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          taskId: { type: "string" as const, description: "任务 id，可省略，传入则必须是本任务" },
+          title: { type: "string" as const, description: "标题，1 到 160 字" },
+          description: { type: "string" as const, description: "说明，0 到 20000 字" },
+          acceptanceCriteria: { type: "string" as const, description: "验收标准，0 到 4000 字" },
+          reason: { type: "string" as const, description: "变更原因，1 到 2000 字" },
+        },
+        required: ["reason"],
+      },
+    };
+  }
+  const defined = TOOL_SCHEMAS[name];
+  const inputSchema = defined?.inputSchema ?? { type: "object" as const, properties: {} };
+  if (!requireTaskId || !inputSchema.properties.taskId) {
+    return { name, description: defined?.description ?? name, inputSchema };
+  }
+  const required = [...new Set([...(inputSchema.required ?? []), "taskId"])];
+  return { name, description: defined?.description ?? name, inputSchema: { ...inputSchema, required } };
+}
+
+function assertToolArgs(name: string, args: Record<string, unknown>, requireTaskId = false): void {
+  const defined = TOOL_SCHEMAS[name];
+  if (!defined) return;
+  if (name === "update_project" && !presentArg(args.id, "string") && !presentArg(args.projectId, "string")) {
+    throw new HttpError(400, "bad_field", "项目不能为空。");
+  }
+  if (name === "update_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
+    throw new HttpError(400, "bad_field", "模板不能为空。");
+  }
+  if (requireTaskId && defined.inputSchema.properties.taskId && !presentArg(args.taskId, "string")) {
+    throw new HttpError(400, "bad_field", "taskId不能为空。");
+  }
+  const required = defined.inputSchema.required ?? [];
+  for (const key of required) {
+    if (!presentArg(args[key], defined.inputSchema.properties[key]?.type)) {
+      if (key === "expectedRunId") {
+        throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+      }
+      throw new HttpError(400, "bad_field", `${key}不能为空。`);
+    }
+  }
+  for (const [key, prop] of Object.entries(defined.inputSchema.properties)) {
+    if (key === "catalogConnectionId") continue;
+    const value = args[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (!typeOk(value, prop.type)) throw new HttpError(400, "bad_field", `${key}类型不对。`);
+  }
+}
+
+function presentArg(value: unknown, type: string | string[] | undefined): boolean {
+  if (value === undefined) return false;
+  const types = Array.isArray(type) ? type : [type ?? "string"];
+  if (value === null) return types.includes("null");
+  if (typeof value === "string" && types.includes("string")) {
+    if (types.includes("null")) return true;
+    return value.trim().length > 0;
+  }
+  return typeOk(value, type ?? "string");
+}
+
+function typeOk(value: unknown, type: string | string[]): boolean {
+  const types = Array.isArray(type) ? type : [type];
+  return types.some((item) => {
+    if (item === "null") return value === null;
+    if (item === "string") return typeof value === "string";
+    if (item === "number") return typeof value === "number" && Number.isFinite(value);
+    if (item === "boolean") return typeof value === "boolean";
+    if (item === "array") return Array.isArray(value);
+    if (item === "object") return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+    return true;
+  });
+}
+
+function toolError(status: number, code: string, message: string) {
+  return { content: [{ type: "text", text: JSON.stringify({ status, code, message }) }], isError: true };
+}
+
+function text(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new HttpError(400, "bad_field", `${label}不能为空。`);
+  return value.trim();
+}
+
+function optional(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function hrefOf(value: unknown): string {
+  const href = text(value, "链接");
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+  return href;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+type JsonRpcRequest = { jsonrpc?: string; id?: number | string | null; method?: string; params?: unknown };

@@ -1,0 +1,65 @@
+import type { NormalizedAgent } from "@shared/types.js";
+import { AGENT_LIFECYCLES } from "@shared/types.js";
+
+type RawPermission = {
+  id?: string;
+  name?: string;
+  kind?: string;
+  title?: string;
+  description?: string;
+};
+
+export type RawAgentSnapshot = {
+  id: string;
+  title?: string | null;
+  provider?: string;
+  model?: string | null;
+  cwd?: string;
+  status?: string;
+  activeTurn?: { turnId?: string; startedAt?: string | null } | null;
+  pendingPermissions?: RawPermission[] | null;
+  attentionReason?: "finished" | "error" | "permission" | null;
+  requiresAttention?: boolean;
+  lastError?: string | null;
+  archivedAt?: string | null;
+  updatedAt?: string;
+  background?: boolean;
+  workspaceId?: string | null;
+  labels?: Record<string, string> | null;
+  runtimeInfo?: { model?: string | null } | null;
+};
+
+export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
+  const status = AGENT_LIFECYCLES.includes(raw.status as (typeof AGENT_LIFECYCLES)[number])
+    ? (raw.status as NormalizedAgent["status"])
+    : "unknown";
+  const permissions = Array.isArray(raw.pendingPermissions) ? raw.pendingPermissions : [];
+  return {
+    id: raw.id,
+    title: raw.title ?? null,
+    provider: raw.provider ?? "unknown",
+    model: raw.model ?? raw.runtimeInfo?.model ?? null,
+    cwd: raw.cwd ?? "",
+    status,
+    activeTurn: raw.activeTurn?.turnId
+      ? { turnId: raw.activeTurn.turnId, startedAt: raw.activeTurn.startedAt ?? null }
+      : null,
+    pendingPermissions: permissions
+      .filter((item) => item && item.id)
+      .map((item) => ({
+        id: item.id as string,
+        name: item.name ?? "permission",
+        kind: item.kind ?? "other",
+        title: item.title ?? null,
+        description: item.description ?? null,
+      })),
+    attentionReason: raw.attentionReason ?? null,
+    requiresAttention: Boolean(raw.requiresAttention),
+    lastError: raw.lastError ?? null,
+    archivedAt: raw.archivedAt ?? null,
+    updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
+    background: Boolean(raw.background),
+    workspaceId: raw.workspaceId ?? null,
+    ...(raw.labels && typeof raw.labels === "object" ? { labels: { ...raw.labels } } : {}),
+  };
+}

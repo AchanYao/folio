@@ -1,0 +1,251 @@
+# Folio
+
+[中文](README.zh-CN.md)
+
+Folio is a local task desk shared by a person and several coding agents. A task can follow a linear workflow of agent stages, human-only stages, and timed waits. The person starts, approves, sends back, and accepts work in the interface. Folio advances and closes the task from that configuration.
+
+It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
+
+The interface itself is Chinese. Labels quoted below are the words on screen, not an English UI.
+
+## Try the demo first
+
+Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.17.1`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
+
+The seeded task is stopped on human acceptance. The buttons are 「验收完成」 and 「打回重做」. The red bar means no real daemon is connected.
+
+![Seeded task waiting for human acceptance, with accept and send-back](docs/screenshots/demo-task.png)
+
+```bash
+npm ci
+npm run demo
+```
+
+Open <http://127.0.0.1:47321>. The passphrase is `demo-owner`.
+
+- Data is in `data/demo`, separate from `data/desk`
+- The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
+- Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic
+- The agent catalog stays empty until you connect a real Paseo. An empty catalog is not a heartbeat
+
+If `DESK_DEMO=1` points at a path that does not contain a `demo` segment, the process refuses to start.
+
+![Demo overview. The red bar is still there, projects and tasks are seed data, and zero hosts are online](docs/screenshots/demo-overview.png)
+
+![Demo login. The passphrase is demo-owner, and the data lives in its own demo directory](docs/screenshots/demo-login.png)
+
+Names, links, and tasks in the demo database are seed data. The daily local mode below is what creates a passphrase that belongs only to that machine.
+
+## Daily local mode
+
+```bash
+npm run dev
+```
+
+It listens on `127.0.0.1:47321`. Data is in `data/desk`. There is no red bar. This is still not Paseo. It is only Folio's daily database.
+
+The first start writes the passphrase to `data/desk/owner-passphrase.txt` with mode `0600`. The terminal prints the file path, not the passphrase. A Paseo password you enter is stored in `data/desk/secrets.json`. Neither value is returned to the browser or committed.
+
+Without the Vite dev server:
+
+```bash
+npm run build
+npm start
+```
+
+Without `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0` exits immediately.
+
+Check:
+
+```bash
+npm run check
+```
+
+The order is typecheck, lint, tests, then the frontend build.
+
+## Which Node versions run
+
+`package.json` `engines.node` is `>=22`. That is only the floor this repository declares. It does not mean every release from 22 upward works. The lockfile intersection of eslint 10.15.0 (`^20.19.0 || ^22.13.0 || >=24`) and vitest 5.1.1 (`^22.12.0 || ^24.0.0 || >=26.0.0`), after dropping Node 20, is:
+
+- Node 22.13.0 or a newer 22 below 23. 22.12 is not enough: eslint 10 sets the 22 line at 22.13
+- Node 24 (recommended; current LTS)
+- Node 26 or newer
+
+Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json` only blocks an accidental npm publish. It does not change the MIT license. Each dependency keeps its own license. A deployment image must still retain those third-party licenses. This source tree does not vendor a separate notice bundle.
+
+## Demo and a real Paseo
+
+| | Demo `npm run demo` | Daily database with a real Paseo |
+| --- | --- | --- |
+| Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |
+| Passphrase | Fixed `demo-owner` | `owner-passphrase.txt`, one per machine |
+| Page | Red bar, empty agent catalog | No red bar |
+| Daemon | Not connected, and no invented sessions | Your own Paseo. This repository was not developed against your daemon |
+
+The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.17.1`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
+
+Other devices use Paseo relay. Pairing-link parsing and the relay WebSocket address come from `@getpaseo/protocol@0.17.1`: `parseConnectionOfferFromUrl`, `parseRelayConnectionUri`, and `buildRelayWebSocketUrl`. The client passes `e2ee.daemonPublicKeyB64` to `createPaseoClient`.
+
+Connect your own daemon:
+
+1. Confirm it is listening. If you changed the port or set a password, use those values.
+2. Start Folio and sign in. Use the daily database, not demo mode.
+3. Open 「宿主机」 and add a connection.
+   - Daemon on this computer: `ws://` or `wss://`. The host must be `127.0.0.1`, `localhost`, or `::1`, and the path must end in `/ws`. Do not put the password in the URL.
+   - Another device: enable relay there first (`paseo daemon pair`, or Enable relay under the desktop "配对设备" control) and paste the full pairing link. `relay://host:port/session?key=…` is also accepted. Folio uses the public key in the link for end-to-end encryption. It does not switch to a direct public address.
+4. 「测试连接」 only means that probe read the catalog. Long-lived observation has not started.
+5. After 「开始观察」, sessions come from `client.agents.list` and later `agent_update` events. Status has three layers:
+   - Transport: `idle / connecting / connected / disconnected / disposed`
+   - Snapshot: live, or a stale snapshot left from the last observation
+   - Execution: `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes 「执行未确认」. That is not a healthy heartbeat
+
+The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.17.1` succeeded. It does not mean your installed Paseo version was checked.
+
+After a disconnect, the SDK `reconnect.enabled` path reconnects and then lists the catalog again. A waited turn that lost its result is recorded as 「结果未知」 and is not sent again. On process restart, an unconfirmed dispatch becomes unknown the same way.
+
+You can save several named connections, one per device. Daemon passwords and relay pairing keys stay in the server secrets file, per connection. The API tells you whether one is saved. It does not return the key or the link to the browser. Changing the endpoint or the pairing key clears that connection's old snapshot. Clearing the password does not also delete the pairing key.
+
+## Container
+
+The image is based on `node:22`. That tag must resolve to 22.13 or a newer 22, not 22.12 or older. Inside the container the process listens on `0.0.0.0`, and it does not publish that port on the host. Do not add `ports:` to the compose file. When Cloudflare Tunnel or another reverse proxy shares the external Docker network `tunnel` with the container, the origin is `http://folio:47321`. The browser Host must be listed in `DESK_ALLOWED_HOSTS`. Any other hostname is still 403. Do not write `*`.
+
+`DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` have no default. Compose fails if they are missing. Put the values in an uncommitted `.env` or in the current shell. The example hostname is `folio.example.com`. Replace it with your tunnel hostname.
+
+```bash
+docker network create tunnel
+cp .env.example .env
+# At least:
+# DESK_ALLOWED_HOSTS=folio.example.com
+# FOLIO_AGENT_BASE_URL=https://folio.example.com
+docker compose up --build
+docker compose exec folio cat /data/owner-passphrase.txt
+```
+
+Deployments that already use this compose file keep the service name `folio`, the volume `folio`, the external network `tunnel`, and the in-container values `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0`, `DESK_PORT=47321`, and `DESK_DATA_DIR=/data`. The host port stays unpublished. The tunnel hostname that used to be hardcoded in the compose file now has to be set by you in `.env` as `DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` (`https://` plus that same hostname). The database and passphrase in the volume do not need to be moved. Do not use the migration as a reason to set Host to `*` or to add a published host port.
+
+The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start creates the passphrase with mode `0600`, owned by the image's `node` user. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
+
+`FOLIO_AGENT_BASE_URL` is injected into the Paseo agent as the callback root. The webhook address shown in the interface is still the browser's current origin.
+
+## Workflow tasks
+
+Start the workflow from the task detail. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
+
+When the last agent stage delivers, `autoAdvance: true` closes the task and `autoAdvance: false` waits for a person. A final human-only stage waits for approval. A final delay stage closes the task when it expires.
+
+The older attach-and-dispatch path, for a task with no workflow:
+
+1. Attach the task to a live session. Attaching does not send a prompt.
+2. Then use 「派发」. The default is `activeTurnBehavior: "steer"`. If the other side is already running, or has an unanswered permission request, this send does not happen. Only 「明确打断」 adds `interrupt`, and a pending permission request still blocks the send. Folio does not approve it.
+3. One detail view shares one idempotency key. Clicking again does not send a second copy. The daemon also receives `messageId`.
+4. Folio updates the task from `waitForFinish`:
+   - `idle`: the task becomes awaiting acceptance
+   - `permission`: the task is blocked, and you are told to handle it in Paseo
+   - `error`: the task is blocked
+   - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
+5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress.
+
+Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
+
+## How agents report
+
+A person creates an identity on 「宿主机」 and issues a token. The token is shown once. The prefix looks like `desk_`. It is bound to that identity. `role` or `status` in the request body is ignored.
+
+`task_worker` can list tasks assigned to itself, record progress and artifacts, and submit for acceptance. It cannot mark a task complete, cannot accept, and cannot see anyone else's tasks.
+
+`admin` uses `/api/agent/v1/*` and `POST /api/agent/v1/mcp`. It can manage projects, templates, task workflows, links, connections, and event sources. By default it cannot approve a `human_only` stage. `canApproveHumanStages` at issue time is what allows approving a final human review. Secrets and the passphrase are still not returned to the token.
+
+```bash
+export DESK_URL=http://127.0.0.1:47321
+export DESK_TOKEN=desk_...   # do not commit this
+
+npm run desk -- tasks list
+npm run desk -- tasks progress --id tsk_... --note "补了测试" --next "等人看"
+npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://example.invalid/diff"
+npm run desk -- tasks submit --id tsk_... --note "请验收"
+```
+
+The MCP adapter for another local agent is JSON-RPC on stdin. It asks Folio for the tool list of the current token. A stage token (`folio_run_`) advertises only the tools that stage can call. `add_artifact` does not require `taskId`, and `submit_for_review` is not advertised when it would always fail. An older `task_worker` identity still appends `list_my_tasks`, `post_progress`, and `submit_for_review` after discovery succeeds. If discovery fails, it falls back to the original four tools.
+
+```bash
+DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
+```
+
+Stage execution uses a one-time `folio_run_` token against HTTP MCP. Management uses a `desk_` admin token against the same `POST /api/agent/v1/mcp`. That does not mean some external product is already wired up.
+
+## External events
+
+Create an event source on 「外部事件」. The webhook address on the page is the browser origin (`window.location.origin`), not `FOLIO_AGENT_BASE_URL`. The secret is shown once:
+
+```text
+POST https://folio.example.com/api/hooks/events/<sourceId>
+X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
+```
+
+`X-Hub-Signature-256` and `Authorization: Bearer <secret>` are also accepted. A bad signature returns 401. A signed-in person can also `POST /api/events/ingest` a normalized event, to try routing. The same external key is merged into the existing task. A rule can set the project, the template, and whether to start the workflow.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `DESK_BIND` / `DESK_PORT` | Listen address and port. Outside a container, `0.0.0.0` is refused. Default `127.0.0.1:47321` |
+| `DESK_CONTAINER` | `1` is what allows binding `0.0.0.0` inside a container. Still do not map that port onto the host |
+| `DESK_ALLOWED_HOSTS` | Extra Host names. Do not write `*`. Required in compose |
+| `DESK_DATA_DIR` | SQLite, passphrase, secrets, and local attachments |
+| `DESK_DEMO` | `1` uses the demo database. The directory path must contain `demo` |
+| `FOLIO_AGENT_BASE_URL` | Callback root injected into the Paseo agent, for example `https://folio.example.com`. The webhook in the interface is still the browser origin. Required in compose |
+| `FOLIO_PASEO_WEB_URL` | Web root used when task detail opens the current Paseo workspace. Default `https://app.paseo.sh`. Only http/https, no userinfo, query, or hash. A trailing `/` is removed |
+| `FOLIO_ATTACHMENT_STORAGE` | `local` (default) or `s3`. Compose uses `${FOLIO_ATTACHMENT_STORAGE:-local}`. Change it in `.env` or the shell, or it never enters the container |
+| `FOLIO_S3_BUCKET` / `FOLIO_S3_REGION` | Required for S3 |
+| `FOLIO_S3_ENDPOINT` / `FOLIO_S3_FORCE_PATH_STYLE` / `FOLIO_S3_PREFIX` | Optional, for an S3-compatible store |
+| `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | Both set, or both omitted so ambient credentials are used. Do not commit them |
+
+## Trust boundary
+
+This is a single-person tool on the local machine, bound to loopback.
+
+- Whoever can read `owner-passphrase.txt` can act as the owner
+- Whoever can read an agent token can write that agent's own tasks
+- The browser keeps only an HttpOnly session cookie. The CSRF token stays in memory after login. Paseo passwords and agent tokens are not stored in `localStorage`
+- Mutations need `x-desk-csrf`, and `Origin` must be the same host as the page
+- The app refuses to listen on a non-loopback address by default. Container mode only additionally allows `0.0.0.0` inside the container. The request Host must still be loopback unless `DESK_ALLOWED_HOSTS` names a tunnel hostname. A daemon endpoint cannot point at the public internet either
+- Logs strip fragments such as `password=`. API responses do not return passwords
+
+The human acceptance routes and the agent routes are separate. Agent routes accept only `Authorization: Bearer`.
+
+`GET /api/tasks/:id` for a person includes `acceptanceAction`, the close action that is available now. `accept_task` is `POST /api/tasks/:id/accept`. `approve_final_stage` is `POST /api/tasks/:id/stages/:stageId/approve`. A workflow task submits the `expectedRunId` from that action, and the server checks it again when it runs. `null` means there is no close action.
+
+Do not open a public issue for a vulnerability. Until a private reporting entry exists, there is no other contact address. See [SECURITY.md](SECURITY.md).
+
+## Data
+
+The SQLite file is `data/desk/desk.sqlite` (`data/demo/desk.sqlite` in demo mode). Projects, tasks, artifacts, activity, connections, observation snapshots, token hashes, and sessions are in it. An observation snapshot remains after disconnect, but the interface marks it stale. It is not shown as a live heartbeat.
+
+`data/` is in `.gitignore`.
+
+## What the tests cover
+
+These tests use a fake Paseo session. They prove the adapter boundary and the state machine. They do not prove that the daemon on your machine is usable right now.
+
+- A task written to SQLite is still there after reopen. Demo data is not written into the daily database
+- After an agent submits, the task is awaiting acceptance. An agent calling accept or `done` is rejected. Status and role in the request body are not trusted
+- A person setting the status directly to done is also rejected. Acceptance is the only path
+- Missing login, missing CSRF, and a non-loopback Host are blocked
+- Connection responses contain no password
+- Mapping of `idle / permission / error / timeout`
+- No send while busy or while a permission is pending. A repeated idempotency key does not send twice. A lost connection is recorded as unknown and is not resent
+- After disconnect, running becomes unconfirmed. After reconnect, the catalog is listed again
+- The official client config enables reconnect. Sends include `messageId` and `steer`
+- Adapter source does not approve permissions and does not import an SDK internal path (`switchAgentModel` is the only exception, because the public client has no `applyAgentConfig`)
+- The MCP tool list has no complete or accept tool
+
+## Known gaps
+
+- There has been no end-to-end run against a real Paseo daemon. If the SDK then asks for a host update, the page shows the original text
+- The public client cannot read the daemon version
+- A turn stores only the `lastMessage` from `waitForFinish`, not the full timeline
+- If the view was idle on refresh and the other side starts just before send, this attempt can still go out as `steer`. The busy check happens at the `refresh` before send
+- A catalog of about a thousand sessions is truncated. Archive unused sessions in Paseo
+- There is no organization, billing, automatic orchestration, or second model call
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for changes.

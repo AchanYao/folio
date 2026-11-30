@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+.git
+.env
+.env.*
+coverage
+*.log
+*.sqlite
+*.sqlite-*
+HANDOFF.md

@@ -1,0 +1,733 @@
+import { createPaseoApi, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
+import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
+import type { NormalizedAgent, RunStatus } from "@shared/types.js";
+import { explainConnectError, isCapabilityError } from "./explain.js";
+import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
+import {
+  createDaemonSchedule,
+  daemonScheduleLogs,
+  deleteDaemonSchedule,
+  inspectDaemonSchedule,
+  listDaemonSchedules,
+  pauseDaemonSchedule,
+  resumeDaemonSchedule,
+  runDaemonScheduleOnce,
+  updateDaemonSchedule,
+  type ScheduleCreateInput,
+  type ScheduleRecordRaw,
+  type ScheduleRunOnceResult,
+  type ScheduleRunRaw,
+  type ScheduleUpdateInput,
+} from "./schedule-session.js";
+
+/**
+ * Official-client adapter. Agent, catalog, and turn calls go through the public
+ * `createPaseoApi` client. In-place model changes use `DaemonClient` from
+ * `@getpaseo/client/internal/daemon-client` because `applyAgentConfig` is not
+ * on the public client. Permission answers stay with the human inside Paseo. This adapter never sends one.
+ */
+export type DeskSession = {
+  connect(): Promise<void>;
+  close(): Promise<void>;
+  getConnectionState(): { status: string; reason?: string };
+  getServerId?(): string | null;
+  listAgents(): Promise<NormalizedAgent[]>;
+  subscribeAgents(
+    onAgents: (agents: NormalizedAgent[]) => void,
+    onSubscription: (phase: "healthy" | "error", warning?: string) => void,
+  ): Promise<() => Promise<void>>;
+  refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
+  send(
+    agentId: string,
+    text: string,
+    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
+  ): Promise<void>;
+  waitForFinish(agentId: string, timeoutMs: number): Promise<WaitReceipt>;
+  createAgent(options: CreateAgentOptions): Promise<CreatedAgent>;
+  switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void>;
+  listCatalog(): Promise<PaseoCatalog>;
+  getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
+  compatWarning: string | null;
+  listSchedules(): Promise<ScheduleRecordRaw[]>;
+  inspectSchedule(scheduleId: string): Promise<ScheduleRecordRaw>;
+  scheduleLogs(scheduleId: string): Promise<ScheduleRunRaw[]>;
+  createSchedule(input: ScheduleCreateInput): Promise<ScheduleRecordRaw>;
+  updateSchedule(scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleRecordRaw>;
+  pauseSchedule(scheduleId: string): Promise<ScheduleRecordRaw>;
+  resumeSchedule(scheduleId: string): Promise<ScheduleRecordRaw>;
+  runScheduleOnce(scheduleId: string): Promise<ScheduleRunOnceResult>;
+  deleteSchedule(scheduleId: string): Promise<void>;
+};
+
+/** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
+export type FinalActivity = {
+  status: string;
+  turnId: string | null;
+  permissions: number;
+};
+
+export type WaitReceipt = {
+  status: RunStatus;
+  error: string | null;
+  lastMessage: string | null;
+  turnId?: string | null;
+  finalActivity?: FinalActivity | null;
+};
+
+export type CreateAgentOptions = {
+  provider: string;
+  cwd: string;
+  title: string;
+  prompt: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  systemPrompt?: string;
+  mcpServers?: Record<string, unknown>;
+  toolPolicy?: unknown;
+  env?: Record<string, string>;
+  idempotencyKey?: string;
+  labels?: Record<string, string>;
+  worktree?: { mode: "branch-off"; newBranch: string; base?: string };
+  workspaceId?: string;
+};
+
+export type BranchDetail = {
+  name: string;
+  committerDate: number;
+  hasLocal?: boolean;
+  hasRemote?: boolean;
+  localAhead?: number;
+  localBehind?: number;
+};
+
+export type BranchSuggestions = {
+  branches: string[];
+  branchDetails?: BranchDetail[];
+  error: string | null;
+};
+
+export type CreatedAgent = {
+  agentId: string;
+  title: string | null;
+  status: string;
+  workspaceId: string | null;
+  cwd: string | null;
+};
+
+export type SwitchAgentModelOptions = {
+  provider: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+};
+
+export type PaseoCatalog = {
+  providers: Array<{
+    id: string;
+    label: string;
+    enabled: boolean;
+    status: string;
+    error?: string | null;
+    message?: string | null;
+    modes: Array<{ id: string; label: string }>;
+    models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+  }>;
+  workspaces: Array<{ id: string; cwd: string; title: string | null }>;
+  /** Real Paseo projects. Absent only on older in-process fakes; redactCatalog fills it. */
+  projects?: CatalogProject[];
+};
+
+export type CatalogProject = {
+  id: string;
+  name: string;
+  rootPath: string;
+  kind?: string;
+};
+
+export type OpenConfig = {
+  url: string;
+  password?: string;
+  clientId: string;
+  connectTimeoutMs?: number;
+  reconnect?: boolean;
+  e2ee?: {
+    enabled: true;
+    daemonPublicKeyB64: string;
+    minimumMode?: "protected";
+  };
+};
+
+export function redactingLogger(): PaseoLogger {
+  const write = (level: "info" | "warn" | "error", msg?: string) => {
+    if (!msg) return;
+    const safe = msg
+      .replace(
+        /(password|token|authorization|passphrase|daemonPublicKeyB64)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+        "$1$2[redacted]",
+      )
+      .replace(/([?&](?:key|password)=)[^&\s]+/gi, "$1[redacted]");
+    console[level](`[paseo] ${safe}`);
+  };
+  return {
+    debug() {},
+    info(_obj, msg) {
+      write("info", msg);
+    },
+    warn(_obj, msg) {
+      write("warn", msg);
+    },
+    error(_obj, msg) {
+      write("error", msg);
+    },
+  };
+}
+
+export function officialClientConfig(config: OpenConfig) {
+  return {
+    url: config.url,
+    password: config.password,
+    clientId: config.clientId,
+    connectTimeoutMs: config.connectTimeoutMs ?? 8_000,
+    reconnect: {
+      enabled: config.reconnect !== false,
+      baseDelayMs: 400,
+      maxDelayMs: 8_000,
+    },
+    logger: redactingLogger(),
+    ...(config.e2ee
+      ? {
+          e2ee: {
+            enabled: true as const,
+            daemonPublicKeyB64: config.e2ee.daemonPublicKeyB64,
+            ...(config.e2ee.minimumMode ? { minimumMode: config.e2ee.minimumMode } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export function openLiveSession(config: OpenConfig): DeskSession {
+  const daemon = new DaemonClient({
+    ...(officialClientConfig(config) as DaemonClientConfig),
+    clientType: "cli",
+  });
+  const api = createPaseoApi(daemon);
+  const client = {
+    ...api,
+    connect: () => daemon.connect(),
+    close: async () => {
+      try {
+        await api.dispose();
+      } finally {
+        await daemon.close();
+      }
+    },
+    ensureConnected: () => daemon.ensureConnected(),
+    getConnectionState: () => daemon.getConnectionState(),
+  } as PaseoClient;
+  return new OfficialSession(client, daemon, config.connectTimeoutMs ?? 8_000);
+}
+
+type DirectoryEntry = { agent: RawAgentSnapshot };
+type DirectoryPage = {
+  entries: DirectoryEntry[];
+  pageInfo: { hasMore: boolean; nextCursor: string | null };
+  subscription?: {
+    subscribe(observer: {
+      snapshot(snapshot: DirectoryPage): void;
+      update(message: { type: string; payload?: { kind?: string; agent?: RawAgentSnapshot; agentId?: string } }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  };
+};
+
+export class OfficialSession implements DeskSession {
+  compatWarning: string | null = null;
+  private includeBackground = true;
+
+  constructor(
+    private client: PaseoClient,
+    private daemon: DaemonClient | null = null,
+    private connectTimeoutMs = 8_000,
+  ) {}
+
+  async connect(): Promise<void> {
+    const pending = this.client.connect();
+    pending.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Connection timed out")), this.connectTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  close(): Promise<void> {
+    return this.client.close();
+  }
+
+  getConnectionState(): { status: string; reason?: string } {
+    return this.client.getConnectionState();
+  }
+
+  getServerId(): string | null {
+    const id = this.daemon?.getLastServerInfoMessage()?.serverId ?? "";
+    const trimmed = id.trim();
+    return trimmed || null;
+  }
+
+  async listAgents(): Promise<NormalizedAgent[]> {
+    return this.readPages(false);
+  }
+
+  async subscribeAgents(onAgents: (agents: NormalizedAgent[]) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
+    let page: DirectoryPage;
+    try {
+      page = await this.readSubscribed(true);
+    } catch (error) {
+      if (!isCapabilityError(error)) throw error;
+      const explained = explainConnectError(error);
+      this.compatWarning = explained.hint;
+      this.includeBackground = false;
+      page = await this.readSubscribed(false);
+    }
+    const map = new Map(pageToAgents(page).map((agent) => [agent.id, agent]));
+    const extras = await this.readRemaining(page, map);
+    for (const agent of extras) map.set(agent.id, agent);
+    onAgents([...map.values()]);
+    onSubscription("healthy", this.compatWarning ?? undefined);
+    const subscription = page.subscription;
+    if (!subscription) return async () => {};
+    subscription.subscribe({
+      snapshot: (snapshot) => {
+        const next = new Map<string, NormalizedAgent>();
+        for (const agent of pageToAgents(snapshot)) next.set(agent.id, agent);
+        if (snapshot.pageInfo?.hasMore) {
+          for (const [id, agent] of map) if (!next.has(id)) next.set(id, agent);
+        }
+        map.clear();
+        for (const [id, agent] of next) map.set(id, agent);
+        onAgents([...map.values()]);
+        onSubscription("healthy", this.compatWarning ?? undefined);
+      },
+      update: (message) => {
+        if (message.type !== "agent_update" || !message.payload) return;
+        if (message.payload.kind === "upsert" && message.payload.agent) {
+          const agent = normalizeAgent(message.payload.agent);
+          map.set(agent.id, agent);
+        } else if (message.payload.kind === "remove" && message.payload.agentId) {
+          map.delete(message.payload.agentId);
+        } else {
+          return;
+        }
+        onAgents([...map.values()]);
+      },
+      error: () => onSubscription("error"),
+    });
+    return async () => {
+      await subscription.release();
+    };
+  }
+
+  async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
+    const handle = this.client.agents.ref(agentId);
+    const result = await handle.refresh();
+    if (!result?.agent) return null;
+    return normalizeAgent(result.agent as RawAgentSnapshot);
+  }
+
+  async send(
+    agentId: string,
+    text: string,
+    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
+  ): Promise<void> {
+    const handle = this.client.agents.ref(agentId);
+    await handle.send(text, {
+      messageId: options.messageId,
+      activeTurnBehavior: options.activeTurnBehavior,
+    });
+  }
+
+  async waitForFinish(agentId: string, timeoutMs: number) {
+    const handle = this.client.agents.ref(agentId);
+    const result = await handle.waitForFinish(timeoutMs);
+    return finishFromWait(result);
+  }
+
+  async createAgent(options: CreateAgentOptions): Promise<CreatedAgent> {
+    if (options.workspaceId && options.worktree) throw new Error("workspaceId 和 worktree 不能同时使用。");
+    const config = {
+      provider: options.provider,
+      ...(options.modeId ? { modeId: options.modeId } : {}),
+      ...(options.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.mcpServers ? { mcpServers: options.mcpServers as NonNullable<Parameters<PaseoClient["agents"]["create"]>[0]["config"]["mcpServers"]> } : {}),
+      ...(options.toolPolicy ? { toolPolicy: options.toolPolicy as NonNullable<Parameters<PaseoClient["agents"]["create"]>[0]["config"]["toolPolicy"]> } : {}),
+    };
+    const shared = {
+      idempotencyKey: options.idempotencyKey,
+      config,
+      title: options.title,
+      prompt: options.prompt,
+      env: options.env,
+      labels: options.labels,
+    };
+    const handle = options.workspaceId
+      ? await this.client.workspaces.ref(options.workspaceId).agents.create(shared)
+      : await this.client.agents.create({
+          ...shared,
+          cwd: options.cwd,
+          ...(options.worktree ? { worktree: options.worktree } : {}),
+        });
+    const snap = handle.current();
+    return {
+      agentId: handle.id,
+      title: snap?.title ?? options.title,
+      status: String(handle.status ?? snap?.status ?? "unknown"),
+      workspaceId: handle.workspaceId ?? snap?.workspaceId ?? null,
+      cwd: handle.cwd ?? snap?.cwd ?? options.cwd ?? null,
+    };
+  }
+
+  async switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void> {
+    const modelId = modelIdOf(options.provider);
+    const daemon = this.daemon;
+    if (!daemon) throw new Error("这条连接不能切换模型。");
+    const config = runtimeAgentConfig(options, modelId);
+    try {
+      await daemon.applyAgentConfig(agentId, config);
+      return;
+    } catch {
+      await daemon.setAgentModel(agentId, modelId);
+      if (config.thinkingOptionId) await daemon.setAgentThinkingOption(agentId, config.thinkingOptionId);
+      if (config.modeId) await daemon.setAgentMode(agentId, config.modeId);
+    }
+  }
+
+  async listCatalog(): Promise<PaseoCatalog> {
+    const available = await this.client.providers.listAvailable();
+    const providers = [];
+    for (const item of available.providers) {
+      const [models, modes] = await Promise.all([
+        this.client.providers.listModels(item.provider).catch(() => null),
+        this.client.providers.listModes(item.provider).catch(() => null),
+      ]);
+      providers.push({
+        id: item.provider,
+        label: item.provider,
+        enabled: item.available,
+        status: item.available ? "ready" : (item.error ?? "unavailable"),
+        ...(item.error ? { error: item.error } : {}),
+        ...("message" in item && typeof item.message === "string" ? { message: item.message } : {}),
+        modes: (modes?.modes ?? []).map((mode) => ({ id: mode.id, label: mode.label })),
+        models: (models?.models ?? []).map((model) => ({
+          id: model.id,
+          label: model.label,
+          ...(model.thinkingOptions
+            ? { thinkingOptions: model.thinkingOptions.map((option) => ({ id: option.id, label: option.label })) }
+            : {}),
+        })),
+      });
+    }
+    const projects = await this.catalogProjects();
+    return {
+      providers,
+      projects,
+      workspaces: workspacesFromProjects(projects),
+    };
+  }
+
+  async getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions> {
+    if (!this.daemon) throw new Error("这条连接不能读取分支。");
+    const payload = await this.daemon.getBranchSuggestions({ cwd: options.cwd, limit: options.limit });
+    return {
+      branches: payload.branches,
+      ...(payload.branchDetails !== undefined ? { branchDetails: payload.branchDetails } : {}),
+      error: payload.error,
+    };
+  }
+
+  listSchedules(): Promise<ScheduleRecordRaw[]> {
+    return listDaemonSchedules(this.daemon);
+  }
+
+  inspectSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    return inspectDaemonSchedule(this.daemon, scheduleId);
+  }
+
+  scheduleLogs(scheduleId: string): Promise<ScheduleRunRaw[]> {
+    return daemonScheduleLogs(this.daemon, scheduleId);
+  }
+
+  createSchedule(input: ScheduleCreateInput): Promise<ScheduleRecordRaw> {
+    return createDaemonSchedule(this.daemon, input);
+  }
+
+  updateSchedule(scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleRecordRaw> {
+    return updateDaemonSchedule(this.daemon, scheduleId, input);
+  }
+
+  pauseSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    return pauseDaemonSchedule(this.daemon, scheduleId);
+  }
+
+  resumeSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    return resumeDaemonSchedule(this.daemon, scheduleId);
+  }
+
+  runScheduleOnce(scheduleId: string): Promise<ScheduleRunOnceResult> {
+    return runDaemonScheduleOnce(this.daemon, scheduleId);
+  }
+
+  deleteSchedule(scheduleId: string): Promise<void> {
+    return deleteDaemonSchedule(this.daemon, scheduleId);
+  }
+
+  private async catalogProjects(): Promise<CatalogProject[]> {
+    let listed: CatalogProject[];
+    try {
+      const result = await this.client.projects.list();
+      listed = dedupeCatalogProjects(result.projects.map((project) => ({
+        id: project.projectId,
+        name: project.projectCustomName?.trim() || project.projectDisplayName,
+        rootPath: project.projectRootPath,
+        kind: project.projectKind,
+        custom: Boolean(project.projectCustomName?.trim()),
+      })));
+    } catch {
+      listed = [];
+    }
+    if (listed.length > 0) return listed;
+    const workspaces = await this.client.workspaces.list();
+    return projectsFromWorkspaceEntries(workspaces.entries);
+  }
+
+  private async readPages(includeBackground: boolean): Promise<NormalizedAgent[]> {
+    const map = new Map<string, NormalizedAgent>();
+    let cursor: string | undefined;
+    for (let pageIndex = 0; pageIndex < 5; pageIndex += 1) {
+      const page = (await this.client.agents.list({
+        filter: { includeArchived: false, ...(includeBackground ? { includeBackground: true } : {}) },
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      })) as DirectoryPage;
+      for (const agent of pageToAgents(page)) map.set(agent.id, agent);
+      if (!page.pageInfo?.hasMore || !page.pageInfo.nextCursor) break;
+      cursor = page.pageInfo.nextCursor;
+    }
+    return [...map.values()];
+  }
+
+  private async readSubscribed(includeBackground: boolean): Promise<DirectoryPage> {
+    return (await this.client.agents.list({
+      filter: { includeArchived: false, ...(includeBackground ? { includeBackground: true } : {}) },
+      page: { limit: 200 },
+      subscribe: {},
+    })) as DirectoryPage;
+  }
+
+  private async readRemaining(first: DirectoryPage, existing: Map<string, NormalizedAgent>): Promise<NormalizedAgent[]> {
+    const found: NormalizedAgent[] = [];
+    let cursor = first.pageInfo?.nextCursor;
+    let hasMore = Boolean(first.pageInfo?.hasMore && cursor);
+    for (let pageIndex = 0; hasMore && pageIndex < 4; pageIndex += 1) {
+      const page = (await this.client.agents.list({
+        filter: {
+          includeArchived: false,
+          ...(this.includeBackground ? { includeBackground: true } : {}),
+        },
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      })) as DirectoryPage;
+      for (const agent of pageToAgents(page)) {
+        if (!existing.has(agent.id)) found.push(agent);
+      }
+      hasMore = Boolean(page.pageInfo?.hasMore && page.pageInfo.nextCursor);
+      cursor = page.pageInfo?.nextCursor ?? null;
+    }
+    return found;
+  }
+}
+
+function pageToAgents(page: DirectoryPage): NormalizedAgent[] {
+  return (page.entries ?? []).map((entry) => normalizeAgent(entry.agent));
+}
+
+function modelIdOf(provider: string): string | null {
+  const separator = provider.indexOf("/");
+  if (separator <= 0 || separator === provider.length - 1) return provider || null;
+  return provider.slice(separator + 1);
+}
+
+type RankedProject = CatalogProject & { custom?: boolean };
+
+type WorkspaceCatalogEntry = {
+  id: string;
+  projectId?: string | null;
+  projectRootPath?: string | null;
+  workspaceDirectory?: string | null;
+  projectKind?: string | null;
+  workspaceKind?: string | null;
+  parentWorkspaceId?: string | null;
+  gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null;
+};
+
+/** projects.list wins. An empty or unsupported call falls back to workspace roots, never chat titles or worktree paths. */
+export function workspacesFromProjects(projects: CatalogProject[]): PaseoCatalog["workspaces"] {
+  return projects.map((project) => ({ id: project.id, cwd: project.rootPath, title: project.name }));
+}
+
+export function completeCatalogProjects(catalog: PaseoCatalog): CatalogProject[] {
+  if (catalog.projects && catalog.projects.length > 0) return dedupeCatalogProjects(catalog.projects);
+  return projectsFromLegacyWorkspaces(catalog.workspaces);
+}
+
+export function dedupeCatalogProjects(projects: RankedProject[]): CatalogProject[] {
+  const best = new Map<string, { project: CatalogProject; score: number; index: number }>();
+  projects.forEach((project, index) => {
+    const rootPath = project.rootPath.trim();
+    if (!rootPath) return;
+    const name = project.name.trim() || baseName(rootPath);
+    const score = nameClarity(name, rootPath, project.custom === true);
+    const key = rootPath.replace(/\\/g, "/").replace(/\/+$/, "") || rootPath;
+    const current = best.get(key);
+    if (current && (score < current.score || (score === current.score && index > current.index))) return;
+    best.set(key, {
+      project: {
+        id: project.id,
+        name,
+        rootPath,
+        ...(project.kind ? { kind: project.kind } : {}),
+      },
+      score,
+      index,
+    });
+  });
+  return [...best.values()].sort((left, right) => left.index - right.index).map((item) => item.project);
+}
+
+export function projectsFromWorkspaceEntries(entries: WorkspaceCatalogEntry[]): CatalogProject[] {
+  const projects: CatalogProject[] = [];
+  for (const entry of entries) {
+    const root = (entry.projectRootPath ?? "").trim();
+    const dir = (entry.workspaceDirectory ?? "").trim();
+    if (!root) {
+      if (!dir || isTempWorktree(entry, dir)) continue;
+      projects.push({
+        id: entry.id,
+        name: baseName(dir),
+        rootPath: dir,
+        ...(entry.projectKind ? { kind: entry.projectKind } : {}),
+      });
+      continue;
+    }
+    projects.push({
+      id: (entry.projectId ?? "").trim() || entry.id,
+      name: baseName(root),
+      rootPath: root,
+      ...(entry.projectKind ? { kind: entry.projectKind } : {}),
+    });
+  }
+  return dedupeCatalogProjects(projects);
+}
+
+export function projectsFromLegacyWorkspaces(workspaces: PaseoCatalog["workspaces"]): CatalogProject[] {
+  const projects: RankedProject[] = [];
+  for (const workspace of workspaces) {
+    const rootPath = workspace.cwd.trim();
+    if (!rootPath || isTempWorktreePath(rootPath)) continue;
+    const title = workspace.title?.trim() ?? "";
+    projects.push({
+      id: workspace.id,
+      name: title && !/[\\/]/.test(title) ? title : baseName(rootPath),
+      rootPath,
+    });
+  }
+  return dedupeCatalogProjects(projects);
+}
+
+export function isTempWorktreePath(dir: string): boolean {
+  const norm = dir.replace(/\\/g, "/");
+  return /\/\.paseo(?:\/|$)/.test(norm) || /\/(?:\.git\/)?worktrees\/[^/]+$/.test(norm);
+}
+
+function isTempWorktree(entry: WorkspaceCatalogEntry, dir: string): boolean {
+  return entry.workspaceKind === "worktree"
+    || Boolean(entry.parentWorkspaceId)
+    || entry.gitRuntime?.isPaseoOwnedWorktree === true
+    || isTempWorktreePath(dir);
+}
+
+function baseName(value: string): string {
+  const normalized = value.replace(/\\/g, "/").replace(/\/+$/, "");
+  const slash = normalized.lastIndexOf("/");
+  const name = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  return name || value;
+}
+
+function nameClarity(name: string, rootPath: string, custom: boolean): number {
+  let score = custom ? 100 : 0;
+  if (name === baseName(rootPath)) score += 40;
+  if (!/[\\/]/.test(name)) score += 20;
+  if (!/\s/.test(name)) score += 8;
+  if (name.length <= 40) score += 6;
+  if (name.length > 60) score -= 25;
+  return score;
+}
+
+export function runtimeAgentConfig(
+  options: SwitchAgentModelOptions,
+  modelId: string | null = modelIdOf(options.provider),
+): { modelId?: string; modeId?: string; thinkingOptionId?: string } {
+  return {
+    ...(modelId ? { modelId } : {}),
+    ...(options.modeId ? { modeId: options.modeId } : {}),
+    ...(options.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+  };
+}
+
+function liveFinalActivity(agent: NormalizedAgent | null): FinalActivity | null {
+  if (!agent) return null;
+  const live = agent.status === "running" || agent.status === "initializing" || agent.pendingPermissions.length > 0;
+  if (!live) return null;
+  return {
+    status: agent.status,
+    turnId: agent.activeTurn?.turnId ?? null,
+    permissions: agent.pendingPermissions.length,
+  };
+}
+
+export function finishFromWait(result: {
+  status: RunStatus;
+  error: string | null;
+  lastMessage: string | null;
+  final?: RawAgentSnapshot | null;
+}): WaitReceipt {
+  const finalAgent = result.final ? normalizeAgent(result.final) : null;
+  let status = result.status;
+  if (finalAgent && status === "idle") {
+    if (finalAgent.pendingPermissions.length > 0) status = "permission";
+    else if (finalAgent.status === "error") status = "error";
+  }
+  const error =
+    result.error ??
+    (status === "permission"
+      ? (finalAgent?.pendingPermissions[0]?.title ?? finalAgent?.lastError ?? null)
+      : status === "error"
+        ? (finalAgent?.lastError ?? null)
+        : null);
+  // The end event and the following snapshot are different facts. A still-live
+  // snapshot's activeTurn is the current turn, not the turn that just ended.
+  const finalActivity = liveFinalActivity(finalAgent);
+  const turnId = finalActivity ? null : (finalAgent?.activeTurn?.turnId ?? null);
+  return {
+    status,
+    error,
+    lastMessage: result.lastMessage,
+    ...(turnId ? { turnId } : {}),
+    ...(finalActivity ? { finalActivity } : {}),
+  };
+}

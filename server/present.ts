@@ -1,0 +1,419 @@
+import type {
+  ActivityDto,
+  ArtifactDto,
+  AssociationDto,
+  AttachmentDto,
+  CommentDto,
+  DispatchDto,
+  ModelCandidate,
+  ModelSwitchEvent,
+  ProjectDto,
+  StageRunDto,
+  TaskDto,
+  TaskLinkDto,
+  TaskStageDto,
+  TaskStatus,
+  EventSourceDto,
+  ExternalEventDto,
+  RoutingRule,
+  TokenDto,
+  WorkflowStageDto,
+  WorkflowTemplateDto,
+} from "@shared/types.js";
+import { TASK_STATUSES } from "@shared/types.js";
+import type {
+  ActivityRow,
+  ArtifactRow,
+  AssociationRow,
+  AttachmentRow,
+  CommentRow,
+  DeskStore,
+  DispatchRow,
+  ProjectRow,
+  StageRunRow,
+  TaskLinkRow,
+  TaskRow,
+  TaskStageRow,
+  EventSourceRow,
+  ExternalEventRow,
+  TokenRow,
+  WorkflowStageRow,
+  WorkflowTemplateRow,
+} from "./db.js";
+
+export function presentTask(row: TaskRow): TaskDto {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    projectName: row.project_name ?? "",
+    title: row.title,
+    description: row.description,
+    status: row.status,
+    ownerType: row.owner_type,
+    ownerName: row.owner_name,
+    ownerAgentKey: row.owner_agent_key,
+    reviewerName: row.reviewer_name,
+    nextAction: row.next_action,
+    acceptanceCriteria: row.acceptance_criteria,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    templateId: row.template_id,
+    currentStageId: row.current_stage_id,
+    currentRunId: row.current_run_id,
+    workflowState: row.workflow_state,
+    externalRef: row.external_ref,
+    externalUrl: row.external_url,
+    externalSourceId: row.external_source_id,
+    autoRejectCount: row.auto_reject_count,
+    autoRejectSourceStageId: row.auto_reject_source_stage_id,
+  };
+}
+
+export function presentArtifact(row: ArtifactRow): ArtifactDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    label: row.label,
+    href: row.href,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+  };
+}
+
+export function presentActivity(row: ActivityRow): ActivityDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    actorType: row.actor_type,
+    actorName: row.actor_name,
+    kind: row.kind,
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+export function presentAssociation(row: AssociationRow): AssociationDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    connectionId: row.connection_id,
+    agentId: row.agent_id,
+    agentTitle: row.agent_title,
+    createdAt: row.created_at,
+  };
+}
+
+export function presentDispatch(row: DispatchRow): DispatchDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    connectionId: row.connection_id,
+    agentId: row.agent_id,
+    agentTitle: row.agent_title,
+    idempotencyKey: row.idempotency_key,
+    state: row.state,
+    paseoStatus: row.paseo_status,
+    lastMessage: row.last_message,
+    error: row.error,
+    allowInterrupt: row.allow_interrupt === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
+  const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>;
+  for (const task of store.listTasks({ projectId: row.id })) counts[task.status] += 1;
+  return {
+    id: row.id,
+    name: row.name,
+    summary: row.summary,
+    defaultTemplateId: row.default_template_id,
+    defaultConnectionId: row.default_connection_id,
+    defaultCwd: row.default_cwd,
+    maxConcurrency: row.max_concurrency,
+    worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    counts,
+  };
+}
+
+export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): WorkflowTemplateDto {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    catalogConnectionId: row.catalog_connection_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    stages: store.listWorkflowStages(row.id).map(presentWorkflowStage),
+  };
+}
+
+export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
+  return {
+    id: row.id,
+    templateId: row.template_id,
+    position: row.position,
+    name: row.name,
+    kind: row.kind,
+    promptTemplate: row.prompt_template,
+    connectionId: row.connection_id,
+    cwd: row.cwd,
+    provider: row.provider,
+    modeId: row.mode_id,
+    thinkingOptionId: row.thinking_option_id,
+    modelCandidates: parseModelCandidates(row.model_candidates_json),
+    isolateWorkspace: row.isolate_workspace === 1,
+    autoAdvance: row.auto_advance === 1,
+    delaySeconds: row.delay_seconds,
+    waitUntil: row.wait_until,
+    waitUntilTime: row.wait_until_time,
+    waitTimezone: row.wait_timezone,
+    maxRejects: row.max_rejects,
+    defaultRejectPosition: row.default_reject_position,
+    allowAgentEditTask: row.allow_agent_edit_task === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function presentTaskStage(row: TaskStageRow): TaskStageDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    sourceStageId: row.source_stage_id,
+    position: row.position,
+    name: row.name,
+    kind: row.kind,
+    promptTemplate: row.prompt_template,
+    connectionId: row.connection_id,
+    cwd: row.cwd,
+    provider: row.provider,
+    modeId: row.mode_id,
+    thinkingOptionId: row.thinking_option_id,
+    modelCandidates: parseModelCandidates(row.model_candidates_json),
+    isolateWorkspace: row.isolate_workspace === 1,
+    autoAdvance: row.auto_advance === 1,
+    delaySeconds: row.delay_seconds,
+    waitUntil: row.wait_until,
+    waitUntilTime: row.wait_until_time,
+    waitTimezone: row.wait_timezone,
+    maxRejects: row.max_rejects,
+    defaultRejectPosition: row.default_reject_position,
+    allowAgentEditTask: row.allow_agent_edit_task === 1,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorkspaceId"> {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    taskStageId: row.task_stage_id,
+    attempt: row.attempt,
+    kind: row.kind,
+    status: row.status,
+    connectionId: row.connection_id,
+    paseoAgentId: row.paseo_agent_id,
+    paseoAgentTitle: row.paseo_agent_title,
+    provider: row.provider,
+    candidateIndex: row.candidate_index,
+    fallbackHistory: parseFallbackHistory(row.fallback_history_json),
+    cwd: row.cwd,
+    wakeAt: row.wake_at,
+    deliverySummary: row.delivery_summary,
+    deliveredBy: row.delivered_by,
+    lastMessage: row.last_message,
+    error: row.error,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    updatedAt: row.updated_at,
+    spawnNonce: row.spawn_nonce,
+    unreconciled: row.status === "starting" && row.unreconciled_nonce != null && row.unreconciled_nonce === row.spawn_nonce,
+    autoRejectParked: row.auto_reject_parked === 1,
+  };
+}
+
+export function presentComment(row: CommentRow): CommentDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    stageRunId: row.stage_run_id,
+    actorType: row.actor_type,
+    actorName: row.actor_name,
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+export function presentAttachment(row: AttachmentRow): AttachmentDto {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    stageRunId: row.stage_run_id,
+    filename: row.filename,
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    sha256: row.sha256,
+    storageBackend: row.storage_backend,
+    uploadedByType: row.uploaded_by_type,
+    uploadedByName: row.uploaded_by_name,
+    createdAt: row.created_at,
+  };
+}
+
+export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
+  const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
+  const peer = store.getTask(peerId);
+  const stage = peer?.current_stage_id ? store.getTaskStage(peer.current_stage_id) : null;
+  const unlock = row.unlock_stage_id ? store.getTaskStage(row.unlock_stage_id) : null;
+  return {
+    id: row.id,
+    sourceTaskId: row.source_task_id,
+    targetTaskId: row.target_task_id,
+    relation: row.relation,
+    unlockStageId: row.unlock_stage_id,
+    unlockStageName: unlock?.name ?? null,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    peer: {
+      id: peer?.id ?? peerId,
+      title: peer?.title ?? "",
+      projectId: peer?.project_id ?? "",
+      projectName: peer?.project_name ?? "",
+      status: peer?.status ?? "backlog",
+      workflowState: peer?.workflow_state ?? "idle",
+      currentStageName: stage?.name ?? null,
+    },
+  };
+}
+
+export function presentToken(row: TokenRow): TokenDto {
+  const scope = row.scope === "admin" ? "admin" : "task_worker";
+  return {
+    id: row.id,
+    name: row.name,
+    agentKey: row.agent_key,
+    tokenPrefix: row.token_prefix,
+    createdAt: row.created_at,
+    revokedAt: row.revoked_at,
+    scope,
+    canApproveHumanStages: scope === "admin" && row.can_approve_human_stages === 1,
+  };
+}
+
+export function presentEventSource(row: EventSourceRow, hasWebhookSecret: boolean): EventSourceDto {
+  return {
+    id: row.id,
+    name: row.name,
+    sourceType: row.source_type,
+    enabled: row.enabled === 1,
+    hasWebhookSecret,
+    defaultProjectId: row.default_project_id,
+    defaultTemplateId: row.default_template_id,
+    autoStart: row.auto_start === 1,
+    routingRules: parseRoutingRules(row.routing_rules_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function presentExternalEvent(row: ExternalEventRow): ExternalEventDto {
+  return {
+    id: row.id,
+    sourceId: row.source_id,
+    sourceType: row.source_type,
+    externalKey: row.external_key,
+    deliveryId: row.delivery_id,
+    eventType: row.event_type,
+    title: row.title,
+    body: row.body,
+    externalUrl: row.external_url,
+    author: row.author,
+    labels: parseLabels(row.labels_json),
+    taskId: row.task_id,
+    status: row.status,
+    startStatus: row.start_status,
+    error: row.error,
+    createdAt: row.created_at,
+  };
+}
+
+function parseModelCandidates(raw: string): ModelCandidate[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const candidates: ModelCandidate[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.provider !== "string" || record.provider.trim().length === 0) continue;
+    candidates.push({
+      provider: record.provider,
+      modeId: typeof record.modeId === "string" ? record.modeId : null,
+      thinkingOptionId: typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
+    });
+  }
+  return candidates;
+}
+
+function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const events: ModelSwitchEvent[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.fromProvider !== "string" || typeof record.toProvider !== "string") continue;
+    if (typeof record.reason !== "string" || typeof record.switchedAt !== "string") continue;
+    if (record.mode !== "in_place" && record.mode !== "respawn") continue;
+    events.push({
+      fromProvider: record.fromProvider,
+      toProvider: record.toProvider,
+      reason: record.reason,
+      switchedAt: record.switchedAt,
+      mode: record.mode,
+    });
+  }
+  return events;
+}
+
+function parseRoutingRules(raw: string): RoutingRule[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const rules: RoutingRule[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    rules.push(item as RoutingRule);
+  }
+  return rules;
+}
+
+function parseLabels(raw: string): string[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}

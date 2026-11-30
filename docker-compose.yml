@@ -1,0 +1,45 @@
+services:
+  folio:
+    build: .
+    image: folio:local
+    container_name: folio
+    environment:
+      DESK_CONTAINER: "1"
+      DESK_BIND: "0.0.0.0"
+      DESK_PORT: "47321"
+      DESK_DATA_DIR: /data
+      # 必填。浏览器 Host 上的隧道主机名。不要写 *。
+      # 已有部署：把原先写在本文件里的主机名放到不提交的 .env，服务名、卷和 tunnel 网络不变。
+      DESK_ALLOWED_HOSTS: ${DESK_ALLOWED_HOSTS:?设置 DESK_ALLOWED_HOSTS 为隧道主机名，不要写 *}
+      # 这是服务端注入给 Paseo Agent 的回调根，不是浏览器里展示的 Webhook 地址。
+      # 例：https://folio.example.com
+      FOLIO_AGENT_BASE_URL: ${FOLIO_AGENT_BASE_URL:?设置 FOLIO_AGENT_BASE_URL 为 Agent 回调用的 https 根}
+      # Paseo Web 根地址。下面这行把 .env 或 shell 里的 FOLIO_PASEO_WEB_URL 传进容器。
+      # 不设则是空字符串，进程回落到 https://app.paseo.sh。不要按宿主机分别配置。
+      # 例：FOLIO_PASEO_WEB_URL=https://paseo.example.com/app
+      FOLIO_PASEO_WEB_URL: ${FOLIO_PASEO_WEB_URL:-}
+      # 附件存储。默认 local。改成 s3 要在同目录 .env 或 shell 里设 FOLIO_ATTACHMENT_STORAGE=s3，
+      # 以及 FOLIO_S3_BUCKET / FOLIO_S3_REGION。只改仓库外的说明文件不会覆盖这里的插值。
+      FOLIO_ATTACHMENT_STORAGE: ${FOLIO_ATTACHMENT_STORAGE:-local}
+      FOLIO_S3_BUCKET: ${FOLIO_S3_BUCKET:-}
+      FOLIO_S3_REGION: ${FOLIO_S3_REGION:-}
+      FOLIO_S3_ENDPOINT: ${FOLIO_S3_ENDPOINT:-}
+      FOLIO_S3_FORCE_PATH_STYLE: ${FOLIO_S3_FORCE_PATH_STYLE:-}
+      FOLIO_S3_PREFIX: ${FOLIO_S3_PREFIX:-}
+      FOLIO_S3_ACCESS_KEY_ID: ${FOLIO_S3_ACCESS_KEY_ID:-}
+      FOLIO_S3_SECRET_ACCESS_KEY: ${FOLIO_S3_SECRET_ACCESS_KEY:-}
+    volumes:
+      - folio:/data
+    restart: unless-stopped
+    # 不发布宿主端口。其他容器经 Docker 网络访问 folio:47321。
+    networks:
+      - default
+      - tunnel
+
+volumes:
+  folio:
+
+networks:
+  tunnel:
+    external: true
+    # 前置：docker network create tunnel

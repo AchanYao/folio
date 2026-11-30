@@ -1,0 +1,732 @@
+import { notify } from "@/components/ui/feedback";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import type { ConnectionDto, HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/types";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { api } from "@/lib/api";
+import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
+import { formatWhen } from "@/lib/format";
+import { explainError } from "@/lib/labels";
+
+type Catalog = ModelCatalog & {
+  projects?: CatalogProject[];
+  workspaces?: Array<{ id?: string; cwd: string; title?: string | null }>;
+};
+
+type Draft = {
+  connectionId: string;
+  name: string;
+  prompt: string;
+  cron: string;
+  timezone: string;
+  provider: string;
+  modeId: string;
+  thinkingOptionId: string;
+  cwd: string;
+  isolation: "" | "local" | "worktree";
+  archiveOnFinish: boolean;
+  maxRuns: string;
+  expiresAt: string;
+  runOnCreate: boolean;
+};
+
+type Selection = { connectionId: string; id: string };
+
+type EditorState = { mode: "create" } | { mode: "edit"; target: ScheduleSummaryDto };
+
+type ConfirmTarget = {
+  action: "delete" | "run-once";
+  connectionId: string;
+  connectionName: string;
+  scheduleId: string;
+  scheduleName: string;
+};
+
+const SCHEDULE_STATUS = { active: "已启用", paused: "已暂停", completed: "已完成" } as const;
+const RUN_STATUS = { running: "运行中", succeeded: "已成功", failed: "失败" } as const;
+
+export function Schedules({ connections }: { connections: ConnectionDto[] }) {
+  const [hosts, setHosts] = useState<HostSchedulesDto[]>([]);
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState<Selection | null>(null);
+  const [detail, setDetail] = useState<ScheduleDetailDto | null>(null);
+  const [logBundle, setLogBundle] = useState<{ key: string; runs: ScheduleRunDto[] } | null>(null);
+  const [listPhase, setListPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [detailPhase, setDetailPhase] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [logsPhase, setLogsPhase] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
+  const [busy, setBusy] = useState(false);
+  const selectedRef = useRef(selected);
+  const selectionVersion = useRef(0);
+  const detailSeq = useRef(0);
+  const logsSeq = useRef(0);
+  selectedRef.current = selected;
+
+  const schedules = useMemo(() => hosts.flatMap((host) => host.schedules), [hosts]);
+  const problems = hosts.filter((host) => !host.online);
+  const current = schedules.find((item) => item.connectionId === selected?.connectionId && item.id === selected.id) ?? null;
+  const detailMatches = detail && selected && detail.connectionId === selected.connectionId && detail.id === selected.id ? detail : null;
+  const view = detailMatches ?? current;
+  const logKey = selected ? `${selected.connectionId}:${selected.id}` : "";
+  const logsMatch = logBundle && logBundle.key === logKey ? logBundle.runs : null;
+
+  async function load(preferred?: Selection | null) {
+    const seen = selectionVersion.current;
+    const query = filter ? `?connectionId=${encodeURIComponent(filter)}` : "";
+    const payload = await api.request<{ hosts: HostSchedulesDto[] }>(`/api/schedules${query}`);
+    setHosts(payload.hosts);
+    setListPhase("ready");
+    if (selectionVersion.current !== seen) return payload.hosts;
+    const visible = payload.hosts.flatMap((host) => host.schedules);
+    const wanted = preferred === undefined ? selectedRef.current : preferred;
+    const keep = wanted && visible.some((item) => item.connectionId === wanted.connectionId && item.id === wanted.id) ? wanted : null;
+    setSelected((prev) => {
+      if (!keep) return null;
+      if (prev && prev.connectionId === keep.connectionId && prev.id === keep.id) return prev;
+      return { connectionId: keep.connectionId, id: keep.id };
+    });
+    if (!keep) {
+      setDetail(null);
+      setLogBundle(null);
+      setConfirm(null);
+      setDetailPhase("idle");
+      setLogsPhase("idle");
+    }
+    return payload.hosts;
+  }
+
+  function refreshDetail(target: Selection) {
+    const detailTicket = ++detailSeq.current;
+    const logsTicket = ++logsSeq.current;
+    const key = `${target.connectionId}:${target.id}`;
+    setDetail(null);
+    setLogBundle(null);
+    setDetailPhase("loading");
+    setLogsPhase("loading");
+    setDetailError(null);
+    setLogsError(null);
+    void api.request<{ schedule: ScheduleDetailDto }>(`/api/connections/${target.connectionId}/schedules/${target.id}`).then((payload) => {
+      if (detailTicket !== detailSeq.current) return;
+      setDetail(payload.schedule);
+      setDetailPhase("ready");
+    }).catch((err: unknown) => {
+      if (detailTicket !== detailSeq.current) return;
+      setDetailPhase("error");
+      setDetailError(explainError(err));
+    });
+    void api.request<{ runs: ScheduleRunDto[] }>(`/api/connections/${target.connectionId}/schedules/${target.id}/logs`).then((payload) => {
+      if (logsTicket !== logsSeq.current) return;
+      setLogBundle({ key, runs: payload.runs });
+      setLogsPhase("ready");
+    }).catch((err: unknown) => {
+      if (logsTicket !== logsSeq.current) return;
+      setLogsPhase("error");
+      setLogsError(explainError(err));
+    });
+  }
+
+  useEffect(() => {
+    let stop = false;
+    setListPhase("loading");
+    load(selectedRef.current).catch((err: unknown) => {
+      if (stop) return;
+      setListPhase("error");
+      setError(explainError(err));
+    });
+    return () => {
+      stop = true;
+    };
+  }, [filter]);
+
+  useEffect(() => {
+    if (!selected) {
+      setDetail(null);
+      setLogBundle(null);
+      setDetailPhase("idle");
+      setLogsPhase("idle");
+      return;
+    }
+    refreshDetail(selected);
+  }, [selected]);
+
+  function choose(item: ScheduleSummaryDto) {
+    if (selected?.connectionId === item.connectionId && selected.id === item.id) return;
+    selectionVersion.current += 1;
+    setConfirm(null);
+    setEditor(null);
+    setDetail(null);
+    setLogBundle(null);
+    setDetailError(null);
+    setLogsError(null);
+    setDetailPhase("loading");
+    setLogsPhase("loading");
+    setSelected({ connectionId: item.connectionId, id: item.id });
+  }
+
+  async function commit(write: () => Promise<void>, success: string, refresh: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    setRefreshError(null);
+
+    try {
+      await write();
+    } catch (err) {
+      setError(explainError(err));
+      return;
+    } finally {
+      setBusy(false);
+    }
+    notify(success);
+    try {
+      await refresh();
+    } catch (err) {
+      setRefreshError(explainError(err));
+    }
+  }
+
+  async function refreshAfterWrite(target: Selection | null) {
+    await load(target);
+    const active = selectedRef.current;
+    if (target && active && active.connectionId === target.connectionId && active.id === target.id) {
+      refreshDetail(target);
+    }
+  }
+
+  function ask(action: ConfirmTarget["action"]) {
+    if (!view) return;
+    setConfirm({
+      action,
+      connectionId: view.connectionId,
+      connectionName: view.connectionName,
+      scheduleId: view.id,
+      scheduleName: scheduleTitle(view),
+    });
+  }
+
+  return (
+    <div className="page-wrap wide">
+      <div className="page-head">
+        <div>
+          <h2>定时任务</h2>
+          <p className="muted">真相源在各台 Paseo 宿主机。Folio 不另存调度状态，也不注入 MCP。</p>
+        </div>
+        <div className="detail-actions">
+          <Button type="button" variant="outline" onClick={() => void load().catch((err: unknown) => { setListPhase("error"); setError(explainError(err)); })}>刷新</Button>
+          <Button type="button" onClick={() => setEditor({ mode: "create" })}>+ 新建定时任务</Button>
+        </div>
+      </div>
+      <div className="toolbar">
+        <label className="field">
+          <span className="field-label">宿主机</span>
+          <select aria-label="筛选宿主机" value={filter} onChange={(event) => setFilter(event.target.value)}>
+            <option value="">全部宿主机</option>
+            {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      </div>
+      {problems.length > 0 ? (
+        <div className="note bad" role="status">
+          {problems.map((host) => <p key={host.connectionId}>{host.connectionName}：{host.error || "没有返回定时任务。"}</p>)}
+        </div>
+      ) : null}
+      {refreshError ? <p className="note bad" role="status">刷新失败：{refreshError}</p> : null}
+      {error ? <p className="note bad">{error}</p> : null}
+      <div className="master">
+        <div className="stack" aria-busy={listPhase === "loading"}>
+          {listPhase === "loading" && schedules.length === 0 ? <p className="empty">正在读取定时任务…</p> : null}
+          {listPhase === "error" && schedules.length === 0 ? <p className="empty">定时任务列表没有读到。</p> : null}
+          {listPhase === "ready" && schedules.length === 0 ? (
+            <p className="empty">{problems.length > 0 ? "没有可展示的定时任务。上面的宿主机没有返回列表，这不是空成功。" : "还没有定时任务。"}</p>
+          ) : null}
+          {schedules.map((item) => (
+            <button
+              key={`${item.connectionId}:${item.id}`}
+              type="button"
+              className="agent-card"
+              data-schedule-id={item.id}
+              data-connection-id={item.connectionId}
+              data-active={selected?.id === item.id && selected.connectionId === item.connectionId ? "true" : "false"}
+              onClick={() => choose(item)}
+            >
+              <strong>{scheduleTitle(item)}</strong>
+              <span className="chips">
+                <span className="chip">{item.connectionName}</span>
+                <span className="chip" data-kind={item.status}>{SCHEDULE_STATUS[item.status]}</span>
+              </span>
+              <span className="muted">{cadenceText(item)} · 下次 {item.nextRunAt ? formatWhen(item.nextRunAt) : "未排期"}</span>
+            </button>
+          ))}
+        </div>
+        <article className="detail detail-page" aria-busy={detailPhase === "loading"}>
+          {view ? (
+            <>
+              <div className="host-card-head">
+                <div>
+                  <h2>{scheduleTitle(view)}</h2>
+                  <span className="chips">
+                    <span className="chip" data-kind={view.status}>{SCHEDULE_STATUS[view.status]}</span>
+                    <span className="chip">{view.connectionName}</span>
+                  </span>
+                  {detailPhase === "loading" && !detailMatches ? <p className="muted">正在读取详情…</p> : null}
+                  {detailPhase === "error" ? <p className="note bad">{detailError || "详情没有读到，下面是列表里的摘要。"}</p> : null}
+                </div>
+                <div className="detail-actions">
+                  {view.status === "paused" ? (
+                    <Button type="button" variant="outline" disabled={busy} onClick={() => void commit(async () => {
+                      await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/resume`, { method: "POST", body: "{}" });
+                    }, "已恢复。", () => refreshAfterWrite(selected))}>恢复</Button>
+                  ) : (
+                    <Button type="button" variant="outline" disabled={busy || view.status === "completed"} onClick={() => void commit(async () => {
+                      await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/pause`, { method: "POST", body: "{}" });
+                    }, "已暂停。", () => refreshAfterWrite(selected))}>暂停</Button>
+                  )}
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => ask("run-once")}>立即运行</Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => { if (view) setEditor({ mode: "edit", target: view }); }}>编辑</Button>
+                  <Button type="button" variant="danger" disabled={busy} onClick={() => ask("delete")}>删除</Button>
+                </div>
+              </div>
+              <section className="section">
+                <h3>配置</h3>
+                <div className="kv">
+                  <span>Prompt</span><span className="break">{view.prompt}</span>
+                  <span>Cron</span><span>{cadenceText(view)}</span>
+                  <span>目标</span><span className="break">{targetText(view.target)}</span>
+                  <span>上限</span><span>{view.maxRuns ?? "不限"} · 过期 {view.expiresAt ? formatWhen(view.expiresAt) : "无"}</span>
+                  <span>下次运行</span><span>{view.nextRunAt ? formatWhen(view.nextRunAt) : "未排期"}</span>
+                  <span>上次运行</span><span>{view.lastRunAt ? formatWhen(view.lastRunAt) : "还没跑过"}</span>
+                </div>
+                {view.target.type === "new-agent" && view.target.config.mcpServers ? (
+                  <div>
+                    <p className="muted">已有 MCP 只展示服务名和键，凭据已在服务端遮蔽。</p>
+                    {Object.entries(view.target.config.mcpServers).map(([name, server]) => (
+                      <p key={name} className="break"><strong>{name}</strong> · {Object.keys(server).join("、") || "无字段"}</p>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+              <section className="section">
+                <div className="host-card-head">
+                  <h3>运行日志</h3>
+                  <Button type="button" size="sm" variant="outline" disabled={!selected} onClick={() => { if (selected) refreshDetail(selected); }}>刷新日志</Button>
+                </div>
+                {logsPhase === "loading" ? <p className="muted">正在加载运行记录…</p> : null}
+                {logsPhase === "error" ? <p className="note bad">{logsError || "运行记录没有读到。"}</p> : null}
+                {logsPhase === "ready" && logsMatch?.length === 0 ? <p className="muted">还没有运行记录。</p> : null}
+                {logsPhase === "ready" && logsMatch ? logsMatch.map((run) => (
+                  <article key={run.id} className="run-card">
+                    <span className="chips">
+                      <span className="chip" data-kind={run.status}>{RUN_STATUS[run.status]}</span>
+                      <span className="muted">{formatWhen(run.startedAt)} → {run.endedAt ? formatWhen(run.endedAt) : "未结束"}</span>
+                    </span>
+                    <p className="muted">触发 {formatWhen(run.scheduledFor)} · Agent {run.agentId || "无"}</p>
+                    {run.output ? <details><summary>输出</summary><pre className="break">{run.output}</pre></details> : null}
+                    {run.error ? <details><summary>错误</summary><pre className="break">{run.error}</pre></details> : null}
+                  </article>
+                )) : null}
+              </section>
+            </>
+          ) : <p className="empty">{listPhase === "loading" ? "正在读取定时任务…" : "选一条定时任务查看配置和运行日志。"}</p>}
+        </article>
+      </div>
+      {editor ? (
+        <ScheduleForm
+          key={editor.mode === "edit" ? `${editor.target.connectionId}:${editor.target.id}` : "create"}
+          mode={editor.mode}
+          connections={connections}
+          target={editor.mode === "edit" ? editor.target : null}
+          onClose={() => setEditor(null)}
+          onSaved={async (connectionId, id) => {
+            setEditor(null);
+            notify("定时任务已保存");
+            setError(null);
+            setRefreshError(null);
+            const same = selectedRef.current?.connectionId === connectionId && selectedRef.current.id === id;
+            if (!same) {
+              selectionVersion.current += 1;
+              setConfirm(null);
+              setDetail(null);
+              setLogBundle(null);
+              setSelected({ connectionId, id });
+            }
+            try {
+              await load({ connectionId, id });
+              if (same) refreshDetail({ connectionId, id });
+            } catch (err) {
+              setRefreshError(explainError(err));
+            }
+          }}
+        />
+      ) : null}
+      <Dialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }} title={confirm?.action === "delete" ? "删除定时任务" : "立即运行"} description="请核对宿主机和任务，确认后才会发到那台 Paseo。">
+        {confirm ? (
+          <div className="form-grid">
+            <p data-confirm-host>宿主机：{confirm.connectionName}</p>
+            <p data-confirm-schedule>定时任务：{confirm.scheduleName}（{confirm.scheduleId}）</p>
+            <div className="detail-actions">
+              <Button type="button" variant="outline" onClick={() => setConfirm(null)}>取消</Button>
+              <Button type="button" variant={confirm.action === "delete" ? "danger" : "default"} disabled={busy} onClick={() => {
+                const target = confirm;
+                void commit(async () => {
+                  if (target.action === "delete") {
+                    await api.request(`/api/connections/${target.connectionId}/schedules/${target.scheduleId}`, { method: "DELETE" });
+                    return;
+                  }
+                  await api.request(`/api/connections/${target.connectionId}/schedules/${target.scheduleId}/run-once`, { method: "POST", body: "{}" });
+                }, target.action === "delete" ? "已删除。" : "已触发立即运行。", async () => {
+                  setConfirm(null);
+                  if (target.action === "delete") {
+                    if (selectedRef.current?.connectionId === target.connectionId && selectedRef.current.id === target.scheduleId) {
+                      selectionVersion.current += 1;
+                      setSelected(null);
+                    }
+                    await load(null);
+                    return;
+                  }
+                  await refreshAfterWrite({ connectionId: target.connectionId, id: target.scheduleId });
+                });
+              }}>{confirm.action === "delete" ? "确认删除" : "确认运行"}</Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+    </div>
+  );
+}
+
+function ScheduleForm({
+  mode,
+  connections,
+  target,
+  onClose,
+  onSaved,
+}: {
+  mode: "create" | "edit";
+  connections: ConnectionDto[];
+  target: ScheduleSummaryDto | null;
+  onClose: () => void;
+  onSaved: (connectionId: string, id: string) => Promise<void>;
+}) {
+  const online = connections.filter((item) => item.connection === "connected" || item.freshness === "live");
+  const lockedHost = mode === "edit" ? connections.find((item) => item.id === target?.connectionId) : undefined;
+  const choices = lockedHost ? [lockedHost] : online;
+  const promptRedacted = mode === "edit" && Boolean(target && (target.promptRedacted || promptHasPlaceholder(target.prompt)));
+  const [draft, setDraft] = useState(() => {
+    const seeded = blankDraft(choices[0]?.id ?? "", mode, mode === "edit" ? target : null);
+    return promptRedacted ? { ...seeded, prompt: "" } : seeded;
+  });
+  const [initial] = useState(() => blankDraft(choices[0]?.id ?? "", mode, mode === "edit" ? target : null));
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const catalogTicket = useRef(0);
+  const projects = catalogProjects(catalog ?? {});
+  const located = locateModel(catalog, draft.provider);
+  const modelOptions = modelChoices(catalog);
+  const agentLocked = mode === "edit" && target != null && (target.target.type === "agent" || !target.target.config.model);
+
+  useEffect(() => {
+    if (!draft.connectionId) return;
+    const ticket = ++catalogTicket.current;
+    let stop = false;
+    api.request<Catalog>(`/api/connections/${draft.connectionId}/catalog`).then((payload) => {
+      if (stop || ticket !== catalogTicket.current) return;
+      setCatalog(payload);
+      setCatalogError(null);
+    }).catch((err: unknown) => {
+      if (stop || ticket !== catalogTicket.current) return;
+      setCatalogError(explainError(err));
+    });
+    return () => {
+      stop = true;
+    };
+  }, [draft.connectionId]);
+
+  function changeConnection(connectionId: string) {
+    catalogTicket.current += 1;
+    setCatalog(null);
+    setCatalogError(null);
+    setDraft({ ...draft, connectionId, provider: "", modeId: "", thinkingOptionId: "", cwd: "" });
+  }
+
+  function setProvider(provider: string) {
+    setDraft(sanitize(catalog, { ...draft, provider }));
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    const runsError = maxRunsError(draft.maxRuns);
+    if (runsError) {
+      setError(runsError);
+      return;
+    }
+    if (promptRedacted && promptHasPlaceholder(draft.prompt)) {
+      setError("替换提示词不能包含脱敏占位符 [redacted]");
+      return;
+    }
+    const body = mode === "edit" ? editPatch(initial, draft, agentLocked, promptRedacted) : createBody(draft);
+    setSaving(true);
+    try {
+      if (mode === "edit") {
+        if (!target) {
+          setError("缺少要编辑的定时任务。");
+          return;
+        }
+        const saved = await api.request<{ schedule: ScheduleSummaryDto }>(`/api/connections/${target.connectionId}/schedules/${target.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        await onSaved(saved.schedule.connectionId, saved.schedule.id);
+        return;
+      }
+      if (!draft.connectionId) {
+        setError("先选择一台在线宿主机。");
+        return;
+      }
+      const saved = await api.request<{ schedule: ScheduleSummaryDto }>(`/api/connections/${draft.connectionId}/schedules`, { method: "POST", body: JSON.stringify(body) });
+      await onSaved(saved.schedule.connectionId, saved.schedule.id);
+    } catch (err) {
+      setError(explainError(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={mode === "edit" ? "编辑定时任务" : "新建定时任务"} description="只创建 Paseo new-agent 定时任务。不会写入 Folio MCP。">
+      <form className="form-grid" onSubmit={(event) => void save(event)}>
+        <Field label="宿主机" required>
+          <select aria-label="目标宿主机" value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
+            <option value="">选择在线宿主机</option>
+            {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </Field>
+        {catalogError ? <p className="note bad">{catalogError}</p> : null}
+        {agentLocked && target ? (
+          <p className="note">
+            {target.target.type === "agent"
+              ? "此定时任务指向已有 Agent 会话，仅可修改名称、提示词、Cron 与限制"
+              : "此定时任务未在宿主机上设置明确模型，当前表单只修改名称、提示词、Cron 与限制，不改动其原有模型配置。"}
+          </p>
+        ) : null}
+        <Field label="名称"><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
+        {promptRedacted ? (
+          <>
+            <Field label="原提示词">
+              <textarea aria-label="原提示词" readOnly rows={4} value={initial.prompt} />
+            </Field>
+            <Field label="替换提示词（留空则保留原内容）">
+              <textarea aria-label="替换提示词" value={draft.prompt} rows={4} onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} />
+            </Field>
+          </>
+        ) : (
+          <Field label="提示词 (Prompt)" required={mode === "create"}>
+            <textarea value={draft.prompt} rows={4} onChange={(event) => setDraft({ ...draft, prompt: event.target.value })} />
+          </Field>
+        )}
+        <Field label="Cron 表达式" required hint="例如 0 9 * * *，每天 9:00。也支持 @daily。">
+          <input value={draft.cron} placeholder="0 9 * * *" onChange={(event) => setDraft({ ...draft, cron: event.target.value })} />
+        </Field>
+        <Field label="时区" hint={mode === "edit" ? "未修改不会提交。原本没有时区就保持为空。" : "留空则不传。默认建议 Asia/Shanghai。"}>
+          <input value={draft.timezone} placeholder={mode === "create" ? "Asia/Shanghai" : ""} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} />
+        </Field>
+        {agentLocked ? null : (
+          <>
+            <Field label="模型" required hint={draft.provider.startsWith("omp/") || draft.provider === "omp" ? "omp 无人值守定时建议选 full 模式" : undefined}>
+              {modelOptions.length > 0 ? (
+                <select aria-label="模型" value={draft.provider} onChange={(event) => setProvider(event.target.value)}>
+                  <option value="">选择 provider/model</option>
+                  {modelOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              ) : (
+                <input aria-label="模型" value={draft.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => setProvider(event.target.value)} />
+              )}
+            </Field>
+            <Field label="模式">
+              {located.provider ? (
+                <select aria-label="模式" value={draft.modeId} onChange={(event) => setDraft({ ...draft, modeId: event.target.value })}>
+                  <option value="">默认</option>
+                  {located.provider.modes.map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
+                </select>
+              ) : <input aria-label="模式" value={draft.modeId} onChange={(event) => setDraft({ ...draft, modeId: event.target.value })} />}
+            </Field>
+            <Field label="思考档">
+              {located.model ? (
+                <select aria-label="思考档" value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })}>
+                  <option value="">默认</option>
+                  {(located.model.thinkingOptions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
+                </select>
+              ) : <input aria-label="思考档" value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })} />}
+            </Field>
+            <Field label="工作目录" required>
+              <select aria-label="已注册项目" value={projects.some((item) => item.rootPath === draft.cwd) ? draft.cwd : ""} onChange={(event) => setDraft({ ...draft, cwd: event.target.value })}>
+                <option value="">手填或选择项目</option>
+                {projects.map((item) => <option key={item.id} value={item.rootPath}>{item.name}</option>)}
+              </select>
+              <input aria-label="工作目录" value={draft.cwd} onChange={(event) => setDraft({ ...draft, cwd: event.target.value })} />
+            </Field>
+          </>
+        )}
+        <details>
+          <summary>高级选项</summary>
+          <div className="form-grid">
+            {agentLocked ? null : (
+              <>
+                <Field label="隔离方式">
+                  <select value={draft.isolation} onChange={(event) => setDraft({ ...draft, isolation: event.target.value as Draft["isolation"] })}>
+                    <option value="">默认</option>
+                    <option value="local">local</option>
+                    <option value="worktree">worktree</option>
+                  </select>
+                </Field>
+                <label className="tiny"><input type="checkbox" checked={draft.archiveOnFinish} onChange={(event) => setDraft({ ...draft, archiveOnFinish: event.target.checked })} /> 完成后自动归档</label>
+              </>
+            )}
+            <Field label="最大运行次数 maxRuns"><input value={draft.maxRuns} inputMode="numeric" onChange={(event) => setDraft({ ...draft, maxRuns: event.target.value })} /></Field>
+            <Field label="过期时间 expiresAt" hint="ISO-8601，例如 2026-12-01T09:00:00+08:00"><input value={draft.expiresAt} onChange={(event) => setDraft({ ...draft, expiresAt: event.target.value })} /></Field>
+            {mode === "create" ? <label className="tiny"><input type="checkbox" checked={draft.runOnCreate} onChange={(event) => setDraft({ ...draft, runOnCreate: event.target.checked })} /> 创建后立即运行</label> : null}
+          </div>
+        </details>
+        {error ? <p className="note bad">{error}</p> : null}
+        <div className="detail-actions">
+          <Button type="button" variant="outline" onClick={onClose}>取消</Button>
+          <Button type="submit" disabled={saving}>{saving ? "保存中…" : "保存"}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function createBody(draft: Draft): Record<string, unknown> {
+  return {
+    ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
+    prompt: draft.prompt,
+    cadence: {
+      type: "cron",
+      expression: draft.cron.trim(),
+      ...(draft.timezone.trim() ? { timezone: draft.timezone.trim() } : {}),
+    },
+    provider: draft.provider.trim(),
+    cwd: draft.cwd.trim(),
+    ...(draft.modeId ? { modeId: draft.modeId } : {}),
+    ...(draft.thinkingOptionId ? { thinkingOptionId: draft.thinkingOptionId } : {}),
+    ...(draft.isolation ? { isolation: draft.isolation } : {}),
+    archiveOnFinish: draft.archiveOnFinish,
+    ...(draft.maxRuns === "" ? {} : { maxRuns: Number(draft.maxRuns) }),
+    ...(draft.expiresAt.trim() ? { expiresAt: draft.expiresAt.trim() } : {}),
+    runOnCreate: draft.runOnCreate,
+  };
+}
+
+function editPatch(initial: Draft, draft: Draft, agentLocked: boolean, promptRedacted: boolean): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  const name = draft.name.trim();
+  if (name !== initial.name.trim()) body.name = name === "" ? null : name;
+  if (promptRedacted) {
+    if (draft.prompt.trim() !== "") body.prompt = draft.prompt;
+  } else if (draft.prompt !== initial.prompt) body.prompt = draft.prompt;
+  if (draft.cron.trim() !== initial.cron.trim() || draft.timezone.trim() !== initial.timezone.trim()) {
+    body.cadence = {
+      type: "cron",
+      expression: draft.cron.trim(),
+      ...(draft.timezone.trim() ? { timezone: draft.timezone.trim() } : {}),
+    };
+  }
+  if (draft.maxRuns !== initial.maxRuns) body.maxRuns = draft.maxRuns === "" ? null : Number(draft.maxRuns);
+  if (draft.expiresAt.trim() !== initial.expiresAt.trim()) body.expiresAt = draft.expiresAt.trim() === "" ? null : draft.expiresAt.trim();
+  if (agentLocked) return body;
+  if (draft.provider.trim() !== initial.provider.trim()) body.provider = draft.provider.trim();
+  if (draft.cwd.trim() !== initial.cwd.trim()) body.cwd = draft.cwd.trim();
+  if (draft.modeId !== initial.modeId) body.modeId = draft.modeId.trim() === "" ? null : draft.modeId.trim();
+  if (draft.thinkingOptionId !== initial.thinkingOptionId) body.thinkingOptionId = draft.thinkingOptionId.trim() === "" ? null : draft.thinkingOptionId.trim();
+  if (draft.isolation !== initial.isolation && draft.isolation) body.isolation = draft.isolation;
+  if (draft.archiveOnFinish !== initial.archiveOnFinish) body.archiveOnFinish = draft.archiveOnFinish;
+  return body;
+}
+
+function promptHasPlaceholder(value: string): boolean {
+  return /\[redacted\]|%5Bredacted%5D/i.test(value);
+}
+
+function maxRunsError(value: string): string | null {
+  if (value === "") return null;
+  if (!/^[1-9]\d*$/.test(value)) return "最大运行次数必须是正整数";
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 1_000_000) {
+    return "最大运行次数需在 1 到 1000000 之间";
+  }
+  return null;
+}
+
+function blankDraft(connectionId: string, mode: "create" | "edit", current: ScheduleSummaryDto | null): Draft {
+  if (mode === "create" || !current) {
+    return {
+      connectionId,
+      name: "",
+      prompt: "",
+      cron: "",
+      timezone: "Asia/Shanghai",
+      provider: "",
+      modeId: "",
+      thinkingOptionId: "",
+      cwd: "",
+      isolation: "",
+      archiveOnFinish: false,
+      maxRuns: "",
+      expiresAt: "",
+      runOnCreate: false,
+    };
+  }
+  const target = current?.target.type === "new-agent" ? current.target.config : null;
+  const zone = current?.cadence.type === "cron" ? current.cadence.timezone ?? "" : "";
+  return {
+    connectionId: current.connectionId,
+    name: current?.name ?? "",
+    prompt: current?.prompt ?? "",
+    cron: current?.cadence.type === "cron" ? current.cadence.expression : "",
+    timezone: zone,
+    provider: target ? (target.model ? `${target.provider}/${target.model}` : target.provider) : "",
+    modeId: target?.modeId ?? "",
+    thinkingOptionId: target?.thinkingOptionId ?? "",
+    cwd: target?.cwd ?? "",
+    isolation: target?.isolation ?? "",
+    archiveOnFinish: target?.archiveOnFinish ?? false,
+    maxRuns: current?.maxRuns ? String(current.maxRuns) : "",
+    expiresAt: current?.expiresAt ?? "",
+    runOnCreate: false,
+  };
+}
+
+function scheduleTitle(schedule: ScheduleSummaryDto): string {
+  return schedule.name?.trim() || schedule.prompt.split("\n")[0] || schedule.id;
+}
+
+function cadenceText(schedule: ScheduleSummaryDto): string {
+  if (schedule.cadence.type === "every") return `每 ${schedule.cadence.everyMs} ms`;
+  return schedule.cadence.timezone ? `${schedule.cadence.expression} ${schedule.cadence.timezone}` : schedule.cadence.expression;
+}
+
+function targetText(target: ScheduleTargetDto): string {
+  if (target.type === "agent") return `agent ${target.agentId}`;
+  const config = target.config;
+  const model = config.model ? `${config.provider}/${config.model}` : config.provider;
+  return `new-agent ${model} · mode ${config.modeId || "默认"} · thinking ${config.thinkingOptionId || "默认"} · ${config.cwd} · ${config.isolation || "默认隔离"} · 归档 ${config.archiveOnFinish ? "是" : "否"}`;
+}
+
+function sanitize(catalog: Catalog | null, draft: Draft): Draft {
+  const located = locateModel(catalog, draft.provider);
+  if (!located.provider || !located.model) return draft;
+  const modes = new Set(located.provider.modes.map((item) => item.id));
+  const thinking = new Set((located.model.thinkingOptions ?? []).map((item) => item.id));
+  return {
+    ...draft,
+    modeId: draft.modeId && modes.has(draft.modeId) ? draft.modeId : "",
+    thinkingOptionId: draft.thinkingOptionId && thinking.has(draft.thinkingOptionId) ? draft.thinkingOptionId : "",
+  };
+}

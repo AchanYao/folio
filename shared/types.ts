@@ -1,0 +1,608 @@
+export const TASK_STATUSES = [
+  "backlog",
+  "ready",
+  "in_progress",
+  "blocked",
+  "awaiting_review",
+  "done",
+] as const;
+
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export type WorkflowState =
+  | "idle"
+  | "waiting_dependencies"
+  | "waiting_slot"
+  | "waiting_timer"
+  | "running"
+  | "waiting_human"
+  | "awaiting_delivery"
+  | "blocked"
+  | "completed"
+  | "failed";
+
+export type StageKind = "agent" | "human_only" | "delay";
+
+export type TaskStageStatus = "pending" | "active" | "delivered" | "rejected" | "skipped";
+
+export type StageRunStatus =
+  | "starting"
+  | "running"
+  | "waiting_human"
+  | "waiting_timer"
+  | "awaiting_delivery"
+  | "delivered"
+  | "rejected"
+  | "error"
+  | "canceled";
+
+export type LinkRelation = "relates_to" | "blocks" | "parent_of";
+
+export type ModelCandidate = {
+  provider: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+};
+
+export type ModelSwitchMode = "in_place" | "respawn";
+
+export type ModelSwitchEvent = {
+  fromProvider: string;
+  toProvider: string;
+  reason: string;
+  switchedAt: string;
+  mode: ModelSwitchMode;
+};
+
+export function normalizeStageModels(input: {
+  provider?: string | null;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  modelCandidates?: ModelCandidate[] | null;
+}): { provider: string | null; modeId: string | null; thinkingOptionId: string | null; modelCandidates: ModelCandidate[] } {
+  const explicit = (input.modelCandidates ?? []).filter((item) => item.provider.trim().length > 0).map((item) => ({
+    provider: item.provider.trim(),
+    modeId: item.modeId ?? null,
+    thinkingOptionId: item.thinkingOptionId ?? null,
+  }));
+  if (explicit.length > 0) {
+    const first = explicit[0];
+    if (!first) return { provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [] };
+    return {
+      provider: first.provider,
+      modeId: first.modeId ?? null,
+      thinkingOptionId: first.thinkingOptionId ?? null,
+      modelCandidates: explicit,
+    };
+  }
+  const provider = input.provider?.trim() ?? "";
+  if (!provider) return { provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [] };
+  const single: ModelCandidate = {
+    provider,
+    modeId: input.modeId ?? null,
+    thinkingOptionId: input.thinkingOptionId ?? null,
+  };
+  return { provider: single.provider, modeId: single.modeId ?? null, thinkingOptionId: single.thinkingOptionId ?? null, modelCandidates: [single] };
+}
+
+export const STATUS_LABEL: Record<TaskStatus, string> = {
+  backlog: "待办",
+  ready: "可开始",
+  in_progress: "进行中",
+  blocked: "受阻",
+  awaiting_review: "待验收",
+  done: "已完成",
+};
+
+export const STATUS_HINT: Record<TaskStatus, string> = {
+  backlog: "还没排进当前工作",
+  ready: "可以交给人或代理",
+  in_progress: "正在做",
+  blocked: "需要人看一看",
+  awaiting_review: "等人验收，还不算完成",
+  done: "已经完成",
+};
+
+export function isTaskStatus(value: string): value is TaskStatus {
+  return (TASK_STATUSES as readonly string[]).includes(value);
+}
+
+export const AGENT_LIFECYCLES = [
+  "initializing",
+  "idle",
+  "running",
+  "error",
+  "closed",
+] as const;
+
+export type AgentLifecycle = (typeof AGENT_LIFECYCLES)[number];
+
+export type AttentionReason = "finished" | "error" | "permission";
+
+export type NormalizedAgent = {
+  id: string;
+  title: string | null;
+  provider: string;
+  model: string | null;
+  cwd: string;
+  status: AgentLifecycle | "unknown";
+  activeTurn: { turnId: string; startedAt: string | null } | null;
+  pendingPermissions: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    title: string | null;
+    description: string | null;
+  }>;
+  attentionReason: AttentionReason | null;
+  requiresAttention: boolean;
+  lastError: string | null;
+  archivedAt: string | null;
+  updatedAt: string;
+  background: boolean;
+  workspaceId: string | null;
+  labels?: Record<string, string>;
+};
+
+export type RunStatus = "idle" | "error" | "permission" | "timeout";
+
+export type DispatchState =
+  | "reserved"
+  | "running"
+  | "turn_finished"
+  | "permission"
+  | "error"
+  | "timeout"
+  | "send_failed"
+  | "unknown"
+  | "rejected_busy"
+  | "rejected_permission"
+  | "rejected_closed"
+  | "rejected_unsafe";
+
+export type TaskDto = {
+  id: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  ownerType: "human" | "agent";
+  ownerName: string;
+  ownerAgentKey: string | null;
+  reviewerName: string;
+  nextAction: string;
+  acceptanceCriteria: string;
+  createdAt: string;
+  updatedAt: string;
+  templateId: string | null;
+  currentStageId: string | null;
+  currentRunId: string | null;
+  workflowState: WorkflowState;
+  externalRef: string | null;
+  externalUrl: string;
+  externalSourceId: string | null;
+  autoRejectCount: number;
+  autoRejectSourceStageId: string | null;
+  currentStageName?: string | null;
+  currentStageKind?: StageKind | null;
+  currentStagePosition?: number | null;
+  stageCount?: number;
+  linkCount?: number;
+};
+
+export type AcceptanceAction =
+  | { kind: "accept_task"; stageId: string | null; expectedRunId: string | null }
+  | { kind: "approve_final_stage"; stageId: string; expectedRunId: string };
+
+export type ArtifactDto = {
+  id: string;
+  taskId: string;
+  label: string;
+  href: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type ActivityDto = {
+  id: string;
+  taskId: string;
+  actorType: "human" | "agent" | "system";
+  actorName: string;
+  kind: string;
+  body: string;
+  createdAt: string;
+};
+
+export type AssociationDto = {
+  id: string;
+  taskId: string;
+  connectionId: string;
+  agentId: string;
+  agentTitle: string;
+  createdAt: string;
+};
+
+export type DispatchDto = {
+  id: string;
+  taskId: string;
+  connectionId: string;
+  agentId: string;
+  agentTitle: string;
+  idempotencyKey: string;
+  state: DispatchState;
+  paseoStatus: RunStatus | null;
+  lastMessage: string | null;
+  error: string | null;
+  allowInterrupt: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ProjectDto = {
+  id: string;
+  name: string;
+  summary: string;
+  defaultTemplateId: string | null;
+  defaultConnectionId: string | null;
+  defaultCwd: string;
+  maxConcurrency: number;
+  worktreeBase: string | null;
+  createdAt: string;
+  updatedAt: string;
+  counts: Record<TaskStatus, number>;
+};
+
+export type WorkflowStageDto = {
+  id: string;
+  templateId: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  promptTemplate: string;
+  connectionId: string | null;
+  cwd: string | null;
+  provider: string | null;
+  modeId: string | null;
+  thinkingOptionId: string | null;
+  modelCandidates: ModelCandidate[];
+  isolateWorkspace: boolean;
+  autoAdvance: boolean;
+  delaySeconds: number | null;
+  waitUntil: string | null;
+  waitUntilTime: string | null;
+  waitTimezone: string | null;
+  maxRejects: number;
+  defaultRejectPosition: number | null;
+  allowAgentEditTask: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WorkflowTemplateDto = {
+  id: string;
+  name: string;
+  description: string;
+  catalogConnectionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  stages: WorkflowStageDto[];
+};
+
+export type TaskStageDto = {
+  id: string;
+  taskId: string;
+  sourceStageId: string | null;
+  position: number;
+  name: string;
+  kind: StageKind;
+  promptTemplate: string;
+  connectionId: string | null;
+  cwd: string | null;
+  provider: string | null;
+  modeId: string | null;
+  thinkingOptionId: string | null;
+  modelCandidates: ModelCandidate[];
+  isolateWorkspace: boolean;
+  autoAdvance: boolean;
+  delaySeconds: number | null;
+  waitUntil: string | null;
+  waitUntilTime: string | null;
+  waitTimezone: string | null;
+  maxRejects: number;
+  defaultRejectPosition: number | null;
+  allowAgentEditTask: boolean;
+  status: TaskStageStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StageRunDto = {
+  id: string;
+  taskId: string;
+  taskStageId: string;
+  attempt: number;
+  kind: StageKind;
+  status: StageRunStatus;
+  connectionId: string | null;
+  paseoAgentId: string | null;
+  paseoAgentTitle: string | null;
+  provider: string | null;
+  candidateIndex: number;
+  fallbackHistory: ModelSwitchEvent[];
+  cwd: string | null;
+  wakeAt: string | null;
+  deliverySummary: string | null;
+  deliveredBy: string | null;
+  lastMessage: string | null;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  updatedAt: string;
+  spawnNonce: string | null;
+  unreconciled: boolean;
+  autoRejectParked: boolean;
+  paseoWorkspaceId: string | null;
+};
+
+export type CurrentWorkspaceDto = {
+  url: string;
+  workspaceId: string;
+  connectionId: string;
+  connectionName: string;
+  stageRunId: string;
+};
+
+export type CommentDto = {
+  id: string;
+  taskId: string;
+  stageRunId: string | null;
+  actorType: "human" | "agent" | "system";
+  actorName: string;
+  body: string;
+  createdAt: string;
+};
+
+export type AttachmentDto = {
+  id: string;
+  taskId: string;
+  stageRunId: string | null;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  storageBackend: "local" | "s3";
+  uploadedByType: "human" | "agent";
+  uploadedByName: string;
+  createdAt: string;
+};
+
+export type TaskLinkPeerDto = {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+  currentStageName: string | null;
+};
+
+export type TaskLinkDto = {
+  id: string;
+  sourceTaskId: string;
+  targetTaskId: string;
+  relation: LinkRelation;
+  unlockStageId: string | null;
+  unlockStageName: string | null;
+  createdBy: string;
+  createdAt: string;
+  peer: TaskLinkPeerDto;
+};
+
+export type AgentIdentityDto = {
+  id: string;
+  agentKey: string;
+  displayName: string;
+  createdAt: string;
+};
+
+export type TokenDto = {
+  id: string;
+  name: string;
+  agentKey: string;
+  tokenPrefix: string;
+  createdAt: string;
+  revokedAt: string | null;
+  scope: "task_worker" | "admin";
+  canApproveHumanStages: boolean;
+};
+
+export type RoutingRule = {
+  match?: {
+    eventTypes?: string[];
+    labelsAny?: string[];
+    titleContains?: string;
+    priorities?: string[];
+    payloadEquals?: Record<string, string | number | boolean>;
+  };
+  action?: "create_or_update" | "comment_only" | "ignore";
+  projectId?: string;
+  templateId?: string;
+  autoStart?: boolean;
+};
+
+export type EventSourceDto = {
+  id: string;
+  name: string;
+  sourceType: string;
+  enabled: boolean;
+  hasWebhookSecret: boolean;
+  defaultProjectId: string | null;
+  defaultTemplateId: string | null;
+  autoStart: boolean;
+  routingRules: RoutingRule[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ExternalEventDto = {
+  id: string;
+  sourceId: string | null;
+  sourceType: string;
+  externalKey: string;
+  deliveryId: string | null;
+  eventType: string;
+  title: string;
+  body: string;
+  externalUrl: string;
+  author: string;
+  labels: string[];
+  taskId: string | null;
+  status: "processed" | "deduplicated" | "ignored" | "error";
+  startStatus: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
+  error: string | null;
+  createdAt: string;
+};
+
+export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
+export const SDK_PIN = "0.17.1";
+
+export type ExplainedError = { code: string; message: string; hint: string };
+
+export type AgentViewDto = NormalizedAgent & {
+  snapshot: "none" | "live" | "stale";
+  execution: string;
+  label: string;
+};
+
+export type ConnectionDto = {
+  id: string;
+  name: string;
+  url: string;
+  transport: "direct" | "relay";
+  place: string;
+  hasPassword: boolean;
+  hasRelayKey: boolean;
+  watchEnabled: boolean;
+  injectFolioMcp: boolean;
+  connection: "idle" | "connecting" | "connected" | "disconnected" | "disposed" | "error";
+  subscription: "none" | "healthy" | "restoring" | "error";
+  freshness: "none" | "live" | "stale";
+  observedAt: string | null;
+  retrying: boolean;
+  nextRetryAt: string | null;
+  retryAttempt: number;
+  lastError: ExplainedError | null;
+  compatWarning: string | null;
+  agents: AgentViewDto[];
+};
+
+export type ScheduleCadenceDto =
+  | { type: "cron"; expression: string; timezone?: string }
+  | { type: "every"; everyMs: number };
+
+export type ScheduleTargetDto =
+  | { type: "agent"; agentId: string }
+  | {
+      type: "new-agent";
+      config: {
+        provider: string;
+        model?: string | null;
+        cwd: string;
+        modeId?: string | null;
+        thinkingOptionId?: string | null;
+        archiveOnFinish?: boolean;
+        isolation?: "local" | "worktree";
+        title?: string | null;
+        systemPrompt?: string | null;
+        mcpServers?: Record<string, Record<string, unknown>>;
+      };
+    };
+
+export type ScheduleRunDto = {
+  id: string;
+  scheduledFor: string;
+  startedAt: string;
+  endedAt: string | null;
+  status: "running" | "failed" | "succeeded";
+  agentId: string | null;
+  workspaceId: string | null;
+  output: string | null;
+  error: string | null;
+};
+
+export type ScheduleSummaryDto = {
+  id: string;
+  connectionId: string;
+  connectionName: string;
+  name: string | null;
+  prompt: string;
+  promptRedacted: boolean;
+  cadence: ScheduleCadenceDto;
+  target: ScheduleTargetDto;
+  status: "active" | "paused" | "completed";
+  createdAt: string;
+  updatedAt: string;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  pausedAt: string | null;
+  expiresAt: string | null;
+  maxRuns: number | null;
+};
+
+export type ScheduleDetailDto = ScheduleSummaryDto & { runs: ScheduleRunDto[] };
+
+export type HostSchedulesDto = {
+  connectionId: string;
+  connectionName: string;
+  online: boolean;
+  error: string | null;
+  schedules: ScheduleSummaryDto[];
+};
+
+export type InboxItemDto = {
+  taskId: string;
+  title: string;
+  projectName: string;
+  status: TaskStatus;
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed";
+  detail: string;
+  updatedAt: string;
+  stageKind: StageKind | null;
+  stageName: string | null;
+  workflowState: WorkflowState;
+};
+
+export type MetaDto = {
+  name: string;
+  demo: boolean;
+  dataDirName: string;
+  sdkVersion: string;
+  sdkPin: string;
+  sdkOk: boolean;
+  suggestedUrl: string;
+};
+
+export const INBOX_LABEL: Record<InboxItemDto["reason"], string> = {
+  permission: "权限",
+  blocked: "受阻",
+  needs_check: "要确认",
+  awaiting_review: "待验收",
+  awaiting_delivery: "待交付",
+  workflow_failed: "流程失败",
+};
+
+export const DISPATCH_LABEL: Record<DispatchState, string> = {
+  reserved: "准备发送",
+  running: "回合进行中",
+  turn_finished: "回合结束，待验收",
+  permission: "停在权限请求",
+  error: "回合错误",
+  timeout: "等待超时，未取消",
+  send_failed: "没有送达",
+  unknown: "结果未知，未重发",
+  rejected_busy: "对方正忙，未发送",
+  rejected_permission: "有权限请求，未发送",
+  rejected_closed: "会话已关闭，未发送",
+  rejected_unsafe: "状态不明，未发送",
+};

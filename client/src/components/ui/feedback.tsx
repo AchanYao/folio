@@ -1,0 +1,41 @@
+import { useEffect, useRef, useState } from "react";
+
+export function notify(message: string) {
+  window.dispatchEvent(new CustomEvent("folio:feedback", { detail: message }));
+}
+
+export async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    notify("已复制到剪贴板");
+  } catch {
+    notify("未能复制，请手动选择并复制原文");
+  }
+}
+
+export function Feedback() {
+  const [message, setMessage] = useState("");
+  const [serial, setSerial] = useState(0);
+  useEffect(() => {
+    let timer: number;
+    const receive = (event: Event) => {
+      window.clearTimeout(timer);
+      setMessage((event as CustomEvent<string>).detail);
+      setSerial((n) => n + 1);
+      timer = window.setTimeout(() => setMessage(""), 4500);
+    };
+    window.addEventListener("folio:feedback", receive);
+    return () => { window.clearTimeout(timer); window.removeEventListener("folio:feedback", receive); };
+  }, []);
+  return <div className="feedback" role="status" aria-live="polite" aria-atomic="true">{message && <span key={serial}>{message}</span>}</div>;
+}
+
+export function usePending() {
+  const lock = useRef(false);
+  const [pending, setPending] = useState(false);
+  return {
+    pending,
+    begin() { if (lock.current) return false; lock.current = true; setPending(true); return true; },
+    end() { lock.current = false; setPending(false); },
+  };
+}

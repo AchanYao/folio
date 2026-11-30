@@ -1,0 +1,243 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { api } from "../client/src/lib/api.js";
+import { Pipeline } from "../client/src/views/detail/pipeline.js";
+import { Templates } from "../client/src/views/templates.js";
+import { newId } from "../server/crypto.js";
+import type { OpenedDesk } from "../server/open.js";
+import type { TaskStageDto } from "../shared/types.js";
+import { boot, cleanup } from "./helpers.js";
+
+const opened: Array<OpenedDesk & { root: string }> = [];
+let view: Root | null = null;
+const browserRequest = globalThis.Request;
+
+function installSessionRequest() {
+  globalThis.Request = class SessionRequest extends browserRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(input, init);
+      if (!init?.headers) return;
+      new Headers(init.headers).forEach((value, key) => {
+        if (this.headers.get(key) == null) this.headers.set(key, value);
+      });
+    }
+  };
+}
+
+beforeEach(installSessionRequest);
+afterEach(async () => {
+  api.csrf = null;
+  globalThis.Request = browserRequest;
+  view?.unmount();
+  view = null;
+  document.body.replaceChildren();
+  while (opened.length) {
+    const item = opened.pop();
+    if (!item) break;
+    await item.close();
+    await cleanup(item.root);
+  }
+});
+
+describe("reject policy ui", () => {
+  it("does not offer a switch to disable agent reject on a template", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    const calls: Array<{ method: string; body: Record<string, unknown> | null }> = [];
+    const routed = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathName = raw.startsWith("http") ? new URL(raw).pathname : raw;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
+      calls.push({ method, body });
+      return forward(desk, auth, pathName, method, init);
+    };
+    window.fetch = routed;
+    globalThis.fetch = routed;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => {
+      view?.render(createElement(Templates, { connections: [] }));
+    });
+    await act(async () => {
+      button("新建模板").click();
+    });
+    expect(document.body.textContent ?? "").not.toContain("允许阶段 Agent 打回前序阶段");
+    expect(document.body.textContent ?? "").not.toContain("不允许打回");
+    expect(document.body.textContent ?? "").toContain("自动打回 · 未指定 · 上限 3");
+    expect(document.body.textContent ?? "").toContain("自动打回上限");
+
+    await act(async () => {
+      setControl("阶段类型", "delay");
+    });
+    expect(document.body.textContent ?? "").not.toContain("自动打回上限");
+    expect(document.body.textContent ?? "").not.toContain("不允许打回");
+
+    await act(async () => {
+      setControl("阶段类型", "human_only");
+      setControl("模板名称", "无开关");
+      setControl("阶段名称", "验收");
+    });
+    expect(document.body.textContent ?? "").not.toContain("保存打回策略");
+    expect(document.body.textContent ?? "").not.toContain("自动打回上限");
+    await act(async () => {
+      button("创建模板").click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const created = calls.find((call) => call.method === "POST");
+    const stages = created?.body?.stages;
+    expect(Array.isArray(stages)).toBe(true);
+    if (!Array.isArray(stages)) return;
+    const first = stages[0] as { kind?: string; maxRejects?: number; defaultRejectPosition?: number | null };
+    expect(first).toMatchObject({ kind: "human_only", maxRejects: 3, defaultRejectPosition: null });
+    expect(first).not.toHaveProperty("allowAgentReject");
+    expect(JSON.stringify(created?.body)).not.toContain("allowAgentReject");
+  });
+
+  it("saves a task stage policy without a reject switch", async () => {
+    const saved: Array<{ stageId: string; body: { maxRejects: number; defaultRejectPosition: number | null; allowAgentEditTask: boolean } }> = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => {
+      view?.render(createElement(Pipeline, {
+        stages: [stage("agent", 1), stage("human_only", 0)],
+        runs: [],
+        currentStageId: "stg_agent",
+        currentRunId: null,
+        autoRejectCount: 1,
+        onSavePolicy: async (stageId, body) => {
+          saved.push({ stageId, body });
+        },
+      }));
+    });
+    expect(document.body.textContent ?? "").toContain("已用 1 / 3");
+    expect(document.querySelector("form")).toBeNull();
+    await act(async () => { button("编辑策略").click(); });
+    await act(async () => { setControl("自动打回上限", "8"); });
+    await act(async () => { button("取消").click(); });
+    expect(saved).toEqual([]);
+    await act(async () => { button("编辑策略").click(); });
+    expect(document.body.textContent ?? "").not.toContain("允许阶段 Agent 打回前序阶段");
+    expect(document.body.textContent ?? "").not.toContain("不允许打回");
+    await act(async () => {
+      button("保存阶段策略").click();
+    });
+    expect(saved).toEqual([{ stageId: "stg_agent", body: { maxRejects: 3, defaultRejectPosition: 0, allowAgentEditTask: false } }]);
+    expect(saved[0]?.body).not.toHaveProperty("allowAgentReject");
+
+    await act(async () => {
+      buttonContaining("验收").click();
+    });
+    expect(document.body.textContent ?? "").not.toContain("保存打回策略");
+    expect(document.body.textContent ?? "").not.toContain("自动打回上限");
+
+    await act(async () => {
+      view?.render(createElement(Pipeline, {
+        stages: [stage("delay", 0)],
+        runs: [],
+        currentStageId: "stg_delay",
+        currentRunId: null,
+        autoRejectCount: 0,
+        onSavePolicy: async () => {},
+      }));
+    });
+    expect(document.body.textContent ?? "").not.toContain("保存打回策略");
+    expect(document.body.textContent ?? "").not.toContain("不允许打回");
+  });
+});
+
+function stage(kind: TaskStageDto["kind"], position: number): TaskStageDto {
+  const id = kind === "agent" ? "stg_agent" : kind === "delay" ? "stg_delay" : "stg_human";
+  return {
+    id,
+    taskId: "tsk_1",
+    sourceStageId: null,
+    position,
+    name: kind === "agent" ? "审查" : kind === "delay" ? "等待" : "验收",
+    kind,
+    promptTemplate: "",
+    connectionId: null,
+    cwd: null,
+    provider: null,
+    modeId: null,
+    thinkingOptionId: null,
+    modelCandidates: [],
+    isolateWorkspace: false,
+    autoAdvance: true,
+    delaySeconds: kind === "delay" ? 60 : null,
+    waitUntil: null,
+    waitUntilTime: null,
+    waitTimezone: null,
+    maxRejects: 3,
+    defaultRejectPosition: kind === "agent" ? 0 : null,
+    allowAgentEditTask: false,
+    status: "active",
+    createdAt: "2026-11-29T00:00:00.000Z",
+    updatedAt: "2026-11-29T00:00:00.000Z",
+  };
+}
+
+function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+  const now = Date.now();
+  const sessionId = newId("ses");
+  const csrf = newId("csrf");
+  desk.store.insertSession({
+    id: sessionId,
+    csrf,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  api.csrf = csrf;
+  return { cookie: `folio_session=${sessionId}`, csrf };
+}
+
+async function forward(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("cookie", auth.cookie);
+  headers.set("origin", "http://localhost");
+  headers.set("x-desk-csrf", auth.csrf);
+  const response = await desk.app.request(`http://localhost${pathName}`, {
+    method,
+    headers,
+    body: typeof init?.body === "string" ? init.body : undefined,
+  });
+  return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+  if (!found) throw new Error(`missing button ${label}`);
+  return found as HTMLButtonElement;
+}
+
+function buttonContaining(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes(label));
+  if (!found) throw new Error(`missing button containing ${label}`);
+  return found as HTMLButtonElement;
+}
+
+function control(label: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
+  const fields = [...document.querySelectorAll("label.field")];
+  const field = fields.find((item) => item.querySelector(".field-label")?.textContent?.includes(label));
+  const found = field?.querySelector("input, select, textarea");
+  if (!found) throw new Error(`missing field ${label}`);
+  return found as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+}
+
+function setControl(label: string, value: string) {
+  const found = control(label);
+  const prototype = found instanceof HTMLSelectElement
+    ? HTMLSelectElement.prototype
+    : found instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(found, value);
+  found.dispatchEvent(new Event("input", { bubbles: true }));
+  found.dispatchEvent(new Event("change", { bubbles: true }));
+}

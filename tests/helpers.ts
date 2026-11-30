@@ -1,0 +1,407 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import type { NormalizedAgent } from "@shared/types.js";
+import type { OpenedDesk } from "../server/open.js";
+import { openDesk } from "../server/open.js";
+import { DeskStore } from "../server/db.js";
+import { hashToken, newId } from "../server/crypto.js";
+import type { DeskSession } from "../server/paseo/official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
+import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
+import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
+
+export class FakeSession implements DeskSession {
+  state: { status: string; reason?: string } = { status: "idle" };
+  agents: NormalizedAgent[] = [];
+  sends: Array<{ id: string; text: string; messageId: string; behavior: string }> = [];
+  waits: WaitReceipt[] = [];
+  listCalls = 0;
+  permissionCalls = 0;
+  compatWarning: string | null = null;
+  failSend: unknown = null;
+  holdWaits = false;
+  failSwitch = false;
+  failCreate: unknown = null;
+  failCatalog: unknown = null;
+  createdWorkspaceId: string | null = "workspace_1";
+  revealWorkspaceId: string | null = null;
+  failList: unknown = null;
+  failConnect: unknown = null;
+  refreshCalls = 0;
+  refreshGate: Promise<void> | null = null;
+  listGate: Promise<void> | null = null;
+  agentGate: Promise<void> | null = null;
+  subscribeCalls = 0;
+  creates: Array<{ agentId: string; options: CreateAgentOptions }> = [];
+  switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
+  catalog: PaseoCatalog = { providers: [], workspaces: [] };
+  branchSuggestions: BranchSuggestions = { branches: [], error: null };
+  branchCalls: Array<{ cwd: string; limit: number; query?: string; refMode?: string }> = [];
+  schedules: ScheduleRecordRaw[] = [];
+  failSchedules: unknown = null;
+  failUpdate: unknown = null;
+  private agentSeq = 0;
+  private scheduleSeq = 0;
+  private agentListeners: Array<(agents: NormalizedAgent[]) => void> = [];
+  private waiters: Array<(result: { status: "idle" | "error" | "permission" | "timeout"; error: string | null; lastMessage: string | null }) => void> = [];
+  switchGate: Promise<void> | null = null;
+  createGate: Promise<void> | null = null;
+  connectGate: Promise<void> | null = null;
+
+  async connect(): Promise<void> {
+    if (this.failConnect) throw this.failConnect;
+    if (this.connectGate) await this.connectGate;
+    this.state = { status: "connected" };
+  }
+
+  async close(): Promise<void> {
+    this.state = { status: "disposed" };
+  }
+
+  getConnectionState(): { status: string; reason?: string } {
+    return this.state;
+  }
+
+  serverId: string | null = null;
+
+  getServerId(): string | null {
+    const trimmed = this.serverId?.trim() ?? "";
+    return trimmed || null;
+  }
+
+  async listAgents(): Promise<NormalizedAgent[]> {
+    this.listCalls += 1;
+    if (this.listGate) await this.listGate;
+    if (this.failList) throw this.failList;
+    return this.agents;
+  }
+
+  async subscribeAgents(
+    onAgents: (agents: NormalizedAgent[]) => void,
+    onSubscription: (phase: "healthy" | "error", warning?: string) => void,
+  ): Promise<() => Promise<void>> {
+    this.subscribeCalls += 1;
+    this.agentListeners.push(onAgents);
+    if (this.agentGate) await this.agentGate;
+    onAgents(this.agents);
+    onSubscription("healthy", this.compatWarning ?? undefined);
+    return async () => {
+      this.agentListeners = this.agentListeners.filter((listener) => listener !== onAgents);
+    };
+  }
+
+  async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
+    this.refreshCalls += 1;
+    if (this.refreshGate) await this.refreshGate;
+    const agent = this.agents.find((item) => item.id === agentId) ?? null;
+    if (!agent) return null;
+    if (agent.workspaceId == null && this.revealWorkspaceId) return { ...agent, workspaceId: this.revealWorkspaceId };
+    return agent;
+  }
+
+  pendingWaitCount(): number {
+    return this.waiters.length;
+  }
+
+  async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" }): Promise<void> {
+    if (this.failSend) throw this.failSend;
+    this.sends.push({ id: agentId, text, messageId: options.messageId, behavior: options.activeTurnBehavior });
+  }
+
+  async waitForFinish(): Promise<WaitReceipt> {
+    const queued = this.waits.shift();
+    if (queued) return queued;
+    if (!this.holdWaits) return { status: "idle", error: null, lastMessage: "回合输出" };
+    return new Promise((resolve) => {
+      this.waiters.push(resolve);
+    });
+  }
+
+  releaseWait(result: WaitReceipt): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(result);
+    else this.waits.push(result);
+  }
+
+  emitAgents(): void {
+    for (const listener of this.agentListeners) listener([...this.agents]);
+  }
+
+  async createAgent(options: CreateAgentOptions): Promise<CreatedAgent> {
+    if (this.failCreate) throw this.failCreate;
+    if (this.createGate) await this.createGate;
+    this.agentSeq += 1;
+    const agentId = `agt_${this.agentSeq}`;
+    const workspaceId = options.workspaceId ?? this.createdWorkspaceId;
+    this.creates.push({ agentId, options });
+    this.agents.push(sampleAgent({
+      id: agentId,
+      title: options.title,
+      cwd: options.cwd,
+      provider: options.provider,
+      status: "running",
+      labels: options.labels,
+      workspaceId,
+    }));
+    this.emitAgents();
+    return { agentId, title: options.title, status: "running", workspaceId, cwd: options.cwd };
+  }
+
+  async switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void> {
+    this.switches.push({ agentId, options });
+    if (this.switchGate) await this.switchGate;
+    if (this.failSwitch) throw new Error("switch failed");
+  }
+
+  async listCatalog(): Promise<PaseoCatalog> {
+    if (this.failCatalog) throw this.failCatalog;
+    return this.catalog;
+  }
+
+  async getBranchSuggestions(options: { cwd: string; limit: number; query?: string; refMode?: string }): Promise<BranchSuggestions> {
+    this.branchCalls.push(options);
+    return this.branchSuggestions;
+  }
+
+  async listSchedules(): Promise<ScheduleRecordRaw[]> {
+    if (this.failSchedules) throw this.failSchedules;
+    return this.schedules.map((item) => cloneSchedule(item, false));
+  }
+
+  async inspectSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    return cloneSchedule(this.requireSchedule(scheduleId), true);
+  }
+
+  async scheduleLogs(scheduleId: string): Promise<ScheduleRunRaw[]> {
+    return cloneSchedule(this.requireSchedule(scheduleId), true).runs ?? [];
+  }
+
+  async createSchedule(input: ScheduleCreateInput): Promise<ScheduleRecordRaw> {
+    const now = new Date().toISOString();
+    this.scheduleSeq += 1;
+    const record: ScheduleRecordRaw = {
+      id: `sch_${this.scheduleSeq}`,
+      name: input.name?.trim() ? input.name.trim() : null,
+      prompt: input.prompt,
+      cadence: { ...input.cadence },
+      target: input.target.type === "agent"
+        ? { type: "agent", agentId: input.target.agentId }
+        : { type: "new-agent", config: normalizeNewAgentConfig(input.target.config) },
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+      nextRunAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      lastRunAt: null,
+      pausedAt: null,
+      expiresAt: input.expiresAt ?? null,
+      maxRuns: input.maxRuns ?? null,
+      runs: [],
+    };
+    this.schedules.push(record);
+    if (input.runOnCreate) this.appendRun(record);
+    return cloneSchedule(record, false);
+  }
+
+  async updateSchedule(scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleRecordRaw> {
+    if (this.failUpdate) throw this.failUpdate;
+    const current = this.requireSchedule(scheduleId);
+    if (input.name !== undefined) current.name = input.name?.trim() ? input.name.trim() : null;
+    if (input.prompt !== undefined) current.prompt = input.prompt;
+    if (input.cadence) current.cadence = { ...input.cadence };
+    if (input.maxRuns !== undefined) current.maxRuns = input.maxRuns;
+    if (input.expiresAt !== undefined) current.expiresAt = input.expiresAt;
+    if (input.newAgentConfig && current.target.type === "new-agent") {
+      const config = current.target.config;
+      const provider = input.newAgentConfig.provider ?? config.provider;
+      const model = input.newAgentConfig.model === undefined ? config.model : input.newAgentConfig.model;
+      const split = splitProviderModel(provider, model);
+      current.target = {
+        type: "new-agent",
+        config: {
+          ...config,
+          provider: split.provider,
+          ...(split.model ? { model: split.model } : {}),
+          ...(input.newAgentConfig.modeId !== undefined ? { modeId: input.newAgentConfig.modeId } : {}),
+          ...(input.newAgentConfig.thinkingOptionId !== undefined ? { thinkingOptionId: input.newAgentConfig.thinkingOptionId } : {}),
+          ...(input.newAgentConfig.archiveOnFinish !== undefined ? { archiveOnFinish: input.newAgentConfig.archiveOnFinish } : {}),
+          ...(input.newAgentConfig.isolation !== undefined ? { isolation: input.newAgentConfig.isolation } : {}),
+          ...(input.newAgentConfig.cwd !== undefined ? { cwd: input.newAgentConfig.cwd } : {}),
+        },
+      };
+    }
+    current.updatedAt = new Date().toISOString();
+    return cloneSchedule(current, true);
+  }
+
+  async pauseSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    const current = this.requireSchedule(scheduleId);
+    current.status = "paused";
+    current.pausedAt = new Date().toISOString();
+    current.updatedAt = current.pausedAt;
+    return cloneSchedule(current, false);
+  }
+
+  async resumeSchedule(scheduleId: string): Promise<ScheduleRecordRaw> {
+    const current = this.requireSchedule(scheduleId);
+    current.status = "active";
+    current.pausedAt = null;
+    current.updatedAt = new Date().toISOString();
+    return cloneSchedule(current, false);
+  }
+
+  async runScheduleOnce(scheduleId: string): Promise<{ schedule: ScheduleRecordRaw; triggered: true; run: ScheduleRunRaw | null }> {
+    const current = this.requireSchedule(scheduleId);
+    const run = this.appendRun(current);
+    return { schedule: cloneSchedule(current, true), triggered: true, run: { ...run } };
+  }
+
+  async deleteSchedule(scheduleId: string): Promise<void> {
+    const index = this.schedules.findIndex((item) => item.id === scheduleId);
+    if (index < 0) throw new Error("定时任务不存在。");
+    this.schedules.splice(index, 1);
+  }
+
+  respondToPermission(): void {
+    this.permissionCalls += 1;
+    throw new Error("permission was auto-approved");
+  }
+
+  private requireSchedule(scheduleId: string): ScheduleRecordRaw {
+    const found = this.schedules.find((item) => item.id === scheduleId);
+    if (!found) throw new Error("定时任务不存在。");
+    return found;
+  }
+
+  private appendRun(schedule: ScheduleRecordRaw): ScheduleRunRaw {
+    const now = new Date().toISOString();
+    const run: ScheduleRunRaw = {
+      id: `srun_${schedule.id}_${(schedule.runs?.length ?? 0) + 1}`,
+      scheduledFor: now,
+      startedAt: now,
+      endedAt: now,
+      status: "succeeded",
+      agentId: null,
+      workspaceId: null,
+      output: "ok",
+      error: null,
+    };
+    schedule.runs = [...(schedule.runs ?? []), run];
+    schedule.lastRunAt = now;
+    schedule.updatedAt = now;
+    if (schedule.maxRuns != null && schedule.runs.length >= schedule.maxRuns) schedule.status = "completed";
+    return run;
+  }
+}
+
+function cloneSchedule(schedule: ScheduleRecordRaw, withRuns: boolean): ScheduleRecordRaw {
+  return {
+    ...schedule,
+    cadence: { ...schedule.cadence },
+    target: schedule.target.type === "agent"
+      ? { type: "agent", agentId: schedule.target.agentId }
+      : { type: "new-agent", config: { ...schedule.target.config } },
+    ...(withRuns ? { runs: (schedule.runs ?? []).map((run) => ({ ...run })) } : { runs: undefined }),
+  };
+}
+
+export function sampleAgent(patch: Partial<NormalizedAgent> = {}): NormalizedAgent {
+  return {
+    id: "agent_1",
+    title: "仓库里的 Claude",
+    provider: "claude",
+    model: "claude-sonnet",
+    cwd: "/work/repo",
+    status: "idle",
+    activeTurn: null,
+    pendingPermissions: [],
+    attentionReason: null,
+    requiresAttention: false,
+    lastError: null,
+    archivedAt: null,
+    updatedAt: "2026-11-22T00:00:00.000Z",
+    background: false,
+    workspaceId: "workspace_1",
+    ...patch,
+  };
+}
+
+export async function boot(options?: { demo?: boolean; session?: FakeSession }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+  const root = await mkdtemp(path.join(tmpdir(), options?.demo ? "folio-demo-" : "folio-desk-"));
+  const dataDir = path.join(root, options?.demo ? "demo" : "desk");
+  const session = options?.session ?? new FakeSession();
+  const opened = openDesk(
+    { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
+    { opener: () => session, waitTimeoutMs: 30 },
+  );
+  const passphrase = options?.demo ? "demo-owner" : (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  return { ...opened, root, passphrase, session };
+}
+
+export async function cleanup(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true });
+}
+
+type FetchApp = { request: (input: string, init?: RequestInit) => Promise<Response> | Response };
+
+export async function login(app: FetchApp, passphrase: string): Promise<{ cookie: string; csrf: string }> {
+  const response = await app.request("http://localhost/api/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost" },
+    body: JSON.stringify({ passphrase }),
+  });
+  const body = (await response.json()) as { csrf?: string; error?: { message: string } };
+  if (!response.ok || !body.csrf) throw new Error(body.error?.message ?? "login failed");
+  const cookie = response.headers.get("set-cookie")?.split(";")[0];
+  if (!cookie) throw new Error("missing cookie");
+  return { cookie, csrf: body.csrf };
+}
+
+export function authed(auth: { cookie: string; csrf: string }, init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers);
+  headers.set("cookie", auth.cookie);
+  headers.set("origin", "http://localhost");
+  headers.set("x-desk-csrf", auth.csrf);
+  if (init.body && !headers.has("content-type") && !(typeof FormData !== "undefined" && init.body instanceof FormData)) {
+    headers.set("content-type", "application/json");
+  }
+  return { ...init, headers };
+}
+
+export function catalogConnectionFor(store: DeskStore): string {
+  const existing = store.listConnections()[0];
+  if (existing) return existing.id;
+  const now = new Date().toISOString();
+  const id = `con_catalog_${Math.random().toString(36).slice(2, 10)}`;
+  store.insertConnection({
+    id,
+    name: "目录夹具",
+    url: "ws://127.0.0.1:9/ws",
+    transport: "direct",
+    relay_security: null,
+    watch_enabled: 0,
+    inject_folio_mcp: 1,
+    server_id: null,
+    endpoint_generation: 0,
+    created_at: now,
+    updated_at: now,
+  });
+  return id;
+}
+
+export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "测试运行"): string {
+  const run = store.getStageRun(stageRunId);
+  if (!run) throw new Error(`missing stage run ${stageRunId}`);
+  const token = `folio_run_${randomBytes(24).toString("base64url")}`;
+  store.insertRunToken({
+    id: newId("rtok"),
+    stage_run_id: run.id,
+    task_id: run.task_id,
+    token_hash: hashToken(token),
+    actor_name: actorName,
+    created_at: new Date().toISOString(),
+    revoked_at: null,
+  });
+  return token;
+}

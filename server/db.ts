@@ -1,0 +1,2389 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import type {
+  DispatchState,
+  LinkRelation,
+  RunStatus,
+  StageKind,
+  StageRunStatus,
+  TaskStageStatus,
+  TaskStatus,
+  WorkflowState,
+} from "@shared/types.js";
+import { newId } from "./crypto.js";
+import { HttpError } from "./errors.js";
+
+export type ProjectRow = {
+  id: string;
+  name: string;
+  summary: string;
+  default_template_id: string | null;
+  default_connection_id: string | null;
+  default_cwd: string;
+  max_concurrency: number;
+  worktree_base: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TaskRow = {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  owner_type: "human" | "agent";
+  owner_name: string;
+  owner_agent_key: string | null;
+  reviewer_name: string;
+  next_action: string;
+  acceptance_criteria: string;
+  template_id: string | null;
+  current_stage_id: string | null;
+  workflow_state: WorkflowState;
+  external_ref: string | null;
+  external_url: string;
+  external_source_id: string | null;
+  external_namespace: string | null;
+  created_at: string;
+  updated_at: string;
+  current_run_id: string | null;
+  auto_reject_count: number;
+  auto_reject_source_stage_id: string | null;
+  project_name?: string;
+};
+
+export type ArtifactRow = {
+  id: string;
+  task_id: string;
+  label: string;
+  href: string;
+  created_by: string;
+  created_at: string;
+};
+
+export type ActivityRow = {
+  id: string;
+  task_id: string;
+  actor_type: "human" | "agent" | "system";
+  actor_name: string;
+  kind: string;
+  body: string;
+  created_at: string;
+};
+
+export type ConnectionRow = {
+  id: string;
+  name: string;
+  url: string;
+  transport: string;
+  relay_security: string | null;
+  watch_enabled: number;
+  inject_folio_mcp: number;
+  server_id: string | null;
+  endpoint_generation: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type IdentityRow = {
+  id: string;
+  agent_key: string;
+  display_name: string;
+  created_at: string;
+};
+
+export type TokenRow = {
+  id: string;
+  name: string;
+  agent_key: string;
+  token_hash: string;
+  token_prefix: string;
+  scope: string;
+  can_approve_human_stages: number;
+  created_at: string;
+  revoked_at: string | null;
+};
+
+export type SessionRow = {
+  id: string;
+  csrf: string;
+  created_at: string;
+  expires_at: string;
+};
+
+export type AssociationRow = {
+  id: string;
+  task_id: string;
+  connection_id: string;
+  agent_id: string;
+  agent_title: string;
+  created_at: string;
+};
+
+export type DispatchRow = {
+  id: string;
+  task_id: string;
+  connection_id: string;
+  agent_id: string;
+  agent_title: string;
+  idempotency_key: string;
+  message_id: string;
+  prompt: string;
+  state: DispatchState;
+  paseo_status: RunStatus | null;
+  last_message: string | null;
+  error: string | null;
+  allow_interrupt: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ObservationRow = {
+  connection_id: string;
+  agent_id: string;
+  payload_json: string;
+  observed_at: string;
+};
+
+export type WorkflowTemplateRow = {
+  id: string;
+  name: string;
+  description: string;
+  catalog_connection_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkflowStageRow = {
+  id: string;
+  template_id: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  max_rejects: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TaskStageRow = {
+  id: string;
+  task_id: string;
+  source_stage_id: string | null;
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  max_rejects: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  status: TaskStageStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StageRunRow = {
+  id: string;
+  task_id: string;
+  task_stage_id: string;
+  attempt: number;
+  kind: StageKind;
+  status: StageRunStatus;
+  connection_id: string | null;
+  paseo_agent_id: string | null;
+  paseo_agent_title: string | null;
+  paseo_workspace_id: string | null;
+  paseo_endpoint_generation: number | null;
+  provider: string | null;
+  candidate_index: number;
+  fallback_history_json: string;
+  spawn_nonce: string | null;
+  unreconciled_nonce: string | null;
+  pending_switch_json: string | null;
+  cwd: string | null;
+  wake_at: string | null;
+  delivery_summary: string | null;
+  delivered_by: string | null;
+  last_message: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+  auto_reject_parked: number;
+};
+
+export type RunTokenRow = {
+  id: string;
+  stage_run_id: string;
+  task_id: string;
+  token_hash: string;
+  actor_name: string;
+  created_at: string;
+  revoked_at: string | null;
+};
+
+export type CommentRow = {
+  id: string;
+  task_id: string;
+  stage_run_id: string | null;
+  actor_type: "human" | "agent" | "system";
+  actor_name: string;
+  body: string;
+  created_at: string;
+};
+
+export type AttachmentRow = {
+  id: string;
+  task_id: string;
+  stage_run_id: string | null;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  storage_backend: "local" | "s3";
+  storage_key: string;
+  uploaded_by_type: "human" | "agent";
+  uploaded_by_name: string;
+  created_at: string;
+};
+
+export type TaskLinkRow = {
+  id: string;
+  source_task_id: string;
+  target_task_id: string;
+  relation: LinkRelation;
+  unlock_stage_id: string | null;
+  created_by: string;
+  created_at: string;
+};
+
+export type EventSourceRow = {
+  id: string;
+  name: string;
+  source_type: string;
+  enabled: number;
+  default_project_id: string | null;
+  default_template_id: string | null;
+  auto_start: number;
+  routing_rules_json: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExternalEventStatus = "processed" | "deduplicated" | "ignored" | "error";
+
+export type ExternalEventRow = {
+  id: string;
+  source_id: string | null;
+  source_namespace: string;
+  source_type: string;
+  external_key: string;
+  delivery_id: string | null;
+  event_type: string;
+  title: string;
+  body: string;
+  external_url: string;
+  author: string;
+  labels_json: string;
+  payload_json: string;
+  task_id: string | null;
+  status: ExternalEventStatus;
+  start_status: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
+  error: string | null;
+  created_at: string;
+};
+
+export type WorkflowStageInput = {
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  max_rejects: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+};
+
+type ProjectInsert = {
+  id: string;
+  name: string;
+  summary: string;
+  created_at: string;
+  updated_at: string;
+  default_template_id?: string | null;
+  default_connection_id?: string | null;
+  default_cwd?: string;
+  max_concurrency?: number;
+  worktree_base?: string | null;
+};
+
+type TaskInsert = {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  owner_type: "human" | "agent";
+  owner_name: string;
+  owner_agent_key: string | null;
+  reviewer_name: string;
+  next_action: string;
+  acceptance_criteria: string;
+  created_at: string;
+  updated_at: string;
+  template_id?: string | null;
+  current_stage_id?: string | null;
+  workflow_state?: WorkflowState;
+  external_ref?: string | null;
+  external_url?: string;
+  external_source_id?: string | null;
+  external_namespace?: string | null;
+};
+
+const STAGE_COLUMNS = {
+  workflow_stages: `
+        id TEXT PRIMARY KEY,
+        template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
+        prompt_template TEXT NOT NULL DEFAULT '',
+        connection_id TEXT,
+        cwd TEXT,
+        provider TEXT,
+        mode_id TEXT,
+        thinking_option_id TEXT,
+        model_candidates_json TEXT NOT NULL DEFAULT '[]',
+        isolate_workspace INTEGER NOT NULL DEFAULT 0,
+        delay_seconds INTEGER,
+        wait_until TEXT,
+        wait_until_time TEXT,
+        wait_timezone TEXT,
+        auto_advance INTEGER NOT NULL DEFAULT 1,
+        max_rejects INTEGER NOT NULL DEFAULT 3,
+        default_reject_position INTEGER,
+        allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`,
+  task_stages: `
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        source_stage_id TEXT,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
+        prompt_template TEXT NOT NULL DEFAULT '',
+        connection_id TEXT,
+        cwd TEXT,
+        provider TEXT,
+        mode_id TEXT,
+        thinking_option_id TEXT,
+        model_candidates_json TEXT NOT NULL DEFAULT '[]',
+        isolate_workspace INTEGER NOT NULL DEFAULT 0,
+        delay_seconds INTEGER,
+        wait_until TEXT,
+        wait_until_time TEXT,
+        wait_timezone TEXT,
+        auto_advance INTEGER NOT NULL DEFAULT 1,
+        max_rejects INTEGER NOT NULL DEFAULT 3,
+        default_reject_position INTEGER,
+        allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`,
+  stage_runs: `
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT NOT NULL REFERENCES task_stages(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
+        status TEXT NOT NULL CHECK(status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery', 'delivered', 'rejected', 'error', 'canceled')),
+        connection_id TEXT,
+        paseo_agent_id TEXT,
+        paseo_agent_title TEXT,
+        paseo_workspace_id TEXT,
+        paseo_endpoint_generation INTEGER,
+        provider TEXT,
+        candidate_index INTEGER NOT NULL DEFAULT 0,
+        fallback_history_json TEXT NOT NULL DEFAULT '[]',
+        spawn_nonce TEXT,
+        unreconciled_nonce TEXT,
+        pending_switch_json TEXT,
+        cwd TEXT,
+        wake_at TEXT,
+        delivery_summary TEXT,
+        delivered_by TEXT,
+        last_message TEXT,
+        error TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL,
+        auto_reject_parked INTEGER NOT NULL DEFAULT 0`,
+} as const;
+
+const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", string[]> = {
+  workflow_stages: ["CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position)"],
+  task_stages: ["CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position)"],
+  stage_runs: [
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)",
+  ],
+};
+
+export class DeskStore {
+  readonly db: Database.Database;
+
+  constructor(file: string) {
+    if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
+    this.db = new Database(file);
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.db.pragma("busy_timeout = 3000");
+    this.migrate();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private migrate(): void {
+    const apply = this.db.transaction(() => {
+      this.db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        default_template_id TEXT,
+        default_connection_id TEXT,
+        default_cwd TEXT NOT NULL DEFAULT '',
+        max_concurrency INTEGER NOT NULL DEFAULT 0,
+        worktree_base TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_identities (
+        id TEXT PRIMARY KEY,
+        agent_key TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        owner_type TEXT NOT NULL,
+        owner_name TEXT NOT NULL,
+        owner_agent_key TEXT,
+        reviewer_name TEXT NOT NULL,
+        next_action TEXT NOT NULL DEFAULT '',
+        acceptance_criteria TEXT NOT NULL DEFAULT '',
+        template_id TEXT,
+        current_stage_id TEXT,
+        workflow_state TEXT NOT NULL DEFAULT 'idle',
+        external_ref TEXT,
+        external_url TEXT NOT NULL DEFAULT '',
+        external_source_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        href TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS activity (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        actor_type TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_task ON activity(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS connections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        transport TEXT NOT NULL DEFAULT 'direct',
+        relay_security TEXT,
+        watch_enabled INTEGER NOT NULL DEFAULT 0,
+        inject_folio_mcp INTEGER NOT NULL DEFAULT 1,
+        server_id TEXT,
+        endpoint_generation INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_observations (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        PRIMARY KEY (connection_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS agent_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        agent_key TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_prefix TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'task_worker',
+        can_approve_human_stages INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        csrf TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS associations (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        agent_title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(task_id, connection_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS dispatches (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        agent_title TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        message_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        state TEXT NOT NULL,
+        paseo_status TEXT,
+        last_message TEXT,
+        error TEXT,
+        allow_interrupt INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workflow_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        catalog_connection_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workflow_stages (
+        ${STAGE_COLUMNS.workflow_stages}
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position);
+      CREATE TABLE IF NOT EXISTS task_stages (
+        ${STAGE_COLUMNS.task_stages}
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position);
+      CREATE TABLE IF NOT EXISTS stage_runs (
+        ${STAGE_COLUMNS.stage_runs}
+      );
+      CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt);
+      CREATE TABLE IF NOT EXISTS run_tokens (
+        id TEXT PRIMARY KEY,
+        stage_run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_run_tokens_run ON run_tokens(stage_run_id);
+      CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')),
+        actor_name TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS attachments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        storage_backend TEXT NOT NULL CHECK(storage_backend IN ('local', 's3')),
+        storage_key TEXT NOT NULL,
+        uploaded_by_type TEXT NOT NULL CHECK(uploaded_by_type IN ('human', 'agent')),
+        uploaded_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_attachments_task ON attachments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_links (
+        id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        target_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        relation TEXT NOT NULL CHECK(relation IN ('relates_to', 'blocks', 'parent_of')),
+        unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(source_task_id, target_task_id, relation),
+        CHECK(source_task_id <> target_task_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_links_source ON task_links(source_task_id);
+      CREATE INDEX IF NOT EXISTS idx_task_links_target ON task_links(target_task_id);
+      CREATE TABLE IF NOT EXISTS pending_attachment_deletes (
+        id TEXT PRIMARY KEY,
+        storage_backend TEXT NOT NULL,
+        storage_key TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(storage_backend, storage_key)
+      );
+      CREATE TABLE IF NOT EXISTS event_sources (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        default_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        default_template_id TEXT REFERENCES workflow_templates(id) ON DELETE SET NULL,
+        auto_start INTEGER NOT NULL DEFAULT 0,
+        routing_rules_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS external_events (
+        id TEXT PRIMARY KEY,
+        source_id TEXT REFERENCES event_sources(id) ON DELETE SET NULL,
+        source_type TEXT NOT NULL,
+        external_key TEXT NOT NULL,
+        delivery_id TEXT,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        external_url TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL DEFAULT '',
+        labels_json TEXT NOT NULL DEFAULT '[]',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK(status IN ('processed', 'deduplicated', 'ignored', 'error')),
+        error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_external_events_delivery
+        ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_external_events_key ON external_events(source_type, external_key);
+    `);
+      this.ensureConnectionColumns();
+      this.ensureWorkflowColumns();
+      this.backfillLegacyModelCandidates();
+      this.archiveOpenBlockers();
+      this.dropAllowAgentRejectColumn();
+    });
+    apply();
+    this.rebuildLegacyStageChecks();
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)");
+    this.convergeOpenStageRuns();
+  }
+
+  private rebuildLegacyStageChecks(): void {
+    const names = ["workflow_stages", "task_stages", "stage_runs"] as const;
+    const stale = names.filter((name) => {
+      const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) as { sql: string } | undefined;
+      return row != null && (!row.sql.includes("'delay'") || row.sql.includes("'agent_auto'"));
+    });
+    if (stale.length === 0) return;
+    this.db.pragma("foreign_keys = OFF");
+    try {
+      const run = this.db.transaction(() => {
+        for (const name of stale) this.rebuildStageTable(name);
+        const violations = this.db.pragma("foreign_key_check") as unknown[];
+        if (violations.length > 0) {
+          throw new Error(`foreign_key_check failed after stage rebuild: ${JSON.stringify(violations)}`);
+        }
+      });
+      run();
+    } finally {
+      this.db.pragma("foreign_keys = ON");
+    }
+  }
+
+  private rebuildStageTable(name: "workflow_stages" | "task_stages" | "stage_runs"): void {
+    const temp = `${name}_delay_rebuild`;
+    this.db.exec(`DROP TABLE IF EXISTS "${temp}"`);
+    this.db.exec(`CREATE TABLE "${temp}" (${STAGE_COLUMNS[name]})`);
+    const oldCols = new Set(
+      (this.db.prepare(`PRAGMA table_info("${name}")`).all() as Array<{ name: string }>).map((column) => column.name),
+    );
+    const newCols = (this.db.prepare(`PRAGMA table_info("${temp}")`).all() as Array<{ name: string }>).map((column) => column.name);
+    const shared = newCols.filter((column) => oldCols.has(column));
+    const quoted = (column: string) => `"${column.replaceAll('"', '""')}"`;
+    const list = shared.map(quoted).join(", ");
+    const selectList = shared.map((column) => {
+      const quotedColumn = quoted(column);
+      if (column !== "kind") return quotedColumn;
+      return `CASE ${quotedColumn} WHEN 'agent_auto' THEN 'agent' WHEN 'agent_human' THEN 'agent' ELSE ${quotedColumn} END`;
+    }).join(", ");
+    this.db.exec(`INSERT INTO "${temp}" (${list}) SELECT ${selectList} FROM "${name}"`);
+    this.db.exec(`DROP TABLE "${name}"`);
+    this.db.exec(`ALTER TABLE "${temp}" RENAME TO "${name}"`);
+    for (const sql of STAGE_INDEXES[name]) this.db.exec(sql);
+  }
+
+  private backfillLegacyModelCandidates(): void {
+    for (const table of ["workflow_stages", "task_stages"]) {
+      const columns = new Set(
+        (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name),
+      );
+      if (!columns.has("provider") || !columns.has("model_candidates_json")) continue;
+      const mode = columns.has("mode_id") ? "mode_id" : "NULL";
+      const thinking = columns.has("thinking_option_id") ? "thinking_option_id" : "NULL";
+      this.db.exec(`
+        UPDATE ${table}
+        SET model_candidates_json = json_array(json_object(
+          'provider', provider,
+          'modeId', ${mode},
+          'thinkingOptionId', ${thinking}
+        ))
+        WHERE provider IS NOT NULL
+          AND length(trim(provider)) > 0
+          AND (
+            model_candidates_json IS NULL
+            OR model_candidates_json = '[]'
+            OR model_candidates_json = ''
+          )
+      `);
+    }
+  }
+
+  private ensureWorkflowColumns(): void {
+    this.ensureColumn("projects", "default_template_id", "default_template_id TEXT");
+    this.ensureColumn("projects", "default_connection_id", "default_connection_id TEXT");
+    this.ensureColumn("projects", "default_cwd", "default_cwd TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("projects", "max_concurrency", "max_concurrency INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("projects", "worktree_base", "worktree_base TEXT");
+    this.ensureColumn("tasks", "template_id", "template_id TEXT");
+    this.ensureColumn("tasks", "current_stage_id", "current_stage_id TEXT");
+    this.ensureColumn("tasks", "workflow_state", "workflow_state TEXT NOT NULL DEFAULT 'idle'");
+    this.ensureColumn("tasks", "external_ref", "external_ref TEXT");
+    this.ensureColumn("tasks", "external_url", "external_url TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("tasks", "external_source_id", "external_source_id TEXT");
+    this.ensureColumn("tasks", "current_run_id", "current_run_id TEXT");
+    this.ensureColumn("tasks", "external_namespace", "external_namespace TEXT");
+    this.ensureColumn("external_events", "source_namespace", "source_namespace TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("external_events", "start_status", "start_status TEXT");
+    this.db.exec(`
+      UPDATE external_events
+      SET source_namespace = CASE
+        WHEN source_id IS NOT NULL AND length(source_id) > 0 THEN 'src:' || source_id
+        ELSE 'legacy:' || source_type || ':' || id
+      END
+      WHERE source_namespace IS NULL OR source_namespace = ''
+    `);
+    const taskIdentityReady = this.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_unique_external'").get();
+    if (!taskIdentityReady) {
+      this.db.exec(`
+      UPDATE tasks
+      SET external_namespace = 'src:' || external_source_id
+      WHERE external_namespace IS NULL
+        AND external_source_id IS NOT NULL
+        AND length(external_source_id) > 0
+      `);
+      this.db.exec(`
+      UPDATE tasks
+      SET external_namespace = 'direct:' || substr(external_ref, 1, instr(external_ref, ':') - 1)
+      WHERE external_namespace IS NULL
+        AND external_ref IS NOT NULL
+        AND instr(external_ref, ':') > 1
+        AND (external_source_id IS NULL OR length(external_source_id) = 0)
+      `);
+    }
+    this.releaseDuplicateExternalTasks();
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_external_events_ns_delivery ON external_events(source_namespace, delivery_id) WHERE delivery_id IS NOT NULL");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_unique_external ON tasks(project_id, external_namespace, external_ref) WHERE external_namespace IS NOT NULL AND external_ref IS NOT NULL");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_project_ext ON tasks(project_id, external_namespace, external_ref)");
+    this.ensureColumn("workflow_stages", "model_candidates_json", "model_candidates_json TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("task_stages", "model_candidates_json", "model_candidates_json TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("workflow_stages", "isolate_workspace", "isolate_workspace INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("task_stages", "isolate_workspace", "isolate_workspace INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("stage_runs", "candidate_index", "candidate_index INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("stage_runs", "fallback_history_json", "fallback_history_json TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("stage_runs", "spawn_nonce", "spawn_nonce TEXT");
+    this.ensureColumn("stage_runs", "unreconciled_nonce", "unreconciled_nonce TEXT");
+    this.ensureColumn("stage_runs", "pending_switch_json", "pending_switch_json TEXT");
+    this.ensureColumn("workflow_stages", "delay_seconds", "delay_seconds INTEGER");
+    this.ensureColumn("workflow_stages", "wait_until", "wait_until TEXT");
+    this.ensureColumn("workflow_stages", "wait_until_time", "wait_until_time TEXT");
+    this.ensureColumn("workflow_stages", "wait_timezone", "wait_timezone TEXT");
+    this.ensureColumn("task_stages", "delay_seconds", "delay_seconds INTEGER");
+    this.ensureColumn("task_stages", "wait_until", "wait_until TEXT");
+    this.ensureColumn("task_stages", "wait_until_time", "wait_until_time TEXT");
+    this.ensureColumn("task_stages", "wait_timezone", "wait_timezone TEXT");
+    this.ensureColumn("stage_runs", "wake_at", "wake_at TEXT");
+    this.ensureColumn("workflow_stages", "max_rejects", "max_rejects INTEGER NOT NULL DEFAULT 3");
+    this.ensureColumn("workflow_stages", "default_reject_position", "default_reject_position INTEGER");
+    this.ensureColumn("task_stages", "max_rejects", "max_rejects INTEGER NOT NULL DEFAULT 3");
+    this.ensureColumn("task_stages", "default_reject_position", "default_reject_position INTEGER");
+    this.ensureColumn("workflow_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("task_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("tasks", "auto_reject_count", "auto_reject_count INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("tasks", "auto_reject_source_stage_id", "auto_reject_source_stage_id TEXT");
+    this.ensureColumn("stage_runs", "auto_reject_parked", "auto_reject_parked INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("stage_runs", "paseo_workspace_id", "paseo_workspace_id TEXT");
+    this.ensureColumn("stage_runs", "paseo_endpoint_generation", "paseo_endpoint_generation INTEGER");
+    this.ensureColumn("task_links", "unlock_stage_id", "unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL");
+    this.ensureColumn("agent_tokens", "scope", "scope TEXT NOT NULL DEFAULT 'task_worker'");
+    this.ensureColumn("agent_tokens", "can_approve_human_stages", "can_approve_human_stages INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("workflow_templates", "catalog_connection_id", "catalog_connection_id TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_external_ref ON tasks(external_ref)");
+    this.db.exec(`
+      UPDATE tasks
+      SET current_run_id = (
+        SELECT id FROM stage_runs
+        WHERE stage_runs.task_id = tasks.id
+          AND status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+        ORDER BY started_at DESC, id DESC
+        LIMIT 1
+      )
+      WHERE current_run_id IS NULL
+        AND EXISTS (
+          SELECT 1 FROM stage_runs
+          WHERE stage_runs.task_id = tasks.id
+            AND status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+        )
+    `);
+  }
+
+  private convergeOpenStageRuns(): void {
+    const open = this.db
+      .prepare(
+        `SELECT id, task_id FROM stage_runs
+         WHERE status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+         ORDER BY task_id ASC, started_at DESC, id DESC`,
+      )
+      .all() as Array<{ id: string; task_id: string }>;
+    const seen = new Set<string>();
+    const now = new Date().toISOString();
+    const keep = this.db.prepare("UPDATE tasks SET current_run_id = ? WHERE id = ?");
+    const cancel = this.db.prepare(
+      "UPDATE stage_runs SET status = 'canceled', finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ?",
+    );
+    const revoke = this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE stage_run_id = ? AND revoked_at IS NULL");
+    for (const run of open) {
+      if (!seen.has(run.task_id)) {
+        seen.add(run.task_id);
+        keep.run(run.id, run.task_id);
+        continue;
+      }
+      cancel.run(now, now, run.id);
+      revoke.run(now, run.id);
+    }
+  }
+
+  private ensureColumn(table: string, name: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === name)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+    }
+  }
+
+  private dropAllowAgentRejectColumn(): void {
+    for (const table of ["workflow_stages", "task_stages"]) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      if (columns.some((column) => column.name === "allow_agent_reject")) {
+        this.db.exec(`ALTER TABLE ${table} DROP COLUMN allow_agent_reject`);
+      }
+    }
+  }
+
+  private releaseDuplicateExternalTasks(): void {
+    const groups = this.db
+      .prepare(
+        `SELECT project_id, external_namespace, external_ref
+         FROM tasks
+         WHERE external_namespace IS NOT NULL AND external_ref IS NOT NULL
+         GROUP BY project_id, external_namespace, external_ref
+         HAVING COUNT(*) > 1`,
+      )
+      .all() as Array<{ project_id: string; external_namespace: string; external_ref: string }>;
+    const list = this.db.prepare(
+      `SELECT id FROM tasks
+       WHERE project_id = ? AND external_namespace = ? AND external_ref = ?
+       ORDER BY updated_at DESC, id DESC`,
+    );
+    const clear = this.db.prepare("UPDATE tasks SET external_namespace = NULL WHERE id = ?");
+    for (const group of groups) {
+      const rows = list.all(group.project_id, group.external_namespace, group.external_ref) as Array<{ id: string }>;
+      for (const row of rows.slice(1)) clear.run(row.id);
+    }
+  }
+
+  private ensureConnectionColumns(): void {
+    const columns = this.db.prepare("PRAGMA table_info(connections)").all() as Array<{ name: string }>;
+    const names = new Set(columns.map((column) => column.name));
+    if (!names.has("transport")) {
+      this.db.exec("ALTER TABLE connections ADD COLUMN transport TEXT NOT NULL DEFAULT 'direct'");
+    }
+    if (!names.has("relay_security")) {
+      this.db.exec("ALTER TABLE connections ADD COLUMN relay_security TEXT");
+    }
+    if (!names.has("inject_folio_mcp")) {
+      this.db.exec("ALTER TABLE connections ADD COLUMN inject_folio_mcp INTEGER NOT NULL DEFAULT 1");
+    }
+    this.ensureColumn("connections", "server_id", "server_id TEXT");
+    this.ensureColumn("connections", "endpoint_generation", "endpoint_generation INTEGER NOT NULL DEFAULT 0");
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value);
+  }
+
+  listProjects(): ProjectRow[] {
+    return this.db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as ProjectRow[];
+  }
+
+  getProject(id: string): ProjectRow | null {
+    return (this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined) ?? null;
+  }
+
+  insertProject(row: ProjectInsert): void {
+    this.db
+      .prepare(
+        `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.name,
+        row.summary,
+        row.default_template_id ?? null,
+        row.default_connection_id ?? null,
+        row.default_cwd ?? "",
+        row.max_concurrency ?? 0,
+        row.worktree_base ?? null,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateProject(
+    id: string,
+    patch: {
+      name: string;
+      summary: string;
+      updated_at: string;
+      default_template_id?: string | null;
+      default_connection_id?: string | null;
+      default_cwd?: string;
+      max_concurrency?: number;
+      worktree_base?: string | null;
+    },
+  ): void {
+    const current = this.getProject(id);
+    if (!current) return;
+    this.db
+      .prepare(
+        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        patch.name,
+        patch.summary,
+        patch.default_template_id === undefined ? current.default_template_id : patch.default_template_id,
+        patch.default_connection_id === undefined ? current.default_connection_id : patch.default_connection_id,
+        patch.default_cwd === undefined ? current.default_cwd : patch.default_cwd,
+        patch.max_concurrency === undefined ? current.max_concurrency : patch.max_concurrency,
+        patch.worktree_base === undefined ? current.worktree_base : patch.worktree_base,
+        patch.updated_at,
+        id,
+      );
+  }
+
+  deleteProject(id: string): void {
+    const tx = this.db.transaction(() => {
+      const tasks = this.listTasks({ projectId: id });
+      for (const task of tasks) this.enqueuePendingAttachmentDeletes(this.listAttachments(task.id));
+      this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    });
+    tx();
+  }
+
+  countTasks(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number };
+    return row.n;
+  }
+
+  listTasks(filter: {
+    projectId?: string;
+    status?: string;
+    ownerAgentKey?: string;
+    ownerType?: string;
+    q?: string;
+  }): TaskRow[] {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.projectId) {
+      where.push("t.project_id = ?");
+      args.push(filter.projectId);
+    }
+    if (filter.status) {
+      where.push("t.status = ?");
+      args.push(filter.status);
+    }
+    if (filter.ownerType) {
+      where.push("t.owner_type = ?");
+      args.push(filter.ownerType);
+    }
+    if (filter.ownerAgentKey) {
+      where.push("t.owner_agent_key = ?");
+      args.push(filter.ownerAgentKey);
+    }
+    if (filter.q) {
+      where.push("(t.title LIKE ? OR t.description LIKE ? OR t.next_action LIKE ? OR p.name LIKE ?)");
+      const like = `%${filter.q.replace(/[\\%_]/g, "\\$&")}%`;
+      args.push(like, like, like, like);
+    }
+    const sql = `
+      SELECT t.*, p.name AS project_name
+      FROM tasks t JOIN projects p ON p.id = t.project_id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY t.updated_at DESC
+    `;
+    return this.db.prepare(sql).all(...args) as TaskRow[];
+  }
+
+  getTask(id: string): TaskRow | null {
+    return (
+      (this.db
+        .prepare(
+          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?`,
+        )
+        .get(id) as TaskRow | undefined) ?? null
+    );
+  }
+
+  insertTask(row: TaskInsert): void {
+    this.db
+      .prepare(
+        `INSERT INTO tasks(
+          id, project_id, title, description, status, owner_type, owner_name, owner_agent_key,
+          reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
+          external_ref, external_url, external_source_id, external_namespace, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.project_id,
+        row.title,
+        row.description,
+        row.status,
+        row.owner_type,
+        row.owner_name,
+        row.owner_agent_key,
+        row.reviewer_name,
+        row.next_action,
+        row.acceptance_criteria,
+        row.template_id ?? null,
+        row.current_stage_id ?? null,
+        row.workflow_state ?? "idle",
+        row.external_ref ?? null,
+        row.external_url ?? "",
+        row.external_source_id ?? null,
+        row.external_namespace ?? null,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name">> & { updated_at: string }): void {
+    const current = this.getTask(id);
+    if (!current) return;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare(
+        `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
+         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
+         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        next.project_id,
+        next.title,
+        next.description,
+        next.status,
+        next.owner_type,
+        next.owner_name,
+        next.owner_agent_key,
+        next.reviewer_name,
+        next.next_action,
+        next.acceptance_criteria,
+        next.current_stage_id,
+        next.workflow_state,
+        next.current_run_id ?? null,
+        next.auto_reject_count ?? 0,
+        next.auto_reject_source_stage_id ?? null,
+        next.updated_at,
+        id,
+      );
+    if (current.status === "blocked" && next.status !== "blocked" && this.humanBlockMarked(id)) {
+      this.insertActivity({
+        id: newId("act"),
+        task_id: id,
+        actor_type: "system",
+        actor_name: "Folio",
+        kind: "human_unblocked",
+        body: "任务状态已离开受阻。",
+        created_at: next.updated_at,
+      });
+    }
+  }
+
+  humanBlockMarked(taskId: string): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT kind FROM activity
+         WHERE task_id = ? AND kind IN ('human_blocked', 'human_unblocked')
+         ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(taskId) as { kind: string } | undefined;
+    return row?.kind === "human_blocked";
+  }
+
+  noteHumanBlock(taskId: string, at: string, body = "看板上的受阻在权限等待期间保留，直到人把状态改离受阻。"): void {
+    if (this.humanBlockMarked(taskId)) return;
+    this.insertActivity({
+      id: newId("act"),
+      task_id: taskId,
+      actor_type: "system",
+      actor_name: "Folio",
+      kind: "human_blocked",
+      body,
+      created_at: at,
+    });
+  }
+
+  deleteTask(id: string): void {
+    const tx = this.db.transaction(() => {
+      this.enqueuePendingAttachmentDeletes(this.listAttachments(id));
+      this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+    });
+    tx();
+  }
+
+  listArtifacts(taskId: string): ArtifactRow[] {
+    return this.db
+      .prepare("SELECT * FROM artifacts WHERE task_id = ? ORDER BY created_at DESC")
+      .all(taskId) as ArtifactRow[];
+  }
+
+  private archiveOpenBlockers(): void {
+    const exists = this.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'blockers'").get();
+    if (!exists) return;
+    const rows = this.db.prepare(`
+      SELECT body, source, actor_name, task_id
+      FROM blockers
+      WHERE resolved_at IS NULL
+        AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = blockers.task_id)
+      ORDER BY created_at ASC
+    `).all() as Array<{ body: string; source: string; actor_name: string; task_id: string }>;
+    const now = new Date().toISOString();
+    const insert = this.db.prepare(
+      "INSERT INTO activity(id, task_id, actor_type, actor_name, kind, body, created_at) VALUES (?, ?, 'system', 'Folio', 'blocker_archived', ?, ?)",
+    );
+    for (const row of rows) {
+      insert.run(newId("act"), row.task_id, `归档未解除阻塞（${row.source}/${row.actor_name}）：${row.body}`, now);
+    }
+    this.db.exec("DROP TABLE IF EXISTS blockers");
+  }
+
+  insertArtifact(row: ArtifactRow): void {
+    this.db
+      .prepare("INSERT INTO artifacts(id, task_id, label, href, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.task_id, row.label, row.href, row.created_by, row.created_at);
+  }
+
+  listActivity(taskId: string): ActivityRow[] {
+    return this.db
+      .prepare("SELECT * FROM activity WHERE task_id = ? ORDER BY created_at DESC")
+      .all(taskId) as ActivityRow[];
+  }
+
+  insertActivity(row: ActivityRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO activity(id, task_id, actor_type, actor_name, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.id, row.task_id, row.actor_type, row.actor_name, row.kind, row.body, row.created_at);
+  }
+
+  listConnections(): ConnectionRow[] {
+    return this.db.prepare("SELECT * FROM connections ORDER BY created_at ASC").all() as ConnectionRow[];
+  }
+
+  getConnection(id: string): ConnectionRow | null {
+    return (this.db.prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined) ?? null;
+  }
+
+  insertConnection(row: ConnectionRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, server_id, endpoint_generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        row.id,
+        row.name,
+        row.url,
+        row.transport,
+        row.relay_security,
+        row.watch_enabled,
+        row.inject_folio_mcp,
+        row.server_id,
+        row.endpoint_generation,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateConnection(
+    id: string,
+    patch: {
+      name?: string;
+      url?: string;
+      transport?: string;
+      relay_security?: string | null;
+      watch_enabled?: number;
+      inject_folio_mcp?: number;
+      server_id?: string | null;
+      endpoint_generation?: number;
+      updated_at: string;
+    },
+  ): void {
+    const current = this.getConnection(id);
+    if (!current) return;
+    this.db
+      .prepare(
+        "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(
+        patch.name ?? current.name,
+        patch.url ?? current.url,
+        patch.transport ?? current.transport,
+        patch.relay_security === undefined ? current.relay_security : patch.relay_security,
+        patch.watch_enabled ?? current.watch_enabled,
+        patch.inject_folio_mcp ?? current.inject_folio_mcp,
+        patch.server_id === undefined ? current.server_id : patch.server_id,
+        patch.endpoint_generation ?? current.endpoint_generation,
+        patch.updated_at,
+        id,
+      );
+  }
+
+  deleteConnection(id: string): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL WHERE catalog_connection_id = ?").run(id);
+      this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
+    });
+    tx();
+  }
+
+  replaceObservations(connectionId: string, rows: ObservationRow[]): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+      const insert = this.db.prepare(
+        "INSERT INTO agent_observations(connection_id, agent_id, payload_json, observed_at) VALUES (?, ?, ?, ?)",
+      );
+      for (const row of rows) insert.run(row.connection_id, row.agent_id, row.payload_json, row.observed_at);
+    });
+    tx();
+  }
+
+  listObservations(connectionId: string): ObservationRow[] {
+    return this.db
+      .prepare("SELECT * FROM agent_observations WHERE connection_id = ?")
+      .all(connectionId) as ObservationRow[];
+  }
+
+  getObservation(connectionId: string, agentId: string): ObservationRow | null {
+    return (this.db
+      .prepare("SELECT * FROM agent_observations WHERE connection_id = ? AND agent_id = ?")
+      .get(connectionId, agentId) as ObservationRow | undefined) ?? null;
+  }
+
+  clearObservations(connectionId: string): void {
+    this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+  }
+
+  listIdentities(): IdentityRow[] {
+    return this.db.prepare("SELECT * FROM agent_identities ORDER BY created_at ASC").all() as IdentityRow[];
+  }
+
+  getIdentityByKey(agentKey: string): IdentityRow | null {
+    return (
+      (this.db.prepare("SELECT * FROM agent_identities WHERE agent_key = ?").get(agentKey) as IdentityRow | undefined) ??
+      null
+    );
+  }
+
+  insertIdentity(row: IdentityRow): void {
+    this.db
+      .prepare("INSERT INTO agent_identities(id, agent_key, display_name, created_at) VALUES (?, ?, ?, ?)")
+      .run(row.id, row.agent_key, row.display_name, row.created_at);
+  }
+
+  listTokens(): TokenRow[] {
+    return this.db.prepare("SELECT * FROM agent_tokens ORDER BY created_at DESC").all() as TokenRow[];
+  }
+
+  insertToken(row: TokenRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_tokens(
+          id, name, agent_key, token_hash, token_prefix, scope, can_approve_human_stages, created_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.name,
+        row.agent_key,
+        row.token_hash,
+        row.token_prefix,
+        row.scope,
+        row.can_approve_human_stages,
+        row.created_at,
+        row.revoked_at,
+      );
+  }
+
+  revokeToken(id: string, revokedAt: string): void {
+    this.db.prepare("UPDATE agent_tokens SET revoked_at = ? WHERE id = ?").run(revokedAt, id);
+  }
+
+  findTokenByHash(hash: string): TokenRow | null {
+    return (
+      (this.db.prepare("SELECT * FROM agent_tokens WHERE token_hash = ? AND revoked_at IS NULL").get(hash) as
+        | TokenRow
+        | undefined) ?? null
+    );
+  }
+
+  insertSession(row: SessionRow): void {
+    this.db
+      .prepare("INSERT INTO sessions(id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?)")
+      .run(row.id, row.csrf, row.created_at, row.expires_at);
+  }
+
+  getSession(id: string): SessionRow | null {
+    return (this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined) ?? null;
+  }
+
+  deleteSession(id: string): void {
+    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  }
+
+  listAssociations(taskId: string): AssociationRow[] {
+    return this.db
+      .prepare("SELECT * FROM associations WHERE task_id = ? ORDER BY created_at DESC")
+      .all(taskId) as AssociationRow[];
+  }
+
+  getAssociation(taskId: string, connectionId: string, agentId: string): AssociationRow | null {
+    return (
+      (this.db
+        .prepare("SELECT * FROM associations WHERE task_id = ? AND connection_id = ? AND agent_id = ?")
+        .get(taskId, connectionId, agentId) as AssociationRow | undefined) ?? null
+    );
+  }
+
+  insertAssociation(row: AssociationRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO associations(id, task_id, connection_id, agent_id, agent_title, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.id, row.task_id, row.connection_id, row.agent_id, row.agent_title, row.created_at);
+  }
+
+  deleteAssociation(id: string): void {
+    this.db.prepare("DELETE FROM associations WHERE id = ?").run(id);
+  }
+
+  getDispatchByKey(key: string): DispatchRow | null {
+    return (
+      (this.db.prepare("SELECT * FROM dispatches WHERE idempotency_key = ?").get(key) as DispatchRow | undefined) ??
+      null
+    );
+  }
+
+  getDispatch(id: string): DispatchRow | null {
+    return (this.db.prepare("SELECT * FROM dispatches WHERE id = ?").get(id) as DispatchRow | undefined) ?? null;
+  }
+
+  listDispatches(taskId: string): DispatchRow[] {
+    return this.db
+      .prepare("SELECT * FROM dispatches WHERE task_id = ? ORDER BY created_at DESC")
+      .all(taskId) as DispatchRow[];
+  }
+
+  listDispatchesByStates(states: DispatchState[]): DispatchRow[] {
+    if (states.length === 0) return [];
+    const marks = states.map(() => "?").join(", ");
+    return this.db.prepare(`SELECT * FROM dispatches WHERE state IN (${marks})`).all(...states) as DispatchRow[];
+  }
+
+  findInflight(taskId: string, agentId: string): DispatchRow | null {
+    return (
+      (this.db
+        .prepare(
+          `SELECT * FROM dispatches WHERE task_id = ? AND agent_id = ? AND state IN ('reserved', 'running') ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(taskId, agentId) as DispatchRow | undefined) ?? null
+    );
+  }
+
+  insertDispatch(row: DispatchRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO dispatches(
+          id, task_id, connection_id, agent_id, agent_title, idempotency_key, message_id, prompt,
+          state, paseo_status, last_message, error, allow_interrupt, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.task_id,
+        row.connection_id,
+        row.agent_id,
+        row.agent_title,
+        row.idempotency_key,
+        row.message_id,
+        row.prompt,
+        row.state,
+        row.paseo_status,
+        row.last_message,
+        row.error,
+        row.allow_interrupt,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateDispatch(
+    id: string,
+    patch: Partial<Pick<DispatchRow, "state" | "paseo_status" | "last_message" | "error" | "allow_interrupt">> & {
+      updated_at: string;
+    },
+  ): void {
+    const current = this.getDispatch(id);
+    if (!current) return;
+    this.db
+      .prepare(
+        `UPDATE dispatches SET state = ?, paseo_status = ?, last_message = ?, error = ?, allow_interrupt = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        patch.state ?? current.state,
+        patch.paseo_status === undefined ? current.paseo_status : patch.paseo_status,
+        patch.last_message === undefined ? current.last_message : patch.last_message,
+        patch.error === undefined ? current.error : patch.error,
+        patch.allow_interrupt ?? current.allow_interrupt,
+        patch.updated_at,
+        id,
+      );
+  }
+
+  listWorkflowTemplates(): WorkflowTemplateRow[] {
+    return this.db.prepare("SELECT * FROM workflow_templates ORDER BY created_at ASC").all() as WorkflowTemplateRow[];
+  }
+
+  getWorkflowTemplate(id: string): WorkflowTemplateRow | null {
+    return (this.db.prepare("SELECT * FROM workflow_templates WHERE id = ?").get(id) as WorkflowTemplateRow | undefined) ?? null;
+  }
+
+  insertWorkflowTemplate(row: WorkflowTemplateRow, stages?: WorkflowStageInput[]): void {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare("INSERT INTO workflow_templates(id, name, description, catalog_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.created_at, row.updated_at);
+      if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+    });
+    tx();
+  }
+
+  updateWorkflowTemplate(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      catalog_connection_id?: string | null;
+      updated_at: string;
+      stages?: WorkflowStageInput[] | null;
+    },
+  ): WorkflowTemplateRow | null {
+    let saved: WorkflowTemplateRow | null = null;
+    const tx = this.db.transaction(() => {
+      const current = this.getWorkflowTemplate(id);
+      if (!current) return;
+      this.db
+        .prepare("UPDATE workflow_templates SET name = ?, description = ?, catalog_connection_id = ?, updated_at = ? WHERE id = ?")
+        .run(
+          patch.name === undefined ? current.name : patch.name,
+          patch.description === undefined ? current.description : patch.description,
+          patch.catalog_connection_id === undefined ? current.catalog_connection_id : patch.catalog_connection_id,
+          patch.updated_at,
+          id,
+        );
+      if (patch.stages != null) {
+        this.db.prepare("DELETE FROM workflow_stages WHERE template_id = ?").run(id);
+        this.insertWorkflowStageRows(id, patch.stages, patch.updated_at);
+      }
+      saved = this.getWorkflowTemplate(id);
+    });
+    tx();
+    return saved;
+  }
+
+  deleteWorkflowTemplate(id: string): void {
+    const tx = this.db.transaction(() => {
+      this.clearProjectDefaultTemplate(id);
+      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
+    });
+    tx();
+  }
+
+  clearProjectDefaultTemplate(templateId: string): void {
+    this.db.prepare("UPDATE projects SET default_template_id = NULL WHERE default_template_id = ?").run(templateId);
+  }
+
+  listWorkflowStages(templateId: string): WorkflowStageRow[] {
+    return this.db
+      .prepare("SELECT * FROM workflow_stages WHERE template_id = ? ORDER BY position ASC")
+      .all(templateId) as WorkflowStageRow[];
+  }
+
+  insertWorkflowTemplateIfAbsent(row: WorkflowTemplateRow, stages: WorkflowStageInput[]): boolean {
+    let created = false;
+    const tx = this.db.transaction(() => {
+      const info = this.db
+        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.created_at, row.updated_at);
+      if (info.changes !== 1) return;
+      this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      created = true;
+    });
+    tx();
+    return created;
+  }
+
+  private insertWorkflowStageRows(templateId: string, stages: WorkflowStageInput[], timestamp: string): void {
+    const insert = this.db.prepare(
+      `INSERT INTO workflow_stages(
+        id, template_id, position, name, kind, prompt_template, connection_id, cwd, provider, mode_id,
+        thinking_option_id, model_candidates_json, isolate_workspace, delay_seconds, wait_until, wait_until_time,
+        wait_timezone, auto_advance, max_rejects, default_reject_position, allow_agent_edit_task, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const stage of stages) {
+      insert.run(
+        newId("stg"),
+        templateId,
+        stage.position,
+        stage.name,
+        stage.kind,
+        stage.prompt_template,
+        stage.connection_id,
+        stage.cwd,
+        stage.provider,
+        stage.mode_id,
+        stage.thinking_option_id,
+        stage.model_candidates_json,
+        stage.isolate_workspace,
+        stage.delay_seconds,
+        stage.wait_until,
+        stage.wait_until_time,
+        stage.wait_timezone,
+        stage.auto_advance,
+        stage.max_rejects,
+        stage.default_reject_position,
+        stage.allow_agent_edit_task,
+        timestamp,
+        timestamp,
+      );
+    }
+  }
+
+  listTaskStages(taskId: string): TaskStageRow[] {
+    return this.db.prepare("SELECT * FROM task_stages WHERE task_id = ? ORDER BY position ASC").all(taskId) as TaskStageRow[];
+  }
+
+  getTaskStage(id: string): TaskStageRow | null {
+    return (this.db.prepare("SELECT * FROM task_stages WHERE id = ?").get(id) as TaskStageRow | undefined) ?? null;
+  }
+
+  insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
+    const tx = this.db.transaction(() => {
+      let resolved = templateId;
+      if (resolved && !this.getWorkflowTemplate(resolved)) {
+        this.clearProjectDefaultTemplate(resolved);
+        resolved = null;
+      }
+      const stages = resolved ? this.listWorkflowStages(resolved) : [];
+      if (resolved && stages.length === 0) {
+        throw new HttpError(400, "empty_template", "流程模板没有阶段，不能用来建任务。");
+      }
+      this.insertTask({ ...row, template_id: resolved });
+      if (!resolved) return;
+      const insert = this.db.prepare(
+        `INSERT INTO task_stages(
+          id, task_id, source_stage_id, position, name, kind, prompt_template, connection_id, cwd, provider,
+          mode_id, thinking_option_id, model_candidates_json, isolate_workspace, delay_seconds, wait_until,
+          wait_until_time, wait_timezone, auto_advance, max_rejects, default_reject_position, allow_agent_edit_task, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      );
+      for (const stage of stages) {
+        insert.run(
+          newId("tstg"),
+          row.id,
+          stage.id,
+          stage.position,
+          stage.name,
+          stage.kind,
+          stage.prompt_template,
+          stage.connection_id,
+          stage.cwd,
+          stage.provider,
+          stage.mode_id,
+          stage.thinking_option_id,
+          stage.model_candidates_json,
+          stage.isolate_workspace,
+          stage.delay_seconds,
+          stage.wait_until,
+          stage.wait_until_time,
+          stage.wait_timezone,
+          stage.auto_advance,
+          stage.max_rejects,
+          stage.default_reject_position,
+          stage.allow_agent_edit_task,
+          row.created_at,
+          row.updated_at,
+        );
+      }
+    });
+    tx();
+  }
+
+  listStageRuns(taskId: string): StageRunRow[] {
+    return this.db.prepare("SELECT * FROM stage_runs WHERE task_id = ? ORDER BY started_at ASC, rowid ASC").all(taskId) as StageRunRow[];
+  }
+
+  getStageRun(id: string): StageRunRow | null {
+    return (this.db.prepare("SELECT * FROM stage_runs WHERE id = ?").get(id) as StageRunRow | undefined) ?? null;
+  }
+
+  insertStageRun(row: StageRunRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO stage_runs(
+          id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
+          paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, cwd, wake_at,
+          delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.task_id,
+        row.task_stage_id,
+        row.attempt,
+        row.kind,
+        row.status,
+        row.connection_id,
+        row.paseo_agent_id,
+        row.paseo_agent_title,
+        row.paseo_workspace_id,
+        row.paseo_endpoint_generation,
+        row.provider,
+        row.candidate_index,
+        row.fallback_history_json,
+        row.spawn_nonce,
+        row.unreconciled_nonce,
+        row.pending_switch_json,
+        row.cwd,
+        row.wake_at,
+        row.delivery_summary,
+        row.delivered_by,
+        row.last_message,
+        row.error,
+        row.started_at,
+        row.finished_at,
+        row.updated_at,
+        row.auto_reject_parked,
+      );
+  }
+
+  insertRunToken(row: RunTokenRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO run_tokens(id, stage_run_id, task_id, token_hash, actor_name, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.id, row.stage_run_id, row.task_id, row.token_hash, row.actor_name, row.created_at, row.revoked_at);
+  }
+
+  findRunTokenByHash(hash: string): RunTokenRow | null {
+    return (
+      (this.db.prepare("SELECT * FROM run_tokens WHERE token_hash = ? AND revoked_at IS NULL").get(hash) as RunTokenRow | undefined) ??
+      null
+    );
+  }
+
+  getRunToken(id: string): RunTokenRow | null {
+    return (this.db.prepare("SELECT * FROM run_tokens WHERE id = ?").get(id) as RunTokenRow | undefined) ?? null;
+  }
+
+  findTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null {
+    return (
+      (this.db
+        .prepare(
+          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
+           WHERE t.project_id = ? AND t.external_namespace = ? AND t.external_ref = ?
+           ORDER BY t.updated_at DESC LIMIT 1`,
+        )
+        .get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null
+    );
+  }
+
+  listRunTokens(stageRunId: string): RunTokenRow[] {
+    return this.db.prepare("SELECT * FROM run_tokens WHERE stage_run_id = ? ORDER BY created_at ASC").all(stageRunId) as RunTokenRow[];
+  }
+
+  revokeRunToken(id: string, revokedAt: string): void {
+    this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE id = ?").run(revokedAt, id);
+  }
+
+  listComments(taskId: string): CommentRow[] {
+    return this.db.prepare("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC").all(taskId) as CommentRow[];
+  }
+
+  getComment(id: string): CommentRow | null {
+    return (this.db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
+  }
+
+  insertComment(row: CommentRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at);
+  }
+
+  deleteComment(id: string): void {
+    this.db.prepare("DELETE FROM comments WHERE id = ?").run(id);
+  }
+
+  updateTaskComment(taskId: string, commentId: string, body: string, activity: ActivityRow): CommentRow | null {
+    let saved: CommentRow | null = null;
+    const tx = this.db.transaction(() => {
+      const info = this.db.prepare("UPDATE comments SET body = ? WHERE id = ? AND task_id = ?").run(body, commentId, taskId);
+      if (info.changes !== 1) return;
+      this.insertActivity(activity);
+      saved = this.getComment(commentId);
+    });
+    tx();
+    return saved;
+  }
+
+  listAttachments(taskId: string): AttachmentRow[] {
+    return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC").all(taskId) as AttachmentRow[];
+  }
+
+  getAttachment(id: string): AttachmentRow | null {
+    return (this.db.prepare("SELECT * FROM attachments WHERE id = ?").get(id) as AttachmentRow | undefined) ?? null;
+  }
+
+  insertAttachment(row: AttachmentRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO attachments(
+          id, task_id, stage_run_id, filename, mime_type, size_bytes, sha256, storage_backend, storage_key,
+          uploaded_by_type, uploaded_by_name, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.task_id,
+        row.stage_run_id,
+        row.filename,
+        row.mime_type,
+        row.size_bytes,
+        row.sha256,
+        row.storage_backend,
+        row.storage_key,
+        row.uploaded_by_type,
+        row.uploaded_by_name,
+        row.created_at,
+      );
+  }
+
+  deleteAttachment(id: string): void {
+    this.db.prepare("DELETE FROM attachments WHERE id = ?").run(id);
+  }
+
+  listTaskLinks(taskId: string): TaskLinkRow[] {
+    return this.db
+      .prepare("SELECT * FROM task_links WHERE source_task_id = ? OR target_task_id = ? ORDER BY created_at ASC")
+      .all(taskId, taskId) as TaskLinkRow[];
+  }
+
+  getTaskLink(id: string): TaskLinkRow | null {
+    return (this.db.prepare("SELECT * FROM task_links WHERE id = ?").get(id) as TaskLinkRow | undefined) ?? null;
+  }
+
+  insertTaskLink(row: TaskLinkRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO task_links(id, source_task_id, target_task_id, relation, unlock_stage_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(row.id, row.source_task_id, row.target_task_id, row.relation, row.unlock_stage_id, row.created_by, row.created_at);
+  }
+
+  deleteTaskLink(id: string): void {
+    this.db.prepare("DELETE FROM task_links WHERE id = ?").run(id);
+  }
+
+  updateOwnedTaskLink(
+    taskId: string,
+    linkId: string,
+    relation: LinkRelation,
+    unlockStageId: string | null,
+  ): TaskLinkRow | null {
+    let saved: TaskLinkRow | null = null;
+    const tx = this.db.transaction(() => {
+      const current = this.db
+        .prepare("SELECT * FROM task_links WHERE id = ? AND (source_task_id = ? OR target_task_id = ?)")
+        .get(linkId, taskId, taskId) as TaskLinkRow | undefined;
+      if (!current) return;
+      if (current.source_task_id === current.target_task_id) {
+        throw new HttpError(400, "self_link", "任务不能关联自己。");
+      }
+      const info = this.db
+        .prepare(
+          "UPDATE task_links SET relation = ?, unlock_stage_id = ? WHERE id = ? AND (source_task_id = ? OR target_task_id = ?)",
+        )
+        .run(relation, relation === "blocks" ? unlockStageId : null, linkId, taskId, taskId);
+      if (info.changes !== 1) return;
+      saved = this.getTaskLink(linkId);
+    });
+    tx();
+    return saved;
+  }
+
+  transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn).immediate();
+  }
+
+  countRunningTasks(projectId: string, exceptTaskId?: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM tasks t
+         WHERE t.project_id = ?
+           AND (
+             t.workflow_state = 'running'
+             OR (
+               t.workflow_state = 'blocked'
+               AND EXISTS (
+                 SELECT 1 FROM stage_runs r
+                 WHERE r.id = t.current_run_id
+                   AND r.status = 'running'
+               )
+             )
+           )${exceptTaskId ? " AND t.id <> ?" : ""}`,
+      )
+      .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
+    return row.n;
+  }
+
+  listTasksByWorkflow(projectId: string, workflowState: WorkflowState): TaskRow[] {
+    return this.db
+      .prepare(
+        `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
+         WHERE t.project_id = ? AND t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`,
+      )
+      .all(projectId, workflowState) as TaskRow[];
+  }
+
+  listTasksByWorkflowState(workflowState: WorkflowState): TaskRow[] {
+    return this.db
+      .prepare(
+        `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
+         WHERE t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`,
+      )
+      .all(workflowState) as TaskRow[];
+  }
+
+  taskHasStages(taskId: string): boolean {
+    const row = this.db.prepare("SELECT 1 AS n FROM task_stages WHERE task_id = ? LIMIT 1").get(taskId) as { n: number } | undefined;
+    return Boolean(row);
+  }
+
+  listBlockLinks(): TaskLinkRow[] {
+    return this.db.prepare("SELECT * FROM task_links WHERE relation = 'blocks' ORDER BY created_at ASC").all() as TaskLinkRow[];
+  }
+
+  maxStageAttempt(taskStageId: string): number {
+    const row = this.db
+      .prepare("SELECT COALESCE(MAX(attempt), 0) AS n FROM stage_runs WHERE task_stage_id = ?")
+      .get(taskStageId) as { n: number };
+    return row.n;
+  }
+
+  updateTaskStage(id: string, patch: Partial<Pick<TaskStageRow, "status">> & { updated_at: string }): void {
+    const current = this.getTaskStage(id);
+    if (!current) return;
+    this.db
+      .prepare("UPDATE task_stages SET status = ?, updated_at = ? WHERE id = ?")
+      .run(patch.status ?? current.status, patch.updated_at, id);
+  }
+
+  resetTaskStagesFrom(taskId: string, position: number, updatedAt: string): void {
+    this.db
+      .prepare("UPDATE task_stages SET status = 'pending', updated_at = ? WHERE task_id = ? AND position >= ?")
+      .run(updatedAt, taskId, position);
+  }
+
+  patchTaskStagePolicy(
+    id: string,
+    patch: {
+      max_rejects?: number;
+      default_reject_position?: number | null;
+      allow_agent_edit_task?: number;
+      updated_at: string;
+    },
+  ): void {
+    const current = this.getTaskStage(id);
+    if (!current) return;
+    this.db
+      .prepare("UPDATE task_stages SET max_rejects = ?, default_reject_position = ?, allow_agent_edit_task = ?, updated_at = ? WHERE id = ?")
+      .run(
+        patch.max_rejects ?? current.max_rejects,
+        patch.default_reject_position === undefined ? current.default_reject_position : patch.default_reject_position,
+        patch.allow_agent_edit_task ?? current.allow_agent_edit_task,
+        patch.updated_at,
+        id,
+      );
+  }
+
+  updateStageRun(
+    id: string,
+    patch: Partial<
+      Pick<
+        StageRunRow,
+        | "status"
+        | "paseo_agent_id"
+        | "paseo_agent_title"
+        | "paseo_workspace_id"
+        | "paseo_endpoint_generation"
+        | "provider"
+        | "candidate_index"
+        | "fallback_history_json"
+        | "spawn_nonce"
+        | "unreconciled_nonce"
+        | "pending_switch_json"
+        | "connection_id"
+        | "cwd"
+        | "delivery_summary"
+        | "delivered_by"
+        | "last_message"
+        | "error"
+        | "finished_at"
+        | "auto_reject_parked"
+      >
+    > & { updated_at: string },
+  ): void {
+    const current = this.getStageRun(id);
+    if (!current) return;
+    const next = { ...current, ...patch };
+    if (next.status !== "starting" || next.unreconciled_nonce !== next.spawn_nonce) next.unreconciled_nonce = null;
+    this.db
+      .prepare(
+        `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
+         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, connection_id = ?, cwd = ?,
+         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
+         auto_reject_parked = ? WHERE id = ?`,
+      )
+      .run(
+        next.status,
+        next.paseo_agent_id,
+        next.paseo_agent_title,
+        next.provider,
+        next.candidate_index,
+        next.fallback_history_json,
+        next.spawn_nonce,
+        next.unreconciled_nonce,
+        next.pending_switch_json,
+        next.connection_id,
+        next.cwd,
+        next.paseo_workspace_id,
+        next.paseo_endpoint_generation,
+        next.delivery_summary,
+        next.delivered_by,
+        next.last_message,
+        next.error,
+        next.finished_at,
+        next.updated_at,
+        next.auto_reject_parked,
+        id,
+      );
+  }
+
+  revokeRunTokens(stageRunId: string, revokedAt: string): void {
+    this.db
+      .prepare("UPDATE run_tokens SET revoked_at = ? WHERE stage_run_id = ? AND revoked_at IS NULL")
+      .run(revokedAt, stageRunId);
+  }
+
+  revokeTaskRunTokens(taskId: string, revokedAt: string): void {
+    this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE task_id = ? AND revoked_at IS NULL").run(revokedAt, taskId);
+  }
+
+  activeRunTokens(stageRunId: string): RunTokenRow[] {
+    return this.db
+      .prepare("SELECT * FROM run_tokens WHERE stage_run_id = ? AND revoked_at IS NULL ORDER BY created_at ASC")
+      .all(stageRunId) as RunTokenRow[];
+  }
+
+  listStageRunsByStatus(statuses: StageRunRow["status"][]): StageRunRow[] {
+    if (statuses.length === 0) return [];
+    const marks = statuses.map(() => "?").join(", ");
+    return this.db.prepare(`SELECT * FROM stage_runs WHERE status IN (${marks})`).all(...statuses) as StageRunRow[];
+  }
+
+  listDueTimerStageRuns(nowIso: string): StageRunRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM stage_runs
+         WHERE status = 'waiting_timer' AND wake_at IS NOT NULL AND wake_at <= ?
+         ORDER BY wake_at ASC, id ASC`,
+      )
+      .all(nowIso) as StageRunRow[];
+  }
+
+  runningRunForAgent(agentId: string): StageRunRow | null {
+    return (
+      (this.db
+        .prepare("SELECT * FROM stage_runs WHERE paseo_agent_id = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1")
+        .get(agentId) as StageRunRow | undefined) ?? null
+    );
+  }
+
+  currentRunForAgent(connectionId: string, agentId: string): StageRunRow | null {
+    return (
+      (this.db
+        .prepare(
+          `SELECT r.* FROM stage_runs r
+           JOIN tasks t ON t.id = r.task_id
+           WHERE r.connection_id = ? AND r.paseo_agent_id = ? AND t.current_run_id = r.id
+             AND r.status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+           ORDER BY r.started_at DESC, r.id DESC LIMIT 1`,
+        )
+        .get(connectionId, agentId) as StageRunRow | undefined) ?? null
+    );
+  }
+
+  enqueuePendingAttachmentDeletes(rows: Array<{ storage_backend: "local" | "s3"; storage_key: string }>): void {
+    const now = new Date().toISOString();
+    const insert = this.db.prepare(
+      `INSERT OR IGNORE INTO pending_attachment_deletes(
+        id, storage_backend, storage_key, attempts, last_error, created_at, updated_at
+      ) VALUES (?, ?, ?, 0, NULL, ?, ?)`,
+    );
+    for (const row of rows) {
+      if (!row.storage_key) continue;
+      insert.run(newId("pad"), row.storage_backend, row.storage_key, now, now);
+    }
+  }
+
+  enqueuePendingAttachmentDelete(storageBackend: "local" | "s3", storageKey: string): void {
+    this.enqueuePendingAttachmentDeletes([{ storage_backend: storageBackend, storage_key: storageKey }]);
+  }
+
+  listPendingAttachmentDeletes(backend: "local" | "s3", limit: number): Array<{ id: string; storage_backend: string; storage_key: string }> {
+    return this.db
+      .prepare(
+        "SELECT id, storage_backend, storage_key FROM pending_attachment_deletes WHERE storage_backend = ? ORDER BY attempts ASC, updated_at ASC, id ASC LIMIT ?",
+      )
+      .all(backend, limit) as Array<{ id: string; storage_backend: string; storage_key: string }>;
+  }
+
+  countPendingAttachmentDeletes(backend: "local" | "s3"): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM pending_attachment_deletes WHERE storage_backend = ?").get(backend) as { n: number };
+    return row.n;
+  }
+
+  deletePendingAttachmentDelete(id: string): void {
+    this.db.prepare("DELETE FROM pending_attachment_deletes WHERE id = ?").run(id);
+  }
+
+  recordPendingAttachmentDeleteFailure(id: string, lastError: string): void {
+    this.db
+      .prepare("UPDATE pending_attachment_deletes SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE id = ?")
+      .run(lastError.slice(0, 200), new Date().toISOString(), id);
+  }
+
+  listEventSources(): EventSourceRow[] {
+    return this.db.prepare("SELECT * FROM event_sources ORDER BY created_at DESC").all() as EventSourceRow[];
+  }
+
+  getEventSource(id: string): EventSourceRow | null {
+    return (this.db.prepare("SELECT * FROM event_sources WHERE id = ?").get(id) as EventSourceRow | undefined) ?? null;
+  }
+
+  insertEventSource(row: EventSourceRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO event_sources(
+          id, name, source_type, enabled, default_project_id, default_template_id, auto_start, routing_rules_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.name,
+        row.source_type,
+        row.enabled,
+        row.default_project_id,
+        row.default_template_id,
+        row.auto_start,
+        row.routing_rules_json,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateEventSource(row: EventSourceRow): void {
+    this.db
+      .prepare(
+        `UPDATE event_sources SET name = ?, source_type = ?, enabled = ?, default_project_id = ?, default_template_id = ?,
+         auto_start = ?, routing_rules_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        row.name,
+        row.source_type,
+        row.enabled,
+        row.default_project_id,
+        row.default_template_id,
+        row.auto_start,
+        row.routing_rules_json,
+        row.updated_at,
+        row.id,
+      );
+  }
+
+  deleteEventSource(id: string): void {
+    this.db.prepare("DELETE FROM event_sources WHERE id = ?").run(id);
+  }
+
+  findExternalEventByNamespace(namespace: string, deliveryId: string): ExternalEventRow | null {
+    return (
+      (this.db
+        .prepare(
+          "SELECT * FROM external_events WHERE source_namespace = ? AND delivery_id = ? LIMIT 1",
+        )
+        .get(namespace, deliveryId) as ExternalEventRow | undefined) ?? null
+    );
+  }
+
+  insertExternalEvent(row: ExternalEventRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO external_events(
+          id, source_id, source_namespace, source_type, external_key, delivery_id, event_type, title, body, external_url, author,
+          labels_json, payload_json, task_id, status, start_status, error, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.source_id,
+        row.source_namespace,
+        row.source_type,
+        row.external_key,
+        row.delivery_id,
+        row.event_type,
+        row.title,
+        row.body,
+        row.external_url,
+        row.author,
+        row.labels_json,
+        row.payload_json,
+        row.task_id,
+        row.status,
+        row.start_status,
+        row.error,
+        row.created_at,
+      );
+  }
+
+  setExternalEventStart(id: string, startStatus: ExternalEventRow["start_status"], error: string | null): void {
+    if (error === null) {
+      this.db.prepare("UPDATE external_events SET start_status = ? WHERE id = ?").run(startStatus, id);
+      return;
+    }
+    this.db.prepare("UPDATE external_events SET start_status = ?, error = ? WHERE id = ?").run(startStatus, error, id);
+  }
+
+  markLaunchingEventsStarted(taskId: string, startStatus: "started"): void {
+    this.db
+      .prepare("UPDATE external_events SET start_status = ?, error = NULL WHERE task_id = ? AND start_status = 'launching'")
+      .run(startStatus, taskId);
+  }
+
+  listPendingExternalStarts(): ExternalEventRow[] {
+    return this.db
+      .prepare("SELECT * FROM external_events WHERE start_status = 'pending' AND task_id IS NOT NULL ORDER BY created_at ASC, id ASC")
+      .all() as ExternalEventRow[];
+  }
+
+  listExternalEventsByStart(startStatus: NonNullable<ExternalEventRow["start_status"]>): ExternalEventRow[] {
+    return this.db.prepare("SELECT * FROM external_events WHERE start_status = ? ORDER BY created_at ASC, id ASC").all(startStatus) as ExternalEventRow[];
+  }
+
+  getExternalEvent(id: string): ExternalEventRow | null {
+    return (this.db.prepare("SELECT * FROM external_events WHERE id = ?").get(id) as ExternalEventRow | undefined) ?? null;
+  }
+
+  listExternalEvents(filter: { sourceId?: string; status?: string; limit: number }): ExternalEventRow[] {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.sourceId) {
+      where.push("source_id = ?");
+      args.push(filter.sourceId);
+    }
+    if (filter.status) {
+      where.push("status = ?");
+      args.push(filter.status);
+    }
+    args.push(filter.limit);
+    const sql = `SELECT * FROM external_events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...args) as ExternalEventRow[];
+  }
+}
+
+export const STANDARD_TEMPLATE_ID = "tpl_standard_workflow";
+const STANDARD_TEMPLATE_NAME = "标准研发流程";
+
+export function seedStandardWorkflowTemplate(store: DeskStore): { id: string; created: boolean } {
+  const now = new Date().toISOString();
+  const review = modelPool(["omp/viate/gpt-6.2-sol", "omp/viate/grok-4.7"]);
+  const build = modelPool(["omp/viate/grok-4.7", "omp/cursor/grok-4.7", "codex/gpt-6.1-sol"]);
+  const created = store.insertWorkflowTemplateIfAbsent(
+    {
+      id: STANDARD_TEMPLATE_ID,
+      name: STANDARD_TEMPLATE_NAME,
+      description: "需求澄清、方案设计、开发实现、独立审查、人工验收。",
+      catalog_connection_id: null,
+      created_at: now,
+      updated_at: now,
+    },
+    [
+      standardStage(0, "需求澄清", "agent", review, null, "先在 Paseo 里和人确认需求口径，达成一致后再交付。"),
+      standardStage(1, "方案设计", "agent", build),
+      standardStage(2, "开发实现", "agent", build),
+      standardStage(3, "独立审查", "agent", review, 2),
+      standardStage(4, "人工验收", "human_only", "[]"),
+    ],
+  );
+  return { id: STANDARD_TEMPLATE_ID, created };
+}
+
+function modelPool(providers: string[]): string {
+  return JSON.stringify(providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })));
+}
+
+function standardStage(
+  position: number,
+  name: string,
+  kind: StageKind,
+  modelCandidatesJson: string,
+  defaultRejectPosition: number | null = null,
+  promptTemplate = "",
+): WorkflowStageInput {
+  const parsed = JSON.parse(modelCandidatesJson) as Array<{ provider?: string }>;
+  return {
+    position,
+    name,
+    kind,
+    prompt_template: promptTemplate,
+    connection_id: null,
+    cwd: null,
+    provider: parsed[0]?.provider ?? null,
+    mode_id: null,
+    thinking_option_id: null,
+    model_candidates_json: modelCandidatesJson,
+    isolate_workspace: 0,
+    delay_seconds: null,
+    wait_until: null,
+    wait_until_time: null,
+    wait_timezone: null,
+    auto_advance: 1,
+    max_rejects: 3,
+    default_reject_position: defaultRejectPosition,
+    allow_agent_edit_task: 0,
+  };
+}

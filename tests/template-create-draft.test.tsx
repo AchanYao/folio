@@ -1,0 +1,331 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { api } from "../client/src/lib/api.js";
+import { Templates } from "../client/src/views/templates.js";
+import { newId } from "../server/crypto.js";
+import type { OpenedDesk } from "../server/open.js";
+import { boot, cleanup } from "./helpers.js";
+
+type Call = { method: string; path: string; body: { name?: string } | null };
+
+const opened: Array<OpenedDesk & { root: string }> = [];
+let view: Root | null = null;
+const browserRequest = globalThis.Request;
+
+// happy-dom's Request drops cookie and origin. The real API still reads them, so put them back.
+function installSessionRequest() {
+  globalThis.Request = class SessionRequest extends browserRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(input, init);
+      if (!init?.headers) return;
+      new Headers(init.headers).forEach((value, key) => {
+        if (this.headers.get(key) == null) this.headers.set(key, value);
+      });
+    }
+  };
+}
+
+beforeEach(installSessionRequest);
+afterEach(async () => {
+  api.csrf = null;
+  globalThis.Request = browserRequest;
+  view?.unmount();
+  view = null;
+  document.body.replaceChildren();
+  while (opened.length) {
+    const item = opened.pop();
+    if (!item) break;
+    await item.close();
+    await cleanup(item.root);
+  }
+});
+
+describe("template create draft", () => {
+  it("retains stage drafts across selection and opens a hidden stage with an error", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    api.csrf = auth.csrf;
+    const methods: string[] = [];
+    globalThis.fetch = window.fetch = async (input, init) => {
+      const method = init?.method ?? "GET";
+      methods.push(method);
+      return forward(desk, auth, String(input), method, init);
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => { view?.render(createElement(Templates, { connections: [] })); });
+    await act(async () => { button("新建模板").click(); });
+    await act(async () => {
+      setControl("模板名称", "新模板");
+      setControl("阶段名称", "人工处理");
+      setControl("阶段类型", "human_only");
+    });
+    await act(async () => { button("新增阶段").click(); });
+    expect(control("阶段名称").value).toBe("");
+    await act(async () => { setControl("阶段类型", "human_only"); });
+    const selectFirst = () => host.querySelector<HTMLButtonElement>(".template-stage-index button")?.click();
+    await act(async () => { selectFirst(); });
+    expect(control("阶段名称").value).toBe("人工处理");
+    expect(host.querySelectorAll(".stage-head")).toHaveLength(1);
+    await act(async () => { button("创建模板").click(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("阶段 2");
+    expect(control("阶段名称").value).toBe("");
+    expect(methods).not.toContain("POST");
+    await act(async () => { setControl("阶段名称", "第二阶段"); });
+    await act(async () => { button("上移").click(); });
+    expect(control("阶段名称").value).toBe("第二阶段");
+    await act(async () => { button("删除").click(); });
+    expect(control("阶段名称").value).toBe("人工处理");
+  });
+
+  it("adopts the created id when the title changes before the create response returns", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const now = Date.now();
+    const auth = { cookie: "", csrf: newId("csrf") };
+    const sessionId = newId("ses");
+    auth.cookie = `folio_session=${sessionId}`;
+    desk.store.insertSession({
+      id: sessionId,
+      csrf: auth.csrf,
+      created_at: new Date(now).toISOString(),
+      expires_at: new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    api.csrf = auth.csrf;
+
+    const calls: Call[] = [];
+    let posts = 0;
+    let releasePost: () => void = () => {};
+    const postWaiting = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    let markPostWaiting: () => void = () => {};
+    const postIsWaiting = new Promise<void>((resolve) => {
+      markPostWaiting = resolve;
+    });
+    const routed = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathName = raw.startsWith("http") ? new URL(raw).pathname : raw;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) as { name?: string } : null;
+      calls.push({ method, path: pathName, body });
+      if (method === "POST" && pathName === "/api/templates") {
+        posts += 1;
+        if (posts === 1) {
+          markPostWaiting();
+          await postWaiting;
+        }
+      }
+      const headers = new Headers(init?.headers);
+      headers.set("cookie", auth.cookie);
+      headers.set("origin", "http://localhost");
+      headers.set("x-desk-csrf", auth.csrf);
+      const response = await desk.app.request(`http://localhost${pathName}`, {
+        method,
+        headers,
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+    };
+    window.fetch = routed;
+    globalThis.fetch = routed;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => {
+      view?.render(createElement(Templates, { connections: [] }));
+    });
+    await act(async () => {
+      button("新建模板").click();
+    });
+    await act(async () => {
+      setControl("模板名称", "先写的标题");
+      setControl("阶段名称", "验收");
+      setControl("阶段类型", "human_only");
+    });
+    expect(button("创建模板").disabled).toBe(false);
+
+    const creating = act(async () => {
+      button("创建模板").click();
+      await postIsWaiting;
+    });
+    await creating;
+    await act(async () => {
+      setControl("模板名称", "后写的标题");
+    });
+    await act(async () => {
+      releasePost();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(document.querySelector(".note")?.textContent ?? "").toBe("");
+    expect(button("保存模板").textContent?.trim()).toBe("保存模板");
+    expect(control("模板名称").value).toBe("后写的标题");
+    expect(desk.store.listWorkflowTemplates().map((item) => item.name)).toEqual(["先写的标题"]);
+
+    await act(async () => {
+      button("保存模板").click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    const writes = calls.filter((call) => call.method !== "GET");
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toMatchObject({ method: "POST", path: "/api/templates", body: { name: "先写的标题" } });
+    expect(writes[1]?.method).toBe("PATCH");
+    expect(writes[1]?.path).toMatch(/^\/api\/templates\/tpl_/);
+    expect(writes[1]?.body?.name).toBe("后写的标题");
+    expect(desk.store.listWorkflowTemplates().map((item) => item.name)).toEqual(["后写的标题"]);
+    expect(posts).toBe(1);
+  });
+
+  it("leaves another template alone when the create response arrives after switching", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    const seedHeaders = new Headers();
+    seedHeaders.set("cookie", auth.cookie);
+    seedHeaders.set("origin", "http://localhost");
+    seedHeaders.set("x-desk-csrf", auth.csrf);
+    seedHeaders.set("content-type", "application/json");
+    const seeded = await desk.app.request("http://localhost/api/templates", {
+      method: "POST",
+      headers: seedHeaders,
+      body: JSON.stringify({ name: "已有流程", stages: [{ position: 0, name: "验收", kind: "human_only" }] }),
+    });
+    expect(seeded.status, await seeded.clone().text()).toBe(201);
+
+    const calls: Call[] = [];
+    let releasePost: () => void = () => {};
+    const postWaiting = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    let markPostWaiting: () => void = () => {};
+    const postIsWaiting = new Promise<void>((resolve) => {
+      markPostWaiting = resolve;
+    });
+    let posts = 0;
+    const routed = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathName = raw.startsWith("http") ? new URL(raw).pathname : raw;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) as { name?: string } : null;
+      calls.push({ method, path: pathName, body });
+      if (method === "POST" && pathName === "/api/templates") {
+        posts += 1;
+        if (posts === 1) {
+          markPostWaiting();
+          await postWaiting;
+        }
+      }
+      return forward(desk, auth, pathName, method, init);
+    };
+    window.fetch = routed;
+    globalThis.fetch = routed;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => {
+      view?.render(createElement(Templates, { connections: [] }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(document.body.textContent ?? "").toContain("已有流程");
+    await act(async () => {
+      button("新建模板").click();
+    });
+    await act(async () => {
+      setControl("模板名称", "先写的标题");
+      setControl("阶段名称", "验收");
+      setControl("阶段类型", "human_only");
+    });
+    await act(async () => {
+      button("创建模板").click();
+      await postIsWaiting;
+    });
+    await act(async () => {
+      setControl("模板名称", "后写的标题");
+      buttonContaining("已有流程").click();
+    });
+    await act(async () => {
+      releasePost();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(document.querySelector(".note")?.textContent ?? "").toBe("");
+    await act(async () => { button("编辑模板").click(); });
+    expect(control("模板名称").value).toBe("已有流程");
+    expect(button("保存模板").textContent?.trim()).toBe("保存模板");
+    const active = document.querySelector("button.row-link[data-active='true']");
+    expect(active?.textContent ?? "").toContain("已有流程");
+    expect(active?.textContent ?? "").not.toContain("先写的标题");
+    expect(desk.store.listWorkflowTemplates().map((item) => item.name).sort()).toEqual(["先写的标题", "已有流程"]);
+    expect(calls.filter((call) => call.method === "POST" && call.path === "/api/templates")).toHaveLength(1);
+    expect(posts).toBe(1);
+  });
+});
+
+function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+  const now = Date.now();
+  const csrf = newId("csrf");
+  const sessionId = newId("ses");
+  desk.store.insertSession({
+    id: sessionId,
+    csrf,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  api.csrf = csrf;
+  return { cookie: `folio_session=${sessionId}`, csrf };
+}
+
+async function forward(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("cookie", auth.cookie);
+  headers.set("origin", "http://localhost");
+  headers.set("x-desk-csrf", auth.csrf);
+  const response = await desk.app.request(`http://localhost${pathName}`, {
+    method,
+    headers,
+    body: typeof init?.body === "string" ? init.body : undefined,
+  });
+  return new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+  if (!found) {
+    throw new Error(`missing button ${label}; saw ${[...document.querySelectorAll("button")].map((item) => item.textContent?.trim()).join(", ")}`);
+  }
+  return found as HTMLButtonElement;
+}
+
+function buttonContaining(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes(label));
+  if (!found) throw new Error(`missing button containing ${label}`);
+  return found as HTMLButtonElement;
+}
+
+function control(label: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
+  const fields = [...document.querySelectorAll("label.field")];
+  const field = fields.find((item) => item.querySelector(".field-label")?.textContent?.includes(label));
+  const found = field?.querySelector("input, select, textarea");
+  if (!found) throw new Error(`missing field ${label}`);
+  return found as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+}
+
+function setControl(label: string, value: string) {
+  const found = control(label);
+  const prototype = found instanceof HTMLSelectElement
+    ? HTMLSelectElement.prototype
+    : found instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(found, value);
+  found.dispatchEvent(new Event("input", { bubbles: true }));
+  found.dispatchEvent(new Event("change", { bubbles: true }));
+}
