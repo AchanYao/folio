@@ -114,12 +114,17 @@ class ControlledSession extends FakeSession {
   }
 }
 
-async function bootControlled(session: ControlledSession, dataDir?: string): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+async function bootControlled(session: ControlledSession, dataDir?: string, endpoints?: Record<string, ControlledSession>): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
   const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-recovery-"));
   const dir = dataDir ?? path.join(root, "desk");
   const desk = openDesk(
     { DESK_DEMO: "0", DESK_DATA_DIR: dir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
-    { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+    { opener: ({ url }) => {
+      if (!endpoints) return session;
+      const target = endpoints[url];
+      if (!target) throw new Error(`unexpected test endpoint: ${url}`);
+      return target;
+    }, waitTimeoutMs: 30, timerPollMs: 0 },
   );
   const passphrase = (await readFile(path.join(dir, "owner-passphrase.txt"), "utf8")).trim();
   const openedDesk = { ...desk, root, passphrase, session };
@@ -212,6 +217,7 @@ async function detail(desk: Desk, auth: Auth, taskId: string) {
   return response.json() as Promise<{
     task: { status: string; workflowState: string };
     acceptanceAction: { kind: string; expectedRunId: string | null } | null;
+    currentWorkspace: unknown;
     runs: Array<{ id: string; status: string; error: string | null }>;
   }>;
 }
@@ -691,6 +697,102 @@ describe("Paseo workflow transport recovery", () => {
     expect((await detail(desk, prepared.auth, prepared.taskId)).acceptanceAction?.expectedRunId).toBe(fixture.runId);
   });
 
+  it.each([
+    { scenario: "after disconnect", disconnectFirst: true },
+    { scenario: "without prior disconnect", disconnectFirst: false },
+    { scenario: "with an unverified error", disconnectFirst: true, replyError: new Error("unverified create response") },
+    { scenario: "with an unknown result", disconnectFirst: true, replyError: Object.assign(new Error("connection lost"), { outcome: "unknown" }) },
+    { scenario: "with a late not-sent classification", disconnectFirst: true, replyError: new Error("Transport not connected") },
+  ])("preserves an old-endpoint create across retarget $scenario", async ({ disconnectFirst, replyError }) => {
+    const old = new ControlledSession();
+    old.serverId = "srv_old";
+    old.createdWorkspaceId = "ws_old";
+    const next = new ControlledSession();
+    next.serverId = "srv_new";
+    next.createdWorkspaceId = "ws_new";
+    const nextUrl = "ws://127.0.0.1:6768/ws";
+    const desk = await bootControlled(old, undefined, { "ws://127.0.0.1:6767/ws": old, [nextUrl]: next });
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, connectionId } = prepared;
+    const ack = deferred<void>();
+    old.createAck = ack;
+    const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+    await until(() => old.createAck === null);
+    const created = old.creates[0]!;
+    const fixture = { ...prepared, runId: desk.store.getTask(taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const original = desk.store.getStageRun(fixture.runId)!;
+    expect(original).toMatchObject({ connection_id: connectionId, paseo_endpoint_generation: 0, spawn_nonce: expect.any(String) });
+
+    const assertHeld = async (step: string, blocked: boolean) => {
+      const taskDetail = await detail(desk, auth, taskId);
+      const access = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, {
+        headers: { authorization: `Bearer ${fixture.token}` },
+      });
+      const run = desk.store.getStageRun(fixture.runId)!;
+      expect({
+        ...snapshot(fixture), access: access.status, newCreates: next.creates.length,
+        remoteStatus: old.agents.find((agent) => agent.id === created.agentId)?.status,
+        currentWorkspace: taskDetail.currentWorkspace,
+        binding: [run.spawn_nonce, run.paseo_endpoint_generation, run.paseo_agent_id, run.paseo_workspace_id],
+        finishedAt: run.finished_at,
+      }, step).toMatchObject({
+        task: blocked ? ["blocked", "blocked"] : ["in_progress", "running"],
+        currentRunId: fixture.runId, run: ["starting", null], blocker: blocked ? expect.any(String) : null,
+        slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0, checks: 0, unreconciled: null,
+        access: 200, newCreates: 0, remoteStatus: "running", currentWorkspace: null,
+        binding: [original.spawn_nonce, 0, null, null], finishedAt: null,
+      });
+      expect(desk.store.listActivity(taskId).some((row) => row.kind === "orphan_agent" || row.kind === "stage_failed")).toBe(false);
+    };
+
+    try {
+      await assertHeld("old daemon created a running agent; ACK held", false);
+      if (disconnectFirst) {
+        await disconnect(desk, connectionId);
+        await assertHeld("old daemon disconnected", true);
+      }
+      const patched = await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: nextUrl });
+      expect(patched.status).toBe(200);
+      expect(desk.store.getConnection(connectionId)).toMatchObject({ id: connectionId, url: nextUrl, endpoint_generation: 1 });
+      await assertHeld("retarget committed; ACK still held", true);
+    } finally {
+      if (replyError) ack.reject(replyError);
+      else ack.resolve();
+      expect((await starting).status).toBe(200);
+    }
+    await assertHeld("old create response processed", true);
+
+    expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
+    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_new");
+    expect(await desk.bridge.listAgentsLive(connectionId)).toEqual([]);
+    await desk.engine.reconcileAfterConnect();
+    await assertHeld("new daemon online with an empty directory; reconciliation complete", true);
+    expect(next.refreshCalls).toBe(0);
+    expect(old.refreshCalls).toBe(0);
+
+    // Even explicit retry confirmation cannot bypass the existing communication-loss gate.
+    const retry = await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {
+      expectedRunId: fixture.runId, expectedSpawnNonce: original.spawn_nonce, confirmUnreconciled: true,
+    });
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
+    await assertHeld("human retry refused while the old run cannot be verified", true);
+
+    // A separate task can use the edited connection while the original slot stays held.
+    const projectId = await makeProject(desk, auth, connectionId, 1);
+    const templateId = await makeTemplate(desk, auth, [stage("新端执行", "agent", 0, ["omp/viate/grok-4.7"])]);
+    const independent = await makeTask(desk, auth, projectId, templateId, "独立新运行");
+    expect((await json(desk, auth, "POST", `/api/tasks/${independent}/start`, {})).status).toBe(200);
+    expect(desk.store.listStageRuns(independent)[0]).toMatchObject({
+      connection_id: connectionId, paseo_endpoint_generation: 1, status: "running", paseo_workspace_id: "ws_new",
+    });
+    expect([old.creates.length, next.creates.length]).toEqual([1, 1]);
+    expect(desk.store.countRunningTasks(prepared.projectId)).toBe(1);
+
+    expect((await mcpDeliver(desk, fixture.token, "旧端完成")).result?.isError).not.toBe(true);
+    expect(snapshot(fixture)).toMatchObject({ task: ["done", "completed"], run: ["delivered", null], slots: 0, tokens: 0 });
+  });
+
   it("a create that left the process is claimed by spawn_nonce after reconnect and never resent", async () => {
     const desk = await bootControlled(new ControlledSession());
     const prepared = await prepareAgentTask(desk);
@@ -935,6 +1037,18 @@ describe("Paseo workflow transport recovery", () => {
     expect(retry.status).toBe(400);
     expect(((await retry.json()) as { error: { code: string } }).error.code).toBe("confirm_unreconciled_required");
     expect(snapshot(fixture)).toMatchObject({ creates: 1, unreconciled: run.spawn_nonce });
+
+    const confirmed = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/retry`, {
+      confirmUnreconciled: true, expectedRunId: run.id, expectedSpawnNonce: run.spawn_nonce,
+    });
+    expect(confirmed.status).toBe(200);
+    const replacement = desk.store.getTask(fixture.taskId)!.current_run_id!;
+    expect(replacement).not.toBe(run.id);
+    expect(snapshot(fixture)).toMatchObject({
+      task: ["in_progress", "running"], currentRunId: replacement, run: ["canceled", null],
+      slots: 1, tokens: 0, originalRevoked: expect.any(String), creates: 2,
+    });
+    expect(desk.store.activeRunTokens(replacement)).toHaveLength(1);
   });
 });
 

@@ -155,7 +155,7 @@ The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start
 
 Start the workflow from the task detail. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
 
-A reported execution error also waits for delivery unless model failover applies. The same agent can continue. If Folio loses contact while the agent is starting or running, it keeps the run and its concurrency slot and checks the same agent when the connection recovers. Workflow controls are unavailable during that check; a lost reply is not evidence that the agent stopped.
+A reported execution error also waits for delivery unless model failover applies. The same agent can continue. If Folio loses contact while the agent is starting or running, it keeps the run and its concurrency slot and checks the same agent when the original endpoint reconnects. Workflow controls are unavailable during that check; a lost reply is not evidence that the agent stopped. Editing a connection to point at a different endpoint does not move or replace the existing run. A late create reply or a missing entry on the new host does not revoke the original run token or free its slot.
 
 When the last agent stage delivers, `autoAdvance: true` closes the task and `autoAdvance: false` waits for a person. A final human-only stage waits for approval. A final delay stage closes the task when it expires.
 

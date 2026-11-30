@@ -1660,20 +1660,26 @@ export class WorkflowEngine {
     token: string,
     outcome: CommandOutcome<CreatedAgent & { endpointGeneration: number }>,
   ): boolean {
-    if (outcome.kind !== "accepted") {
-      const run = this.store.getStageRun(expected.id);
-      if (run?.spawn_nonce === nonce && run.connection_id === connectionId
-        && this.runIsCurrent(run.id, "starting", expected.candidate_index)) this.handleCreateFailure(run, outcome, token, placement);
-      return false;
-    }
-    const sameGeneration = !this.stopped && this.observations.currentConnection(connectionId, generation);
     const run = this.store.getStageRun(expected.id);
     const current = run?.spawn_nonce === nonce && run.connection_id === connectionId
       && this.runIsCurrent(run.id, "starting", expected.candidate_index);
+    if (current && !this.runOnCurrentEndpoint(run)) {
+      // The edited connection no longer observes this spawn. Keep its nonce,
+      // token and slot; even a late "not sent" classification must not re-arm it on the new host.
+      this.markUnreachable(run, RETARGETED_RUN);
+      return false;
+    }
+    if (outcome.kind !== "accepted") {
+      if (current) this.handleCreateFailure(run, outcome, token, placement);
+      return false;
+    }
     const created = outcome.value;
-    if (current && !this.createdOnCurrentEndpoint(connectionId, created)) {
-      this.failRun(run, "连接端点已变更，这次创建没有绑定。");
-    } else if (current && this.acceptedSpawn(connectionId, created.agentId, nonce)) {
+    if (current && created.endpointGeneration !== (run.paseo_endpoint_generation ?? 0)) {
+      this.markUnreachable(run, RETARGETED_RUN);
+      return false;
+    }
+    if (current && this.acceptedSpawn(connectionId, created.agentId, nonce)) {
+      const sameGeneration = !this.stopped && this.observations.currentConnection(connectionId, generation);
       if (!sameGeneration) this.markUnreachable(run, "创建回执跨连接代，等待查证。");
       if (this.bindStartedAgent(run, created.agentId, created.title, this.workspaceBinding(run, created, placement))) return true;
     }
@@ -2454,10 +2460,6 @@ export class WorkflowEngine {
       paseo_endpoint_generation: created.endpointGeneration,
       ...(placement.mode === "reuse" && created.cwd ? { cwd: created.cwd } : {}),
     };
-  }
-
-  private createdOnCurrentEndpoint(connectionId: string, created: CreatedAgent & { endpointGeneration: number }): boolean {
-    return this.store.getConnection(connectionId)?.endpoint_generation === created.endpointGeneration;
   }
 
   private agentOptions(
