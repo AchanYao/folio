@@ -16,7 +16,7 @@ describe("inbox recovery reasons", () => {
     const items = inbox({ status: "in_progress", workflow_state: "awaiting_delivery" }, { status: "awaiting_delivery", error: "disk full（/tmp/folio）" });
     expect(items.map((item) => item.reason)).toEqual(["execution_error"]);
     expect(items[0]?.detail).toContain("disk full（/tmp/folio）");
-    expect(items[0]?.detail).toContain("可以在 Paseo 里继续，或在 Folio 里通过、打回、重试");
+    expect(items[0]?.detail).toContain("可以在 Paseo 里继续，或在 Folio 里通过或打回。");
   });
 
   it("keeps a plain awaiting_delivery reason when the run has no error", () => {

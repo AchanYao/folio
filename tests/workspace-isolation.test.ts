@@ -175,7 +175,7 @@ describe("workspace isolation save and runtime", () => {
     expect(toolCode(viaHuman)).toBe("bad_isolation");
   });
 
-  it("reuses one workspace for later agent stages, retries, model respawns, and a rerun after reject", async () => {
+  it("reuses one workspace for later agent stages, model respawns, and rejects to current or earlier stages", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.createdWorkspaceId = "ws_dev";
@@ -229,7 +229,9 @@ describe("workspace isolation save and runtime", () => {
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
     expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.getStageRun(parkedRun)!.task_stage_id}/reject`, {
+      reason: "修复磁盘后重做审查", expectedRunId: parkedRun,
+    })).status).toBe(200);
     await until(() => session.creates.length === 5);
     expect(session.creates[4]?.options.workspaceId).toBe("ws_dev");
     expect(session.creates[4]?.options.worktree).toBeUndefined();
@@ -251,7 +253,7 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[6]?.options.worktree).toBeUndefined();
   });
 
-  it("reuses the owner workspace when the owner itself is retried", async () => {
+  it("reuses the owner workspace when its own stage is rejected", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.createdWorkspaceId = "ws_owner";
@@ -265,13 +267,16 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[0]?.options.worktree?.mode).toBe("branch-off");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    const parked = desk.store.getTask(taskId)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
+      reason: "修复磁盘后重做", expectedRunId: parked.current_run_id,
+    })).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_owner");
     expect(session.creates[1]?.options.worktree).toBeUndefined();
   });
 
-  it("fails an owner retry after a retarget without creating on the replacement host", async () => {
+  it("fails an owner rerun after a retarget without creating on the replacement host", async () => {
     const previous = new FakeSession();
     previous.holdWaits = true;
     previous.createdWorkspaceId = "ws_previous";
@@ -289,9 +294,12 @@ describe("workspace isolation save and runtime", () => {
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
 
     await retarget(desk, auth, connectionId);
-    // 待交付的运行不会因为换端点被终结；重试要复用的 worktree 钉在旧端点，
+    // 待交付的运行不会因为换端点被终结；打回要复用的 worktree 钉在旧端点，
     // 这是确定的配置失败，不是可恢复的断线，所以必须失败且不落到新主机上。
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    const parked = desk.store.getTask(taskId)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
+      reason: "打回后应由原端点工作区继续", expectedRunId: parked.current_run_id,
+    })).status).toBe(200);
     expect(next.creates).toHaveLength(0);
     expect(next.refreshCalls).toBe(0);
     const failed = await load(desk, auth, taskId);
@@ -400,7 +408,7 @@ describe("workspace isolation save and runtime", () => {
     expect(next.creates).toHaveLength(0);
   });
 
-  it("reuses the owner worktree when a 429 replacement fails and the stage is retried", async () => {
+  it("reuses the owner worktree when a 429 replacement fails and the stage is rejected", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.serverId = "srv_anchor";
@@ -424,7 +432,9 @@ describe("workspace isolation save and runtime", () => {
     expect(owner?.paseo_agent_id).toBeNull();
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
     session.failCreate = null;
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${owner!.task_stage_id}/reject`, {
+      reason: "切换失败后打回重做", expectedRunId: owner!.id,
+    })).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_anchor");
     expect(session.creates[1]?.options.worktree).toBeUndefined();

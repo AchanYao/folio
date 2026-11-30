@@ -238,7 +238,6 @@ async function assertRecoveryGate({ desk, auth, taskId, stageId, runId }: Fixtur
     ["accept", expected],
     [`stages/${stageId}/approve`, expected],
     [`stages/${stageId}/reject`, { ...expected, reason: "回归测试" }],
-    ["retry", expected],
   ] as const) {
     const prefix = `/api/tasks/${taskId}/${route}`;
     const human = await json(desk, auth, "POST", prefix, body);
@@ -254,6 +253,40 @@ async function assertRecoveryGate({ desk, auth, taskId, stageId, runId }: Fixtur
 }
 
 describe("Paseo workflow transport recovery", () => {
+  it("reject refuses to replace a starting run while createAgent is in flight", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, stageId } = prepared;
+    const admin = await issueAdmin({ ...prepared, desk });
+    const ack = deferred<void>();
+    desk.session.createAck = ack;
+    const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+    try {
+      await until(() => desk.session.creates.length === 1);
+      const runId = desk.store.getTask(taskId)!.current_run_id!;
+      const token = desk.session.creates[0]!.options.env!.FOLIO_TOKEN!;
+      const body = { reason: "再做一次", expectedRunId: runId, targetStageId: stageId };
+      const route = `/tasks/${taskId}/stages/${stageId}/reject`;
+      for (const response of await Promise.all([
+        json(desk, auth, "POST", `/api${route}`, body),
+        desk.app.request(`http://localhost/api/agent/v1${route}`, {
+          method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ])) {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: { code: "already_starting" } });
+      }
+      expect(snapshot({ ...prepared, desk, runId, token })).toMatchObject({
+        currentRunId: runId, run: ["starting", null], slots: 1, tokens: 1, originalRevoked: null, creates: 1,
+      });
+      expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+    } finally {
+      ack.resolve();
+      await starting;
+    }
+  });
+
   it("R1 null/closed then R2 idle after execution error: old read cannot terminalize the run", async () => {
     const desk = await bootControlled(new ControlledSession());
     const fixture = await startAgentTask(desk);
@@ -353,7 +386,6 @@ describe("Paseo workflow transport recovery", () => {
         reason: "不通过",
         expectedRunId: fixture.runId,
       }),
-      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/retry`, { expectedRunId: fixture.runId }),
     ]) {
       expect(response.status).toBe(409);
       expect(((await response.json()) as { error: { code: string } }).error.code).toBe("paseo_unreachable");
@@ -465,13 +497,19 @@ describe("Paseo workflow transport recovery", () => {
     });
   });
 
-  it("execution error resumes the same run when the directory shows it running, without a new create", async () => {
+  it.each(["idle", "waiting_human", "error"] as const)("%s resumes the same run when the directory shows it running, without a new create", async (status) => {
     const desk = await bootControlled(new ControlledSession());
     const fixture = await startAgentTask(desk);
     const run = desk.store.getStageRun(fixture.runId)!;
 
-    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    desk.session.resolveWait({ status: status === "error" ? "error" : "idle", error: status === "error" ? "disk full" : null, lastMessage: null });
     await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    if (status === "waiting_human") {
+      // Model a legacy agent run (not a human_only stage or an auto-reject park).
+      const updated_at = new Date().toISOString();
+      desk.store.updateStageRun(run.id, { status, updated_at });
+      desk.store.updateTask(fixture.taskId, { workflow_state: status, updated_at });
+    }
 
     desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running" })];
     desk.session.emitAgents();
@@ -479,6 +517,7 @@ describe("Paseo workflow transport recovery", () => {
 
     expect(snapshot(fixture)).toMatchObject({
       task: ["in_progress", "running"],
+      currentRunId: run.id,
       run: ["running", null],
       slots: 1,
       tokens: 1,
@@ -490,6 +529,7 @@ describe("Paseo workflow transport recovery", () => {
     desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
     await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
     expect(snapshot(fixture)).toMatchObject({ slots: 0, tokens: 1, creates: 1, waits: 0 });
+    expect(desk.store.listStageRuns(fixture.taskId)).toHaveLength(1);
   });
 
   it("lets the original token deliver during an outage and ignores the in-flight terminal check", async () => {
@@ -770,13 +810,13 @@ describe("Paseo workflow transport recovery", () => {
     expect(next.refreshCalls).toBe(0);
     expect(old.refreshCalls).toBe(0);
 
-    // Even explicit retry confirmation cannot bypass the existing communication-loss gate.
-    const retry = await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {
-      expectedRunId: fixture.runId, expectedSpawnNonce: original.spawn_nonce, confirmUnreconciled: true,
+    // An explicit send-back cannot bypass the existing communication-loss gate.
+    const reject = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${prepared.stageId}/reject`, {
+      expectedRunId: fixture.runId, reason: "检查旧端点的运行",
     });
-    expect(retry.status).toBe(409);
-    expect(await retry.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
-    await assertHeld("human retry refused while the old run cannot be verified", true);
+    expect(reject.status).toBe(409);
+    expect(await reject.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
+    await assertHeld("human send-back refused while the old run cannot be verified", true);
 
     // A separate task can use the edited connection while the original slot stays held.
     const projectId = await makeProject(desk, auth, connectionId, 1);
@@ -997,6 +1037,45 @@ describe("Paseo workflow transport recovery", () => {
     });
   });
 
+  it("refuses a stale unreconciled reject before the detail has polled the same-run adoption", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, stageId } = prepared;
+    desk.session.createFailure = Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    const create = desk.session.creates[0]!;
+    const fixture = { ...prepared, runId, token: create.options.env?.FOLIO_TOKEN ?? "" };
+    desk.session.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
+    desk.session.emitAgents();
+    await until(() => Boolean(snapshot(fixture).unreconciled));
+    const draftDetail = await detail(desk, auth, taskId);
+    expect(draftDetail.runs).toMatchObject([{ id: runId, status: "starting", unreconciled: true }]);
+
+    desk.session.agents.push(sampleAgent({ id: "agt_late", status: "running", labels: create.options.labels }));
+    desk.session.emitAgents();
+    await until(() => desk.store.getStageRun(runId)?.status === "running");
+    const route = `/api/tasks/${taskId}/stages/${stageId}/reject`;
+    const stale = await json(desk, auth, "POST", route, {
+      expectedRunId: runId, expectedUnreconciled: true, reason: "已确认原会话未启动",
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "stale_reject_context" } });
+    expect(snapshot(fixture)).toMatchObject({
+      currentRunId: runId, run: ["running", null], tokens: 1, originalRevoked: null, creates: 1, slots: 1,
+    });
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+    expect(desk.store.listComments(taskId)).toEqual([]);
+
+    const current = await json(desk, auth, "POST", route, {
+      expectedRunId: runId, expectedUnreconciled: false, reason: "已查看当前运行，产出需要返工",
+    });
+    expect(current.status).toBe(200);
+    expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, creates: 2, slots: 1 });
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(1);
+  });
+
   it("a complete directory without the spawn nonce marks spawn_unreconciled and does not create again", async () => {
     const desk = await bootControlled(new ControlledSession());
     const prepared = await prepareAgentTask(desk);
@@ -1018,8 +1097,7 @@ describe("Paseo workflow transport recovery", () => {
     desk.session.emitAgents();
     await until(() => snapshot(fixture).unreconciled === run.spawn_nonce);
 
-    // The connection is verified again, so the temporary blocked marker is gone; the
-    // starting run keeps its unreconciled nonce and can still be rebuilt after manual confirmation.
+    // Online again, with the original run and nonce still awaiting reconciliation.
     expect(snapshot(fixture)).toMatchObject({
       task: ["in_progress", "running"],
       run: ["starting", null],
@@ -1032,23 +1110,33 @@ describe("Paseo workflow transport recovery", () => {
     });
     expect(desk.store.listActivity(prepared.taskId).some((row) => row.kind === "spawn_unreconciled")).toBe(true);
 
-    // An explicit human-confirmed rebuild remains reachable instead of being wedged by the marker.
-    const retry = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/retry`, { expectedRunId: run.id });
-    expect(retry.status).toBe(400);
-    expect(((await retry.json()) as { error: { code: string } }).error.code).toBe("confirm_unreconciled_required");
-    expect(snapshot(fixture)).toMatchObject({ creates: 1, unreconciled: run.spawn_nonce });
-
-    const confirmed = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/retry`, {
-      confirmUnreconciled: true, expectedRunId: run.id, expectedSpawnNonce: run.spawn_nonce,
-    });
-    expect(confirmed.status).toBe(200);
-    const replacement = desk.store.getTask(fixture.taskId)!.current_run_id!;
+    const inbox = await json(desk, prepared.auth, "GET", "/api/inbox");
+    expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ taskId: prepared.taskId, reason: "needs_check", detail: expect.stringContaining("如确认远端未启动，可打回重做") }),
+    ]) });
+    const route = `/api/tasks/${prepared.taskId}/stages/${prepared.stageId}/reject`;
+    const input = { reason: "已在 Paseo 确认远端未启动", expectedRunId: run.id };
+    expect((await json(desk, prepared.auth, "POST", route, input)).status).toBe(200);
+    expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, originalRevoked: expect.any(String), creates: 2, slots: 1 });
+    const replacement = desk.store.getTask(prepared.taskId)!.current_run_id!;
     expect(replacement).not.toBe(run.id);
-    expect(snapshot(fixture)).toMatchObject({
-      task: ["in_progress", "running"], currentRunId: replacement, run: ["canceled", null],
-      slots: 1, tokens: 0, originalRevoked: expect.any(String), creates: 2,
-    });
     expect(desk.store.activeRunTokens(replacement)).toHaveLength(1);
+    expect(desk.store.getTask(prepared.taskId)?.auto_reject_count).toBe(1);
+    expect(desk.store.getStageRun(replacement)).toMatchObject({ attempt: 2, status: "running" });
+
+    const duplicate = await json(desk, prepared.auth, "POST", route, input);
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ error: { code: "stale_run" } });
+    const stale = await desk.app.request(`http://localhost/api/agent/v1/tasks/${prepared.taskId}/deliver`, {
+      method: "POST", headers: { authorization: `Bearer ${fixture.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ summary: "旧运行不能交付" }),
+    });
+    expect(stale.status).toBe(401);
+    desk.session.agents.push(sampleAgent({ id: "agt_late", status: "running", labels: desk.session.creates[0]!.options.labels }));
+    desk.session.emitAgents();
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: replacement, run: ["rejected", null], tokens: 0, creates: 2 });
+    expect(desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe("agt_late");
   });
 });
 

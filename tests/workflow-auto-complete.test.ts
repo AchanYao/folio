@@ -1636,7 +1636,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
   });
 
-  it("keeps a human block through a run failure so retry and start cannot finish it", async () => {
+  it("keeps a human block through a run failure and send-back, and refuses start on the failed run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -1666,8 +1666,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       return { taskId, failedRun, stageId: desk.store.listTaskStages(taskId)[0]!.id };
     }
 
-    const human = await blockThenFail("人重试");
-    const adminTask = await blockThenFail("管理员重试");
+    const human = await blockThenFail("人打回");
+    const adminTask = await blockThenFail("管理员打回");
     const restarted = await blockThenFail("失败后启动");
     const plainId = await makeTask(desk, auth, project, "纯失败", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${plainId}/start`, {})).status).toBe(200);
@@ -1679,8 +1679,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     expect(session.pendingWaitCount()).toBe(0);
 
-    const retried = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/retry`, {});
-    expect(retried.status).toBe(200);
+    const rejected = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/stages/${human.stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: human.failedRun,
+    });
+    expect(rejected.status).toBe(200);
     const humanRun = desk.store.getTask(human.taskId)?.current_run_id ?? "";
     expect(humanRun).not.toBe("");
     expect(humanRun).not.toBe(human.failedRun);
@@ -1701,8 +1703,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.getStageRun(humanRun)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.listActivity(human.taskId).some((row) => row.kind === "accepted" || row.kind === "human_unblocked")).toBe(false);
 
-    const adminRetried = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/retry`, {});
-    expect(adminRetried.status).toBe(200);
+    const adminRejected = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/stages/${adminTask.stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: adminTask.failedRun,
+    });
+    expect(adminRejected.status).toBe(200);
     const adminRun = desk.store.getTask(adminTask.taskId)?.current_run_id ?? "";
     expect(adminRun).not.toBe("");
     expect(adminRun).not.toBe(adminTask.failedRun);
@@ -1722,20 +1726,17 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.listActivity(adminTask.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const restart = await json(desk, auth, "POST", `/api/tasks/${restarted.taskId}/start`, {});
-    expect(restart.status).toBe(200);
-    const startRun = desk.store.getTask(restarted.taskId)?.current_run_id ?? "";
-    expect(startRun).not.toBe("");
-    expect(startRun).not.toBe(restarted.failedRun);
+    expect(restart.status).toBe(409);
+    expect(await errorCode(restart)).toBe("send_back_required");
     expect(desk.store.getTask(restarted.taskId)).toMatchObject({
       status: "blocked",
-      workflow_state: "running",
-      current_run_id: startRun,
+      workflow_state: "failed",
+      current_run_id: restarted.failedRun,
+      auto_reject_count: 0,
     });
-    const startToken = bindRunToken(desk.store, startRun, "归档");
-    const startDenied = await agent(desk, startToken, "POST", `/api/agent/v1/tasks/${restarted.taskId}/deliver`, { summary: "启动不该结单" });
-    expect(startDenied.status).toBe(409);
-    expect(await errorCode(startDenied)).toBe("workflow_blocked");
-    expect(desk.store.getTask(restarted.taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: startRun });
+    expect(desk.store.getStageRun(restarted.failedRun)?.status).toBe("error");
+    expect(desk.store.listStageRuns(restarted.taskId)).toHaveLength(1);
+    expect(desk.store.humanBlockMarked(restarted.taskId)).toBe(true);
     expect(desk.store.listActivity(restarted.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${human.taskId}`, { status: "in_progress" });
@@ -1750,8 +1751,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.listActivity(human.taskId).some((row) => row.kind === "accepted")).toBe(true);
     expect(await inboxHas(desk, auth, human.taskId, "awaiting_review")).toBe(false);
 
-    const plainRetry = await json(desk, auth, "POST", `/api/tasks/${plainId}/retry`, {});
-    expect(plainRetry.status).toBe(200);
+    const plainReject = await json(desk, auth, "POST", `/api/tasks/${plainId}/stages/${desk.store.getStageRun(plainFailed)!.task_stage_id}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: plainFailed,
+    });
+    expect(plainReject.status).toBe(200);
     const plainRun = desk.store.getTask(plainId)?.current_run_id ?? "";
     expect(plainRun).not.toBe(plainFailed);
     expect(desk.store.getTask(plainId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: plainRun });

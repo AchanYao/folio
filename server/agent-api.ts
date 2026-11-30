@@ -14,7 +14,6 @@ import {
   deleteTemplate,
   filteredTasks,
   rejectTaskStage,
-  retryTask,
   seedTemplates,
   startTask,
   updateLink,
@@ -418,12 +417,6 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c);
     const body = await readJson(c);
     return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), { kind: "agent", name: actor.name }, body.reason)) });
-  });
-
-  app.post("/api/agent/v1/tasks/:id/retry", async (c) => {
-    const actor = requireAdmin(c);
-    const body = await readJson(c);
-    return c.json({ task: presentTask(await retryTask(opts, actor, c.req.param("id"), body)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/links", async (c) => {

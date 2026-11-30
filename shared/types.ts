@@ -333,6 +333,7 @@ export type StageRunDto = {
   deliveredBy: string | null;
   lastMessage: string | null;
   error: string | null;
+  workspaceRestoreSuggested?: boolean;
   startedAt: string;
   finishedAt: string | null;
   updatedAt: string;

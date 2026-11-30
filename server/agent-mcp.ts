@@ -8,7 +8,6 @@ import {
   createTemplate,
   filteredTasks,
   rejectTaskStage,
-  retryTask,
   startTask,
   saveTaskUpdate,
   updateProject,
@@ -60,7 +59,6 @@ const ADMIN_TOOLS = [
   "approve_stage",
   "reject_stage",
   "reset_reject_count",
-  "retry_stage",
   "link_tasks",
   "list_connections",
   "ingest_external_event",
@@ -231,7 +229,6 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "reject_stage") {
     return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
   }
-  if (name === "retry_stage") return { task: presentTask(await retryTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "reset_reject_count") {
     return { task: presentTask(opts.engine.resetRejectCount(taskIdOf(actor, args), { kind: "agent", name: actor.name }, args.reason)) };
   }
@@ -420,12 +417,6 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
   reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
   reset_reject_count: schema("清零任务打回次数，不会恢复已挂起的流程。仅 admin。", { taskId: field("string", "任务 id"), reason: field("string", "重置原因（选填）") }, ["taskId"]),
-  retry_stage: schema("重试当前阶段。仅 admin。待对账的 starting 运行必须确认远端未启动，并绑定当前 run 与 spawn nonce。", {
-    taskId: field("string", "任务 id"),
-    confirmUnreconciled: field("boolean", "确认真的要重建仍待对账的运行。未确认时拒绝，且不吊销原令牌"),
-    expectedRunId: field(["string", "null"], "页面上看到的当前运行 id"),
-    expectedSpawnNonce: field(["string", "null"], "页面上看到的当前 spawn nonce"),
-  }, ["taskId"]),
   link_tasks: schema("关联两张任务。仅 admin。", { taskId: field("string", "源任务"), targetTaskId: field("string", "目标任务"), relation: field("string", "relates_to、blocks 或 parent_of"), unlockStageId: field("string", "解锁阶段") }, ["taskId", "targetTaskId", "relation"]),
   list_connections: schema("列出 Paseo 连接，不包含密码。仅 admin。", {}),
   list_schedules: schema("只读列出各宿主机上的 Paseo 定时任务，响应已脱敏。仅 admin。没有创建、修改、暂停、恢复、删除或立即运行。", {

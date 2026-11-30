@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import path from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { StageRunDto, TaskDto, WorkflowTemplateDto } from "../shared/types.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
@@ -181,10 +181,10 @@ describe("workflow Paseo archive policy", () => {
     f.session.failCreate = new Error(message);
     const response = await f.request("POST", `/api/tasks/${id}/stages/${run.task_stage_id}/reject`, { reason: "需要复核", expectedRunId: null });
     expect(response.status).toBe(200);
-    expect(f.run(id)).toMatchObject({ status: "error", error: `${message}\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。` });
+    expect(f.run(id)).toMatchObject({ status: "error", error: message, workspace_restore_suggested: 1 });
   });
 
-  it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and retries in the same Workspace", async (target) => {
+  it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and sends back in the same Workspace", async (target) => {
     const f = await setup();
     const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true }), agentStage()], false, true);
     const { id } = await f.task(templateId);
@@ -216,14 +216,16 @@ describe("workflow Paseo archive policy", () => {
     expect(response.status).toBe(200);
     expect(f.store.getTask(id)?.workflow_state).toBe("failed");
     expect(f.run(id)).toMatchObject({ status: "error", task_stage_id: targetStageId,
-      error: expect.stringMatching(/Workspace [^ ]+ (?:not found|has no available directory)\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段/) });
+      error: `Workspace ${workspaceId} ${target === "owner" ? "not found" : "has no available directory"}`, workspace_restore_suggested: 1 });
     expect(attempts).toEqual([workspaceId]);
-    await f.engine.retryStage(id, human);
-    expect(f.run(id)).toMatchObject({ status: "error", error: expect.stringContaining("先在 Paseo 恢复") });
+    const sendBack = (reason: string) => f.request("POST", `/api/tasks/${id}/stages/${targetStageId}/reject`, { reason, expectedRunId: f.run(id).id });
+    expect((await sendBack("复核恢复前仍不可启动")).status).toBe(200);
+    expect(f.run(id)).toMatchObject({ status: "error", task_stage_id: targetStageId, workspace_restore_suggested: 1 });
     restored = true;
-    await f.engine.retryStage(id, human);
+    expect((await sendBack("已在 Paseo 恢复 Workspace，重新复核")).status).toBe(200);
     expect(f.run(id)).toMatchObject({ status: "running", task_stage_id: targetStageId, paseo_workspace_id: workspaceId });
     expect(attempts).toEqual([workspaceId, workspaceId, workspaceId]);
+    expect(f.store.getTask(id)?.auto_reject_count).toBe(3);
 
     if (target === "owner") await f.deliver(id);
     await f.deliver(id);
@@ -427,8 +429,13 @@ describe("workflow Paseo archive policy", () => {
     };
     await f.deliver(id);
     expect(f.store.getTask(id)?.workflow_state).toBe("failed");
-    expect(f.run(id)).toMatchObject({ status: "error", error: "Paseo 启动拒绝 [REDACTED]"
-      + (enabled ? "\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。" : "") });
+    const failed = f.run(id);
+    expect(failed).toMatchObject({ status: "error", error: "Paseo 启动拒绝 [REDACTED]", workspace_restore_suggested: enabled ? 1 : 0 });
+    const detail = await f.request("GET", `/api/tasks/${id}`);
+    expect(detail.status).toBe(200);
+    const { runs } = await detail.json() as { runs: StageRunDto[] };
+    expect(runs.find((run) => run.id === failed.id)).toMatchObject({ error: "Paseo 启动拒绝 [REDACTED]" });
+    expect(runs.find((run) => run.id === failed.id)?.workspaceRestoreSuggested).toBe(enabled ? true : undefined);
     expect(tries).toEqual([owner.paseo_workspace_id]);
   });
 
@@ -509,8 +516,8 @@ describe("workflow Paseo archive policy", () => {
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.session.archivedWorkspaces).toEqual([]);
     if (outcome !== "awaiting_delivery") return;
-    await f.engine.retryStage(id, human);
-    expect(f.store.getStageRun(run.id)?.status).toBe("canceled");
+    await f.engine.rejectStage(id, run.task_stage_id, human, { reason: "产出需返工", expectedRunId: run.id });
+    expect(f.store.getStageRun(run.id)?.status).toBe("rejected");
     await f.bridge.drain();
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.session.archivedWorkspaces).toEqual([]);

@@ -12,12 +12,12 @@ const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
   en: "The agent stopped without delivering. Continue the conversation in Paseo, or approve or send back in Folio; it will not advance on its own.",
 };
 const EXECUTION_ERROR_HELP: LocalizedDetail = {
-  "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。",
-  en: "Continue in Paseo, or approve, send back, or retry in Folio.",
+  "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过或打回。",
+  en: "Continue in Paseo, or approve or send back in Folio.",
 };
 const PASEO_UNREACHABLE_DETAIL: LocalizedDetail = {
-  "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。",
-  en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve, send back, or retry.",
+  "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过或打回。",
+  en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve or send back.",
 };
 const FOLIO_OUTAGE_PREFIX = "与 Paseo 通信中断：";
 const OUTAGE_REASON_EN: Record<string, string> = {
@@ -118,8 +118,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
     }
     if (task.workflow_state === "failed") {
       candidates.push(item(task, "workflow_failed", {
-        "zh-CN": "流程失败，可以重试当前阶段。",
-        en: "The workflow failed. You can retry the current stage.",
+        "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
+        en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
       }));
     }
     const parked: LocalizedDetail | null = currentRun?.auto_reject_parked === 1
@@ -167,8 +167,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
       candidates.push(item(task, "needs_check", {
-        "zh-CN": "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账（如确认未启动可点击重试）。",
-        en: "After a restart, the original agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation (click retry if you confirm it never started).",
+        "zh-CN": "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
+        en: "After a restart, the original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
       }));
     }
     if (task.status === "awaiting_review") {

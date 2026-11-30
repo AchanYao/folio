@@ -369,6 +369,7 @@ it("keeps comment and reject drafts while the interface language round-trips", a
   expect(button("Send back")).toBeTruthy();
   expect([...document.querySelectorAll(".reject-form .field-label")].some((node) => node.textContent?.trim().startsWith("Send-back reason"))).toBe(true);
   expect(button("重试当前阶段")).toBeUndefined();
+  expect(button("Retry current stage")).toBeUndefined();
 
   await chooseLanguage("zh-CN", topbar());
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe(rejectDraft);

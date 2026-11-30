@@ -229,7 +229,10 @@ describe("project worktree base", () => {
     expect(session.creates[0]?.options.worktree?.base).toBe("origin/dev");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    const parked = desk.store.getTask(taskId)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
+      reason: "沿用工作区重新交付", expectedRunId: parked.current_run_id,
+    })).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_owner");
     expect(session.creates[1]?.options.worktree).toBeUndefined();

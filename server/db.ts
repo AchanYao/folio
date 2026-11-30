@@ -242,6 +242,7 @@ export type StageRunRow = {
   delivered_by: string | null;
   last_message: string | null;
   error: string | null;
+  workspace_restore_suggested?: number;
   paseo_unreachable_at?: string | null;
   paseo_unreachable_reason?: string | null;
   started_at: string;
@@ -249,6 +250,10 @@ export type StageRunRow = {
   updated_at: string;
   auto_reject_parked: number;
 };
+
+export function isUnreconciledRun(run: StageRunRow | null): boolean {
+  return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
+}
 
 export type RunTokenRow = {
   id: string;
@@ -466,6 +471,7 @@ const STAGE_COLUMNS = {
         delivered_by TEXT,
         last_message TEXT,
         error TEXT,
+        workspace_restore_suggested INTEGER NOT NULL DEFAULT 0,
         started_at TEXT NOT NULL,
         finished_at TEXT,
         updated_at TEXT NOT NULL,
@@ -907,6 +913,7 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "paseo_endpoint_generation", "paseo_endpoint_generation INTEGER");
     this.ensureColumn("stage_runs", "workspace_created_by_folio", "workspace_created_by_folio INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("stage_runs", "workspace_creation_nonce", "workspace_creation_nonce TEXT");
+    this.ensureColumn("stage_runs", "workspace_restore_suggested", "workspace_restore_suggested INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("task_links", "unlock_stage_id", "unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL");
     this.ensureColumn("agent_tokens", "scope", "scope TEXT NOT NULL DEFAULT 'task_worker'");
     this.ensureColumn("agent_tokens", "can_approve_human_stages", "can_approve_human_stages INTEGER NOT NULL DEFAULT 0");
@@ -2116,6 +2123,7 @@ export class DeskStore {
         | "delivered_by"
         | "last_message"
         | "error"
+        | "workspace_restore_suggested"
         | "paseo_unreachable_at"
         | "paseo_unreachable_reason"
         | "finished_at"
@@ -2136,7 +2144,7 @@ export class DeskStore {
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ? WHERE id = ?`,
+         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_restore_suggested = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -2163,6 +2171,7 @@ export class DeskStore {
         next.paseo_unreachable_reason ?? null,
         next.workspace_created_by_folio,
         next.workspace_creation_nonce,
+        next.workspace_restore_suggested ?? 0,
         id,
       );
   }

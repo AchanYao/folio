@@ -20,7 +20,7 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   needs_check: "openTheTaskToVerify",
   awaiting_review: "reviewTheDeliveryAndDecide",
   awaiting_delivery: "deliverApproveOrSendBack",
-  workflow_failed: "checkWhyItFailedAnd",
+  workflow_failed: "checkFailureThenSendBack",
   execution_error: "continueInPaseoOrApprove",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
 };

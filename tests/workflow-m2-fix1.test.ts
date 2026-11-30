@@ -128,7 +128,7 @@ describe("workflow M2 review batch 1", () => {
     expect((await load(desk, auth, downstream)).task.workflowState).toBe("waiting_dependencies");
   });
 
-  it("revokes the previous run on retry and rejects a token that dies while the body is in flight", async () => {
+  it("revokes the previous run on same-stage reject and refuses its token", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -142,9 +142,12 @@ describe("workflow M2 review batch 1", () => {
     const detail = await load(desk, auth, taskId);
     session.releaseWait({ status: "idle", error: null, lastMessage: "停了" });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    const reason = "交付需要重做";
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${detail.stages[0]!.id}/reject`, {
+      reason, expectedRunId: detail.runs[0]!.id,
+    })).status).toBe(200);
     const after = await load(desk, auth, taskId);
-    expect(after.runs[0]?.status).toBe("canceled");
+    expect(after.runs[0]?.status).toBe("rejected");
     expect(after.runs.filter((run) => run.status === "running" || run.status === "starting")).toHaveLength(1);
     const rows = desk.store.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").all(hashToken(token)) as Array<{ revoked_at: string | null }>;
     expect(rows[0]?.revoked_at).toBeTruthy();
@@ -154,7 +157,7 @@ describe("workflow M2 review batch 1", () => {
       body: JSON.stringify({ body: "旧令牌评论" }),
     });
     expect(stale.status).toBe(401);
-    expect(desk.store.listComments(taskId)).toHaveLength(0);
+    expect(desk.store.listComments(taskId).map((comment) => comment.body)).toEqual([reason]);
     const current = after.runs.find((run) => run.status === "running" || run.status === "starting");
     expect(desk.store.getTask(taskId)?.current_run_id).toBe(current?.id);
     expect(detail.runs[0]!.id).not.toBe(current?.id);

@@ -259,6 +259,10 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const actor = human(c);
     const body = await readJson(c);
     const expectedRunId = requiredRunId(body.expectedRunId);
+    const expectedUnreconciled = body.expectedUnreconciled;
+    if (expectedUnreconciled !== undefined && typeof expectedUnreconciled !== "boolean") {
+      throw new HttpError(400, "bad_field", "打回草稿的待对账状态需要是布尔值。");
+    }
     const task = requireTask(opts.store, c.req.param("id"));
     if (task.current_stage_id !== c.req.param("stageId")) {
       throw new HttpError(409, "not_current", "只能打回当前阶段。");
@@ -267,7 +271,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       ? c.req.param("stageId")
       : text(body.targetStageId, "打回阶段", 1, 80);
     const reason = text(body.reason, "打回原因", 1, 4000);
-    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId });
+    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId, expectedUnreconciled });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
@@ -288,14 +292,6 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const saved = opts.store.getTaskStage(stage.id);
     if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
     return c.json({ stage: presentTaskStage(saved) });
-  });
-
-  app.post("/api/tasks/:id/retry", async (c) => {
-    const actor = human(c);
-    const body = await readJson(c);
-    const task = requireTask(opts.store, c.req.param("id"));
-    await opts.engine.retryStage(task.id, { kind: "human", name: actor.name }, retryStageOptions(body));
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
   app.get("/api/connections/:id/catalog", async (c) => {
@@ -759,28 +755,6 @@ function requiredRunId(value: unknown): string | null {
   }
   if (value === null || value === "" || value === "none") return null;
   return text(value, "运行", 1, 80);
-}
-
-export function retryStageOptions(body: Record<string, unknown>): {
-  confirmUnreconciled?: boolean;
-  expectedRunId?: string | null;
-  expectedSpawnNonce?: string | null;
-} {
-  if (body.confirmUnreconciled !== undefined && typeof body.confirmUnreconciled !== "boolean") {
-    throw new HttpError(400, "bad_field", "confirmUnreconciled需要是布尔值。");
-  }
-  return {
-    confirmUnreconciled: body.confirmUnreconciled === true,
-    expectedRunId: boundRetryId(body, "expectedRunId", "运行"),
-    expectedSpawnNonce: boundRetryId(body, "expectedSpawnNonce", "spawnNonce"),
-  };
-}
-
-function boundRetryId(body: Record<string, unknown>, key: string, label: string): string | null | undefined {
-  if (!Object.prototype.hasOwnProperty.call(body, key)) return undefined;
-  const value = body[key];
-  if (value === null || value === "") return null;
-  return text(value, label, 1, 200);
 }
 
 export async function persistTaskAttachment(

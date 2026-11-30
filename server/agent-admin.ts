@@ -7,7 +7,7 @@ import { HttpError } from "./errors.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { isTaskLinkDuplicate, maxRejectsOf, parseArchiveFlag, parseCatalogConnectionId, parseStages, relationOf, retryStageOptions, templateIdForNewTask, unlockOf } from "./workflow-api.js";
+import { isTaskLinkDuplicate, maxRejectsOf, parseArchiveFlag, parseCatalogConnectionId, parseStages, relationOf, templateIdForNewTask, unlockOf } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 export type AdminOptions = {
@@ -265,12 +265,6 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
     : text(body.targetStageId, "打回阶段", 1, 80);
   const reason = text(body.reason, "打回原因", 1, 4000);
   await opts.engine.rejectStage(task.id, targetStageId, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { reason, expectedRunId });
-  return opts.store.getTask(task.id) ?? task;
-}
-
-export async function retryTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown> = {}): Promise<TaskRow> {
-  const task = requireTask(opts.store, taskId);
-  await opts.engine.retryStage(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, retryStageOptions(body));
   return opts.store.getTask(task.id) ?? task;
 }
 

@@ -40,6 +40,7 @@ import type {
   WorkflowStageRow,
   WorkflowTemplateRow,
 } from "./db.js";
+import { isUnreconciledRun } from "./db.js";
 
 export function presentTask(row: TaskRow): TaskDto {
   return {
@@ -233,11 +234,12 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     deliveredBy: row.delivered_by,
     lastMessage: row.last_message,
     error: row.error,
+    ...(row.workspace_restore_suggested === 1 ? { workspaceRestoreSuggested: true } : {}),
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     updatedAt: row.updated_at,
     spawnNonce: row.spawn_nonce,
-    unreconciled: row.status === "starting" && row.unreconciled_nonce != null && row.unreconciled_nonce === row.spawn_nonce,
+    unreconciled: isUnreconciledRun(row),
     autoRejectParked: row.auto_reject_parked === 1,
     paseoUnreachableAt: row.paseo_unreachable_at ?? null,
     paseoUnreachableReason: row.paseo_unreachable_reason ?? null,

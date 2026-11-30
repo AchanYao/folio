@@ -3,23 +3,26 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { api } from "../client/src/lib/api.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { EXECUTION_ERROR_HELP, PASEO_UNREACHABLE_BANNER } from "../client/src/lib/labels.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
-import type { AcceptanceAction, InboxItemDto, StageRunDto, TaskDto, TaskStageDto } from "../shared/types.js";
+import type { AcceptanceAction, ActivityDto, InboxItemDto, StageRunDto, TaskDto, TaskStageDto } from "../shared/types.js";
 
 let view: Root | null = null;
 const request = api.request.bind(api);
 
 afterEach(() => {
   api.request = request;
+  api.language = "zh-CN";
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   view?.unmount();
   view = null;
   document.body.replaceChildren();
 });
 
 describe("paseo recovery ui", () => {
-  it("keeps the four workflow controls visible but disabled while communication is interrupted", async () => {
+  it("keeps only the three remaining workflow controls disabled while communication is interrupted", async () => {
     const body = payload();
     body.task.status = "blocked";
     body.task.workflowState = "blocked";
@@ -36,15 +39,17 @@ describe("paseo recovery ui", () => {
 
     expect(document.body.textContent).toContain(PASEO_UNREACHABLE_BANNER);
     expect(document.body.textContent).toContain("通信中断");
-    for (const label of ["通过并推进", "验收完成", "打回重做", "重试当前阶段"]) {
+    for (const label of ["通过并推进", "验收完成", "打回重做"]) {
       const control = button(label);
       expect(control.disabled).toBe(true);
     }
-    await act(async () => { button("重试当前阶段").click(); });
+    expect(document.querySelectorAll(".unavailable-actions button")).toHaveLength(3);
+    expect(document.body.textContent).not.toMatch(/重试当前阶段|重建当前阶段/);
+    await act(async () => { button("打回重做").click(); });
     expect(writes).toEqual([]);
   });
 
-  it("shows the redacted execution error and keeps pass, reject and retry available", async () => {
+  it("shows the redacted execution error and keeps pass and reject available", async () => {
     const body = payload();
     body.task.workflowState = "awaiting_delivery";
     body.runs[0]!.status = "awaiting_delivery";
@@ -61,11 +66,49 @@ describe("paseo recovery ui", () => {
     expect(document.body.textContent).toContain("disk full（/tmp/folio）");
     expect(document.body.textContent).toContain(EXECUTION_ERROR_HELP);
     expect(document.body.textContent).toContain("待人工处理");
-    for (const label of ["通过并推进", "打回重做", "重试当前阶段"]) {
+    for (const label of ["通过并推进", "打回重做"]) {
       expect(button(label).disabled).toBe(false);
     }
-    await act(async () => { button("重试当前阶段").click(); });
-    expect(writes).toEqual([{ path: "/api/tasks/tsk_1/retry", body: {} }]);
+    expect(document.body.textContent).not.toMatch(/重试当前阶段|重建当前阶段/);
+    await act(async () => { button("通过并推进").click(); });
+    expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
+  });
+
+  it.each(["structured", "legacy"])("localizes the %s Workspace restore instruction only in the current action", async (format) => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    const body = payload();
+    body.task.workflowState = "failed";
+    body.task.archiveWorkspaceOnWorkflowComplete = true;
+    const rawError = "Workspace was not found\nPaseo: ワークスペースが見つかりません";
+    const oldHelp = "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。";
+    const storedError = format === "legacy" ? `${rawError}\n${oldHelp}` : rawError;
+    Object.assign(body.runs[0]!, { status: "error", error: storedError });
+    if (format === "structured") body.runs[0]!.workspaceRestoreSuggested = true;
+    body.activity.push({
+      id: "act_failure", taskId: body.task.id, actorType: "system", actorName: "Folio",
+      kind: "stage_failed", body: storedError, createdAt: body.task.createdAt,
+    });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(LanguageProvider, {
+      children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+    })); });
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.querySelector("p")?.textContent).toBe(rawError);
+    expect(panel.textContent).toContain("If this Workspace was archived in Paseo, restore it there before sending back the current stage.");
+    expect(panel.textContent).not.toContain("先在 Paseo 恢复");
+    if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
+    expect(button("Send back").disabled).toBe(false);
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => {
+      select.value = "zh-CN";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(panel.querySelector("p")?.textContent).toBe(rawError);
+    expect(panel.textContent).toContain("请先在 Paseo 恢复后再打回当前阶段重做。");
+    expect(panel.textContent).not.toContain(oldHelp);
+    if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
+    expect(button("打回重做").disabled).toBe(false);
   });
 
   it("keeps final acceptance available after an execution error", async () => {
@@ -85,6 +128,110 @@ describe("paseo recovery ui", () => {
     expect(button("验收完成").disabled).toBe(false);
     await act(async () => { button("验收完成").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
+  });
+
+  it.each([
+    { workflow: "running", status: "starting", unreconciled: true, primary: true, help: "请先在 Paseo 确认远端未启动" },
+    { workflow: "failed", status: "error", unreconciled: false, primary: false, help: "确认后可打回当前或更早阶段重做" },
+    { workflow: "awaiting_delivery", status: "awaiting_delivery", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
+    { workflow: "waiting_human", status: "waiting_human", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
+    { workflow: "blocked", status: "running", unreconciled: false, primary: false, help: "Folio 不会代批" },
+  ] as const)("offers only the relevant actions for $workflow / $status", async ({ workflow, status, unreconciled, primary, help }) => {
+    const body = payload();
+    body.task.workflowState = workflow;
+    body.runs[0]!.status = status;
+    body.runs[0]!.unreconciled = unreconciled;
+    if (unreconciled) {
+      body.runs[0]!.spawnNonce = "nonce_1";
+      body.runs[0]!.paseoAgentId = null;
+    }
+    body.stages.push({ ...body.stages[0]!, id: "stg_next", position: 1, status: "pending" });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+
+    expect(document.querySelector(".decision-panel")?.textContent).toContain(help);
+    expect(document.body.textContent).not.toMatch(/重试|重建当前阶段/);
+    expect(button("打回重做").disabled).toBe(false);
+    const actions = [...document.querySelectorAll(".workflow-controls button")].map((control) => control.textContent?.trim());
+    expect(actions).toEqual(primary ? ["通过并推进", "打回重做"] : ["打回重做"]);
+  });
+
+  it("discards a pending reject when the detail refreshes to a replacement run", async () => {
+    const unreconciled = payload();
+    Object.assign(unreconciled.runs[0]!, { status: "starting", unreconciled: true, spawnNonce: "nonce_1", paseoAgentId: null });
+    const replacement = payload();
+    replacement.task.currentRunId = "run_2";
+    replacement.task.autoRejectCount = 1;
+    replacement.runs = [
+      { ...unreconciled.runs[0]!, status: "rejected", unreconciled: false },
+      { ...replacement.runs[0]!, id: "run_2", attempt: 2 },
+    ];
+    let detail = unreconciled;
+    const writes: { path: string; body: unknown }[] = [];
+    api.request = (async (path, init) => {
+      if (init?.method === "POST") writes.push({ path, body: JSON.parse(String(init.body)) });
+      return detail;
+    }) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("尚待核对");
+    await act(async () => { button("打回重做").click(); });
+    await fillRejectReason("已核实尝试 1 未启动");
+    detail = structuredClone(unreconciled);
+    await act(async () => { view?.render(createElement(TaskDetail, { ...props(), revision: 1 })); });
+    expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("已核实尝试 1 未启动");
+
+    detail = replacement;
+    await act(async () => { view?.render(createElement(TaskDetail, { ...props(), revision: 2 })); });
+    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("正在运行");
+    const staleSubmit = [...document.querySelectorAll("button")].find((control) => control.textContent === "确认打回");
+    await act(async () => { staleSubmit?.click(); });
+    expect(writes).toEqual([]);
+    expect(staleSubmit).toBeUndefined();
+    expect(document.querySelector(".decision-panel [role=status]")?.textContent).toContain("原打回草稿已清除");
+
+    await act(async () => { button("打回重做").click(); });
+    expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("");
+    await fillRejectReason("尝试 2 的产出需要返工");
+    await act(async () => { button("确认打回").click(); });
+    expect(writes).toEqual([{
+      path: "/api/tasks/tsk_1/stages/stg_1/reject",
+      body: { targetStageId: "stg_1", reason: "尝试 2 的产出需要返工", expectedRunId: "run_2", expectedUnreconciled: false },
+    }]);
+  });
+
+  it("discards the unreconciled reject when the same run is adopted", async () => {
+    const pending = payload();
+    Object.assign(pending.runs[0]!, { status: "starting", unreconciled: true, spawnNonce: "nonce_1", paseoAgentId: null });
+    let detail = pending;
+    const writes: unknown[] = [];
+    api.request = (async (_path, init) => {
+      if (init?.method === "POST") writes.push(JSON.parse(String(init.body)));
+      return detail;
+    }) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("尚待核对");
+    await act(async () => { button("打回重做").click(); });
+    await fillRejectReason("尝试 1 未启动");
+
+    detail = payload(); // The directory has now found the original Agent, not a replacement attempt.
+    await act(async () => { view?.render(createElement(TaskDetail, { ...props(), revision: 1 })); });
+    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("正在运行");
+    const staleSubmit = [...document.querySelectorAll("button")].find((control) => control.textContent === "确认打回");
+    await act(async () => { staleSubmit?.click(); });
+    expect(writes).toEqual([]);
+    expect(staleSubmit).toBeUndefined();
+    expect(document.querySelector(".decision-panel [role=status]")?.textContent).toContain("原打回草稿已清除");
+
+    await act(async () => { button("打回重做").click(); });
+    expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("");
+    await fillRejectReason("当前尝试的产出需要返工");
+    await act(async () => { button("确认打回").click(); });
+    expect(writes).toEqual([{
+      targetStageId: "stg_1", reason: "当前尝试的产出需要返工", expectedRunId: "run_1", expectedUnreconciled: false,
+    }]);
   });
 
   it("labels inbox rows for an interrupted Paseo connection and an execution error", async () => {
@@ -131,9 +278,18 @@ describe("paseo recovery ui", () => {
     expect(document.body.textContent).toContain("通信中断");
     expect(document.body.textContent).toContain("待人工处理");
     expect(document.body.textContent).toContain("下一步 · 等待自动查证，恢复后再操作");
-    expect(document.body.textContent).toContain("下一步 · 在 Paseo 继续，或在任务中通过、打回、重试");
+    expect(document.body.textContent).toContain("下一步 · 在 Paseo 继续，或在任务中通过或打回");
   });
 });
+
+async function fillRejectReason(value: string) {
+  const field = document.querySelector<HTMLTextAreaElement>(".reject-form textarea");
+  if (!field) throw new Error("Missing reject reason field");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 function props() {
   return {
@@ -149,7 +305,7 @@ function props() {
   };
 }
 
-function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; artifacts: []; activity: []; associations: []; dispatches: []; stages: TaskStageDto[]; runs: StageRunDto[]; comments: []; attachments: []; links: []; currentWorkspace: null } {
+function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; artifacts: []; activity: ActivityDto[]; associations: []; dispatches: []; stages: TaskStageDto[]; runs: StageRunDto[]; comments: []; attachments: []; links: []; currentWorkspace: null } {
   const createdAt = "2026-11-30T00:00:00.000Z";
   const task: TaskDto = {
     id: "tsk_1",

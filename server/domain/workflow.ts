@@ -5,6 +5,7 @@ import type { TaskDto } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { hashToken, newId } from "../crypto.js";
 import type { DeskStore, ProjectRow, StageRunRow, TaskLinkRow, TaskRow, TaskStageRow } from "../db.js";
+import { isUnreconciledRun } from "../db.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
@@ -39,7 +40,7 @@ const TERMINAL_RUN_STATUS: Record<string, true> = {
   canceled: true,
 };
 const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
-const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账（如确认未启动可点击重试）";
+const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
 const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
 const TITLE_UNITS = 180;
 
@@ -70,7 +71,7 @@ export type WorkflowActor = {
 };
 
 type RunResult = WaitReceipt;
-type StageEnterOptions = { supersede?: boolean; fromQueue?: boolean; deferRemote?: boolean };
+type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean };
 type AgentNote = {
   turnId: string | null;
   updatedAt: string;
@@ -325,7 +326,10 @@ export class WorkflowEngine {
     if (this.store.listTaskStages(taskId).length === 0) {
       throw new HttpError(400, "no_stages", "任务没有流程阶段。");
     }
-    if (task.workflow_state !== "idle" && task.workflow_state !== "failed") {
+    if (task.workflow_state === "failed") {
+      throw new HttpError(409, "send_back_required", "阶段运行已失败，请打回重做。");
+    }
+    if (task.workflow_state !== "idle") {
       throw new HttpError(409, "workflow_busy", "流程已经启动。");
     }
     await this.launch(taskId, actor);
@@ -466,7 +470,7 @@ export class WorkflowEngine {
     await this.deliverStage(taskId, run.id, actor, input);
   }
 
-  async rejectStage(taskId: string, targetStageId: string, actor: WorkflowActor, input: { reason: string; expectedRunId?: string | null }): Promise<void> {
+  async rejectStage(taskId: string, targetStageId: string, actor: WorkflowActor, input: { reason: string; expectedRunId?: string | null; expectedUnreconciled?: boolean }): Promise<void> {
     if (actor.kind !== "human" && actor.allowWorkflowAdmin !== true) {
       throw new HttpError(403, "forbidden", "只有人可以打回阶段。");
     }
@@ -498,7 +502,15 @@ export class WorkflowEngine {
       const freshTarget = this.store.getTaskStage(target.id);
       if (!freshTask || !freshTarget || freshTarget.task_id !== taskId) return null;
       this.assertExpectedRun(freshTask, input.expectedRunId);
-      this.assertPaseoAction(freshTask.current_run_id ? this.store.getStageRun(freshTask.current_run_id) : null, actor);
+      const freshRun = freshTask.current_run_id ? this.store.getStageRun(freshTask.current_run_id) : null;
+      this.assertPaseoAction(freshRun, actor);
+      if (freshRun?.status === "starting" && this.launching.has(freshRun.id)) {
+        throw new HttpError(409, "already_starting", "当前阶段正在启动代理，请等待创建完成或目录对账后再打回。");
+      }
+      // Directory adoption can change what the operator verified without changing the run id.
+      if (input.expectedUnreconciled !== undefined && isUnreconciledRun(freshRun) !== input.expectedUnreconciled) {
+        throw new HttpError(409, "stale_reject_context", "代理的对账状态已变化，请根据当前状态重新决定是否打回。");
+      }
       if (run) {
         this.store.revokeRunTokens(run.id, now);
         this.store.updateStageRun(run.id, {
@@ -676,58 +688,6 @@ export class WorkflowEngine {
     });
     publishComment(saved.comment);
     return { task: presentTask(saved.task), changedFields: saved.changedFields, revisionCommentId: saved.comment.id };
-  }
-
-  async retryStage(
-    taskId: string,
-    actor: WorkflowActor,
-    opts?: { confirmUnreconciled?: boolean; expectedRunId?: string | null; expectedSpawnNonce?: string | null },
-  ): Promise<void> {
-    const task = this.requireTask(taskId);
-    const currentRun = task.current_run_id ? this.store.getStageRun(task.current_run_id) : null;
-    this.assertPaseoAction(currentRun, actor);
-    if (opts?.expectedRunId !== undefined) this.assertExpectedRun(task, opts.expectedRunId);
-    if (currentRun?.status === "starting") {
-      const decision = this.store.transaction(() => {
-        const freshTask = this.store.getTask(taskId);
-        const fresh = freshTask?.current_run_id ? this.store.getStageRun(freshTask.current_run_id) : null;
-        if (!fresh || fresh.id !== currentRun.id || fresh.status !== "starting") return "not_retryable" as const;
-        this.assertPaseoAction(fresh, actor);
-        const unreconciled = fresh.unreconciled_nonce != null && fresh.unreconciled_nonce === fresh.spawn_nonce;
-        if (unreconciled) {
-          if (opts?.confirmUnreconciled !== true) return "confirm_required" as const;
-          if (opts.expectedRunId !== fresh.id || opts.expectedSpawnNonce !== fresh.spawn_nonce) return "stale_run" as const;
-          if (this.launching.has(fresh.id)) return "already_starting" as const;
-          return "allow" as const;
-        }
-        return "already_starting" as const;
-      });
-      if (decision === "confirm_required") {
-        throw new HttpError(400, "confirm_unreconciled_required", "当前代理可能仍在远端运行，请显式确认远端未启动并传入 expectedRunId 与 expectedSpawnNonce 后再重建。");
-      }
-      if (decision === "stale_run") throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
-      if (decision === "already_starting") {
-        throw new HttpError(409, "already_starting", "当前阶段正在启动代理，请等待创建完成或目录对账，不可重复重试");
-      }
-      if (decision !== "allow") throw new HttpError(409, "not_retryable", "只有失败、待交付或受阻的阶段可以重试。");
-      const freshTask = this.requireTask(taskId);
-      const fresh = freshTask.current_run_id ? this.store.getStageRun(freshTask.current_run_id) : null;
-      if (!fresh || !freshTask.current_stage_id) throw new HttpError(409, "no_stage", "任务还没有进入阶段。");
-      const pending = parsePendingSwitch(fresh.pending_switch_json);
-      if (pending) {
-        const stage = this.store.getTaskStage(fresh.task_stage_id);
-        if (!stage || stage.task_id !== taskId) throw new HttpError(409, "no_stage", "任务还没有进入阶段。");
-        await this.continuePendingSwitch(fresh, stage, freshTask, pending);
-        return;
-      }
-      await this.enterStage(taskId, freshTask.current_stage_id, actor, { supersede: true });
-      return;
-    }
-    if (task.workflow_state !== "failed" && task.workflow_state !== "awaiting_delivery" && task.workflow_state !== "blocked") {
-      throw new HttpError(409, "not_retryable", "只有失败、待交付或受阻的阶段可以重试。");
-    }
-    if (!task.current_stage_id) throw new HttpError(409, "no_stage", "任务还没有进入阶段。");
-    await this.enterStage(taskId, task.current_stage_id, actor, { supersede: true });
   }
 
   async evaluateBlockedDependents(sourceTaskId: string): Promise<void> {
@@ -1050,13 +1010,12 @@ export class WorkflowEngine {
       if (!project) return null;
       const now = this.stamp();
       if (options?.fromQueue && task.workflow_state !== "waiting_slot") return null;
-      if (options?.supersede) this.cancelOpenRuns(taskId, now);
       const unmet = this.unmetBlocks(taskId);
       if (unmet.length > 0) {
         this.markWaiting(task, unmet, taskStageId);
         return null;
       }
-      if (!options?.supersede && this.openRuns(taskId).length > 0) return null;
+      if (this.openRuns(taskId).length > 0) return null;
       const materialized = this.materializeStage(task, stage, project, actor, now, true);
       if (!materialized || materialized.kind === "queued") return null;
       return materialized;
@@ -1869,9 +1828,9 @@ export class WorkflowEngine {
 
   private handleCreateFailure(run: StageRunRow, outcome: { kind: "rejected" | "not_sent" | "unknown"; reason: string }, token: string, placement: WorkspacePlacement): void {
     if (outcome.kind === "rejected") {
-      const recovery = placement.mode === "reuse" && this.store.getTask(run.task_id)?.archive_workspace_on_workflow_complete === 1
-        ? "\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。" : "";
-      this.failRun(run, outcome.reason + recovery);
+      const workspaceRestoreSuggested = placement.mode === "reuse"
+        && this.store.getTask(run.task_id)?.archive_workspace_on_workflow_complete === 1;
+      this.failRun(run, outcome.reason, workspaceRestoreSuggested);
       return;
     }
     if (outcome.kind === "not_sent") {
@@ -2346,7 +2305,7 @@ export class WorkflowEngine {
 
   private humanBlockHeld(task: TaskRow): boolean {
     if (task.status !== "blocked") return false;
-    // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才继续挡住重试和 start。
+    // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才会延续到打回重做或 start。
     if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
     return this.store.humanBlockMarked(task.id);
   }
@@ -2358,13 +2317,13 @@ export class WorkflowEngine {
     return label === nonce;
   }
 
-  private failRun(run: StageRunRow, error: string): void {
+  private failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false): void {
     const safe = redactSensitiveText(error, this.bridge.knownSecrets());
     const now = this.stamp();
     const current = this.store.getStageRun(run.id);
     if (!current || current.auto_reject_parked === 1 || TERMINAL_RUN_STATUS[current.status] === true) return;
     const task = this.store.getTask(current.task_id);
-    // 看板上的人工受阻只改 status。写成 failed 之前要记下，否则重试和 start 会把它盖成 in_progress 再结单。
+    // 看板上的人工受阻只改 status。写成 failed 之前要记下，避免打回重做或 start 覆盖后直接结单。
     if (
       task
       && task.status === "blocked"
@@ -2373,7 +2332,7 @@ export class WorkflowEngine {
     ) {
       this.store.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
     }
-    this.store.updateStageRun(current.id, { status: "error", error: safe, finished_at: now, updated_at: now });
+    this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0, finished_at: now, updated_at: now });
     this.advanceTurnGeneration(current.id);
     this.store.revokeRunTokens(current.id, now);
     this.store.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });

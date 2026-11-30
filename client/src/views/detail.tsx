@@ -1,4 +1,4 @@
-import { display, message, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
+import { display, LEGACY_WORKSPACE_RESTORE_SUFFIX, message, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -30,18 +30,21 @@ type DetailPayload = {
   currentWorkspace: CurrentWorkspaceDto | null;
 };
 
-// A receipt is not a new attempt. Ignore unrelated task metadata (comments, edits).
-function retrySnapshot({ task, runs }: DetailPayload) {
-  const latest = runs.filter((run) => run.taskStageId === task.currentStageId).reduce<StageRunDto | undefined>((last, run) => !last || run.attempt > last.attempt ? run : last, undefined);
-  return JSON.stringify([task.currentStageId, task.currentRunId, task.workflowState, latest?.id, latest?.status]);
-}
-
 function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | null, last: StageRunDto | undefined, hasStages: boolean, language: Language, t: Translator) {
   const name = stage?.name ?? t("currentStage");
   if (!hasStages) return { title: task.status === "awaiting_review" ? t("awaitingReviewer", task.reviewerName) : t("taskWithStatus", taskStatusLabel(task.status, language)), detail: task.nextAction || t("thisTaskHasNoWorkflow"), label: t("noWorkflow") };
   if (run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running")) return { title: t("stageConnectionInterrupted", name), detail: t("paseoUnreachableDetail"), label: t("connectionInterrupted") };
-  if (run?.unreconciled) return { title: t("stageNeedsVerification", name), detail: t("itIsUnclearWhetherThe"), label: t("awaitingVerification") };
-  if (task.workflowState === "failed") return { title: t("lastStageRunFailed", name), detail: last?.error || t("checkTheStageConfigurationBefore"), label: t("stopped") };
+  if (run?.unreconciled) return { title: t("stageNeedsVerification", name), detail: t("unreconciledRunHelp"), label: t("awaitingVerification") };
+  if (task.workflowState === "failed") {
+    const error = last?.error ?? "";
+    const legacyRestore = task.archiveWorkspaceOnWorkflowComplete && last?.status === "error"
+      && !last.workspaceRestoreSuggested && error.endsWith(LEGACY_WORKSPACE_RESTORE_SUFFIX);
+    const detail = legacyRestore ? error.slice(0, -LEGACY_WORKSPACE_RESTORE_SUFFIX.length) : error;
+    return {
+      title: t("lastStageRunFailed", name), detail: detail || t("checkTheStageConfigurationBefore"), label: t("stopped"),
+      help: legacyRestore || last?.workspaceRestoreSuggested ? t("restoreWorkspaceBeforeSendBack") : null,
+    };
+  }
   if (run?.autoRejectParked) return { title: t("needsAHumanDecision", name), detail: task.autoRejectCount >= task.maxRejects
     ? t("autoSendBackLimitReached", task.autoRejectCount, task.maxRejects)
     : t("parkedByAutoSendBackLimit"), label: t("needsHuman") };
@@ -84,6 +87,8 @@ const OPEN_RUN: Record<string, true> = {
   awaiting_delivery: true,
 };
 
+type RejectDraft = { taskId: string; stageId: string; expectedRunId: string | null; expectedUnreconciled: boolean; reason: string };
+
 export function TaskDetail({
   taskId,
   projects,
@@ -110,12 +115,10 @@ export function TaskDetail({
   const [data, setData] = useState<DetailPayload | null>(null);
   const [error, setError] = useState<DisplayText | null>(null);
   const [tab, setTab] = useState<Tab>("activity");
-  const [receipt, setReceipt] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
   const [summary, setSummary] = useState("");
-  const [rejecting, setRejecting] = useState(false);
+  const [rejectDraft, setRejectDraft] = useState<RejectDraft | "stale" | null>(null);
   const [targetStageId, setTargetStageId] = useState("");
-  const [reason, setReason] = useState("");
   const [key] = useState(newIdempotencyKey);
   const fetchSeq = useRef(0);
   const suppressWorkspace = useRef(false);
@@ -129,6 +132,12 @@ export function TaskDetail({
     try {
       const payload = await api.request<DetailPayload>(`/api/tasks/${taskId}`);
       if (fetchSeq.current !== seq) return false;
+      const task = payload.task;
+      const run = payload.runs.find((item) => item.id === task.currentRunId);
+      setRejectDraft((draft) => draft && draft !== "stale" && (
+        draft.taskId !== task.id || draft.stageId !== task.currentStageId || draft.expectedRunId !== task.currentRunId
+        || draft.expectedUnreconciled !== Boolean(run?.unreconciled)
+      ) ? "stale" : draft);
       setData(payload);
       if (!held) setWorkspaceHold(false);
       return true;
@@ -144,11 +153,7 @@ export function TaskDetail({
   }, [refreshDetail, revision]);
 
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
-  const awaitingRetry = Boolean(receipt && data && receipt === retrySnapshot(data));
-  useEffect(() => {
-    if (receipt && data && !awaitingRetry) setReceipt(null);
-  }, [receipt, data, awaitingRetry]);
-  const dynamic = awaitingRetry || currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer";
+  const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer";
   useEffect(() => {
     if (!dynamic) return;
     const timer = window.setInterval(() => {
@@ -186,22 +191,25 @@ export function TaskDetail({
     } finally { workflow.end(); }
   }
   async function act(path: string, body?: unknown) {
-    if (awaitingRetry || !workflow.begin()) return;
+    if (!workflow.begin()) return;
     setPosting(true);
     suppressWorkspace.current = true;
     setWorkspaceHold(true);
     fetchSeq.current += 1;
     setError(null);
     let conflict: ApiError | null = null;
+    const action = path.split("/").pop() ?? "";
     try {
       await api.request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
-      if (path.endsWith("/retry") && data) setReceipt(retrySnapshot(data));
-      else notify(message(workflowNotices[path.split("/").pop() ?? ""] ?? "actionSubmitted"));
-      setRejecting(false);
-      setReason("");
+      notify(message(workflowNotices[action] ?? "actionSubmitted"));
+      setRejectDraft(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) conflict = err;
-      else setError(errorText(err));
+      if (err instanceof ApiError && err.status === 409) {
+        conflict = err;
+        if (action === "reject" && (err.code === "stale_reject_context" || err.code === "stale_run" || err.code === "not_current")) {
+          setRejectDraft("stale");
+        }
+      } else setError(errorText(err));
     } finally { setPosting(false); }
     suppressWorkspace.current = false;
     const refreshed = await refreshDetail(false);
@@ -230,7 +238,6 @@ export function TaskDetail({
   const advanceDelivered = Boolean(current?.status === "delivered" && nextPending && task.workflowState === "waiting_human");
   const prior = current ? stages.filter((stage) => stage.position <= current.position) : [];
   const canReject = Boolean(current && stages.length > 0 && REJECT_STATES[task.workflowState]);
-  const unreconciled = run?.unreconciled === true;
   const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
   const workspace = workspaceHold ? null : data.currentWorkspace;
 
@@ -245,13 +252,15 @@ export function TaskDetail({
         <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
       </div>
       <h2 className="break">{task.title}</h2>
-      <section className="decision-panel" data-stopped={!awaitingRetry && task.workflowState === "failed"} aria-label={t("currentAction")}>
+      <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
         <div className="decision-caption"><span>{t("currentAction")}</span><span>{current ? t("stagePosition", current.position + 1, stages.length) : task.projectName}</span></div>
-        <h3>{awaitingRetry ? t("retryPending") : action.title}</h3>
-        <p>{awaitingRetry ? t("retryPendingHelp") : action.detail}</p>
+        <h3>{action.title}</h3>
+        <p>{action.detail}</p>
+        {action.help && <p>{action.help}</p>}
         {posting && <p role="status">{t("submitting")}</p>}
         {error && <p className="note bad" role="alert">{display(error, language)}</p>}
-      <fieldset disabled={workflow.pending || awaitingRetry} aria-busy={workflow.pending} className="workflow-controls">
+        {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
+      <fieldset disabled={workflow.pending} aria-busy={workflow.pending} className="workflow-controls">
       <WorkflowBar
         task={task}
         stageCount={stages.length}
@@ -259,20 +268,20 @@ export function TaskDetail({
         advanceDelivered={advanceDelivered}
         acceptanceAction={data.acceptanceAction}
         canReject={canReject}
-        unreconciled={unreconciled}
         paseoUnreachable={paseoUnreachable}
-        executionError={Boolean(run?.status === "awaiting_delivery" && run.error)}
-        runId={run?.id ?? null}
-        spawnNonce={run?.spawnNonce ?? null}
         summary={summary}
         onSummary={setSummary}
-        rejecting={rejecting}
-        onRejecting={setRejecting}
+        rejectDraft={rejectDraft === "stale" ? null : rejectDraft}
+        onRejectOpen={() => {
+          if (!current) return;
+          if (rejectDraft === "stale") setTargetStageId(prior[0]?.id ?? "");
+          setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
+        }}
+        onRejectClose={() => setRejectDraft(null)}
         prior={prior}
         targetStageId={targetStageId || current?.id || ""}
         onTarget={setTargetStageId}
-        reason={reason}
-        onReason={setReason}
+        onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
         onAct={act}
       />
       </fieldset>
@@ -304,8 +313,8 @@ export function TaskDetail({
         stages={stages}
         runs={data.runs}
         currentStageId={task.currentStageId}
-        currentRunId={awaitingRetry ? null : task.currentRunId}
-        featuredErrorRunId={!awaitingRetry && task.workflowState === "failed" && latest?.error ? latest.id : null}
+        currentRunId={task.currentRunId}
+        featuredErrorRunId={task.workflowState === "failed" && latest?.error ? latest.id : null}
         autoRejectCount={task.autoRejectCount}
         maxRejects={task.maxRejects}
         onResetRejectCount={resetRejectCount}
@@ -314,7 +323,7 @@ export function TaskDetail({
           await api.request(`/api/tasks/${task.id}/stages/${stageId}`, { method: "PATCH", body: JSON.stringify(body) });
           onChanged();
         }}
-        currentLabel={awaitingRetry ? t("waitingForAnUpdate") : action.label}
+        currentLabel={action.label}
       />
       <div className="tabs" role="tablist" aria-label={t("taskSections")}>
         <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>{t("activityComments")}</button>
@@ -350,19 +359,15 @@ function WorkflowBar({
   advanceDelivered,
   acceptanceAction,
   canReject,
-  unreconciled,
   paseoUnreachable,
-  executionError,
-  runId,
-  spawnNonce,
   summary,
   onSummary,
-  rejecting,
-  onRejecting,
+  rejectDraft,
+  onRejectOpen,
+  onRejectClose,
   prior,
   targetStageId,
   onTarget,
-  reason,
   onReason,
   onAct,
 }: {
@@ -372,51 +377,27 @@ function WorkflowBar({
   advanceDelivered: boolean;
   acceptanceAction: AcceptanceAction | null;
   canReject: boolean;
-  unreconciled: boolean;
   paseoUnreachable: boolean;
-  executionError: boolean;
-  runId: string | null;
-  spawnNonce: string | null;
   summary: string;
   onSummary: (value: string) => void;
-  rejecting: boolean;
-  onRejecting: (value: boolean) => void;
+  rejectDraft: RejectDraft | null;
+  onRejectOpen: () => void;
+  onRejectClose: () => void;
   prior: TaskStageDto[];
   targetStageId: string;
   onTarget: (value: string) => void;
-  reason: string;
   onReason: (value: string) => void;
   onAct: (path: string, body?: unknown) => Promise<void>;
 }) {
   const t = useTranslator();
   const state = task.workflowState;
   const outageDescription = useId();
-  const [confirmTarget, setConfirmTarget] = useState<{ runId: string; spawnNonce: string } | null>(null);
-  const confirmActive = Boolean(
-    unreconciled
-    && confirmTarget
-    && runId
-    && spawnNonce
-    && confirmTarget.runId === runId
-    && confirmTarget.spawnNonce === spawnNonce,
-  );
-  useEffect(() => {
-    if (!confirmTarget) return;
-    if (!unreconciled || !runId || !spawnNonce || confirmTarget.runId !== runId || confirmTarget.spawnNonce !== spawnNonce) {
-      setConfirmTarget(null);
-    }
-  }, [confirmTarget, unreconciled, runId, spawnNonce]);
-  const retry = state === "failed" || state === "awaiting_delivery" || state === "blocked" || unreconciled;
   const showReject = canReject && Boolean(task.currentStageId);
   const approval = acceptanceAction?.kind === "approve_final_stage" ? acceptanceAction : null;
   const acceptance = acceptanceAction?.kind === "accept_task" ? acceptanceAction : null;
   const rejectPlain = stageCount === 0 && task.status === "awaiting_review";
   const stageId = approval?.stageId ?? task.currentStageId;
   const showPrimary = Boolean(approval || (stageId && (canAdvance || advanceDelivered)));
-  function cancelReject() {
-    onReason("");
-    onRejecting(false);
-  }
   return (
     <section className="section">
       {paseoUnreachable ? <p className="note" id={outageDescription} role="status">{t("paseoUnreachableBanner")}</p> : null}
@@ -428,9 +409,8 @@ function WorkflowBar({
           <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
           <Button type="button" variant="outline" disabled>{t("accept")}</Button>
           <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
-          <Button type="button" variant="outline" disabled>{t("retryCurrentStage")}</Button>
         </div>
-      ) : (showPrimary || showReject || (retry && !unreconciled)) ? (
+      ) : (showPrimary || showReject) ? (
         <div className="form-grid">
           {showPrimary ? (
             <Field label={t("deliveryOrAcceptanceNote")}>
@@ -438,28 +418,28 @@ function WorkflowBar({
             </Field>
           ) : null}
           <div className="detail-actions">
-            {retry && !unreconciled ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/retry`, {})}>{t("retryCurrentStage")}</Button> : null}
             {(approval || canAdvance || advanceDelivered) && stageId ? (
-              <Button type="button" variant={executionError ? "outline" : "default"} onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
+              <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
                 summary,
                 expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
               })}>{approval ? t("accept") : advanceDelivered ? t("advanceToNextStage") : state === "waiting_timer" ? t("skipWaitAdvance") : t("approveAdvance")}</Button>
             ) : null}
             {showReject ? (
-              <Button type="button" variant="outline" aria-expanded={rejecting} onClick={() => rejecting ? cancelReject() : onRejecting(true)}>{t("sendBack")}</Button>
+              <Button type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={rejectDraft ? onRejectClose : onRejectOpen}>{t("sendBack")}</Button>
             ) : null}
           </div>
         </div>
       ) : null}
-      {!paseoUnreachable && showReject && rejecting && task.currentStageId ? (
+      {!paseoUnreachable && showReject && rejectDraft ? (
         <form className="form-grid reject-form" onSubmit={(event) => {
           event.preventDefault();
           const effectiveTarget = prior.find((stage) => stage.id === targetStageId)?.id;
-          if (!effectiveTarget || !task.currentStageId) return;
-          void onAct(`/api/tasks/${task.id}/stages/${task.currentStageId}/reject`, {
+          if (!effectiveTarget) return;
+          void onAct(`/api/tasks/${rejectDraft.taskId}/stages/${rejectDraft.stageId}/reject`, {
             targetStageId: effectiveTarget,
-            reason,
-            expectedRunId: task.currentRunId,
+            reason: rejectDraft.reason,
+            expectedRunId: rejectDraft.expectedRunId,
+            expectedUnreconciled: rejectDraft.expectedUnreconciled,
           });
         }}>
           <Field label={t("sendBackTo")}>
@@ -467,36 +447,12 @@ function WorkflowBar({
               {prior.map((stage) => <option key={stage.id} value={stage.id}>{stage.position + 1}. {stage.name}</option>)}
             </select>
           </Field>
-          <ConstraintField label={t("sendBackReason")}><textarea required value={reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
+          <ConstraintField label={t("sendBackReason")}><textarea required value={rejectDraft.reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
           <div className="detail-actions">
-            <Button type="button" variant="outline" onClick={cancelReject}>{t("cancel")}</Button>
+            <Button type="button" variant="outline" onClick={onRejectClose}>{t("cancel")}</Button>
             <Button type="submit" variant="danger">{t("confirmSendBack")}</Button>
           </div>
         </form>
-      ) : null}
-      {!paseoUnreachable && retry && unreconciled ? (
-        <div className="form-grid">
-          <Button type="button" variant="outline" onClick={() => {
-            if (runId && spawnNonce) setConfirmTarget({ runId, spawnNonce });
-          }}>{t("recreateCurrentStage")}</Button>
-          {confirmActive && confirmTarget ? (
-            <div className="form-grid">
-              <p className="note">{t("confirmRecreationHelp")}</p>
-              <div className="detail-actions">
-                <Button type="button" variant="danger" onClick={() => {
-                  const target = confirmTarget;
-                  setConfirmTarget(null);
-                  void onAct(`/api/tasks/${task.id}/retry`, {
-                    confirmUnreconciled: true,
-                    expectedRunId: target.runId,
-                    expectedSpawnNonce: target.spawnNonce,
-                  });
-                }}>{t("confirmAgentDidNotStart")}</Button>
-                <Button type="button" variant="ghost" onClick={() => setConfirmTarget(null)}>{t("cancel")}</Button>
-              </div>
-            </div>
-          ) : null}
-        </div>
       ) : null}
       {!paseoUnreachable && (acceptance || rejectPlain) ? (
         <div className="detail-actions">

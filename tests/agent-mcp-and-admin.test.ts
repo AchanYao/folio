@@ -2,6 +2,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { extendedTools, tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
@@ -44,7 +45,6 @@ const ADMIN_TOOLS = [
   "approve_stage",
   "reject_stage",
   "reset_reject_count",
-  "retry_stage",
   "link_tasks",
   "list_connections",
   "ingest_external_event",
@@ -53,6 +53,105 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it.each(["human REST", "admin REST", "admin MCP"] as const)("does not redo a failed later stage via %s start", async (entry) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "流程", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("规划", "agent", 0), stage("开发", "agent", 1)]);
+    const taskId = await makeTask(desk, auth, project, "后续阶段启动失败", template);
+    const admin = await issueToken(desk, auth, await issueIdentity(desk, auth, "调用方"), "admin", "admin", false);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const firstId = desk.store.getTask(taskId)!.current_run_id!;
+    session.failCreate = new Error("第二阶段被 Paseo 拒绝");
+    await desk.engine.deliverStage(taskId, firstId, { kind: "agent", name: "Agent", stageRunId: firstId }, { summary: "规划完成" });
+    session.failCreate = null;
+    const failed = desk.store.getTask(taskId)!;
+    expect(failed.workflow_state).toBe("failed");
+    const before = desk.store.listStageRuns(taskId);
+    expect(before.map(({ status, attempt }) => [status, attempt])).toEqual([["delivered", 1], ["error", 1]]);
+
+    if (entry === "admin MCP") {
+      const start = await rpc(desk, admin, 7, "tools/call", { name: "start_workflow", arguments: { taskId } });
+      expect(toolStatus(start.body)).toBe(409);
+    } else {
+      const start = entry === "human REST"
+        ? await desk.app.request(`http://localhost/api/tasks/${taskId}/start`, authed(auth, { method: "POST", headers: { "x-folio-language": "en" }, body: "{}" }))
+        : await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/start`, {});
+      expect(start.status).toBe(409);
+      expect(await start.json()).toMatchObject({ error: {
+        code: "send_back_required",
+        message: entry === "human REST" ? "Send the failed stage back to redo it." : "阶段运行已失败，请打回重做。",
+      } });
+    }
+    expect(desk.store.getTask(taskId)).toEqual(failed);
+    expect(desk.store.listStageRuns(taskId)).toEqual(before);
+    expect(desk.store.listComments(taskId)).toEqual([]);
+    expect(session.creates).toHaveLength(1);
+
+    const redo = await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/stages/${failed.current_stage_id}/reject`, {
+      reason: "已修复启动条件", expectedRunId: failed.current_run_id,
+    });
+    expect(redo.status).toBe(200);
+    expect(desk.store.getTask(taskId)).toMatchObject({ workflow_state: "running", auto_reject_count: 1 });
+    expect(desk.store.listStageRuns(taskId).at(-1)).toMatchObject({ status: "running", attempt: 2, task_stage_id: failed.current_stage_id });
+    expect(session.creates).toHaveLength(2);
+  });
+
+  it("allows resubmitting the first start request if it was not accepted, but not redoing its failed run via start", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "流程", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("开发", "agent", 0)]);
+    const taskId = await makeTask(desk, auth, project, "首次启动请求", template);
+    const route = `/api/tasks/${taskId}/start`;
+
+    expect((await humanJson(desk, { ...auth, csrf: "expired" }, "POST", route, {})).status).toBe(403);
+    expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.listStageRuns(taskId)).toEqual([]);
+    session.failCreate = new Error("首次运行被 Paseo 拒绝");
+    expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(200);
+    session.failCreate = null;
+    expect(desk.store.getTask(taskId)?.workflow_state).toBe("failed");
+    expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
+    expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(409);
+    expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
+    expect(session.creates).toEqual([]);
+  });
+
+  it("removes the stage retry endpoints and tool for all token scopes without touching the current run", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "流程", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("开发", "agent", 0)]);
+    const taskId = await makeTask(desk, auth, project, "不能阶段重试", template);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const run = desk.store.getTask(taskId)!.current_run_id!;
+    const stageToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    const key = await issueIdentity(desk, auth, "调用方");
+    const admin = await issueToken(desk, auth, key, "admin", "admin", false);
+    const worker = await issueToken(desk, auth, key, "worker", "task_worker", false);
+
+    const human = await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {});
+    const management = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/retry`, {});
+    expect([human.status, management.status]).toEqual([404, 404]);
+    expect(toolNames((await rpc(desk, admin, 1, "tools/list", {})).body)).not.toContain("retry_stage");
+    expect([...tools, ...extendedTools].map((tool) => tool.name)).not.toContain("retry_stage");
+    for (const token of [admin, stageToken, worker]) {
+      const result = await rpc(desk, token, 2, "tools/call", { name: "retry_stage", arguments: { taskId } });
+      expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "没有这个工具：retry_stage" } } });
+    }
+    expect(desk.store.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
+    expect(desk.store.getStageRun(run)?.status).toBe("running");
+    expect(desk.store.activeRunTokens(run)).toHaveLength(1);
+    expect(session.creates).toHaveLength(1);
+  });
+
   it("lets a run token finish its stage over MCP and then revokes that token", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
