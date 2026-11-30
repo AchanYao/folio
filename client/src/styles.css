@@ -381,6 +381,24 @@ select { width: auto; max-width: 100%; }
 .kv { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 8px; font-size: 13px; }
 .activity { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .activity article { border-top: 1px solid hsl(var(--border)); padding-top: 8px; }
+.comment-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.comment-meta { min-width: 0; overflow-wrap: anywhere; }
+.comment-head .comment-meta { padding-block: 5px; }
+.comment-actions { display: flex; flex: none; gap: 6px; }
+.comment-actions .comment-action { width: 28px; height: 28px; padding: 0; color: hsl(var(--muted-foreground)); }
+.comment-action-delete:is(:hover, :focus-visible) { color: hsl(var(--destructive)); border-color: hsl(var(--destructive) / .45); }
+.comment-action-hint {
+  position: fixed;
+  z-index: 31;
+  visibility: hidden;
+  border-radius: var(--radius);
+  padding: 3px 6px;
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+  white-space: nowrap;
+  pointer-events: none;
+}
+.comment-delete-actions { justify-content: flex-end; }
 .activity-markdown { overflow-wrap: anywhere; }
 .activity-markdown > * + * { margin-top: 0.45em; }
 .activity-markdown-html { white-space: pre-wrap; }
@@ -639,6 +657,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 }
 
 @media (max-width: 960px) {
+  .comment-actions .comment-action { width: 44px; height: 44px; }
   .shell { display: flex; flex-direction: column; }
   .main { flex: 1 1 auto; min-height: 0; }
   .rail {

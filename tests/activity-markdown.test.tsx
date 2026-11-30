@@ -38,7 +38,7 @@ it("renders the same Markdown structure in comments and flow records without cha
     "~~~", "  keep indentation", "~~~",
   ].join("\n");
   const rows = await render(markdown, `实现已交付。\n\n${markdown}`);
-  expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
+  expect(rows.map((row) => row.querySelector(".tiny")?.textContent)).toEqual([
     `审阅者 · 评论 · ${formatWhen(commentAt)}`,
     `实现代理 · 流程 · ${formatWhen(flowAt)}`,
   ]);
@@ -87,7 +87,7 @@ it("preserves plain lines and paragraphs, and presents the stored original when 
   expect(comment.querySelectorAll("p > br")).toHaveLength(1);
   expect(flow.querySelector("p")?.textContent).toBe("实现已交付。\n第二行");
   expect(flow.querySelectorAll("p > br")).toHaveLength(1);
-  const edit = [...comment.querySelectorAll("button")].find((el) => el.textContent === "编辑");
+  const edit = comment.querySelector<HTMLButtonElement>('button[aria-label="编辑评论"]');
   await act(async () => edit?.click());
   expect(comment.querySelector("textarea")?.value).toBe(body);
 });

@@ -1,10 +1,13 @@
-import { display, message, type DisplayText } from "@/lib/messages";
+import { display, message, type DisplayText, type Language } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ComponentProps, FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { Pencil, Trash2 } from "lucide-react";
 import type { ActivityDto, CommentDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
@@ -32,7 +35,32 @@ export function ActivityPanel({
   const [error, setError] = useState<DisplayText | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<{ commentId: string; actor: string; body: string } | null>(null);
+  const [deleteError, setDeleteError] = useState<DisplayText | null>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
+  const [hoveredAction, setHoveredAction] = useState<HTMLButtonElement | null>(null);
+  const [focusedAction, setFocusedAction] = useState<HTMLButtonElement | null>(null);
   const rows = timeline(comments, activity).filter((row) => filter === "all" || (filter === "comments" ? row.kind === "comment" : row.kind === "flow"));
+  const hintEvents: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"> = {
+    onPointerEnter(event) {
+      if (event.pointerType !== "touch" && window.matchMedia("(hover: hover)").matches) setHoveredAction(event.currentTarget);
+    },
+    onPointerLeave() { setHoveredAction(null); },
+    onFocus(event) { if (event.currentTarget.matches(":focus-visible")) setFocusedAction(event.currentTarget); },
+    onBlur() { setFocusedAction(null); },
+  };
+
+  function clearActionHint() {
+    setHoveredAction(null);
+    setFocusedAction(null);
+  }
+
+  function changeFilter(next: Filter) {
+    clearActionHint();
+    setFilter(next);
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -63,32 +91,50 @@ export function ActivityPanel({
     } finally { op.end(); }
   }
 
-  async function remove(id: string) {
-    if (!op.begin()) return;
-    setError(null);
+  async function remove() {
+    if (!deleteTarget || !op.begin()) return;
+    setDeleteError(null);
     try {
-      await api.request(`/api/tasks/${taskId}/comments/${id}`, { method: "DELETE" });
+      await api.request(`/api/tasks/${taskId}/comments/${deleteTarget.commentId}`, { method: "DELETE" });
+      deleteTrigger.current = null;
+      setDeleteTarget(null);
       notify(message("commentDeleted"));
       onChanged();
     } catch (err) {
-      setError(errorText(err));
+      setDeleteError(errorText(err));
     } finally { op.end(); }
   }
 
   return (
     <fieldset className="section" disabled={op.pending} aria-busy={op.pending}>
-      <div className="seg" role="group" aria-label={t("timelineFilters")}>
-        <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{t("all")}</button>
-        <button type="button" aria-pressed={filter === "comments"} onClick={() => setFilter("comments")}>{t("comment")}</button>
-        <button type="button" aria-pressed={filter === "flow"} onClick={() => setFilter("flow")}>{t("workflowActivity")}</button>
+      <div ref={filters} className="seg" role="group" aria-label={t("timelineFilters")}>
+        <button type="button" aria-pressed={filter === "all"} onClick={() => changeFilter("all")}>{t("all")}</button>
+        <button type="button" aria-pressed={filter === "comments"} onClick={() => changeFilter("comments")}>{t("comment")}</button>
+        <button type="button" aria-pressed={filter === "flow"} onClick={() => changeFilter("flow")}>{t("workflowActivity")}</button>
       </div>
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div className="activity">
         {rows.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : rows.map((row) => (
           <article key={row.rowKey}>
-            <div className="tiny">{row.actor} · {row.kind === "comment" ? t("comment") : t("workflow")} · {formatWhen(row.at, language)}</div>
+            {row.kind === "comment" ? (
+              <header className="comment-head">
+                <div className="tiny comment-meta">{row.actor} · {t("comment")} · {formatWhen(row.at, language)}</div>
+                {editing !== row.commentId ? (
+                  <div className="comment-actions" role="group" aria-label={t("commentActions")}>
+                    <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action" aria-label={t("editComment")}
+                      onClick={() => { clearActionHint(); setEditing(row.commentId); setDraft(row.body); }}>
+                      <Pencil size={14} aria-hidden="true" />
+                    </Button>
+                    <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action comment-action-delete" aria-label={t("deleteComment")}
+                      onClick={(event) => { clearActionHint(); deleteTrigger.current = event.currentTarget; setDeleteError(null); setDeleteTarget(row); }}>
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
+                  </div>
+                ) : null}
+              </header>
+            ) : <div className="tiny">{row.actor} · {t("workflow")} · {formatWhen(row.at, language)}</div>}
             {row.kind === "comment" && editing === row.commentId ? (
-              <form className="form-grid" onSubmit={(event) => { event.preventDefault(); if (row.commentId) void save(row.commentId); }}>
+              <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void save(row.commentId); }}>
                 <Field label={t("editComment")}><textarea value={draft} onChange={(event) => setDraft(event.target.value)} /></Field>
                 <div className="detail-actions">
                   <Button type="submit" size="sm">{t("save")}</Button>
@@ -96,12 +142,6 @@ export function ActivityPanel({
                 </div>
               </form>
             ) : <ActivityMarkdown body={row.body} />}
-            {row.kind === "comment" && row.commentId && editing !== row.commentId ? (
-              <div className="detail-actions">
-                <Button type="button" size="sm" variant="ghost" onClick={() => { setEditing(row.commentId ?? null); setDraft(row.body); }}>{t("edit")}</Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => { if (row.commentId) void remove(row.commentId); }}>{t("delete")}</Button>
-              </div>
-            ) : null}
           </article>
         ))}
       </div>
@@ -109,14 +149,97 @@ export function ActivityPanel({
         <Field label={t("comment")}><textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("writeToPeopleInLater")} /></Field>
         <Button type="submit">{t("postComment")}</Button>
       </form>
+      {!op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
+        <CommentActionHint focused={focusedAction} hovered={hoveredAction} language={language} />
+      ) : null}
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open && !op.pending) setDeleteTarget(null); }}
+        title={t("deleteComment")}
+        description={t("deleteCommentWarning")}
+        onOpenAutoFocus={(event) => { event.preventDefault(); cancelDelete.current?.focus(); }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const trigger = deleteTrigger.current;
+          if (trigger?.isConnected) trigger.focus();
+          else filters.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+          deleteTrigger.current = null;
+        }}
+      >
+        {deleteTarget ? (
+          <div className="stack">
+            <div className="note">
+              <p className="tiny comment-meta">{deleteTarget.actor}</p>
+              <p className="comment-meta">{deleteTarget.body.length > 160 ? `${deleteTarget.body.slice(0, 160)}…` : deleteTarget.body}</p>
+            </div>
+            {deleteError ? <p className="note bad" role="alert">{display(deleteError, language)}</p> : null}
+            <div className="detail-actions comment-delete-actions">
+              <Button ref={cancelDelete} type="button" variant="outline" disabled={op.pending} onClick={() => setDeleteTarget(null)}>{t("cancel")}</Button>
+              <Button type="button" variant="danger" disabled={op.pending} onClick={() => void remove()}>{t(op.pending ? "deleting" : "confirmCommentDeletion")}</Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
     </fieldset>
   );
+}
+
+function CommentActionHint({ focused, hovered, language }: {
+  focused: HTMLButtonElement | null;
+  hovered: HTMLButtonElement | null;
+  language: Language;
+}) {
+  const hint = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const bubble = hint.current!;
+    const scrollport = (focused ?? hovered)?.closest(".content");
+    const rail = scrollport?.closest(".shell")?.querySelector(".rail");
+    function show(button: HTMLButtonElement | null, selector: string) {
+      if (!button?.isConnected || !button.matches(selector)) return false;
+      const trigger = button.getBoundingClientRect();
+      const port = scrollport?.getBoundingClientRect();
+      const viewport = document.documentElement;
+      const top = Math.max(0, port?.top ?? 0);
+      const left = Math.max(0, port?.left ?? 0);
+      const right = Math.min(viewport.clientWidth, port && scrollport ? port.left + scrollport.clientWidth : viewport.clientWidth);
+      // On narrow layouts the fixed navigation rail covers the bottom of the scrollport.
+      const visibleBottom = rail && getComputedStyle(rail).position === "fixed" ? rail.getBoundingClientRect().top : viewport.clientHeight;
+      const bottom = Math.min(visibleBottom, port && scrollport ? port.top + scrollport.clientHeight : viewport.clientHeight);
+      if (trigger.top < top || trigger.bottom > bottom || trigger.left < left || trigger.right > right) return false;
+
+      // The visible hint repeats the accessible name, without a second announcement.
+      const text = button.getAttribute("aria-label");
+      if (bubble.textContent !== text) bubble.textContent = text;
+      const { width, height } = bubble.getBoundingClientRect();
+      const gap = 4;
+      const below = trigger.bottom + gap;
+      const above = trigger.top - gap - height;
+      const y = below + height <= bottom ? below : above;
+      if (y < top) return false;
+      bubble.style.left = `${Math.max(left, Math.min(trigger.right, right) - width)}px`;
+      bubble.style.top = `${y}px`;
+      return true;
+    }
+    function update() {
+      bubble.style.visibility = show(focused, ":focus-visible") || show(hovered, ":hover") ? "visible" : "hidden";
+    }
+    update();
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [focused, hovered, language]);
+
+  // The timeline scrollport must not clip hints at its edges.
+  return createPortal(<span ref={hint} className="comment-action-hint" aria-hidden="true" />, document.body);
 }
 
 function timeline(comments: CommentDto[], activity: ActivityDto[]) {
   const rows = [
     ...comments.map((item) => ({ rowKey: `c:${item.id}`, commentId: item.id, at: item.createdAt, actor: item.actorName, body: item.body, kind: "comment" as const })),
-    ...activity.map((item) => ({ rowKey: `a:${item.id}`, commentId: null as string | null, at: item.createdAt, actor: item.actorName, body: item.body, kind: "flow" as const })),
+    ...activity.map((item) => ({ rowKey: `a:${item.id}`, at: item.createdAt, actor: item.actorName, body: item.body, kind: "flow" as const })),
   ];
   return rows.sort((left, right) => left.at.localeCompare(right.at));
 }
