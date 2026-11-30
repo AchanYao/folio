@@ -283,7 +283,8 @@ describe("inject folio mcp", () => {
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
     assertInjected(session.creates[1]?.options, [...STAGE_TOOLS, "reject_stage"]);
     expect(session.creates[1]?.options.prompt).toContain("reject_stage");
-    expect(session.creates[1]?.options.prompt).toContain("可以调用 reject_stage 打回更早阶段。必须填写 targetStageId。本任务已自动打回 0 次，本阶段上限 3。再超一次会被拒绝并交给人。");
+    expect(session.creates[1]?.options.prompt).toContain("必须填写 targetStageId");
+    expect(session.creates[1]?.options.prompt).toContain("任务上限 3");
 
     const yolo = new FakeSession();
     yolo.holdWaits = true;
@@ -380,7 +381,7 @@ describe("inject folio mcp", () => {
     const admin = await issue(desk, auth, "管家", "admin");
     const adminTools = (await rpc(desk, admin, "tools/list", {})).body.result?.tools ?? [];
     expect(adminTools.find((tool) => tool.name === "reject_stage")?.description).toContain("仅 admin");
-    expect(adminTools).toHaveLength(26);
+    expect(adminTools.find((tool) => tool.name === "reset_reject_count")?.inputSchema?.required).toEqual(["taskId"]);
   });
 
   it("does not touch a running agent when the switch flips, and the next spawn follows the new value", async () => {

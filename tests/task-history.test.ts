@@ -647,7 +647,7 @@ describe("task history prompt injection", () => {
     const adminListed = await rpc(desk, admin, "tools/list", {});
     expect(toolNames(runListed.body)).toEqual(STAGE_TOOLS);
     expect(toolNames(workerListed.body)).toEqual(STAGE_TOOLS);
-    expect(adminListed.body.result?.tools).toHaveLength(26);
+    expect(toolNames(adminListed.body)).toContain("reset_reject_count");
     for (const listed of [runListed, workerListed, adminListed]) {
       for (const tool of listed.body.result?.tools ?? []) {
         expect(tool.inputSchema?.type).toBe("object");

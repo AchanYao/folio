@@ -594,8 +594,8 @@ describe("unified agent stage", () => {
     const reviewRun = review.runs.find((run) => run.status === "running");
     const reviewStage = review.stages.find((item) => item.name === "审查");
     if (!reviewRun || !reviewStage) throw new Error("missing review");
-    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1 WHERE id = ?").run(taskId);
-    desk.store.db.prepare("UPDATE task_stages SET max_rejects = 1, default_reject_position = 0 WHERE id = ?").run(reviewStage.id);
+    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1, max_rejects = 1 WHERE id = ?").run(taskId);
+    desk.store.db.prepare("UPDATE task_stages SET default_reject_position = 0 WHERE id = ?").run(reviewStage.id);
     const token = desk.store.activeRunTokens(reviewRun.id)[0];
     if (!token) throw new Error("missing review token");
     const creates = session.creates.length;
@@ -969,7 +969,7 @@ function assertKindMapped(before: Array<Record<string, unknown>>, after: Array<R
     const next = after[index];
     if (!next) throw new Error("missing migrated row");
     for (const [key, value] of Object.entries(row)) {
-      if (key === "allow_agent_reject") {
+      if (key === "allow_agent_reject" || key === "max_rejects") {
         expect(Object.hasOwn(next, key), `${String(row.id)}.${key}`).toBe(false);
         continue;
       }

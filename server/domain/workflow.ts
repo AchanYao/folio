@@ -509,10 +509,12 @@ export class WorkflowEngine {
       this.store.insertComment(comment);
       this.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}`);
       this.store.resetTaskStagesFrom(taskId, target.position, now);
-      this.store.updateTask(taskId, { auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
-      if (freshTask.status === "done" || freshTask.workflow_state === "completed") {
-        this.store.updateTask(taskId, { status: "in_progress", updated_at: now });
-      }
+      const reopening = workflowAlreadyDone(freshTask);
+      this.store.updateTask(taskId, {
+        auto_reject_count: reopening ? 1 : freshTask.auto_reject_count + 1,
+        ...(reopening ? { status: "in_progress" as const } : {}),
+        updated_at: now,
+      });
       return this.prepareStageInTx(taskId, target.id, actor);
     });
     publishComment(comment);
@@ -563,14 +565,14 @@ export class WorkflowEngine {
       }
       if (OPEN_RUN_STATUS[freshRun.status] !== true) throw new HttpError(409, "not_active", "这次运行已经结束。");
       const target = resolveAgentRejectTarget(freshStage, this.store.listTaskStages(task.id), input.targetStageId);
-      if (freshTask.auto_reject_count >= freshStage.max_rejects) {
+      if (freshTask.auto_reject_count >= freshTask.max_rejects) {
         const parked = {
           id: newId("cmt"),
           task_id: task.id,
           stage_run_id: freshRun.id,
           actor_type: "system" as const,
           actor_name: "Folio",
-          body: `自动打回已达上限（${freshTask.auto_reject_count}/${freshStage.max_rejects}）。本次未打回。原因：${reason}`,
+          body: `自动打回已达上限（${freshTask.auto_reject_count}/${freshTask.max_rejects}）。本次未打回。原因：${reason}`,
           created_at: now,
         };
         this.store.revokeRunTokens(freshRun.id, now);
@@ -585,7 +587,7 @@ export class WorkflowEngine {
           updated_at: now,
         });
         this.store.insertComment(parked);
-        this.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `自动打回已达上限（${freshTask.auto_reject_count}/${freshStage.max_rejects}）：${reason}`);
+        this.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `自动打回已达上限（${freshTask.auto_reject_count}/${freshTask.max_rejects}）：${reason}`);
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
       const comment = {
@@ -610,11 +612,6 @@ export class WorkflowEngine {
       this.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`);
       this.store.updateTask(task.id, {
         auto_reject_count: freshTask.auto_reject_count + 1,
-        // 计数挂在任务上。内层打回若覆盖更靠后的源，内层一交付就会把外层预算清零。
-        auto_reject_source_stage_id: outerRejectSource(
-          freshStage,
-          freshTask.auto_reject_source_stage_id ? this.store.getTaskStage(freshTask.auto_reject_source_stage_id) : null,
-        ),
         updated_at: now,
       });
       this.store.resetTaskStagesFrom(task.id, target.position, now);
@@ -1210,11 +1207,6 @@ export class WorkflowEngine {
         this.activity(task.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
       }
       this.advanceTurnGeneration(freshRun.id);
-      const humanPass = actor.kind === "human" || actor.allowWorkflowAdmin === true;
-      const sourceDelivered = actor.kind === "agent" && freshTask.auto_reject_source_stage_id === stage.id;
-      if ((humanPass || sourceDelivered) && actor.kind !== "system") {
-        this.store.updateTask(task.id, { auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
-      }
       return {
         taskId: task.id,
         projectId: task.project_id,
@@ -1222,6 +1214,21 @@ export class WorkflowEngine {
         launch,
         dueDelayRunId,
       };
+    });
+  }
+
+  resetRejectCount(taskId: string, actor: WorkflowActor, inputReason?: unknown): TaskRow {
+    if (inputReason !== undefined && (typeof inputReason !== "string" || inputReason.length > 4000)) {
+      throw new HttpError(400, "bad_field", "重置原因须为不超过 4000 字符的文字。");
+    }
+    const reason = inputReason?.trim();
+    return this.store.transaction(() => {
+      const task = this.requireTask(taskId);
+      this.store.updateTask(task.id, { auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: this.stamp() });
+      if (task.auto_reject_count > 0) {
+        this.activity(task.id, actor, "reject_count_reset", `已重置打回次数（${task.auto_reject_count} → 0）。${reason ? `原因：${reason}` : ""}`);
+      }
+      return this.requireTask(taskId);
     });
   }
 
@@ -2502,7 +2509,7 @@ export class WorkflowEngine {
     const aim = target && target.position < stage.position
       ? `省略 targetStageId 会打到「${target.name}」。`
       : "必须填写 targetStageId。";
-    return `可以调用 reject_stage 打回更早阶段。${aim}本任务已自动打回 ${task.auto_reject_count} 次，本阶段上限 ${stage.max_rejects}。再超一次会被拒绝并交给人。`;
+    return `可以调用 reject_stage 打回更早阶段。${aim}本任务已打回 ${task.auto_reject_count} 次，任务上限 ${task.max_rejects}。达到上限后再自动打回会被拒绝并交给人。`;
   }
 
   private linkLine(taskId: string, link: TaskLinkRow, inject: boolean): string {
@@ -2979,11 +2986,6 @@ function resolveAgentRejectTarget(stage: TaskStageRow, stages: TaskStageRow[], r
   const target = stages.find((item) => item.position === stage.default_reject_position);
   if (!target || target.position >= stage.position) throw new HttpError(400, "bad_stage", "只能打回到更早的阶段。");
   return target;
-}
-
-function outerRejectSource(rejecting: TaskStageRow, recorded: TaskStageRow | null): string {
-  if (!recorded || recorded.task_id !== rejecting.task_id || rejecting.position > recorded.position) return rejecting.id;
-  return recorded.id;
 }
 
 function uniqueCandidates(list: ModelCandidate[]): ModelCandidate[] {

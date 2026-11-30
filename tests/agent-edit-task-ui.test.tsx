@@ -111,6 +111,8 @@ describe("agent edit task controls", () => {
       currentStageId: stage.id,
       currentRunId: null,
       autoRejectCount: 0,
+      maxRejects: 3,
+      onResetRejectCount: async () => {},
       onSavePolicy: async (_stageId, body) => {
         saved.push(body);
       },
@@ -168,7 +170,6 @@ function taskStage(allowAgentEditTask: boolean): TaskStageDto {
     waitUntil: null,
     waitUntilTime: null,
     waitTimezone: null,
-    maxRejects: 3,
     defaultRejectPosition: null,
     allowAgentEditTask,
     status: "active",

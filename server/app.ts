@@ -244,6 +244,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       external_namespace: null,
       current_run_id: null,
       auto_reject_count: 0,
+      max_rejects: 3,
       auto_reject_source_stage_id: null,
       created_at: now,
       updated_at: now,
@@ -329,7 +330,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
     }
     const now = new Date().toISOString();
-    opts.store.updateTask(task.id, { status: "done", updated_at: now });
+    opts.store.updateTask(task.id, { status: "done", auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
     record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`);
     await opts.engine.evaluateBlockedDependents(task.id);
     await opts.engine.drainWaitingSlots(task.project_id);

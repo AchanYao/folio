@@ -182,6 +182,7 @@ export type TaskDto = {
   externalRef: string | null;
   externalUrl: string;
   externalSourceId: string | null;
+  maxRejects: number;
   autoRejectCount: number;
   autoRejectSourceStageId: string | null;
   currentStageName?: string | null;
@@ -272,7 +273,6 @@ export type WorkflowStageDto = {
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
-  maxRejects: number;
   defaultRejectPosition: number | null;
   allowAgentEditTask: boolean;
   createdAt: string;
@@ -284,6 +284,7 @@ export type WorkflowTemplateDto = {
   name: string;
   description: string;
   catalogConnectionId: string | null;
+  maxRejects: number;
   createdAt: string;
   updatedAt: string;
   stages: WorkflowStageDto[];
@@ -309,7 +310,6 @@ export type TaskStageDto = {
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
-  maxRejects: number;
   defaultRejectPosition: number | null;
   allowAgentEditTask: boolean;
   status: TaskStageStatus;

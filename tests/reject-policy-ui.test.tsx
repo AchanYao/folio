@@ -69,22 +69,22 @@ describe("reject policy ui", () => {
     });
     expect(document.body.textContent ?? "").not.toContain("允许阶段 Agent 打回前序阶段");
     expect(document.body.textContent ?? "").not.toContain("不允许打回");
-    expect(document.body.textContent ?? "").toContain("自动打回 · 未指定 · 上限 3");
-    expect(document.body.textContent ?? "").toContain("自动打回上限");
+    expect(document.querySelector('[aria-label="模板阶段"] input[type="number"]')).toBeNull();
+    expect((document.querySelector('input[aria-label="自动打回上限"]') as HTMLInputElement).value).toBe("3");
 
     await act(async () => {
       setControl("阶段类型", "delay");
     });
-    expect(document.body.textContent ?? "").not.toContain("自动打回上限");
+    expect(document.querySelector('input[aria-label="自动打回上限"]')).not.toBeNull();
     expect(document.body.textContent ?? "").not.toContain("不允许打回");
 
     await act(async () => {
       setControl("阶段类型", "human_only");
       setControl("模板名称", "无开关");
       setControl("阶段名称", "验收");
+      setControl("自动打回上限", "5");
     });
     expect(document.body.textContent ?? "").not.toContain("保存打回策略");
-    expect(document.body.textContent ?? "").not.toContain("自动打回上限");
     await act(async () => {
       button("创建模板").click();
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -94,13 +94,16 @@ describe("reject policy ui", () => {
     expect(Array.isArray(stages)).toBe(true);
     if (!Array.isArray(stages)) return;
     const first = stages[0] as { kind?: string; maxRejects?: number; defaultRejectPosition?: number | null };
-    expect(first).toMatchObject({ kind: "human_only", maxRejects: 3, defaultRejectPosition: null });
+    expect(created?.body?.maxRejects).toBe(5);
+    expect(first).toMatchObject({ kind: "human_only", defaultRejectPosition: null });
+    expect(first).not.toHaveProperty("maxRejects");
     expect(first).not.toHaveProperty("allowAgentReject");
     expect(JSON.stringify(created?.body)).not.toContain("allowAgentReject");
   });
 
   it("saves a task stage policy without a reject switch", async () => {
-    const saved: Array<{ stageId: string; body: { maxRejects: number; defaultRejectPosition: number | null; allowAgentEditTask: boolean } }> = [];
+    const saved: Array<{ stageId: string; body: { allowAgentEditTask: boolean } }> = [];
+    let resets = 0;
     const host = document.createElement("div");
     document.body.appendChild(host);
     view = createRoot(host);
@@ -111,15 +114,20 @@ describe("reject policy ui", () => {
         currentStageId: "stg_agent",
         currentRunId: null,
         autoRejectCount: 1,
+        maxRejects: 2,
+        onResetRejectCount: async () => { resets += 1; },
         onSavePolicy: async (stageId, body) => {
           saved.push({ stageId, body });
         },
       }));
     });
-    expect(document.body.textContent ?? "").toContain("已用 1 / 3");
+    expect(document.querySelector(".console-top")?.textContent).toContain("打回次数：已用 1 / 2 次");
+    await act(async () => { button("重置打回次数").click(); });
+    expect(resets).toBe(1);
     expect(document.querySelector("form")).toBeNull();
     await act(async () => { button("编辑策略").click(); });
-    await act(async () => { setControl("自动打回上限", "8"); });
+    expect(document.querySelectorAll("form input")).toHaveLength(1);
+    expect(document.querySelector("form select")).toBeNull();
     await act(async () => { button("取消").click(); });
     expect(saved).toEqual([]);
     await act(async () => { button("编辑策略").click(); });
@@ -128,7 +136,7 @@ describe("reject policy ui", () => {
     await act(async () => {
       button("保存阶段策略").click();
     });
-    expect(saved).toEqual([{ stageId: "stg_agent", body: { maxRejects: 3, defaultRejectPosition: 0, allowAgentEditTask: false } }]);
+    expect(saved).toEqual([{ stageId: "stg_agent", body: { allowAgentEditTask: false } }]);
     expect(saved[0]?.body).not.toHaveProperty("allowAgentReject");
 
     await act(async () => {
@@ -144,11 +152,14 @@ describe("reject policy ui", () => {
         currentStageId: "stg_delay",
         currentRunId: null,
         autoRejectCount: 0,
+        maxRejects: 2,
+        onResetRejectCount: async () => {},
         onSavePolicy: async () => {},
       }));
     });
     expect(document.body.textContent ?? "").not.toContain("保存打回策略");
     expect(document.body.textContent ?? "").not.toContain("不允许打回");
+    expect(document.body.textContent ?? "").not.toContain("重置打回次数");
   });
 });
 
@@ -174,7 +185,6 @@ function stage(kind: TaskStageDto["kind"], position: number): TaskStageDto {
     waitUntil: null,
     waitUntilTime: null,
     waitTimezone: null,
-    maxRejects: 3,
     defaultRejectPosition: kind === "agent" ? 0 : null,
     allowAgentEditTask: false,
     status: "active",

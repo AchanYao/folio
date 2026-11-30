@@ -734,6 +734,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .console-frame { border:1px solid hsl(var(--border)); border-radius:10px; overflow:hidden; }
 .console-top,.console-block header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .console-top { padding:14px 22px; border-bottom:1px solid hsl(var(--border)); font-size:16px; }
+.pipeline-top { flex-wrap:wrap; }
 .console-grid { display:grid; grid-template-columns:220px minmax(0,1fr); }
 .console-index { background:hsl(var(--muted) / .55); padding:20px 10px; border-right:1px solid hsl(var(--border)); }
 .console-label { color:hsl(var(--muted-foreground)); font-weight:600; font-size:12px; margin:0 0 12px; }

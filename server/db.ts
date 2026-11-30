@@ -49,6 +49,7 @@ export type TaskRow = {
   created_at: string;
   updated_at: string;
   current_run_id: string | null;
+  max_rejects: number;
   auto_reject_count: number;
   auto_reject_source_stage_id: string | null;
   project_name?: string;
@@ -152,6 +153,7 @@ export type WorkflowTemplateRow = {
   name: string;
   description: string;
   catalog_connection_id: string | null;
+  max_rejects: number;
   created_at: string;
   updated_at: string;
 };
@@ -175,7 +177,6 @@ export type WorkflowStageRow = {
   wait_until_time: string | null;
   wait_timezone: string | null;
   auto_advance: number;
-  max_rejects: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
   created_at: string;
@@ -202,7 +203,6 @@ export type TaskStageRow = {
   wait_until_time: string | null;
   wait_timezone: string | null;
   auto_advance: number;
-  max_rejects: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
   status: TaskStageStatus;
@@ -338,7 +338,6 @@ export type WorkflowStageInput = {
   wait_until_time: string | null;
   wait_timezone: string | null;
   auto_advance: number;
-  max_rejects: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
 };
@@ -373,6 +372,7 @@ type TaskInsert = {
   template_id?: string | null;
   current_stage_id?: string | null;
   workflow_state?: WorkflowState;
+  max_rejects?: number;
   external_ref?: string | null;
   external_url?: string;
   external_source_id?: string | null;
@@ -399,7 +399,6 @@ const STAGE_COLUMNS = {
         wait_until_time TEXT,
         wait_timezone TEXT,
         auto_advance INTEGER NOT NULL DEFAULT 1,
-        max_rejects INTEGER NOT NULL DEFAULT 3,
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -424,7 +423,6 @@ const STAGE_COLUMNS = {
         wait_until_time TEXT,
         wait_timezone TEXT,
         auto_advance INTEGER NOT NULL DEFAULT 1,
-        max_rejects INTEGER NOT NULL DEFAULT 3,
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
@@ -526,6 +524,7 @@ export class DeskStore {
         template_id TEXT,
         current_stage_id TEXT,
         workflow_state TEXT NOT NULL DEFAULT 'idle',
+        max_rejects INTEGER NOT NULL DEFAULT 3,
         external_ref TEXT,
         external_url TEXT NOT NULL DEFAULT '',
         external_source_id TEXT,
@@ -620,6 +619,7 @@ export class DeskStore {
         name TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         catalog_connection_id TEXT,
+        max_rejects INTEGER NOT NULL DEFAULT 3,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -733,6 +733,7 @@ export class DeskStore {
       this.backfillLegacyModelCandidates();
       this.archiveOpenBlockers();
       this.dropAllowAgentRejectColumn();
+      this.migrateRejectBudget();
     });
     apply();
     this.rebuildLegacyStageChecks();
@@ -874,9 +875,7 @@ export class DeskStore {
     this.ensureColumn("task_stages", "wait_until_time", "wait_until_time TEXT");
     this.ensureColumn("task_stages", "wait_timezone", "wait_timezone TEXT");
     this.ensureColumn("stage_runs", "wake_at", "wake_at TEXT");
-    this.ensureColumn("workflow_stages", "max_rejects", "max_rejects INTEGER NOT NULL DEFAULT 3");
     this.ensureColumn("workflow_stages", "default_reject_position", "default_reject_position INTEGER");
-    this.ensureColumn("task_stages", "max_rejects", "max_rejects INTEGER NOT NULL DEFAULT 3");
     this.ensureColumn("task_stages", "default_reject_position", "default_reject_position INTEGER");
     this.ensureColumn("workflow_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("task_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
@@ -948,6 +947,26 @@ export class DeskStore {
         this.db.exec(`ALTER TABLE ${table} DROP COLUMN allow_agent_reject`);
       }
     }
+  }
+
+  private migrateRejectBudget(): void {
+    for (const [owner, stages, foreignKey] of [
+      ["workflow_templates", "workflow_stages", "template_id"],
+      ["tasks", "task_stages", "task_id"],
+    ]) {
+      this.ensureColumn(owner, "max_rejects", "max_rejects INTEGER NOT NULL DEFAULT 3");
+      const columns = this.db.prepare(`PRAGMA table_info(${stages})`).all() as Array<{ name: string }>;
+      if (!columns.some((column) => column.name === "max_rejects")) continue;
+      // The older CHECK constraints (and agent kind aliases) are rebuilt after this transaction.
+      this.db.exec(`
+        UPDATE ${owner} SET max_rejects = MIN(20, MAX(1, COALESCE((
+          SELECT MAX(max_rejects) FROM ${stages}
+          WHERE ${stages}.${foreignKey} = ${owner}.id AND kind IN ('agent', 'agent_auto', 'agent_human')
+        ), 3)));
+        ALTER TABLE ${stages} DROP COLUMN max_rejects;
+      `);
+    }
+    this.db.exec("UPDATE tasks SET auto_reject_source_stage_id = NULL WHERE auto_reject_source_stage_id IS NOT NULL");
   }
 
   private releaseDuplicateExternalTasks(): void {
@@ -1132,8 +1151,8 @@ export class DeskStore {
         `INSERT INTO tasks(
           id, project_id, title, description, status, owner_type, owner_name, owner_agent_key,
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
-          external_ref, external_url, external_source_id, external_namespace, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          external_ref, external_url, external_source_id, external_namespace, max_rejects, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1154,6 +1173,7 @@ export class DeskStore {
         row.external_url ?? "",
         row.external_source_id ?? null,
         row.external_namespace ?? null,
+        row.max_rejects ?? 3,
         row.created_at,
         row.updated_at,
       );
@@ -1563,8 +1583,8 @@ export class DeskStore {
   insertWorkflowTemplate(row: WorkflowTemplateRow, stages?: WorkflowStageInput[]): void {
     const tx = this.db.transaction(() => {
       this.db
-        .prepare("INSERT INTO workflow_templates(id, name, description, catalog_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.name, row.description, row.catalog_connection_id, row.created_at, row.updated_at);
+        .prepare("INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.created_at, row.updated_at);
       if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
     });
     tx();
@@ -1576,6 +1596,7 @@ export class DeskStore {
       name?: string;
       description?: string;
       catalog_connection_id?: string | null;
+      max_rejects?: number;
       updated_at: string;
       stages?: WorkflowStageInput[] | null;
     },
@@ -1585,11 +1606,12 @@ export class DeskStore {
       const current = this.getWorkflowTemplate(id);
       if (!current) return;
       this.db
-        .prepare("UPDATE workflow_templates SET name = ?, description = ?, catalog_connection_id = ?, updated_at = ? WHERE id = ?")
+        .prepare("UPDATE workflow_templates SET name = ?, description = ?, catalog_connection_id = ?, max_rejects = ?, updated_at = ? WHERE id = ?")
         .run(
           patch.name === undefined ? current.name : patch.name,
           patch.description === undefined ? current.description : patch.description,
           patch.catalog_connection_id === undefined ? current.catalog_connection_id : patch.catalog_connection_id,
+          patch.max_rejects ?? current.max_rejects,
           patch.updated_at,
           id,
         );
@@ -1625,8 +1647,8 @@ export class DeskStore {
     let created = false;
     const tx = this.db.transaction(() => {
       const info = this.db
-        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.name, row.description, row.catalog_connection_id, row.created_at, row.updated_at);
+        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.created_at, row.updated_at);
       if (info.changes !== 1) return;
       this.insertWorkflowStageRows(row.id, stages, row.updated_at);
       created = true;
@@ -1640,8 +1662,8 @@ export class DeskStore {
       `INSERT INTO workflow_stages(
         id, template_id, position, name, kind, prompt_template, connection_id, cwd, provider, mode_id,
         thinking_option_id, model_candidates_json, isolate_workspace, delay_seconds, wait_until, wait_until_time,
-        wait_timezone, auto_advance, max_rejects, default_reject_position, allow_agent_edit_task, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        wait_timezone, auto_advance, default_reject_position, allow_agent_edit_task, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const stage of stages) {
       insert.run(
@@ -1663,7 +1685,6 @@ export class DeskStore {
         stage.wait_until_time,
         stage.wait_timezone,
         stage.auto_advance,
-        stage.max_rejects,
         stage.default_reject_position,
         stage.allow_agent_edit_task,
         timestamp,
@@ -1682,23 +1703,20 @@ export class DeskStore {
 
   insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
     const tx = this.db.transaction(() => {
-      let resolved = templateId;
-      if (resolved && !this.getWorkflowTemplate(resolved)) {
-        this.clearProjectDefaultTemplate(resolved);
-        resolved = null;
-      }
-      const stages = resolved ? this.listWorkflowStages(resolved) : [];
-      if (resolved && stages.length === 0) {
+      const template = templateId ? this.getWorkflowTemplate(templateId) : null;
+      if (templateId && !template) this.clearProjectDefaultTemplate(templateId);
+      const stages = template ? this.listWorkflowStages(template.id) : [];
+      if (template && stages.length === 0) {
         throw new HttpError(400, "empty_template", "流程模板没有阶段，不能用来建任务。");
       }
-      this.insertTask({ ...row, template_id: resolved });
-      if (!resolved) return;
+      this.insertTask({ ...row, template_id: template?.id ?? null, max_rejects: template?.max_rejects ?? 3 });
+      if (!template) return;
       const insert = this.db.prepare(
         `INSERT INTO task_stages(
           id, task_id, source_stage_id, position, name, kind, prompt_template, connection_id, cwd, provider,
           mode_id, thinking_option_id, model_candidates_json, isolate_workspace, delay_seconds, wait_until,
-          wait_until_time, wait_timezone, auto_advance, max_rejects, default_reject_position, allow_agent_edit_task, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+          wait_until_time, wait_timezone, auto_advance, default_reject_position, allow_agent_edit_task, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
       );
       for (const stage of stages) {
         insert.run(
@@ -1721,7 +1739,6 @@ export class DeskStore {
           stage.wait_until_time,
           stage.wait_timezone,
           stage.auto_advance,
-          stage.max_rejects,
           stage.default_reject_position,
           stage.allow_agent_edit_task,
           row.created_at,
@@ -2011,24 +2028,11 @@ export class DeskStore {
 
   patchTaskStagePolicy(
     id: string,
-    patch: {
-      max_rejects?: number;
-      default_reject_position?: number | null;
-      allow_agent_edit_task?: number;
-      updated_at: string;
-    },
+    patch: { allow_agent_edit_task: number; updated_at: string },
   ): void {
-    const current = this.getTaskStage(id);
-    if (!current) return;
     this.db
-      .prepare("UPDATE task_stages SET max_rejects = ?, default_reject_position = ?, allow_agent_edit_task = ?, updated_at = ? WHERE id = ?")
-      .run(
-        patch.max_rejects ?? current.max_rejects,
-        patch.default_reject_position === undefined ? current.default_reject_position : patch.default_reject_position,
-        patch.allow_agent_edit_task ?? current.allow_agent_edit_task,
-        patch.updated_at,
-        id,
-      );
+      .prepare("UPDATE task_stages SET allow_agent_edit_task = ?, updated_at = ? WHERE id = ?")
+      .run(patch.allow_agent_edit_task, patch.updated_at, id);
   }
 
   updateStageRun(
@@ -2338,6 +2342,7 @@ export function seedStandardWorkflowTemplate(store: DeskStore): { id: string; cr
       name: STANDARD_TEMPLATE_NAME,
       description: "需求澄清、方案设计、开发实现、独立审查、人工验收。",
       catalog_connection_id: null,
+      max_rejects: 3,
       created_at: now,
       updated_at: now,
     },
@@ -2382,7 +2387,6 @@ function standardStage(
     wait_until_time: null,
     wait_timezone: null,
     auto_advance: 1,
-    max_rejects: 3,
     default_reject_position: defaultRejectPosition,
     allow_agent_edit_task: 0,
   };

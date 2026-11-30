@@ -39,7 +39,9 @@ function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | 
   if (!hasStages) return { title: task.status === "awaiting_review" ? `等待 ${task.reviewerName} 验收` : `任务${STATUS_LABEL[task.status]}`, detail: task.nextAction || "这条任务未挂载流程。", label: "无流程" };
   if (run?.unreconciled) return { title: `${name}的代理状态尚待核对`, detail: "暂不能判断远端是否仍在执行。请先在 Paseo 确认，不要重复启动。", label: "待对账" };
   if (task.workflowState === "failed") return { title: `${name}上次运行失败，流程停在这里`, detail: last?.error || "请检查阶段配置，再决定重试或打回。", label: "已停止" };
-  if (run?.autoRejectParked) return { title: `${name}需要人工决定`, detail: `自动打回已达上限（${task.autoRejectCount}/${stage?.maxRejects}），请选择通过或打回。`, label: "待人工" };
+  if (run?.autoRejectParked) return { title: `${name}需要人工决定`, detail: task.autoRejectCount >= task.maxRejects
+    ? `自动打回已达上限（${task.autoRejectCount}/${task.maxRejects}），请选择通过或打回。`
+    : "此前因自动打回达到上限而挂起。仍需人工通过或打回。", label: "待人工" };
   if (task.workflowState === "waiting_timer" || run?.status === "waiting_timer") return {title: `${name}正在等待定时唤醒`, detail: run?.wakeAt ? `到 ${formatWhen(run.wakeAt)} 自动继续，也可以手动跳过等待。` : "定时等待是正常流程，无需重试。", label: "定时等待"};
   if (task.workflowState === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) return {title: `${name}待补交付`, detail: "代理已停下，回合结束不等于交付。可在 Paseo 继续对话，或在这里通过或打回。", label: "待补交付"};
   const states: Record<WorkflowState, [string,string,string]> = {
@@ -161,6 +163,18 @@ export function TaskDetail({
   }, [data]);
 
   const workflow = usePending();
+  async function resetRejectCount() {
+    if (!data || !workflow.begin()) return;
+    setError(null);
+    try {
+      await api.request(`/api/tasks/${data.task.id}/reject-count/reset`, { method: "POST", body: "{}" });
+      notify("打回次数已重置");
+      await refreshDetail(false);
+      onChanged();
+    } catch (err) {
+      setError(explainError(err));
+    } finally { workflow.end(); }
+  }
   async function act(path: string, body?: unknown) {
     if (awaitingRetry || !workflow.begin()) return;
     setPosting(true);
@@ -273,6 +287,9 @@ export function TaskDetail({
         currentRunId={awaitingRetry ? null : task.currentRunId}
         featuredErrorRunId={!awaitingRetry && task.workflowState === "failed" && latest?.error ? latest.id : null}
         autoRejectCount={task.autoRejectCount}
+        maxRejects={task.maxRejects}
+        onResetRejectCount={resetRejectCount}
+        resetPending={workflow.pending}
         onSavePolicy={async (stageId, body) => {
           await api.request(`/api/tasks/${task.id}/stages/${stageId}`, { method: "PATCH", body: JSON.stringify(body) });
           onChanged();

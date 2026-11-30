@@ -37,7 +37,6 @@ type StageDraft = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   allowAgentEditTask: boolean;
-  maxRejects: number;
   defaultRejectKey: string | null;
   candidates: CandidateDraft[];
   delayMode: DelayMode;
@@ -50,7 +49,7 @@ type StageDraft = {
   waitTimezone: string;
 };
 
-type EditorState = { id: string | null; name: string; description: string; catalogConnectionId: string; stages: StageDraft[] };
+type EditorState = { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
 
 let draftSeq = 0;
 function nextKey(): string {
@@ -186,7 +185,9 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             />
           ) : selected ? <div className="section">
             <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button></div>
-            <p className="muted">{selected.description || "未填写说明"}</p><h3>流程阶段 · {selected.stages.length}</h3>
+            <p className="muted">{selected.description || "未填写说明"}</p>
+            <p>自动打回上限：{selected.maxRejects} 次（整张任务共享）</p>
+            <h3>流程阶段 · {selected.stages.length}</h3>
             {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
           </div> : (
             <div className="empty">
@@ -293,6 +294,11 @@ function TemplateForm({
       setValidationError("模板名称须为 1 到 80 个字符。");
       return;
     }
+    const maxRejects = Number(editor.maxRejects);
+    if (!Number.isInteger(maxRejects) || maxRejects < 1 || maxRejects > 20) {
+      setValidationError("自动打回上限必须是 1 到 20 的整数。");
+      return;
+    }
     const stages = [];
     for (const [position, item] of editor.stages.entries()) {
       try {
@@ -312,6 +318,9 @@ function TemplateForm({
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
         <Field label="说明" hint="选填"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
       </div>
+      <Field label="自动打回上限" hint="整张任务共享。用完后再自动打回会挂起等待人工。人工打回计入次数，但不受上限拦截。">
+        <input aria-label="自动打回上限" className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
+      </Field>
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
           <span>选择宿主机以加载模型列表</span>
@@ -423,7 +432,6 @@ function StageEditor({
           <Button type="button" size="sm" variant="ghost" disabled={!canDelete} onClick={onDelete}>删除</Button>
         </div>
       </div>
-      {agent ? <p className="tiny break">{rejectSummary(stage, earlier)}</p> : null}
       <div className="split stage-pair">
         <Field label="阶段名称" required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
         <Field label="阶段类型" required>
@@ -507,12 +515,6 @@ function StageEditor({
               {followerName ? <p className="tiny">沿用「{followerName}」在本项目的 worktree</p> : null}
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成（默认勾选）</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）</label>
-              <Field label="自动打回上限">
-                <input aria-label="自动打回上限" type="number" min={1} max={20} value={stage.maxRejects} onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (Number.isInteger(next)) onChange({ maxRejects: next });
-                }} />
-              </Field>
               <Field label="默认打回目标">
                 <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
                   <option value="">不指定</option>
@@ -620,15 +622,11 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
   if (followerName) tags.push("沿用 worktree");
   else if (stage.isolateWorkspace) tags.push("worktree");
   if (!stage.autoAdvance) tags.push("不自动推进");
-  tags.push(rejectSummary(stage, earlier));
+  const target = earlier.find((item) => item.key === stage.defaultRejectKey);
+  if (target) tags.push(`默认打回至${target.name || "未命名阶段"}`);
   if (stage.allowAgentEditTask) tags.push("允许改需求");
   if (tags.length === 0) return "高级设置（选填 · 默认继承项目配置）";
   return `高级设置（已覆写：${tags.join(" · ")}）`;
-}
-
-function rejectSummary(stage: StageDraft, earlier: StageDraft[]): string {
-  const target = earlier.find((item) => item.key === stage.defaultRejectKey);
-  return `自动打回 · ${target ? `默认${target.name || "未命名"}` : "未指定"} · 上限 ${stage.maxRejects}`;
 }
 
 function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void }) {
@@ -710,7 +708,6 @@ function blankStage(kind: StageKind): StageDraft {
     isolateWorkspace: false,
     autoAdvance: true,
     allowAgentEditTask: false,
-    maxRejects: 3,
     defaultRejectKey: null,
     candidates: [{ provider: "", modeId: "", thinkingOptionId: "" }],
     delayMode: "relative",
@@ -725,7 +722,7 @@ function blankStage(kind: StageKind): StageDraft {
 }
 
 function blankEditor(): EditorState {
-  return { id: null, name: "", description: "", catalogConnectionId: "", stages: [blankStage("agent")] };
+  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", stages: [blankStage("agent")] };
 }
 
 function fromTemplate(template: WorkflowTemplateDto): EditorState {
@@ -740,6 +737,7 @@ function fromTemplate(template: WorkflowTemplateDto): EditorState {
     id: template.id,
     name: template.name,
     description: template.description,
+    maxRejects: String(template.maxRejects),
     catalogConnectionId: template.catalogConnectionId ?? "",
     stages: withIsolation(stages),
   };
@@ -778,7 +776,6 @@ function fromStage(stage: WorkflowStageDto): StageDraft {
   draft.isolateWorkspace = stage.isolateWorkspace;
   draft.autoAdvance = stage.autoAdvance;
   draft.allowAgentEditTask = stage.allowAgentEditTask;
-  draft.maxRejects = stage.maxRejects;
   draft.candidates = (stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : []).map((item: ModelCandidate) => ({
     provider: item.provider,
     modeId: item.modeId ?? "",
@@ -813,6 +810,7 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
   return {
     name: editor.name.trim(),
     description: editor.description,
+    maxRejects: Number(editor.maxRejects),
     ...catalogConnectionPatch(editor.catalogConnectionId, connectionIds),
     stages,
   };
@@ -822,16 +820,14 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[])
   const name = stage.name.trim();
   if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
   if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
-  if (stage.kind === "agent" && (!Number.isInteger(stage.maxRejects) || stage.maxRejects < 1 || stage.maxRejects > 20)) {
-    throw new Error("自动打回上限必须是 1 到 20 的整数。");
-  }
+  const targetIndex = stage.kind === "agent" ? stages.findIndex((item) => item.key === stage.defaultRejectKey) : -1;
   const base = {
     position,
     name,
     kind: stage.kind,
     promptTemplate: stage.promptTemplate,
     allowAgentEditTask: stage.allowAgentEditTask,
-    ...rejectFields(stage, position, stages),
+    defaultRejectPosition: targetIndex >= 0 && targetIndex < position ? targetIndex : null,
   };
   if (stage.kind === "delay") {
     if (stage.delayMode === "absolute") {
@@ -888,17 +884,6 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[])
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,
-  };
-}
-
-function rejectFields(stage: StageDraft, position: number, stages: StageDraft[]) {
-  if (!Number.isInteger(stage.maxRejects) || stage.maxRejects < 1 || stage.maxRejects > 20) {
-    throw new Error("自动打回上限必须是 1 到 20 的整数。");
-  }
-  const targetIndex = stages.findIndex((item) => item.key === stage.defaultRejectKey);
-  return {
-    maxRejects: stage.maxRejects,
-    defaultRejectPosition: targetIndex >= 0 && targetIndex < position ? targetIndex : null,
   };
 }
 

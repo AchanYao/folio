@@ -66,6 +66,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       name: text(body.name, "模板名", 1, 80),
       description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
+      max_rejects: maxRejectsOf(body.maxRejects),
       created_at: now,
       updated_at: now,
     };
@@ -99,6 +100,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
       description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
+      max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
       updated_at: new Date().toISOString(),
       stages,
     });
@@ -265,13 +267,19 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
+  app.post("/api/tasks/:id/reject-count/reset", async (c) => {
+    const actor = human(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), actor, body.reason)) });
+  });
+
   app.patch("/api/tasks/:id/stages/:stageId", async (c) => {
     human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
     const stage = opts.store.getTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
-    const patch = parseTaskStagePolicy(body, stage, opts.store.listTaskStages(task.id));
+    const patch = parseTaskStagePolicy(body);
     opts.store.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
     const saved = opts.store.getTaskStage(stage.id);
     if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
@@ -405,7 +413,6 @@ export function parseStages(value: unknown): WorkflowStageInput[] {
       wait_until_time: timers.wait_until_time,
       wait_timezone: timers.wait_timezone,
       auto_advance: kind === "delay" ? 1 : autoAdvanceOf(record.autoAdvance),
-      max_rejects: maxRejectsOf(record.maxRejects),
       default_reject_position: defaultRejectPositionOf(record.defaultRejectPosition),
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
     };
@@ -659,7 +666,7 @@ function allowAgentEditTaskOf(value: unknown): number {
   return value ? 1 : 0;
 }
 
-function maxRejectsOf(value: unknown): number {
+export function maxRejectsOf(value: unknown): number {
   if (value === undefined) return 3;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
     throw new HttpError(400, "bad_field", "自动打回上限必须是 1 到 20 的整数。");
@@ -675,30 +682,14 @@ function defaultRejectPositionOf(value: unknown): number | null {
   return value;
 }
 
-export function parseTaskStagePolicy(
-  body: Record<string, unknown>,
-  stage: { position: number },
-  stages: Array<{ position: number }>,
-): { max_rejects?: number; default_reject_position?: number | null; allow_agent_edit_task?: number } {
-  const present = ["maxRejects", "defaultRejectPosition", "allowAgentEditTask"].filter((key) => Object.hasOwn(body, key));
-  if (present.length === 0) throw new HttpError(400, "bad_field", "至少改一项打回策略。");
-  const patch: { max_rejects?: number; default_reject_position?: number | null; allow_agent_edit_task?: number } = {};
-  if (Object.hasOwn(body, "maxRejects")) patch.max_rejects = maxRejectsOf(body.maxRejects);
-  if (Object.hasOwn(body, "allowAgentEditTask")) {
-    if (typeof body.allowAgentEditTask !== "boolean") {
-      throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
-    }
-    patch.allow_agent_edit_task = body.allowAgentEditTask ? 1 : 0;
+function parseTaskStagePolicy(body: Record<string, unknown>): { allow_agent_edit_task: number } {
+  if (Object.hasOwn(body, "maxRejects") || Object.hasOwn(body, "defaultRejectPosition")) {
+    throw new HttpError(400, "bad_field", "打回上限和默认打回目标请在流程模板配置，不支持在任务内修改。");
   }
-  if (Object.hasOwn(body, "defaultRejectPosition")) {
-    const position = defaultRejectPositionOf(body.defaultRejectPosition);
-    if (position !== null) {
-      const target = stages.find((item) => item.position === position);
-      if (!target || position >= stage.position) throw new HttpError(400, "bad_field", "默认打回目标必须是更早的阶段。");
-    }
-    patch.default_reject_position = position;
+  if (typeof body.allowAgentEditTask !== "boolean") {
+    throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
   }
-  return patch;
+  return { allow_agent_edit_task: allowAgentEditTaskOf(body.allowAgentEditTask) };
 }
 
 function flagOf(value: unknown, label: string): number {

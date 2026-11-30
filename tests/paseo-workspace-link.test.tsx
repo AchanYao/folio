@@ -356,6 +356,7 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     externalUrl: "",
     externalSourceId: null,
     autoRejectCount: 0,
+    maxRejects: 3,
     autoRejectSourceStageId: null,
   };
   const stage: TaskStageDto = {
@@ -378,7 +379,6 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     waitUntil: null,
     waitUntilTime: null,
     waitTimezone: null,
-    maxRejects: 3,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
     status: "active",

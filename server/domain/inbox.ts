@@ -50,9 +50,10 @@ export function buildInbox(store: DeskStore): InboxItem[] {
       candidates.push(item(task, "workflow_failed", "流程失败，可以重试当前阶段。"));
     }
     const currentRun = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
-    const currentStage = task.current_stage_id ? store.getTaskStage(task.current_stage_id) : null;
     const parked = currentRun?.auto_reject_parked === 1
-      ? `自动打回已达上限（${task.auto_reject_count}/${currentStage?.max_rejects ?? task.auto_reject_count}），需要人工通过或打回。`
+      ? task.auto_reject_count >= task.max_rejects
+        ? `自动打回已达上限（${task.auto_reject_count}/${task.max_rejects}），需要人工通过或打回。`
+        : "此前因自动打回达到上限而挂起。仍需人工通过或打回。"
       : null;
     if (task.workflow_state === "awaiting_delivery") {
       candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL));

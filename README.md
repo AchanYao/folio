@@ -133,6 +133,8 @@ Start the workflow from the task detail. A human-only stage waits for a person. 
 
 When the last agent stage delivers, `autoAdvance: true` closes the task and `autoAdvance: false` waits for a person. A final human-only stage waits for approval. A final delay stage closes the task when it expires.
 
+Set 「自动打回上限」 once per template (1–20, default 3), and optionally set an earlier default send-back target on each agent stage. New tasks snapshot both; template edits do not change existing tasks. The task detail shows the shared count. Stage-agent requests can use the last available attempt; the next request stops for human action. Manual 「打回重做」 still accepts the current or an earlier stage and counts toward the same total without being blocked by the limit. The count survives stage changes and clears only on task completion or explicit 「重置打回次数」. Resetting the count does not resume a parked run.
+
 The older attach-and-dispatch path, for a task with no workflow:
 
 1. Attach the task to a live session. Attaching does not send a prompt.

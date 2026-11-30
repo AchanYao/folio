@@ -43,6 +43,7 @@ const ADMIN_TOOLS = [
   "start_workflow",
   "approve_stage",
   "reject_stage",
+  "reset_reject_count",
   "retry_stage",
   "link_tasks",
   "list_connections",
@@ -415,7 +416,7 @@ describe("agent mcp and admin", () => {
 
     const listed = await rpc(desk, admin, 4, "tools/list", {});
     const tools = listed.body.result?.tools ?? [];
-    expect(tools).toHaveLength(26);
+    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, ...ADMIN_TOOLS]);
     const required: Record<string, string[]> = {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],
@@ -426,6 +427,7 @@ describe("agent mcp and admin", () => {
       update_task: ["taskId"],
       approve_stage: ["taskId", "stageId"],
       reject_stage: ["taskId", "stageId", "reason"],
+      reset_reject_count: ["taskId"],
       link_tasks: ["taskId", "targetTaskId", "relation"],
       ingest_external_event: ["externalKey", "eventType", "title"],
     };

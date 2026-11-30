@@ -11,3 +11,4 @@ data/**
 *.sqlite-*
 coverage
 HANDOFF.md
+.codegraph/

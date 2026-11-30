@@ -407,6 +407,12 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({ task: presentTask(await rejectTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
   });
 
+  app.post("/api/agent/v1/tasks/:id/reject-count/reset", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), { kind: "agent", name: actor.name }, body.reason)) });
+  });
+
   app.post("/api/agent/v1/tasks/:id/retry", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);

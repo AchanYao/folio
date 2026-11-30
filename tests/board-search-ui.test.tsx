@@ -49,6 +49,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     externalUrl: "",
     externalSourceId: null,
     autoRejectCount: 0,
+    maxRejects: 3,
     autoRejectSourceStageId: null,
     currentStageName: "实现",
     currentStagePosition: 1,

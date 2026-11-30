@@ -64,8 +64,9 @@ export function presentTask(row: TaskRow): TaskDto {
     externalRef: row.external_ref,
     externalUrl: row.external_url,
     externalSourceId: row.external_source_id,
+    maxRejects: row.max_rejects,
     autoRejectCount: row.auto_reject_count,
-    autoRejectSourceStageId: row.auto_reject_source_stage_id,
+    autoRejectSourceStageId: null,
   };
 }
 
@@ -145,6 +146,7 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
     name: row.name,
     description: row.description,
     catalogConnectionId: row.catalog_connection_id,
+    maxRejects: row.max_rejects,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     stages: store.listWorkflowStages(row.id).map(presentWorkflowStage),
@@ -171,7 +173,6 @@ export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
-    maxRejects: row.max_rejects,
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     createdAt: row.created_at,
@@ -200,7 +201,6 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
-    maxRejects: row.max_rejects,
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     status: row.status,

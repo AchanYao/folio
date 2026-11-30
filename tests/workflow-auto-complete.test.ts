@@ -1439,8 +1439,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const project = await makeProject(desk, auth, "触顶受阻", connectionId, 0);
     const templateId = await makeTemplate(desk, auth, [
       stage("开发", "agent_auto", 0),
-      stage("审查", "agent_auto", 1, { maxRejects: 1, defaultRejectPosition: 0 }),
-    ]);
+      stage("审查", "agent_auto", 1, { defaultRejectPosition: 0 }),
+    ], 1);
     const taskId = await makeTask(desk, auth, project, "打回上限不能解阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const devRun = desk.store.getTask(taskId)?.current_run_id ?? "";
@@ -2013,13 +2013,14 @@ async function makeProject(
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
   const needsCatalog = stages.some((item) => {
     if (!item || typeof item !== "object" || !("kind" in item)) return false;
     return item.kind === "agent";
   });
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `自动完成-${stages.length}-${Math.random().toString(36).slice(2, 8)}`,
+    maxRejects,
     ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
     stages,
   });

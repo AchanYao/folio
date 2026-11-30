@@ -109,6 +109,7 @@ export const extendedTools = [
   { name: "create_project", description: "创建项目。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
   { name: "update_project", description: "更新项目。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id"] } },
   { name: "list_templates", description: "列出流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
+  { name: "reset_reject_count", description: "清零任务打回次数，不恢复已挂起的流程。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, reason: { type: "string" } }, required: ["taskId"] } },
   { name: "create_template", description: "创建流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" }, stages: { type: "array" } }, required: ["name", "stages"] } },
   { name: "update_template", description: "更新流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" } }, required: ["id"] } },
   { name: "list_tasks", description: "按条件列出任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, status: { type: "string" }, q: { type: "string" } } } },
