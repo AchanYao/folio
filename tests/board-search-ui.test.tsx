@@ -12,6 +12,7 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

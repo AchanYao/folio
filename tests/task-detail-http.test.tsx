@@ -21,6 +21,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -218,8 +219,9 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   expect(store.getTask(plain.id)).toMatchObject({ title, status: "done" });
   expect(statusBeforeSave).toBe("done");
 
-  await mount(); // A fresh app, not the form's local state.
-  await openBoardTask({ ...plain, title });
+  await mount(); // A fresh app at the same detail URL, not the form's local state.
+  await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(title));
+  expect(window.location.pathname).toBe(`/tasks/${plain.id}`);
   expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成");
   await click(() => button("属性"));
   expect(document.querySelector(".read-values")?.textContent).toContain("状态已完成");

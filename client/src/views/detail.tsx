@@ -130,7 +130,7 @@ export function TaskDetail({
     const seq = ++fetchSeq.current;
     const held = suppressWorkspace.current;
     try {
-      const payload = await api.request<DetailPayload>(`/api/tasks/${taskId}`);
+      const payload = await api.request<DetailPayload>(`/api/tasks/${encodeURIComponent(taskId)}`);
       if (fetchSeq.current !== seq) return false;
       const task = payload.task;
       const run = payload.runs.find((item) => item.id === task.currentRunId);

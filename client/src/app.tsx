@@ -13,6 +13,7 @@ import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
+import { pagePath, parsePagePath, type View } from "@/lib/page-route";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
@@ -22,8 +23,6 @@ import { Login } from "./views/login";
 import { Overview } from "./views/overview";
 import { Schedules } from "./views/schedules";
 import { Templates } from "./views/templates";
-
-type View = "overview" | "board" | "templates" | "events" | "schedules" | "agents";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 
@@ -76,8 +75,8 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const t = useTranslator();
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<View>("overview");
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
+  const { view, taskId } = route;
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
@@ -119,6 +118,29 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
   const composing = useRef(false);
+
+  useEffect(() => {
+    // Desk only mounts after authentication; leave the login URL untouched.
+    function syncRoute() {
+      const { pathname, search, hash } = window.location;
+      const next = parsePagePath(pathname);
+      if (next.pathname !== pathname) {
+        const url = next.pathname === "/" ? "/" : `${next.pathname}${search}${hash}`;
+        window.history.replaceState(window.history.state, "", url);
+      }
+      setRoute(next);
+    }
+    syncRoute();
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  function navigate(nextView: View, nextTaskId: string | null = null) {
+    const current = parsePagePath(window.location.pathname);
+    if (current.view === nextView && current.taskId === nextTaskId) return;
+    window.history.pushState(null, "", pagePath(nextView, nextTaskId));
+    setRoute(parsePagePath(window.location.pathname));
+  }
 
   useEffect(() => {
     if (query.trim() === debouncedQuery.trim()) return;
@@ -267,23 +289,21 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     setProjectId("");
     setOwner("");
     setStatus(next);
-    setTaskId(null);
-    setView("board");
+    navigate("board");
     contentRef.current?.scrollTo({ top: 0 });
   }
 
   function openTask(id: string, trigger?: HTMLElement | null) {
     const focusTarget = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (focusTarget) taskTriggerRef.current = focusTarget;
-    setTaskId(id);
-    setView("board");
+    navigate("board", id);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
 
   function closeTask() {
     const id = taskId;
-    setTaskId(null);
+    navigate("board");
     window.setTimeout(() => {
       const card = id ? document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`) : null;
       if (card) {
@@ -295,8 +315,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   }
 
   function showOnBoard() {
-    setView("board");
-    setTaskId(null);
+    navigate("board");
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
@@ -316,8 +335,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   }
 
   function go(next: View) {
-    setView(next);
-    if (next !== "board") setTaskId(null);
+    navigate(next);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
@@ -463,7 +481,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 inbox={inbox}
                 connections={connections}
                 onOpenTask={openTask}
-                onOpenProject={(id) => { setProjectId(id); setView("board"); setTaskId(null); }}
+                onOpenProject={(id) => { setProjectId(id); showOnBoard(); }}
                 onOpenStatus={openFilteredStatus}
                 onOpenAgents={() => go("agents")}
                 onProjectDeleted={(id) => { if (projectId === id) setProjectId(""); }}

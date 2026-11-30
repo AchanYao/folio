@@ -168,7 +168,7 @@ async function route(
   getVite: () => ViteDevServer | undefined,
 ): Promise<void> {
   const url = req.url?.split("?")[0] ?? "/";
-  if (url.startsWith("/api") || url === "/health") {
+  if (url === "/api" || url.startsWith("/api/") || url === "/health") {
     listener(req, res);
     return;
   }

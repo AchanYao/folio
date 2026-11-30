@@ -47,6 +47,8 @@ npm run demo
 
 Open <http://127.0.0.1:47321>. The passphrase is `demo-owner`.
 
+You can bookmark or share any main page or task detail using the address bar. A recipient with access can open the link directly; signing in or refreshing keeps the destination. Board filters and detail tabs are not part of the link.
+
 - Data is in `data/demo`, separate from `data/desk`
 - The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
 - Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic
