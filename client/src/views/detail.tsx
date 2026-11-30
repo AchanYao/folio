@@ -1,12 +1,12 @@
 import { notify, usePending } from "@/components/ui/feedback";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { STATUS_LABEL, type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowState } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen, newIdempotencyKey } from "@/lib/format";
-import { explainError } from "@/lib/labels";
+import { EXECUTION_ERROR_HELP, PASEO_UNREACHABLE_BANNER, PASEO_UNREACHABLE_DETAIL, explainError } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
@@ -37,12 +37,14 @@ function retrySnapshot({ task, runs }: DetailPayload) {
 function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | null, last: StageRunDto | undefined, hasStages: boolean) {
   const name = stage?.name ?? "当前阶段";
   if (!hasStages) return { title: task.status === "awaiting_review" ? `等待 ${task.reviewerName} 验收` : `任务${STATUS_LABEL[task.status]}`, detail: task.nextAction || "这条任务未挂载流程。", label: "无流程" };
+  if (run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running")) return { title: `${name}与 Paseo 通信中断`, detail: PASEO_UNREACHABLE_DETAIL, label: "通信中断" };
   if (run?.unreconciled) return { title: `${name}的代理状态尚待核对`, detail: "暂不能判断远端是否仍在执行。请先在 Paseo 确认，不要重复启动。", label: "待对账" };
   if (task.workflowState === "failed") return { title: `${name}上次运行失败，流程停在这里`, detail: last?.error || "请检查阶段配置，再决定重试或打回。", label: "已停止" };
   if (run?.autoRejectParked) return { title: `${name}需要人工决定`, detail: task.autoRejectCount >= task.maxRejects
     ? `自动打回已达上限（${task.autoRejectCount}/${task.maxRejects}），请选择通过或打回。`
     : "此前因自动打回达到上限而挂起。仍需人工通过或打回。", label: "待人工" };
   if (task.workflowState === "waiting_timer" || run?.status === "waiting_timer") return {title: `${name}正在等待定时唤醒`, detail: run?.wakeAt ? `到 ${formatWhen(run.wakeAt)} 自动继续，也可以手动跳过等待。` : "定时等待是正常流程，无需重试。", label: "定时等待"};
+  if (task.workflowState === "awaiting_delivery" && run?.error) return { title: `${name}执行报错，待人工处理`, detail: `${run.error} ${EXECUTION_ERROR_HELP}`, label: "待人工处理" };
   if (task.workflowState === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) return {title: `${name}待补交付`, detail: "代理已停下，回合结束不等于交付。可在 Paseo 继续对话，或在这里通过或打回。", label: "待补交付"};
   const states: Record<WorkflowState, [string,string,string]> = {
     idle:["流程尚未启动","准备好后启动第一个阶段。","未启动"], waiting_dependencies:["等待前置依赖","上游交付或完成后会自动继续。","等前置"], waiting_slot:["等待项目并发槽位","空出槽位后继续，不需要重试。","排队中"], blocked:[`${name}受阻，需要确认`,"先在 Paseo 检查当前回合和权限请求，Folio 不会代批。","受阻"], waiting_human:[`${name}等待人工确认`,"检查交付后选择通过、推进或打回。","待人工"], completed:["流程已完成","各阶段的交付和尝试可在下方查看。","已完成"], running: run?.status === "running" ? [`${name}正在运行`,"当前尝试仍在执行，尚无交付结果。","运行中"] : run?.status === "starting" ? [`${name}正在启动`,"代理尚未进入运行状态。","启动中"] : [`${name}等待状态更新`,"尚未确认当前尝试正在执行。","待确认"], failed:["流程失败","","已停止"], awaiting_delivery:["待补交付","","待补交付"],waiting_timer:["定时等待","","定时等待"]
@@ -212,6 +214,7 @@ export function TaskDetail({
   const prior = current ? stages.filter((stage) => stage.position <= current.position) : [];
   const canReject = Boolean(current && stages.length > 0 && REJECT_STATES[task.workflowState]);
   const unreconciled = run?.unreconciled === true;
+  const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
   const workspace = workspaceHold ? null : data.currentWorkspace;
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a,b) => b.attempt - a.attempt)[0];
@@ -240,6 +243,8 @@ export function TaskDetail({
         acceptanceAction={data.acceptanceAction}
         canReject={canReject}
         unreconciled={unreconciled}
+        paseoUnreachable={paseoUnreachable}
+        executionError={Boolean(run?.status === "awaiting_delivery" && run.error)}
         runId={run?.id ?? null}
         spawnNonce={run?.spawnNonce ?? null}
         summary={summary}
@@ -331,6 +336,8 @@ function WorkflowBar({
   acceptanceAction,
   canReject,
   unreconciled,
+  paseoUnreachable,
+  executionError,
   runId,
   spawnNonce,
   summary,
@@ -351,6 +358,8 @@ function WorkflowBar({
   acceptanceAction: AcceptanceAction | null;
   canReject: boolean;
   unreconciled: boolean;
+  paseoUnreachable: boolean;
+  executionError: boolean;
   runId: string | null;
   spawnNonce: string | null;
   summary: string;
@@ -365,6 +374,7 @@ function WorkflowBar({
   onAct: (path: string, body?: unknown) => Promise<void>;
 }) {
   const state = task.workflowState;
+  const outageDescription = useId();
   const [confirmTarget, setConfirmTarget] = useState<{ runId: string; spawnNonce: string } | null>(null);
   const confirmActive = Boolean(
     unreconciled
@@ -393,10 +403,18 @@ function WorkflowBar({
   }
   return (
     <section className="section">
+      {paseoUnreachable ? <p className="note" id={outageDescription} role="status">{PASEO_UNREACHABLE_BANNER}</p> : null}
       {state === "idle" && stageCount > 0 ? (
         <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>启动流程</Button>
       ) : null}
-      {(showPrimary || showReject || (retry && !unreconciled)) ? (
+      {paseoUnreachable ? (
+        <div className="detail-actions unavailable-actions" role="group" aria-label="通信中断期间不可操作" aria-describedby={outageDescription}>
+          <Button type="button" variant="outline" disabled>通过并推进</Button>
+          <Button type="button" variant="outline" disabled>验收完成</Button>
+          <Button type="button" variant="outline" disabled>打回重做</Button>
+          <Button type="button" variant="outline" disabled>重试当前阶段</Button>
+        </div>
+      ) : (showPrimary || showReject || (retry && !unreconciled)) ? (
         <div className="form-grid">
           {showPrimary ? (
             <Field label="交付或验收备注">
@@ -406,7 +424,7 @@ function WorkflowBar({
           <div className="detail-actions">
             {retry && !unreconciled ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/retry`, {})}>重试当前阶段</Button> : null}
             {(approval || canAdvance || advanceDelivered) && stageId ? (
-              <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
+              <Button type="button" variant={executionError ? "outline" : "default"} onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
                 summary,
                 expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
               })}>{approval ? "验收完成" : advanceDelivered ? "进入下一阶段" : state === "waiting_timer" ? "跳过等待并推进" : "通过并推进"}</Button>
@@ -417,7 +435,7 @@ function WorkflowBar({
           </div>
         </div>
       ) : null}
-      {showReject && rejecting && task.currentStageId ? (
+      {!paseoUnreachable && showReject && rejecting && task.currentStageId ? (
         <form className="form-grid reject-form" onSubmit={(event) => {
           event.preventDefault();
           const effectiveTarget = prior.find((stage) => stage.id === targetStageId)?.id;
@@ -440,7 +458,7 @@ function WorkflowBar({
           </div>
         </form>
       ) : null}
-      {retry && unreconciled ? (
+      {!paseoUnreachable && retry && unreconciled ? (
         <div className="form-grid">
           <Button type="button" variant="outline" onClick={() => {
             if (runId && spawnNonce) setConfirmTarget({ runId, spawnNonce });
@@ -464,7 +482,7 @@ function WorkflowBar({
           ) : null}
         </div>
       ) : null}
-      {acceptance || rejectPlain ? (
+      {!paseoUnreachable && (acceptance || rejectPlain) ? (
         <div className="detail-actions">
           {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>验收通过</Button> : null}
           {rejectPlain ? <Button type="button" variant="outline" onClick={() => {

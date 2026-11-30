@@ -411,6 +411,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     spawnNonce: null,
     unreconciled: false,
     autoRejectParked: false,
+    paseoUnreachableAt: null,
+    paseoUnreachableReason: null,
   };
   return {
     task,

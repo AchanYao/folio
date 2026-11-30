@@ -234,6 +234,8 @@ export type StageRunRow = {
   delivered_by: string | null;
   last_message: string | null;
   error: string | null;
+  paseo_unreachable_at?: string | null;
+  paseo_unreachable_reason?: string | null;
   started_at: string;
   finished_at: string | null;
   updated_at: string;
@@ -865,6 +867,8 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "fallback_history_json", "fallback_history_json TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("stage_runs", "spawn_nonce", "spawn_nonce TEXT");
     this.ensureColumn("stage_runs", "unreconciled_nonce", "unreconciled_nonce TEXT");
+    this.ensureColumn("stage_runs", "paseo_unreachable_at", "paseo_unreachable_at TEXT");
+    this.ensureColumn("stage_runs", "paseo_unreachable_reason", "paseo_unreachable_reason TEXT");
     this.ensureColumn("stage_runs", "pending_switch_json", "pending_switch_json TEXT");
     this.ensureColumn("workflow_stages", "delay_seconds", "delay_seconds INTEGER");
     this.ensureColumn("workflow_stages", "wait_until", "wait_until TEXT");
@@ -1969,7 +1973,7 @@ export class DeskStore {
                AND EXISTS (
                  SELECT 1 FROM stage_runs r
                  WHERE r.id = t.current_run_id
-                   AND r.status = 'running'
+                   AND r.status IN ('starting', 'running')
                )
              )
            )${exceptTaskId ? " AND t.id <> ?" : ""}`,
@@ -2057,6 +2061,8 @@ export class DeskStore {
         | "delivered_by"
         | "last_message"
         | "error"
+        | "paseo_unreachable_at"
+        | "paseo_unreachable_reason"
         | "finished_at"
         | "auto_reject_parked"
       >
@@ -2066,12 +2072,16 @@ export class DeskStore {
     if (!current) return;
     const next = { ...current, ...patch };
     if (next.status !== "starting" || next.unreconciled_nonce !== next.spawn_nonce) next.unreconciled_nonce = null;
+    if (next.status !== "starting" && next.status !== "running") {
+      next.paseo_unreachable_at = null;
+      next.paseo_unreachable_reason = null;
+    }
     this.db
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ? WHERE id = ?`,
+         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -2094,6 +2104,8 @@ export class DeskStore {
         next.finished_at,
         next.updated_at,
         next.auto_reject_parked,
+        next.paseo_unreachable_at ?? null,
+        next.paseo_unreachable_reason ?? null,
         id,
       );
   }

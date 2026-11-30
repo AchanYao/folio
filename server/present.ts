@@ -235,6 +235,8 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     spawnNonce: row.spawn_nonce,
     unreconciled: row.status === "starting" && row.unreconciled_nonce != null && row.unreconciled_nonce === row.spawn_nonce,
     autoRejectParked: row.auto_reject_parked === 1,
+    paseoUnreachableAt: row.paseo_unreachable_at ?? null,
+    paseoUnreachableReason: row.paseo_unreachable_reason ?? null,
   };
 }
 

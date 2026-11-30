@@ -643,18 +643,42 @@ describe("agent mcp and admin", () => {
       defaultCwd: "/work/app",
     });
     const downId = ((await downProject.json()) as { project: { id: string } }).project.id;
-    const failed = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
+    const offlineCreates = session.creates.length;
+    const offlineStart = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: downId,
+      title: "离线待恢复",
+      templateId,
+      autoStart: true,
+    });
+    expect(offlineStart.status).toBe(201);
+    const offlineBody = await offlineStart.json() as { started: boolean; startError?: string; task: { id: string; workflowState: string } };
+    expect(offlineBody.task.id).toMatch(/^tsk_/);
+    // A create that was never sent parks the task for recovery instead of failing it: the token stays live and no agent is created.
+    expect(offlineBody.started).toBe(true);
+    expect(offlineBody.task.workflowState).toBe("blocked");
+    expect(offlineBody.startError ?? "").toBe("");
+    expect(session.creates).toHaveLength(offlineCreates);
+    const offlineRun = desk.store.getStageRun(desk.store.getTask(offlineBody.task.id)?.current_run_id ?? "");
+    expect(offlineRun?.status).toBe("starting");
+    expect(offlineRun?.paseo_unreachable_at ?? null).toBeTruthy();
+    expect(desk.store.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);
+
+    // A definitive remote rejection still reports an autoStart failure and keeps the created task.
+    session.failCreate = new Error("远端拒绝创建代理");
+    const failed = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
+      projectId: project,
       title: "启动失败",
       templateId,
       autoStart: true,
     });
+    session.failCreate = null;
     expect(failed.status).toBe(201);
     const failedBody = await failed.json() as { started: boolean; startError?: string; task: { id: string; workflowState: string } };
     expect(failedBody.task.id).toMatch(/^tsk_/);
     expect(failedBody.started).toBe(false);
     expect(failedBody.task.workflowState).toBe("failed");
-    expect(failedBody.startError ?? "").toContain("没有在线");
+    expect(failedBody.startError ?? "").toContain("远端拒绝创建代理");
+    expect(desk.store.getTask(failedBody.task.id)?.workflow_state).toBe("failed");
   });
 
   it("counts a full slot as an accepted autoStart", async () => {

@@ -507,7 +507,7 @@ describe("unified agent stage", () => {
     expect(session.creates).toHaveLength(3);
   });
 
-  it("switches or fails a parked agent on quota errors and reoccupies a slot for a permission", async () => {
+  it("switches a parked agent on quota, parks an exhausted candidate with its token, and reoccupies a slot for a permission", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -533,14 +533,25 @@ describe("unified agent stage", () => {
     const failedTask = await startAgent(failedDesk, failedAuth, failedSession, ["omp/viate/grok-4.7"]);
     failedSession.releaseWait({ status: "idle", error: null, lastMessage: "停" });
     await until(async () => (await load(failedDesk, failedAuth, failedTask)).task.workflowState === "awaiting_delivery");
+    const failedRun = failedDesk.store.getTask(failedTask)?.current_run_id ?? "";
+    const failedTokens = failedDesk.store.activeRunTokens(failedRun).map((row) => row.id);
+    expect(failedTokens).toHaveLength(1);
     const failedAgent = failedSession.agents[0];
     if (!failedAgent) throw new Error("missing agent");
     failedAgent.status = "error";
     failedAgent.lastError = "429 insufficient_quota";
     failedAgent.updatedAt = "2026-11-23T02:00:00.000Z";
     failedSession.emitAgents();
-    await until(async () => (await load(failedDesk, failedAuth, failedTask)).task.workflowState === "failed");
-    expect((await load(failedDesk, failedAuth, failedTask)).runs[0]?.status).toBe("error");
+    await until(() => (failedDesk.store.getStageRun(failedRun)?.error ?? null) !== null);
+    const exhausted = await load(failedDesk, failedAuth, failedTask);
+    expect(exhausted.task.workflowState).toBe("awaiting_delivery");
+    expect(exhausted.runs[0]?.status).toBe("awaiting_delivery");
+    expect(failedDesk.store.getStageRun(failedRun)).toMatchObject({
+      status: "awaiting_delivery",
+      error: "429 insufficient_quota",
+      candidate_index: 0,
+    });
+    expect(failedDesk.store.activeRunTokens(failedRun).map((row) => row.id)).toEqual(failedTokens);
 
     const permissionSession = new FakeSession();
     permissionSession.holdWaits = true;

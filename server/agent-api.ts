@@ -289,7 +289,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/accept", (c) => {
-    actorOf(c);
+    const actor = actorOf(c);
+    if (actor.kind === "agent" && actor.scope === "admin") {
+      const runId = opts.store.getTask(c.req.param("id"))?.current_run_id;
+      if (runId && opts.store.getStageRun(runId)?.paseo_unreachable_at) {
+        throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
+      }
+    }
     throw new HttpError(403, "human_accept_required", "验收只能由人在界面上完成。");
   });
 

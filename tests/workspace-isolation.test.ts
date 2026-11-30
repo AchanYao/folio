@@ -225,8 +225,10 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[3]?.options.workspaceId).toBe("ws_dev");
     expect(session.creates[3]?.options.worktree).toBeUndefined();
 
+    const parkedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
+    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
     await until(() => session.creates.length === 5);
     expect(session.creates[4]?.options.workspaceId).toBe("ws_dev");
@@ -262,7 +264,7 @@ describe("workspace isolation save and runtime", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(session.creates[0]?.options.worktree?.mode).toBe("branch-off");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_owner");
@@ -284,9 +286,11 @@ describe("workspace isolation save and runtime", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(previous.creates[0]?.options.worktree?.mode).toBe("branch-off");
     previous.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
 
     await retarget(desk, auth, connectionId);
+    // 待交付的运行不会因为换端点被终结；重试要复用的 worktree 钉在旧端点，
+    // 这是确定的配置失败，不是可恢复的断线，所以必须失败且不落到新主机上。
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
     expect(next.creates).toHaveLength(0);
     expect(next.refreshCalls).toBe(0);
@@ -316,7 +320,12 @@ describe("workspace isolation save and runtime", () => {
     await retarget(desk, auth, connectionId);
     next.agents = [sampleAgent({ id: previous.creates[0]!.agentId, workspaceId: "ws_unrelated" })];
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
-    await deliverCurrent(desk, taskId);
+    const delivered = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${previous.creates[0]!.options.env!.FOLIO_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ summary: "原代理交付" }),
+    });
+    expect(delivered.status).toBe(200);
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
     expect((await load(desk, auth, taskId)).runs.at(-1)?.error).toContain("端点已变更");
@@ -362,7 +371,7 @@ describe("workspace isolation save and runtime", () => {
     expect((await load(desk, auth, taskId)).runs.at(-1)?.error).toContain("端点已变更");
   });
 
-  it("does not use a late quota receipt to query or rebuild on the retargeted host", async () => {
+  it("holds the run on a late quota receipt after a retarget, without querying or rebuilding on the new host", async () => {
     const previous = new FakeSession();
     previous.holdWaits = true;
     const next = new FakeSession();
@@ -376,12 +385,19 @@ describe("workspace isolation save and runtime", () => {
     ]);
     const taskId = await makeTask(desk, auth, project, "重建换端点", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const originalTokens = desk.store.activeRunTokens(runId).map((row) => row.id);
+    expect(originalTokens).toHaveLength(1);
     await retarget(desk, auth, connectionId);
+    // 端点变了不等于已经终结：已经在跑的运行保留原样，等恢复后查证。
     previous.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: null });
-    await until(() => next.refreshCalls > 0 || desk.store.getTask(taskId)?.workflow_state === "failed");
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "blocked");
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
+    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", error: null, candidate_index: 0 });
+    expect(desk.store.getStageRun(runId)?.paseo_unreachable_at).toBeTruthy();
+    expect(desk.store.activeRunTokens(runId).map((row) => row.id)).toEqual(originalTokens);
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
-    expect((await load(desk, auth, taskId)).runs.at(-1)?.error).toContain("端点已变更");
   });
 
   it("reuses the owner worktree when a 429 replacement fails and the stage is retried", async () => {

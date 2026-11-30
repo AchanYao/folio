@@ -1,7 +1,7 @@
-import { createPaseoApi, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
+import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
-import { explainConnectError, isCapabilityError } from "./explain.js";
+import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import {
   createDaemonSchedule,
@@ -26,14 +26,16 @@ import {
  * `@getpaseo/client/internal/daemon-client` because `applyAgentConfig` is not
  * on the public client. Permission answers stay with the human inside Paseo. This adapter never sends one.
  */
+export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
+
 export type DeskSession = {
   connect(): Promise<void>;
   close(): Promise<void>;
-  getConnectionState(): { status: string; reason?: string };
+  getConnectionState(): DeskConnectionState;
   getServerId?(): string | null;
   listAgents(): Promise<NormalizedAgent[]>;
   subscribeAgents(
-    onAgents: (agents: NormalizedAgent[]) => void,
+    onAgents: (agents: NormalizedAgent[], complete?: boolean) => void,
     onSubscription: (phase: "healthy" | "error", warning?: string) => void,
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
@@ -244,6 +246,8 @@ type DirectoryPage = {
 export class OfficialSession implements DeskSession {
   compatWarning: string | null = null;
   private includeBackground = true;
+  private connectionSample: ConnectionState | undefined;
+  private connectionEpoch = 0;
 
   constructor(
     private client: PaseoClient,
@@ -271,8 +275,15 @@ export class OfficialSession implements DeskSession {
     return this.client.close();
   }
 
-  getConnectionState(): { status: string; reason?: string } {
-    return this.client.getConnectionState();
+  getConnectionState(): DeskConnectionState {
+    // SDK 0.17.1 replaces the state object at each transition. A different
+    // connected sample still invalidates in-flight reads if polling missed the gap.
+    const state = this.client.getConnectionState();
+    if (state !== this.connectionSample) {
+      this.connectionSample = state;
+      this.connectionEpoch += 1;
+    }
+    return { ...state, epoch: this.connectionEpoch };
   }
 
   getServerId(): string | null {
@@ -285,7 +296,7 @@ export class OfficialSession implements DeskSession {
     return this.readPages(false);
   }
 
-  async subscribeAgents(onAgents: (agents: NormalizedAgent[]) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
+  async subscribeAgents(onAgents: (agents: NormalizedAgent[], complete?: boolean) => void, onSubscription: (phase: "healthy" | "error", warning?: string) => void): Promise<() => Promise<void>> {
     let page: DirectoryPage;
     try {
       page = await this.readSubscribed(true);
@@ -325,7 +336,7 @@ export class OfficialSession implements DeskSession {
         } else {
           return;
         }
-        onAgents([...map.values()]);
+        onAgents([...map.values()], false);
       },
       error: () => onSubscription("error"),
     });
@@ -335,9 +346,12 @@ export class OfficialSession implements DeskSession {
   }
 
   async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
+    // Public handle refresh issues a daemon `fetch_agent_request`; it never
+    // falls back to the client's last snapshot. `null` means the daemon does
+    // not have this agent, not that this adapter lacks a cached copy.
     const handle = this.client.agents.ref(agentId);
     const result = await handle.refresh();
-    if (!result?.agent) return null;
+    if (!result) return null;
     return normalizeAgent(result.agent as RawAgentSnapshot);
   }
 
@@ -402,7 +416,8 @@ export class OfficialSession implements DeskSession {
     try {
       await daemon.applyAgentConfig(agentId, config);
       return;
-    } catch {
+    } catch (error) {
+      if (commandFailureKind(error) !== "rejected") throw error;
       await daemon.setAgentModel(agentId, modelId);
       if (config.thinkingOptionId) await daemon.setAgentThinkingOption(agentId, config.thinkingOptionId);
       if (config.modeId) await daemon.setAgentMode(agentId, config.modeId);

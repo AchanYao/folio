@@ -228,7 +228,7 @@ describe("project worktree base", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(session.creates[0]?.options.worktree?.base).toBe("origin/dev");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_owner");

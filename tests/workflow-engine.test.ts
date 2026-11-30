@@ -19,6 +19,27 @@ afterEach(async () => {
 });
 
 describe("workflow engine", () => {
+  it("holds the run, original token and slot when the wait loses its transport", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    session.waitForFinish = async () => { throw new Error("Transport closed (code 1006)"); };
+    const desk = await bootFlow(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7"]);
+    await until(() => desk.store.getTask(taskId)?.status === "blocked");
+    const task = desk.store.getTask(taskId)!;
+    const run = desk.store.getStageRun(task.current_run_id!)!;
+    const originalToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    expect({
+      task: [task.status, task.workflow_state],
+      run: [run.status, run.error],
+      slots: desk.store.countRunningTasks(task.project_id),
+      tokenRevokedAt: desk.store.findRunTokenByHash(hashToken(originalToken))?.revoked_at,
+      creates: session.creates.length,
+      remote: session.agents[0]?.status,
+    }).toEqual({ task: ["blocked", "blocked"], run: ["running", null], slots: 1, tokenRevokedAt: null, creates: 1, remote: "running" });
+  });
+
   it("omits tool preapprovals for an unattended mode, which omp rejects", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
@@ -224,7 +245,7 @@ describe("workflow engine", () => {
     expect(tokens.some((row) => row.token_hash === hashToken(session.creates[1]?.options.env?.FOLIO_TOKEN ?? "") && !row.revoked_at)).toBe(true);
   });
 
-  it("fails closed when every candidate hits a quota error or the error is not a quota error", async () => {
+  it("parks an execution error when candidates are exhausted or the error is not a quota error", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await bootFlow(session);
@@ -233,11 +254,12 @@ describe("workflow engine", () => {
     session.releaseWait({ status: "error", error: "429", lastMessage: null });
     await until(() => session.switches.length === 1);
     session.releaseWait({ status: "error", error: "too many requests", lastMessage: null });
-    await until(async () => (await load(desk, auth, exhausted)).task.workflowState === "failed");
+    await until(async () => (await load(desk, auth, exhausted)).task.workflowState !== "running");
+    expect((await load(desk, auth, exhausted)).task.workflowState).toBe("awaiting_delivery");
     expect(session.switches).toHaveLength(1);
     expect((await load(desk, auth, exhausted)).runs[0]?.candidateIndex).toBe(1);
     let inbox = await (await desk.app.request("http://localhost/api/inbox", authed(auth))).json() as { items: Array<{ taskId: string; reason: string }> };
-    expect(inbox.items.some((item) => item.taskId === exhausted && item.reason === "workflow_failed")).toBe(true);
+    expect(inbox.items.some((item) => item.taskId === exhausted && item.reason === "execution_error")).toBe(true);
 
     const plain = new FakeSession();
     plain.holdWaits = true;
@@ -245,11 +267,12 @@ describe("workflow engine", () => {
     const otherAuth = await login(other.app, other.passphrase);
     const plainId = await startSingle(other, otherAuth, plain, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"]);
     plain.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-    await until(async () => (await load(other, otherAuth, plainId)).task.workflowState === "failed");
+    await until(async () => (await load(other, otherAuth, plainId)).task.workflowState !== "running");
+    expect((await load(other, otherAuth, plainId)).task.workflowState).toBe("awaiting_delivery");
     expect(plain.switches).toEqual([]);
     expect(plain.creates).toHaveLength(1);
     inbox = await (await other.app.request("http://localhost/api/inbox", authed(otherAuth))).json() as { items: Array<{ taskId: string; reason: string }> };
-    expect(inbox.items.some((item) => item.taskId === plainId && item.reason === "workflow_failed")).toBe(true);
+    expect(inbox.items.some((item) => item.taskId === plainId && item.reason === "execution_error")).toBe(true);
   });
 
   it("switches only once when waitForFinish and an agent update report the same 429", async () => {

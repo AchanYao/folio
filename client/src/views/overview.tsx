@@ -19,6 +19,8 @@ const inboxNext: Record<InboxItemDto["reason"], string> = {
   awaiting_review: "查看交付并作出决定",
   awaiting_delivery: "补交付，或在任务中通过或打回",
   workflow_failed: "检查失败原因并决定是否重试",
+  execution_error: "在 Paseo 继续，或在任务中通过、打回、重试",
+  paseo_unreachable: "等待自动查证，恢复后再操作",
 };
 
 export function Overview({

@@ -252,7 +252,7 @@ describe("agent reject policy", () => {
       releaseInspect = resolve;
     });
     const creates = session.creates.length;
-    session.releaseWait({ status: "error", error: "审查进程崩了", lastMessage: null });
+    session.releaseWait({ status: "error", error: "审查进程崩了", lastMessage: "不应写入已交还给人的运行", turnId: "turn_review" });
     await untilMicrotask(() => session.refreshCalls === 1);
     const blocked = await mcp(desk, token, "tools/call", {
       name: "reject_stage",
@@ -267,6 +267,7 @@ describe("agent reject policy", () => {
     const parked = desk.store.getStageRun(task?.current_run_id ?? "");
     expect(parked?.status).toBe("waiting_human");
     expect(parked?.auto_reject_parked).toBe(1);
+    expect(parked?.last_message).toBeNull();
     expect(task?.workflow_state).toBe("waiting_human");
     expect(task?.status).toBe("awaiting_review");
     expect(task?.auto_reject_count).toBe(1);

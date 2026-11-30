@@ -40,7 +40,13 @@ export const RUN_STATUS_LABEL: Record<StageRunStatus, string> = {
   canceled: "已取消",
 };
 
+export const PASEO_UNREACHABLE_BANNER = "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。";
+export const PASEO_UNREACHABLE_DETAIL = "Folio 尚未收到当前运行的远端状态。";
+export const EXECUTION_ERROR_HELP = "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。";
+
 export function inboxBadge(item: InboxItemDto): string {
+  if (item.reason === "paseo_unreachable") return "通信中断";
+  if (item.reason === "execution_error") return "待人工处理";
   if (item.reason === "awaiting_delivery") return "待补交付";
   if (item.reason === "permission") return "权限阻塞";
   if (item.reason === "workflow_failed") return "流程失败";

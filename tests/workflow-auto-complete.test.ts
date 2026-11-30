@@ -619,8 +619,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
 
     const failedId = await makeTask(desk, auth, project, "失败", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${failedId}/start`, {})).status).toBe(200);
-    session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
+    const failedRun = desk.store.getTask(failedId)?.current_run_id ?? "";
+    endAgentForRun(session, desk, failedRun);
     await until(async () => (await load(desk, auth, failedId)).task.workflowState === "failed");
+    expect(desk.store.getStageRun(failedRun)).toMatchObject({ status: "error" });
+    expect(desk.store.getStageRun(failedRun)?.error ?? "").toContain("归档");
+    expect(liveTokens(desk, failedId)).toBe(0);
+    session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
+    expect(desk.store.getTask(failedId)?.workflow_state).toBe("failed");
     expect(desk.store.getTask(failedId)?.status).not.toBe("done");
 
     const openId = await makeTask(desk, auth, project, "前序未完", await makeTemplate(desk, auth, [
@@ -1648,12 +1654,15 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
       expect(marked.status).toBe(200);
       expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: failedRun });
-      session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
+      endAgentForRun(session, desk, failedRun);
       await until(() => desk.store.getTask(taskId)?.workflow_state === "failed");
       expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: failedRun });
       expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
       expect(desk.store.humanBlockMarked(taskId)).toBe(true);
       expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
+      // 失败之后才到达的报错回执不能改写已经终结的运行。
+      session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
+      expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
       return { taskId, failedRun, stageId: desk.store.listTaskStages(taskId)[0]!.id };
     }
 
@@ -1663,10 +1672,11 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const plainId = await makeTask(desk, auth, project, "纯失败", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${plainId}/start`, {})).status).toBe(200);
     const plainFailed = desk.store.getTask(plainId)?.current_run_id ?? "";
-    session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
+    endAgentForRun(session, desk, plainFailed);
     await until(() => desk.store.getTask(plainId)?.workflow_state === "failed");
     expect(desk.store.getTask(plainId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: plainFailed });
     expect(desk.store.humanBlockMarked(plainId)).toBe(false);
+    session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     expect(session.pendingWaitCount()).toBe(0);
 
     const retried = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/retry`, {});
@@ -2161,6 +2171,16 @@ function stringField(value: unknown, key: string): string {
 function liveTokens(desk: OpenedDesk, taskId: string): number {
   const row = desk.store.db.prepare("SELECT COUNT(*) AS n FROM run_tokens WHERE task_id = ? AND revoked_at IS NULL").get(taskId) as { n: number };
   return row.n;
+}
+
+/** 真正的远端终结：目录里的代理已归档，运行必须写成失败，而不是待交付。 */
+function endAgentForRun(session: FakeSession, desk: OpenedDesk, runId: string): void {
+  const agentId = desk.store.getStageRun(runId)?.paseo_agent_id ?? "";
+  const agent = session.agents.find((item) => item.id === agentId);
+  if (!agent) throw new Error(`missing remote agent for ${runId}`);
+  agent.archivedAt = "2026-11-23T06:00:00.000Z";
+  agent.updatedAt = "2026-11-23T06:00:00.000Z";
+  session.emitAgents();
 }
 
 async function until(ready: () => boolean | Promise<boolean>): Promise<void> {

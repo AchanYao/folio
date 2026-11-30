@@ -342,6 +342,8 @@ export type StageRunDto = {
   spawnNonce: string | null;
   unreconciled: boolean;
   autoRejectParked: boolean;
+  paseoUnreachableAt: string | null;
+  paseoUnreachableReason: string | null;
   paseoWorkspaceId: string | null;
 };
 
@@ -565,7 +567,7 @@ export type InboxItemDto = {
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
   detail: string;
   updatedAt: string;
   stageKind: StageKind | null;
@@ -590,6 +592,8 @@ export const INBOX_LABEL: Record<InboxItemDto["reason"], string> = {
   awaiting_review: "待验收",
   awaiting_delivery: "待交付",
   workflow_failed: "流程失败",
+  execution_error: "待人工处理",
+  paseo_unreachable: "通信中断",
 };
 
 export const DISPATCH_LABEL: Record<DispatchState, string> = {
