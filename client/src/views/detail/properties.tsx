@@ -44,6 +44,7 @@ export function PropertiesPanel({
   const [error, setError] = useState<string | null>(null);
   const op = usePending();
   const [editing, setEditing] = useState(false);
+  const [statusEdit, setStatusEdit] = useState<string | null>(null);
   const locked = stages.length > 0 && (task.status === "done" || task.workflowState === "completed");
   const liveAgents = connections.flatMap((connection) =>
     connection.freshness === "live" ? connection.agents.map((agent) => ({ connection, agent })) : [],
@@ -64,7 +65,7 @@ export function PropertiesPanel({
       nextAction: form.get("nextAction"),
       acceptanceCriteria: form.get("acceptanceCriteria"),
     };
-    if (!locked && form.get("status")) body.status = form.get("status");
+    if (!locked && statusEdit && statusEdit !== task.status) body.status = statusEdit;
     if (!op.begin()) return;
     setError(null);
     try {
@@ -102,7 +103,8 @@ export function PropertiesPanel({
           </Field>
           {locked ? <p className="tiny">已完成的流程任务不能从看板上改状态。要重开，请打回阶段。</p> : (
             <Field label="状态">
-              <select name="status" defaultValue={task.status}>
+              <select name="status" value={statusEdit ?? task.status} onChange={(event) => setStatusEdit(event.target.value === task.status ? null : event.target.value)}>
+                {task.status === "done" ? <option value="done" disabled>{STATUS_LABEL.done}（当前）</option> : null}
                 {TASK_STATUSES.filter((status) => status !== "done").map((status) => (
                   <option key={status} value={status} disabled={stages.length > 0 && status === "awaiting_review"}>
                     {STATUS_LABEL[status]}{stages.length > 0 && status === "awaiting_review" ? "（由流程推进）" : ""}
@@ -118,7 +120,7 @@ export function PropertiesPanel({
         <Field label="说明"><textarea name="description" defaultValue={task.description} /></Field>
         <Field label="验收标准"><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? "保存中…" : "保存修改"}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setError(null); }}>取消</Button></div>
-      </form> : <div className="section"><div className="pool-head"><h3>任务属性</h3><Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>编辑属性</Button></div>
+      </form> : <div className="section"><div className="pool-head"><h3>任务属性</h3><Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>编辑属性</Button></div>
         <dl className="read-values">{[["项目", task.projectName], ["状态", STATUS_LABEL[task.status]], ["负责人", task.ownerName], ["验收人", task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
         {[["说明",task.description],["下一步",task.nextAction],["验收标准",task.acceptanceCriteria]].map(([label,value]) => <div key={label}><h3>{label}</h3><p className="break">{value || "未填写"}</p></div>)}
       </div>}

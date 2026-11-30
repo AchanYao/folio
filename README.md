@@ -143,7 +143,7 @@ The older attach-and-dispatch path, for a task with no workflow:
    - `permission`: the task is blocked, and you are told to handle it in Paseo
    - `error`: the task is blocked
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
-5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress.
+5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
 Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
 
