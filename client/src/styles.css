@@ -762,7 +762,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .decision-caption, .inbox-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .decision-caption, .inbox-reason, .inbox-next { font-size:13px; color:hsl(var(--muted-foreground)); }
 .inbox-next { margin-top:4px; }
-.console-grid > .stage-box { align-content:start; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }
+/* Keep native details expansion out of fieldset grid row sizing in WebKit. */
+.console-grid > .stage-box { display:flex; flex-direction:column; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }
 .template-stage-index button { overflow-wrap:anywhere; }
 .console-block { margin-top:22px; }
 .console-block header { margin-bottom:8px; }
