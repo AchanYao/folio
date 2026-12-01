@@ -23,10 +23,9 @@ const MIME_BY_EXT: Record<string, string> = {
   ".json": "application/json",
 };
 
-const HELP = `用法:
-  folioctl upload <taskId> <filePath> [--filename <name>] [--mime <type>]
-  folioctl download <taskId> <attachmentId> [-o|--output <path>] [--force]
-  folioctl --help
+const UPLOAD_ARGS = "upload <taskId> <filePath> [--filename <name>] [--mime <type>]";
+const DOWNLOAD_ARGS = "download <taskId> <attachmentId>";
+const HELP_DETAILS = `
 
 upload 把本地文件以流式 multipart/form-data 传到
   POST <baseUrl>/api/agent/v1/tasks/<taskId>/attachments
@@ -66,7 +65,7 @@ export type CliDeps = {
 
 type Config = { baseUrl: string; token: string };
 
-export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
+export async function runCli(argv: string[], deps: CliDeps, name = "folioctl"): Promise<number> {
   const secrets = new Set<string>();
   remember(secrets, deps.env.FOLIO_TOKEN);
   remember(secrets, deps.env.DESK_TOKEN);
@@ -74,30 +73,35 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const stdout = guardingSink(deps.stdout, secrets);
   const safe: CliDeps = { ...deps, stdout, stderr };
   try {
-    return await dispatch(argv, safe, secrets);
+    return await dispatch(argv, safe, secrets, name);
   } catch (error) {
     stderr.write(`${error instanceof Error ? error.message : "失败"}\n`);
     return 1;
   }
 }
 
-async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>): Promise<number> {
+async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>, name: string): Promise<number> {
   const [command, ...rest] = argv;
+  const help = `用法:\n  ${name} ${UPLOAD_ARGS}\n  ${name} ${DOWNLOAD_ARGS} [-o|--output <path>] [--force]\n  ${name} --help\n${HELP_DETAILS}`;
   if (!command || command === "--help" || command === "-h" || command === "help") {
-    deps.stdout.write(HELP);
+    deps.stdout.write(help);
     return 0;
   }
   if (command !== "upload" && command !== "download") {
-    deps.stderr.write(`不认识的命令：${command}\n${HELP}`);
+    deps.stderr.write(`不认识的命令：${command}\n${help}`);
     return 1;
   }
   const parsed = parseArgs(rest);
+  if (!parsed) {
+    deps.stdout.write(help);
+    return 0;
+  }
   const config = await loadConfig(deps, secrets);
   if (command === "upload") {
     const taskId = parsed.positionals[0];
     const filePath = parsed.positionals[1];
     if (!taskId || !filePath || parsed.positionals.length !== 2) {
-      deps.stderr.write(`用法: folioctl upload <taskId> <filePath> [--filename <name>] [--mime <type>]\n`);
+      deps.stderr.write(`用法: ${name} ${UPLOAD_ARGS}\n`);
       return 1;
     }
     return upload(deps, config, taskId, filePath, {
@@ -108,7 +112,7 @@ async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>): Pr
   const taskId = parsed.positionals[0];
   const attachmentId = parsed.positionals[1];
   if (!taskId || !attachmentId || parsed.positionals.length !== 2) {
-    deps.stderr.write(`用法: folioctl download <taskId> <attachmentId> [-o <path>] [--force]\n`);
+    deps.stderr.write(`用法: ${name} ${DOWNLOAD_ARGS} [-o <path>] [--force]\n`);
     return 1;
   }
   return download(deps, config, taskId, attachmentId, {
@@ -117,7 +121,7 @@ async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>): Pr
   });
 }
 
-function parseArgs(argv: string[]): { positionals: string[]; flags: Record<string, string | true> } {
+function parseArgs(argv: string[]): { positionals: string[]; flags: Record<string, string | true> } | undefined {
   const positionals: string[] = [];
   const flags: Record<string, string | true> = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -126,6 +130,7 @@ function parseArgs(argv: string[]): { positionals: string[]; flags: Record<strin
       positionals.push(...argv.slice(index + 1));
       break;
     }
+    if (part === "--help" || part === "-h") return undefined;
     if (part === "--force") {
       flags.force = true;
       continue;
@@ -740,14 +745,18 @@ function errorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
-if (launchedDirectly()) {
-  runCli(process.argv.slice(2), {
+export function runAttachmentCommand(argv: string[], name: "folioctl" | "folio attachment"): Promise<number> {
+  return runCli(argv, {
     env: process.env,
     cwd: process.cwd(),
     homedir: homedir(),
     stdout: sink(process.stdout),
     stderr: sink(process.stderr),
-  }).then(
+  }, name);
+}
+
+if (launchedDirectly()) {
+  runAttachmentCommand(process.argv.slice(2), "folioctl").then(
     (code) => {
       process.exitCode = code;
     },

@@ -18,7 +18,7 @@ Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and `folioctl` into `~/.local/bin`. If that directory is not on `PATH`, follow the printed `export PATH=...` instruction. The installer does not edit shell profiles. Rerun the same command to upgrade or reinstall without deleting user data. If Folio is running, use `folio stop && folio start` to load the new version.
+The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and its compatibility command `folioctl` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
 
 ### Native Windows (no WSL)
 
@@ -30,7 +30,7 @@ In PowerShell, run as your normal Windows user:
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` and `folioctl.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer appends the bin directory to the current **user** PATH, never the machine PATH or a shell profile. Open a new terminal from Start, or copy the printed PowerShell or cmd PATH command into the current terminal. Set `FOLIO_SKIP_USER_PATH=1` to skip the write. If a command is still not found, use the printed bin path and check `where.exe folio`.
+Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` and `folioctl.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
 
 Folio keeps daily data in `%USERPROFILE%\.folio\data`, independently of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the site CLI refuses unsafe ACLs instead of changing existing permissions. Rerun the same installer to upgrade or reinstall. The old release remains available to a running site until `folio stop` and `folio start`. The database, passphrase, connections and attachments are preserved.
 
@@ -53,6 +53,24 @@ folio stop
 `folio stop` asks the managed instance to shut down through a private local socket or an authenticated Windows named pipe. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
 
 Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.
+
+### Upload and download task attachments
+
+```text
+folio attachment upload tsk_example ./report.pdf
+folio attachment download tsk_example att_example -o ./report.pdf
+folio attachment --help
+```
+
+Attachments use a separately configured HTTP(S) service and bearer token, not the local site's data directory or login passphrase. You do not need to run `folio start`. Outside a stage, set `FOLIO_BASE_URL` and `FOLIO_TOKEN` (preferred over `DESK_URL` and `DESK_TOKEN`); missing values come from `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`), or the file at `FOLIO_CONFIG_PATH`. In a stage, an injected `FOLIO_TOKEN` is used only with `FOLIO_BASE_URL`. If the stage has no injected token, both values come from the personal config; stage address and legacy variables are ignored. Neither command reads `mcp_servers.json`.
+
+Uploads print the attachment JSON. Use `-o -` for raw download bytes on stdout. Without `-o`, downloads save to the current directory and refuse to replace an existing file unless you pass `--force`. `folioctl upload` and `folioctl download` remain supported compatibility commands; existing stages, Skills, and scripts need no changes.
+
+### Coexisting with another `folio`
+
+If the target command directory contains an unmanaged command, the installer refuses to overwrite it. Set `FOLIO_BIN_DIR` to a separate directory and rerun the installer. If another `folio` is on `PATH`, the installer reports the conflicting path and the full path to this installation. Use the full path to select this Folio, and check shell resolution with `which -a folio` (macOS/Linux), `Get-Command folio -All` (PowerShell), or `where.exe folio` (cmd). The installer does not reorder existing PATH entries or execute the other command.
+
+The PyPI package `folio-cli` also uses `~/.folio` and `FOLIO_HOME`. Give the two tools separate data directories. For this Folio's site, pass `--data-dir` consistently to `start`, `status`, and `stop`, or set `DESK_DATA_DIR` / a separate `FOLIO_HOME` in its launch environment. The npm name `folio` is already taken; this repository is private in npm terms (`private: true`) and is not published to npm.
 
 ## Try the demo first
 

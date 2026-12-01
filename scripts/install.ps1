@@ -16,6 +16,86 @@
       return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
     }
 
+    function Get-FolioPathExtensions([string]$pathExt) {
+      $pathExt -split ';' | Where-Object { $_ -match '^\.[^\\/:*?"<>|;\s]+$' }
+    }
+
+    function Get-FolioCommandExtensions([string]$pathExt) {
+      # Ownership checks are conservative even if the user customizes PATHEXT.
+      @(Get-FolioPathExtensions $pathExt) + @('.com', '.exe', '.bat', '.cmd', '.ps1', '') | Select-Object -Unique
+    }
+
+    function Assert-FolioCommandDirectory([string]$bin, [hashtable]$wrappers, [string]$binding, [string[]]$extensions) {
+      $launcherName = 'folio-launch.mjs'
+      $launcherPath = Join-Path $bin $launcherName
+      $expected = @{}
+      foreach ($name in @('folio', 'folioctl')) {
+        foreach ($extension in $extensions) { $expected[$name + $extension] = $true }
+      }
+      $entries = @{}
+      foreach ($item in (Get-ChildItem -LiteralPath $bin -Force)) { $entries[$item.Name] = $item }
+      foreach ($name in $entries.Keys) {
+        if ($name -ne $launcherName -and -not $expected.ContainsKey($name)) { continue }
+        $item = $entries[$name]
+        $conflict = "$($item.FullName) already exists and is not managed by this installation. Choose a different FOLIO_BIN_DIR."
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw $conflict }
+        if ($wrappers.ContainsKey($name)) {
+          if (-not $entries.ContainsKey($launcherName)) { throw $conflict }
+          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName)) -cne
+              [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($wrappers[$name]))) { throw $conflict }
+        } elseif ($name -eq $launcherName) {
+          # v1 is kept across upgrades. Check the full baseline body, not a
+          # marker an unrelated or modified launcher could carry. Read as
+          # Node's UTF-8, not ReadAllText's BOM-detected UTF-16/UTF-32.
+          $utf8 = [Text.UTF8Encoding]::new($false, $true)
+          try { $text = $utf8.GetString([IO.File]::ReadAllBytes($launcherPath)) }
+          catch { throw $conflict }
+          if ($text.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { $text = $text.Substring(1) }
+          $text = $text.Replace("`r`n", "`n")
+          $prefix = "// Folio-managed Windows launcher v1: $binding`n"
+          $boundLine = 'const installDir = Buffer.from("' + $binding + '", "base64").toString("utf8");'
+          if (-not $text.StartsWith($prefix, [StringComparison]::Ordinal) -or -not $text.Contains($boundLine)) { throw $conflict }
+          $template = $text.Substring($prefix.Length).Replace($boundLine, $boundLine.Replace($binding, '__FOLIO_INSTALL_DIR_BASE64__'))
+          $sha = [Security.Cryptography.SHA256]::Create()
+          try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($template))).Replace('-', '') }
+          finally { $sha.Dispose() }
+          # SHA-256 of cli/windows-launch.mjs (v1), with LF newlines.
+          if ($digest -ne 'fb6e56fde7f9a4c4ed99294ae73de254c02e424d31b268fe2acaf45f3debee5e') { throw $conflict }
+        } else { throw $conflict }
+      }
+    }
+
+    function Find-FolioPathCandidate([string]$bin, [string]$searchPath, [string[]]$extensions) {
+      $first = $null
+      foreach ($entry in ($searchPath -split ';')) {
+        # A shell's effective PATH can contain literal percent signs.
+        $entry = $entry.Trim().Trim('"')
+        if (-not $entry) { continue }
+        try { $dir = Get-FolioFullPath $entry } catch { continue }
+        $managedDir = $dir.TrimEnd('\', '/') -eq $bin.TrimEnd('\', '/')
+        foreach ($extension in $extensions) {
+          $candidate = [IO.Path]::Combine($dir, ('folio' + $extension))
+          if (-not [IO.File]::Exists($candidate)) { continue }
+          if (-not $first) { $first = $candidate }
+          if (-not $managedDir) { return @{ First = $first; Other = $candidate } }
+          break
+        }
+      }
+    }
+
+    function Find-FolioPathConflict([string]$bin, [string]$searchPath, [string]$pathExt) {
+      $cmdExtensions = @(Get-FolioPathExtensions $pathExt)
+      if (-not $pathExt) { $cmdExtensions = @('.com', '.exe', '.bat', '.cmd') }
+      # PowerShell adds .ps1 before PATHEXT. Do not let a PowerShell-only
+      # candidate stop the independent cmd search further down PATH.
+      $powershell = Find-FolioPathCandidate $bin $searchPath (@('.ps1') + $cmdExtensions)
+      $cmd = Find-FolioPathCandidate $bin $searchPath $cmdExtensions
+      $other = if (-not $powershell -and -not $cmd) {
+        Find-FolioPathCandidate $bin $searchPath @(Get-FolioCommandExtensions $pathExt)
+      }
+      if ($powershell -or $cmd -or $other) { return @{ PowerShell = $powershell; Cmd = $cmd; Other = $other } }
+    }
+
     $installDir = if ($env:FOLIO_INSTALL_DIR) { Get-FolioFullPath $env:FOLIO_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Folio' }
     $bin = if ($env:FOLIO_BIN_DIR) { Get-FolioFullPath $env:FOLIO_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Folio\bin' }
     $releases = Join-Path $installDir 'releases'
@@ -39,19 +119,13 @@
       $wrapperMarker = '@rem Folio-managed Windows command v1'
       $binding = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($installDir))
       $launcherMarker = '// Folio-managed Windows launcher v1: ' + $binding
+      $extensions = @(Get-FolioCommandExtensions $env:PATHEXT)
       $wrappers = @{}
       foreach ($name in @('folio', 'folioctl')) {
-        $wrapper = Join-Path $bin "$name.cmd"
         $body = @($wrapperMarker, '@echo off', 'setlocal DisableDelayedExpansion', ('node.exe "%~dp0folio-launch.mjs" ' + $name + ' %*'), 'exit /b %errorlevel%', '') -join "`r`n"
-        if (Test-Path -LiteralPath $wrapper) {
-          # Match the whole managed wrapper, not just a marker from another installation.
-          if ([IO.File]::ReadAllText($wrapper) -cne $body) { throw 'A command with that name already exists. Choose a different FOLIO_BIN_DIR.' }
-        }
-        $wrappers[$wrapper] = $body
+        $wrappers["$name.cmd"] = $body
       }
-      if ((Test-Path -LiteralPath $launcher) -and (Get-Content -LiteralPath $launcher -TotalCount 1) -cne $launcherMarker) {
-        throw 'The command directory has a launcher belonging to another installation. Choose a different FOLIO_BIN_DIR.'
-      }
+      Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
       if ((Test-Path -LiteralPath $current) -and [IO.File]::ReadAllText($current).Trim() -cnotmatch '^release\.[0-9a-f]{32}$') {
         throw 'The install directory has an unmanaged current pointer. Choose a different FOLIO_INSTALL_DIR.'
       }
@@ -109,6 +183,7 @@
       if (-not (Test-Path -LiteralPath $launcherSource -PathType Leaf)) { throw 'This source revision does not support the Windows installer.' }
       # Launcher v1 persists across upgrades: keep the `current` pointer format
       # and release-relative cli/*.mjs entry points compatible with old launchers.
+      Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
       if (-not (Test-Path -LiteralPath $launcher)) {
         $body = $launcherMarker + "`r`n" + [IO.File]::ReadAllText($launcherSource).Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
         $file = [IO.File]::Open($launcher, 'CreateNew', 'Write', 'None')
@@ -118,9 +193,10 @@
           $file.Write($bytes, 0, $bytes.Length)
         } finally { $file.Dispose() }
       }
-      foreach ($wrapper in $wrappers.Keys) {
+      foreach ($name in $wrappers.Keys) {
+        $wrapper = Join-Path $bin $name
         if (-not (Test-Path -LiteralPath $wrapper)) {
-          $bytes = [Text.Encoding]::ASCII.GetBytes($wrappers[$wrapper])
+          $bytes = [Text.Encoding]::ASCII.GetBytes($wrappers[$name])
           $file = [IO.File]::Open($wrapper, 'CreateNew', 'Write', 'None')
           $created += $wrapper
           try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() }
@@ -145,8 +221,26 @@
       $installLock.Dispose()
     }
 
-    Write-Host "Folio is installed. Commands: $bin. Next: folio start"
-    Write-Host 'Reinstalling preserves your data. To switch a running site to the new version, run folio stop, then folio start.'
+    $installedCommand = Join-Path $bin 'folio.cmd'
+    Write-Host "Folio is installed. Commands: $installedCommand, $(Join-Path $bin 'folioctl.cmd')"
+    Write-Host ('Next (PowerShell): & ''' + $installedCommand.Replace("'", "''") + ''' start')
+    Write-Host 'Reinstalling preserves your data. To load the new version, stop and start it using the installed command above.'
+    $processConflict = Find-FolioPathConflict $bin $env:Path $env:PATHEXT
+    # These reads already expand REG_EXPAND_SZ values, but not REG_SZ values.
+    $newTerminalPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $newTerminalConflict = Find-FolioPathConflict $bin $newTerminalPath $env:PATHEXT
+    foreach ($shell in @('PowerShell', 'Cmd', 'Other')) {
+      $processMatch = if ($processConflict) { $processConflict[$shell] }
+      $newTerminalMatch = if ($newTerminalConflict) { $newTerminalConflict[$shell] }
+      $label = if ($shell -eq 'Other') { 'same-name file outside the active shell extensions' } else { "$shell filesystem search" }
+      if ($processMatch) { Write-Warning "Another folio is on this terminal's PATH ($label): $($processMatch.Other). First candidate: $($processMatch.First)." }
+      if ($newTerminalMatch -and (-not $processMatch -or $newTerminalMatch.Other -ne $processMatch.Other -or $newTerminalMatch.First -ne $processMatch.First)) {
+        Write-Warning "Another folio is on the combined machine/user PATH ($label): $($newTerminalMatch.Other). First candidate: $($newTerminalMatch.First)."
+      }
+    }
+    if ($processConflict -or $newTerminalConflict) {
+      Write-Warning "Invoke Folio by its full path ($installedCommand), or choose another FOLIO_BIN_DIR on reinstall. Existing PATH entries keep their order."
+    }
     try {
       if ($env:FOLIO_SKIP_USER_PATH -ne '1') {
         # Serialize this installer's HKCU read/modify/write across different
@@ -183,11 +277,13 @@
         }
         Write-Host 'Open a new terminal from Start to pick up your user PATH.'
       } else {
-        Write-Host 'User PATH was not changed. Use the commands below in each new terminal or add the directory to your user PATH manually.'
+        Write-Host 'User PATH was not changed. Use the full path above.'
       }
-    } catch { Write-Warning 'Could not update or broadcast user PATH. Use the commands below or add the directory to your user PATH manually.' }
-    Write-Host ('PowerShell (this session): $env:Path = ''' + $bin.Replace("'", "''") + ';'' + $env:Path')
-    Write-Host ('cmd (this session): set "PATH=' + $bin + ';%PATH%"')
+    } catch { Write-Warning 'Could not update or broadcast user PATH. Use the full path above.' }
+    if (-not $processConflict -and -not $newTerminalConflict) {
+      Write-Host ('PowerShell (this session): $env:Path += '';' + $bin.Replace("'", "''") + '''')
+      if ($bin -notmatch '[%!]') { Write-Host ('cmd (this session): set "PATH=%PATH%;' + $bin + '"') }
+    }
 
     if ($env:FOLIO_SKIP_PASEO_SETUP -eq '1') { Write-Host 'Paseo installation check was skipped.'; return }
     Push-Location -LiteralPath $release

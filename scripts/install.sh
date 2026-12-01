@@ -90,9 +90,30 @@ done
 node -e 'const fs = require("node:fs"), [next, app] = process.argv.slice(1); const link = next + "/.app-link"; fs.symlinkSync(next, link); try { fs.renameSync(link, app); } finally { fs.rmSync(link, { force: true }); }' "$release" "$install_dir/app"
 activated=1
 
+# Use filesystem lookup only; a foreign `folio` must never be run to identify it.
+remaining=${PATH-}:
+first_folio= external_folio= bin_on_path=0
+while [[ -n "$remaining" ]]; do
+  dir=${remaining%%:*}
+  remaining=${remaining#*:}
+  # PATH entries are literal: `cd -- -` would consult OLDPWD, not ./-.
+  case "$dir" in
+    /*) ;;
+    '') dir=$PWD ;;
+    *) dir=$PWD/$dir ;;
+  esac
+  managed_dir=0
+  if [[ "$dir" -ef "$bin_dir" ]]; then bin_on_path=1; managed_dir=1; fi
+  candidate=${dir%/}/folio
+  [[ -f "$candidate" && -x "$candidate" ]] || continue
+  if [[ -z "$first_folio" ]]; then first_folio=$candidate; fi
+  if [[ "$managed_dir" = 0 ]]; then external_folio=$candidate; break; fi
+done
+
 printf 'Folio installed: %s/app\nCommands: %s/folio, %s/folioctl\n' "$install_dir" "$bin_dir" "$bin_dir"
-case ":$PATH:" in
-  *":$bin_dir:"*) ;;
-  *) printf "Add this to your shell profile (e.g. ~/.zshrc or ~/.bashrc) and run it in this shell:\n  export PATH=%q:\$PATH\n" "$bin_dir" ;;
-esac
-printf 'Next: folio start\nReinstalling leaves user data intact. If running, use folio stop && folio start to load the new version.\n'
+if [[ -n "$external_folio" ]]; then
+  printf 'Folio: another folio is on PATH: %s\nFirst executable folio on this PATH: %s\nUse the full installed path, or choose another FOLIO_BIN_DIR on reinstall. PATH was not changed.\n' "$external_folio" "$first_folio" >&2
+elif [[ "$bin_on_path" = 0 ]]; then
+  printf 'To append this directory to PATH for the current shell:\n  export PATH="$PATH":%q\n' "$bin_dir"
+fi
+printf 'Next: %q start\nReinstalling leaves user data intact. To load the new version, stop and start it using the installed command above.\n' "$bin_dir/folio"

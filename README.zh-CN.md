@@ -18,7 +18,7 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和 `folioctl` 链接到 `~/.local/bin`。如果该目录不在 `PATH`，按提示执行 `export PATH=...`；安装器不会修改 shell 配置。重跑同一条命令即可升级或重装，不删除用户数据。站点正在运行时，用 `folio stop && folio start` 切换到新版本。
+安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和兼容命令 `folioctl` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，安装器会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据。停止并重新启动运行中的站点即可切换版本。
 
 ### 原生 Windows（无需 WSL）
 
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只追加当前**用户**的 PATH，不改系统 PATH 或 shell 配置。从「开始」菜单新开终端，或复制安装器打印的 PowerShell / cmd 命令使当前终端立即生效。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。如果仍找不到命令，核对提示中的命令目录与 `where.exe folio` 的输出。
+发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只在当前**用户**的 PATH 末尾追加目录，不改机器 PATH 或 shell 配置。从「开始」菜单新开终端；没有同名冲突时，也可按安装提示将目录追加到当前 PowerShell 或 cmd 的 PATH。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。
 
 日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义数据目录请使用当前用户专用的本地 NTFS 目录；站点 CLI 会拒绝不安全的 ACL，不会修改既有权限。重复运行安装命令即可升级或重装。正在运行的站点继续使用旧版本，执行 `folio stop`、`folio start` 后切换。数据库、登录口令、连接和附件均保留。
 
@@ -53,6 +53,24 @@ folio stop
 `folio stop` 通过私有本机套接字或已鉴权的 Windows 命名管道通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
 
 可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
+
+### 上传和下载任务附件
+
+```text
+folio attachment upload tsk_example ./report.pdf
+folio attachment download tsk_example att_example -o ./report.pdf
+folio attachment --help
+```
+
+附件命令使用独立配置的 HTTP(S) 服务地址和令牌，不使用本机站点的数据目录或登录口令，无需运行 `folio start`。非阶段环境优先使用 `FOLIO_BASE_URL`、`FOLIO_TOKEN`，其次是 `DESK_URL`、`DESK_TOKEN`；缺失的字段从个人配置 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）读取，可用 `FOLIO_CONFIG_PATH` 指定文件。阶段已注入 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`；阶段没有注入令牌时，地址和令牌成对取自个人配置，忽略阶段地址和兼容环境变量。两套入口都不读 `mcp_servers.json`。
+
+上传成功后输出附件 JSON。`-o -` 将原始下载字节写到 stdout。省略 `-o` 时保存到当前目录，默认不覆盖同名文件，除非传入 `--force`。`folioctl upload` 和 `folioctl download` 仍是受支持的兼容入口；已有阶段、Skill 和脚本无需迁移。
+
+### 与另一套 `folio` 共存
+
+目标命令目录存在非本安装管理的同名入口时，安装器拒绝覆盖。请设置 `FOLIO_BIN_DIR` 指向独立目录后重装。如果 `PATH` 中有另一套 `folio`，安装器会列出冲突路径和本安装命令的完整路径。用完整路径可明确选择本安装；可用 `which -a folio`（macOS/Linux）、`Get-Command folio -All`（PowerShell）或 `where.exe folio`（cmd）核对当前命令解析。安装器不会重排已有 PATH 条目，也不会执行另一套同名命令。
+
+PyPI 的 `folio-cli` 同样使用 `~/.folio` 和 `FOLIO_HOME`。共存时请为两套工具分别指定数据目录：运行本站点时为 `start`、`status`、`stop` 一致传入 `--data-dir`，或在本站点的启动环境中单独设置 `DESK_DATA_DIR` / `FOLIO_HOME`。npm 的 `folio` 包名已被占用；本仓库保留 `private: true`，不发布到 npm。
 
 ## 先跑示例
 
