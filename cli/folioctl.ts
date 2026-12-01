@@ -674,7 +674,7 @@ function guardingSink(inner: CliSink, secrets: ReadonlySet<string>): CliSink {
 function privateWriteStream(file: string): WriteStream {
   const fd = openSync(file, "wx", 0o600);
   try {
-    fchmodSync(fd, 0o600);
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
     return createWriteStream(file, { fd, autoClose: true });
   } catch (error) {
     closeSync(fd);

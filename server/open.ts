@@ -1,8 +1,9 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SDK_PIN } from "@shared/types.js";
 import { createApp, type DeskAppOptions } from "./app.js";
 import { hashSecret, newPassphrase } from "./crypto.js";
+import { hasDemoDataSegment } from "./data-dir.js";
 import { DeskStore } from "./db.js";
 import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
@@ -44,6 +45,7 @@ export function openDesk(
   const dataDir = path.resolve(env.DESK_DATA_DIR ?? (demo ? path.join("data", "demo") : path.join("data", "desk")));
   assertDataDir(demo, dataDir);
   mkdirSync(dataDir, { recursive: true });
+  if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
   const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
   ensureOwner(store, dataDir, demo);
   if (!store.getSetting("human_name")) store.setSetting("human_name", "负责人");
@@ -127,8 +129,7 @@ function withTimeout(work: Promise<void>, ms: number): Promise<void> {
 }
 
 function assertDataDir(demo: boolean, dataDir: string): void {
-  const parts = dataDir.split(path.sep);
-  const marked = parts.includes("demo");
+  const marked = hasDemoDataSegment(dataDir);
   if (demo && !marked) {
     throw new Error("示例模式的数据目录路径必须包含 demo 这一级，避免写入日常数据库。");
   }

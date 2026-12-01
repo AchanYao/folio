@@ -5,8 +5,10 @@ import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, read
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { hasDemoDataSegment } from "../server/data-dir.js";
 import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
 import { resolveListenHost } from "../server/url.js";
+import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const entry = path.join(root, "server/main.ts");
@@ -48,10 +50,11 @@ async function main(): Promise<number> {
     const portText = values.port ?? process.env.DESK_PORT ?? "47321";
     const port = Number(portText);
     if (!/^\d+$/.test(portText) || port < 1 || port > 65535) throw new Error("端口必须是 1 到 65535 之间的整数。");
-    if (dataDir.split(path.sep).includes("demo")) throw new Error("日常模式不能使用带 demo 的数据目录。");
+    if (hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
+    ensurePrivateWindowsDataDir(dataDir, true);
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     dataDir = realpathSync(dataDir);
-    if (dataDir.split(path.sep).includes("demo")) throw new Error("日常模式不能使用带 demo 的数据目录。");
+    if (hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
     const current = await manageSite(dataDir, "status");
     if (current) {
       if (((values.port !== undefined || process.env.DESK_PORT !== undefined) && port !== current.port) ||
@@ -66,7 +69,10 @@ async function main(): Promise<number> {
     return launch(dataDir, listen.host, port, values.foreground === true);
   }
 
-  if (existsSync(dataDir)) dataDir = realpathSync(dataDir);
+  if (existsSync(dataDir)) {
+    ensurePrivateWindowsDataDir(dataDir, false);
+    dataDir = realpathSync(dataDir);
+  }
   const state = await manageSite(dataDir, command);
   if (command === "status") {
     if (state) {
@@ -88,13 +94,14 @@ async function main(): Promise<number> {
 async function launch(dataDir: string, host: string, port: number, foreground: boolean): Promise<number> {
   const instanceId = randomUUID();
   const logFile = siteLog(dataDir);
-  const fd = openSync(logFile, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+  const fd = openSync(logFile, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND |
+    (process.platform === "win32" ? 0 : constants.O_NOFOLLOW), 0o600);
   let child: ChildProcess;
   try {
-    fchmodSync(fd, 0o600);
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
     child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry,
       `${instanceFlag}${instanceId}`, `${dataFlag}${dataFingerprint(dataDir)}`], {
-      detached: !foreground, stdio: ["ignore", fd, fd, "ipc"],
+      detached: !foreground, windowsHide: true, stdio: ["ignore", fd, fd, "ipc"],
       env: { ...process.env, TSX_TSCONFIG_PATH: path.join(root, "tsconfig.json"),
         DESK_DATA_DIR: dataDir, DESK_BIND: host, DESK_PORT: String(port), DESK_DEMO: "0", DESK_DEV: "0" },
     });
@@ -102,18 +109,29 @@ async function launch(dataDir: string, host: string, port: number, foreground: b
     closeSync(fd);
   }
   const started = Promise.withResolvers<void>();
-  // Wait for close so queued IPC errors/exit messages have been delivered first.
   const closed = Promise.withResolvers<number>();
-  child.once("close", (code) => { closed.resolve(code ?? 1); started.reject(new Error("站点进程在就绪前退出。")); });
+  const settleExit = (code: number | null) => {
+    closed.resolve(code ?? 1);
+    started.reject(new Error("站点进程在就绪前退出。"));
+  };
+  // Windows can close the IPC channel without a ChildProcess close event.
+  // The Windows child flushes its failure message before exiting.
+  if (process.platform === "win32") child.once("exit", settleExit);
+  child.once("close", settleExit);
   child.on("error", started.reject);
   child.on("message", (message: { ready?: boolean; error?: string }) => {
     if (message.ready) started.resolve();
     if (message.error) started.reject(new Error(message.error));
   });
   let interrupted = false;
+  const stopChild = () => {
+    if (process.platform === "win32") {
+      if (child.connected) child.disconnect();
+    } else child.kill("SIGTERM");
+  };
   const interrupt = () => {
     interrupted = true;
-    child.kill("SIGTERM");
+    stopChild();
   };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
@@ -137,7 +155,7 @@ async function launch(dataDir: string, host: string, port: number, foreground: b
     show(foreground ? "Folio 前台运行（Ctrl+C 停止）" : "Folio 已启动", state, true);
     return foreground ? await closed.promise : 0;
   } catch (error) {
-    child.kill("SIGTERM");
+    stopChild();
     const forced = setTimeout(() => child.kill("SIGKILL"), 2_000);
     const code = await closed.promise;
     clearTimeout(forced);
@@ -172,7 +190,12 @@ async function manageSite(dataDir: string, action: "status" | "stop"): Promise<S
   const cleanup = action === "stop";
   if (siteIdle(dataDir, cleanup)) return;
   const state = readSite(dataDir);
-  if (state && await requestSiteControl(state, action)) return state;
+  if (state && await requestSiteControl(state, action)) {
+    // The verified Windows stop receipt proves the request was accepted, not
+    // that a pipe disconnect released the data directory. Check both.
+    if (process.platform !== "win32" || action === "status" || siteIdle(dataDir, true)) return state;
+    throw new Error(`Folio 正在停止。请稍后运行 folio status。日志：${siteLog(dataDir)}`);
+  }
   // The instance may have exited while the command was checking its channel.
   if (!siteIdle(dataDir, cleanup)) {
     throw new Error(`Folio 正在启动或停止，或实例控制不可用。请稍后重试。日志：${siteLog(dataDir)}`);

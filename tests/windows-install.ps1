@@ -1,0 +1,377 @@
+# Run in a new native Windows PowerShell process. Only opt in to
+# -VerifyUserPath in a disposable Windows account/VM.
+param(
+  [string]$Source = (Split-Path -Parent $PSScriptRoot),
+  [switch]$WithPaseo,
+  [switch]$CleanPaseoInstall,
+  [string]$DesktopBundleDirectory,
+  [switch]$VerifyUserPath,
+  [switch]$VerifyBinCollision
+)
+$ErrorActionPreference = 'Stop'
+if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) { $PSNativeCommandUseErrorActionPreference = $false }
+$node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+$npm = (Get-Command npm.cmd -CommandType Application | Select-Object -First 1).Source
+$tar = (Get-Command tar.exe -CommandType Application | Select-Object -First 1).Source
+$sourceDir = (Resolve-Path -LiteralPath $Source).Path
+$root = Join-Path ([IO.Path]::GetTempPath()) ('Folio e2e #&() ' + [guid]::NewGuid().ToString('N'))
+if (@($WithPaseo.IsPresent, $CleanPaseoInstall.IsPresent, [bool]$DesktopBundleDirectory).Where({ $_ }).Count -gt 1) {
+  throw 'Select only one Paseo scenario.'
+}
+
+function Assert-Folio([bool]$condition, [string]$message) {
+  if (-not $condition) { throw $message }
+}
+
+function Start-LoopbackListener {
+  $tcp = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+  $tcp.Start()
+  return $tcp
+}
+
+function Invoke-FolioInstall {
+  # Same download/execute entry as the README, serving this exact snapshot over
+  # isolated loopback HTTP instead of depending on what is published to main.
+  irm "$fixtureOrigin/install.ps1" | iex
+}
+
+function Connect-Folio([string]$origin, [string]$passfile) {
+  $body = @{ passphrase = [IO.File]::ReadAllText($passfile).Trim() } | ConvertTo-Json -Compress
+  $response = Invoke-WebRequest -UseBasicParsing -Uri "$origin/api/auth/login" -Method Post -Body $body `
+    -Headers @{ Origin = $origin } -ContentType 'application/json' -SessionVariable folioSession -TimeoutSec 10
+  Assert-Folio ($response.StatusCode -eq 200) 'Login failed.'
+  return $folioSession
+}
+
+function Get-FolioWriteHeaders([string]$origin, $session) {
+  $me = Invoke-RestMethod -Uri "$origin/api/auth/me" -WebSession $session -TimeoutSec 10
+  return @{ Origin = $origin; 'x-desk-csrf' = $me.csrf }
+}
+
+function Get-FolioConnections([string]$origin, $session) {
+  (Invoke-RestMethod -Uri "$origin/api/connections" -WebSession $session -TimeoutSec 10).connections
+}
+
+function Add-FolioConnection([string]$origin, $session, $headers, [string]$name, [string]$url, [string]$password) {
+  $connection = @{ name = $name; url = $url }
+  if ($password) { $connection.password = $password }
+  (Invoke-RestMethod -Uri "$origin/api/connections" -Method Post -Headers $headers -WebSession $session `
+    -ContentType 'application/json' -Body ($connection | ConvertTo-Json -Compress) -TimeoutSec 10).connection
+}
+
+function Invoke-PaseoLifecycle([string]$verb) {
+  if ($DesktopBundleDirectory) { & $cli daemon $verb --home $env:PASEO_HOME }
+  else { & $node $cli daemon $verb --home $env:PASEO_HOME }
+}
+
+function Set-FixturePaseoPassword([string]$value) {
+  # Use Paseo's own password hash from the isolated npm installation. The
+  # generated password never goes in argv, stdout, or the daemon's environment.
+  $env:FOLIO_TEST_PASEO_PASSWORD = $value
+  try {
+    $null = & $node -e @'
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { createRequire } = require('node:module');
+const requireCli = createRequire(process.argv[1]);
+const configPath = path.join(process.env.PASEO_HOME, 'config.json');
+(async () => {
+  const { hashDaemonPassword } = await import(pathToFileURL(requireCli.resolve('@getpaseo/server/auth')).href);
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  config.daemon.auth = { password: hashDaemonPassword(process.env.FOLIO_TEST_PASEO_PASSWORD) };
+  fs.writeFileSync(configPath, JSON.stringify(config));
+})().catch(() => { process.exitCode = 1; });
+'@ -- $cli
+    Assert-Folio ($LASTEXITCODE -eq 0) 'Could not set the fixture daemon password.'
+  } finally { Remove-Item Env:FOLIO_TEST_PASEO_PASSWORD -ErrorAction SilentlyContinue }
+}
+
+Remove-Item Env:FOLIO_SOURCE_DIR -ErrorAction SilentlyContinue
+$env:LOCALAPPDATA = Join-Path $root 'local-app-data'
+$env:FOLIO_INSTALL_DIR = Join-Path $root 'app'
+$env:FOLIO_BIN_DIR = Join-Path $root 'commands'
+$env:FOLIO_HOME = Join-Path $root 'home'
+$env:DESK_DATA_DIR = Join-Path $env:FOLIO_HOME 'data'
+$env:DESK_BIND = '127.0.0.1'
+$env:DESK_DEMO = '0'
+$env:FOLIO_SKIP_USER_PATH = if ($VerifyUserPath) { '0' } else { '1' }
+$env:FOLIO_SKIP_PASEO_SETUP = '1'
+$env:PASEO_HOME = Join-Path $root 'paseo-home'
+$env:npm_config_prefix = Join-Path $root 'npm-global'
+$env:npm_config_cache = Join-Path $root 'npm-cache'
+$env:npm_config_userconfig = Join-Path $root 'npmrc'
+$outside = Join-Path $root 'outside'
+[void][IO.Directory]::CreateDirectory($outside)
+$pathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
+$machinePathBefore = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$jobs = @()
+$cli = $null
+$fixture = $null
+$paseoPidFile = Join-Path $env:PASEO_HOME 'paseo.pid'
+$paseoStarted = $false
+Push-Location -LiteralPath $outside
+try {
+  $staged = Join-Path $root 'folio-snapshot'
+  [void][IO.Directory]::CreateDirectory($staged)
+  foreach ($item in @('package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'client', 'server', 'shared', 'cli')) {
+    Copy-Item -LiteralPath (Join-Path $sourceDir $item) -Destination $staged -Recurse
+  }
+  Copy-Item -LiteralPath (Join-Path $sourceDir 'scripts\install.ps1') -Destination $root
+  & $tar -czf (Join-Path $root 'source.tar.gz') -C $root 'folio-snapshot'
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Could not archive the source snapshot.'
+  [IO.File]::WriteAllText((Join-Path $root 'serve.cjs'), @'
+const { createServer } = require('node:http');
+const { createReadStream, writeFileSync } = require('node:fs');
+const server = createServer((req, res) => {
+  if (req.url === '/install.ps1') {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    createReadStream('install.ps1').pipe(res);
+  } else if (req.url === '/source.tar.gz') {
+    res.setHeader('Content-Type', 'application/gzip');
+    createReadStream('source.tar.gz').pipe(res);
+  } else { res.writeHead(404).end(); }
+});
+server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.address().port)));
+'@)
+  $fixture = Start-Process -FilePath $node -ArgumentList 'serve.cjs' -WorkingDirectory $root -WindowStyle Hidden -PassThru
+  $portFile = Join-Path $root 'fixture-port'
+  for ($try = 0; $try -lt 100 -and -not (Test-Path -LiteralPath $portFile); $try++) { Start-Sleep -Milliseconds 50 }
+  Assert-Folio ((Test-Path -LiteralPath $portFile) -and -not $fixture.HasExited) 'Archive fixture did not start.'
+  $fixtureOrigin = 'http://127.0.0.1:' + [IO.File]::ReadAllText($portFile)
+  $env:FOLIO_ARCHIVE_URL = "$fixtureOrigin/source.tar.gz"
+  $occupied = Start-LoopbackListener
+  $env:DESK_PORT = $occupied.LocalEndpoint.Port.ToString()
+  $origin = 'http://127.0.0.1:' + $env:DESK_PORT
+  Invoke-FolioInstall
+  $env:Path = $env:FOLIO_BIN_DIR + ';' + $env:Path
+  if (-not $VerifyUserPath) {
+    Assert-Folio ($pathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'User')) 'User PATH changed with the skip flag.'
+  }
+  folioctl --help | Out-Null
+  Assert-Folio ($LASTEXITCODE -eq 0) 'The installed folioctl wrapper failed.'
+
+  try {
+    $message = & $env:ComSpec /d /c 'folio start 2>&1' | Out-String
+    Assert-Folio ($LASTEXITCODE -eq 1 -and $message -match [regex]::Escape($origin.Substring(7)) -and $occupied.Server.IsBound) 'Occupied port did not produce the normal CLI error or the unrelated listener was disturbed.'
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $env:DESK_DATA_DIR 'desk.sqlite'))) 'A port conflict opened the daily database.'
+  } finally { $occupied.Stop() }
+
+  folio start
+  Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell start failed.'
+  & $env:ComSpec /d /c 'folio status'
+  Assert-Folio ($LASTEXITCODE -eq 0) 'cmd status failed.'
+  $frontPage = Invoke-WebRequest -UseBasicParsing -Uri $origin -TimeoutSec 10
+  Assert-Folio ($frontPage.StatusCode -eq 200 -and $frontPage.Content -match '/assets/') 'Production frontend did not load.'
+  $health = Invoke-RestMethod -Uri "$origin/health" -TimeoutSec 10
+  Assert-Folio ($health.ok -and $health.demo -eq $false) 'Daily health check failed.'
+  $passfile = Join-Path $env:DESK_DATA_DIR 'owner-passphrase.txt'
+  $ownerHash = (Get-FileHash -LiteralPath $passfile).Hash
+  $null = Connect-Folio $origin $passfile
+  $current = Join-Path $env:FOLIO_INSTALL_DIR 'current'
+  $oldRelease = [IO.File]::ReadAllText($current)
+  Invoke-FolioInstall
+  Assert-Folio ($oldRelease -ne [IO.File]::ReadAllText($current)) 'Successful reinstall did not switch the pointer.'
+  folio status
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Reinstall disrupted the original running release.'
+  & $env:ComSpec /d /c 'folio stop'
+  Assert-Folio ($LASTEXITCODE -eq 0) 'cmd stop failed.'
+  folio status | Out-Null
+  Assert-Folio ($LASTEXITCODE -eq 1) 'Stop did not release the site.'
+  & $env:ComSpec /d /c 'folio start'
+  Assert-Folio ($LASTEXITCODE -eq 0) 'cmd start failed.'
+  Assert-Folio ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash) 'Reinstall changed the login passphrase.'
+  $null = Connect-Folio $origin $passfile
+  folio stop
+  Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell stop failed.'
+
+  $active = [IO.File]::ReadAllText($current)
+  $env:FOLIO_SOURCE_DIR = Join-Path $root 'missing-source'
+  $failed = $false
+  try { Invoke-FolioInstall } catch { $failed = $true }
+  Assert-Folio ($failed -and $active -eq [IO.File]::ReadAllText($current)) 'Failed install changed the active release.'
+  Remove-Item Env:FOLIO_SOURCE_DIR
+  Write-Output 'PASS: downloaded installer and source archive, PowerShell and cmd CLI, conflict, health/login, running upgrade, and rollback.'
+
+  if ($WithPaseo -or $CleanPaseoInstall -or $DesktopBundleDirectory) {
+    $cliPackage = Join-Path $env:npm_config_prefix 'node_modules\@getpaseo\cli'
+    $env:FOLIO_SKIP_PASEO_SETUP = '0'
+    $desktopDir = Join-Path $env:LOCALAPPDATA 'Programs\Paseo'
+    if ($CleanPaseoInstall) {
+      Assert-Folio (-not (Get-Command paseo -ErrorAction SilentlyContinue) -and
+        -not (Test-Path -LiteralPath $cliPackage) -and -not (Test-Path -LiteralPath $env:PASEO_HOME)) 'Clean Paseo test requires absent CLI and home in a disposable Windows account.'
+      [void][IO.Directory]::CreateDirectory((Join-Path $desktopDir 'resources'))
+      [void][IO.Directory]::CreateDirectory($env:PASEO_HOME)
+      [IO.File]::WriteAllText($paseoPidFile, '{')
+      $failed = $false
+      try { Invoke-FolioInstall } catch { $failed = $_.Exception.Message -like '*Paseo installation check did not complete*' }
+      Assert-Folio ($failed -and -not (Test-Path -LiteralPath $cliPackage) -and
+        [IO.File]::ReadAllText($paseoPidFile) -ceq '{') 'Ambiguous Paseo evidence did not prevent npm installation or was modified.'
+      folio start | Out-Null
+      Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stopped being usable after the Paseo check failed.'
+      $null = Connect-Folio $origin $passfile
+      folio stop | Out-Null
+      Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the ambiguous case.'
+      Remove-Item -LiteralPath $paseoPidFile, (Join-Path $desktopDir 'resources'), $desktopDir -Force
+      Invoke-FolioInstall
+      Assert-Folio ((Test-Path -LiteralPath $cliPackage) -and -not (Get-ChildItem -LiteralPath $env:PASEO_HOME -Force)) 'Clean install did not add only the npm CLI.'
+      Write-Output 'PASS: ambiguous traces block npm without breaking Folio; a clean account installs only the official CLI.'
+    } elseif ($DesktopBundleDirectory) {
+      $bundle = (Resolve-Path -LiteralPath $DesktopBundleDirectory).Path
+      Assert-Folio ((Test-Path -LiteralPath (Join-Path $bundle 'Paseo.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $bundle 'resources\bin\paseo.cmd') -PathType Leaf)) 'Provide an extracted official Windows Paseo Desktop bundle.'
+      [void][IO.Directory]::CreateDirectory((Split-Path -Parent $desktopDir))
+      Copy-Item -LiteralPath $bundle -Destination $desktopDir -Recurse
+      $cli = Join-Path $desktopDir 'resources\bin\paseo.cmd'
+      Assert-Folio (-not (Get-Command paseo -ErrorAction SilentlyContinue)) 'Desktop test requires no PATH CLI.'
+    } else {
+      & $npm install -g @getpaseo/cli
+      Assert-Folio ($LASTEXITCODE -eq 0) 'Could not stage the official CLI in the isolated prefix.'
+    }
+    if (-not $DesktopBundleDirectory) {
+      $packageFile = Join-Path $cliPackage 'package.json'
+      $cliManifest = [IO.File]::ReadAllText($packageFile) | ConvertFrom-Json
+      $cli = Join-Path $cliPackage $cliManifest.bin.paseo
+      $shimFile = Join-Path $env:npm_config_prefix 'paseo.cmd'
+      $shimWriteTime = (Get-Item -LiteralPath $shimFile).LastWriteTimeUtc
+    }
+    [void][IO.Directory]::CreateDirectory($env:PASEO_HOME)
+    $listener = Start-LoopbackListener
+    $paseoPort = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    $config = Join-Path $env:PASEO_HOME 'config.json'
+    [IO.File]::WriteAllText($config, (@{ version = 1; daemon = @{ listen = "127.0.0.1:$paseoPort"; relay = @{ enabled = $false } } } | ConvertTo-Json -Depth 6 -Compress))
+    $manualPassword = if (-not $DesktopBundleDirectory) { [guid]::NewGuid().ToString('N') } else { $null }
+    if ($manualPassword) { Set-FixturePaseoPassword $manualPassword }
+    $configHash = (Get-FileHash -LiteralPath $config).Hash
+    Invoke-FolioInstall
+    Assert-Folio (-not (Test-Path -LiteralPath $paseoPidFile)) 'Installing Folio started a previously stopped daemon.'
+    if ($DesktopBundleDirectory) {
+      Assert-Folio (-not (Test-Path -LiteralPath $cliPackage)) 'Folio installed a separate CLI over the Desktop bundle.'
+    } else {
+      Assert-Folio ($shimWriteTime -eq (Get-Item -LiteralPath $shimFile).LastWriteTimeUtc) 'Folio reinstalled the existing CLI.'
+    }
+    Assert-Folio ((Get-FileHash -LiteralPath $config).Hash -eq $configHash) 'Folio changed the stopped Paseo configuration.'
+
+    $paseoStarted = $true
+    Invoke-PaseoLifecycle start | Out-Null
+    Assert-Folio ($LASTEXITCODE -eq 0) 'The test could not manually start the installed daemon.'
+    $pidHash = (Get-FileHash -LiteralPath $paseoPidFile).Hash
+    $configHash = (Get-FileHash -LiteralPath $config).Hash
+
+    # The source entry point is not a managed site and does not take its lock.
+    # Exercise an ordinary source entry writer before AND after reinstall.
+    $oldReleaseDir = Join-Path $env:FOLIO_INSTALL_DIR ('releases\' + [IO.File]::ReadAllText($current).Trim())
+    $legacy = Start-Process -FilePath $node -ArgumentList '--import','tsx','server/main.ts' -WorkingDirectory $oldReleaseDir -WindowStyle Hidden -PassThru
+    try {
+      $online = $false
+      for ($try = 0; $try -lt 100 -and -not $legacy.HasExited; $try++) {
+        try { $online = (Invoke-RestMethod -Uri "$origin/health" -TimeoutSec 2).ok } catch { Start-Sleep -Milliseconds 200 }
+        if ($online) { break }
+      }
+      Assert-Folio ($online) 'Could not start the source-entry Folio fixture.'
+      $session = Connect-Folio $origin $passfile
+      $headers = Get-FolioWriteHeaders $origin $session
+      $before = @(Get-FolioConnections $origin $session)
+      Assert-Folio ($before.Count -eq 0) 'Folio automatically added a connection.'
+      $manual = Add-FolioConnection $origin $session $headers 'Local fixture' "ws://127.0.0.1:$paseoPort/ws" $manualPassword
+      $tested = Invoke-RestMethod -Uri "$origin/api/connections/$($manual.id)/test" -Method Post -Headers $headers -WebSession $session -TimeoutSec 30
+      Assert-Folio ($tested.ok) 'The manually added connection failed its connection test.'
+      Assert-Folio ((Invoke-WebRequest -UseBasicParsing -Uri "$origin/api/connections/$($manual.id)/catalog" -WebSession $session -TimeoutSec 30).StatusCode -eq 200) 'The manually added connection could not read the real catalog.'
+      $database = Join-Path $env:DESK_DATA_DIR 'desk.sqlite'
+      $dailyHash = (Get-FileHash -LiteralPath $database).Hash
+      $secrets = Join-Path $env:DESK_DATA_DIR 'secrets.json'
+      $secretsHash = if (Test-Path -LiteralPath $secrets) { (Get-FileHash -LiteralPath $secrets).Hash } else { $null }
+      Invoke-FolioInstall
+      Assert-Folio ((Get-FileHash -LiteralPath $database).Hash -eq $dailyHash) 'Installer modified the live source-entry database.'
+      if ($secretsHash) { Assert-Folio ((Get-FileHash -LiteralPath $secrets).Hash -eq $secretsHash) 'Installer modified the live source-entry secrets.' }
+      else { Assert-Folio (-not (Test-Path -LiteralPath $secrets)) 'Installer created an unexpected secrets file.' }
+      Assert-Folio ((Get-FileHash -LiteralPath $config).Hash -eq $configHash -and (Get-FileHash -LiteralPath $paseoPidFile).Hash -eq $pidHash) 'The running daemon or its configuration was replaced.'
+      $second = Add-FolioConnection $origin $session $headers 'Second fixture' 'ws://127.0.0.1:1/ws' ([guid]::NewGuid().ToString('N'))
+      Assert-Folio (@(Get-FolioConnections $origin $session).Count -eq 2) 'The source-entry writer did not see exactly the two manually added connections.'
+    } finally { if (-not $legacy.HasExited) { $legacy.Kill(); [void]$legacy.WaitForExit(5000) } }
+
+    folio start | Out-Null
+    Assert-Folio ($LASTEXITCODE -eq 0) 'Could not switch back to the managed site.'
+    $session = Connect-Folio $origin $passfile
+    $rows = @(Get-FolioConnections $origin $session)
+    Assert-Folio ($rows.Count -eq 2 -and $manual.id -in $rows.id -and $second.id -in $rows.id -and
+      ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash)) 'Upgrade did not preserve the manually added connections and owner passphrase.'
+    $headers = Get-FolioWriteHeaders $origin $session
+    $tested = Invoke-RestMethod -Uri "$origin/api/connections/$($manual.id)/test" -Method Post -Headers $headers -WebSession $session -TimeoutSec 30
+    Assert-Folio ($tested.ok) 'Existing connection could not authenticate after the old source entry wrote another secret.'
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $env:DESK_DATA_DIR '.folio-paseo-pending.json'))) 'Unexpected pending registration file.'
+    folio stop | Out-Null
+    Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the manual host check.'
+    Write-Output 'PASS: stopped and running Paseo unchanged; no installer database writes; manual test/catalog and source-entry upgrade persistence.'
+  }
+  if ($VerifyBinCollision) {
+    $sharedBin = Join-Path $root 'shared-bin'
+    $roots = @((Join-Path $root 'competing-a'), (Join-Path $root 'competing-b'))
+    $competitors = @()
+    foreach ($candidate in $roots) {
+      $competitors += Start-Job -ArgumentList $fixtureOrigin, $candidate, $sharedBin -ScriptBlock {
+        param($fixtureOrigin, $installDir, $bin)
+        $ErrorActionPreference = 'Stop'
+        $env:FOLIO_SKIP_USER_PATH = '1'
+        $env:FOLIO_SKIP_PASEO_SETUP = '1'
+        $env:FOLIO_INSTALL_DIR = $installDir
+        $env:FOLIO_BIN_DIR = $bin
+        irm "$fixtureOrigin/install.ps1" | iex
+      }
+    }
+    $jobs += $competitors
+    $null = Wait-Job -Job $competitors -Timeout 600
+    Assert-Folio (@($competitors | Where-Object State -eq 'Completed').Count -eq 1 -and
+      @($competitors | Where-Object State -eq 'Failed').Count -eq 1) 'Two install roots sharing commands did not produce exactly one success and one refusal.'
+    $published = @($roots | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'current') })
+    Assert-Folio ($published.Count -eq 1) 'The losing install published a release pointer.'
+    & (Join-Path $sharedBin 'folio.cmd') --version
+    Assert-Folio ($LASTEXITCODE -eq 0) 'The winning shared command did not resolve its release.'
+    Write-Output 'PASS: concurrent installs sharing one command directory published exactly one usable release.'
+  }
+  if ($VerifyUserPath) {
+    $bins = @($env:FOLIO_BIN_DIR)
+    $pathJobs = @()
+    foreach ($suffix in @('parallel-a', 'parallel-b')) {
+      $otherBin = Join-Path $root "$suffix-bin"
+      $bins += $otherBin
+      $pathJobs += Start-Job -ArgumentList $fixtureOrigin, (Join-Path $root $suffix), $otherBin -ScriptBlock {
+        param($fixtureOrigin, $installDir, $bin)
+        $ErrorActionPreference = 'Stop'
+        $env:FOLIO_SKIP_PASEO_SETUP = '1'
+        $env:FOLIO_INSTALL_DIR = $installDir
+        $env:FOLIO_BIN_DIR = $bin
+        irm "$fixtureOrigin/install.ps1" | iex
+      }
+    }
+    $jobs += $pathJobs
+    $null = Wait-Job -Job $pathJobs -Timeout 600
+    foreach ($job in $pathJobs) { Assert-Folio ($job.State -eq 'Completed') 'Parallel install failed.' }
+    $pathAfter = [Environment]::GetEnvironmentVariable('Path', 'User')
+    Assert-Folio (-not $pathBefore -or $pathAfter.StartsWith($pathBefore, [StringComparison]::Ordinal)) 'Previous user PATH entries changed.'
+    foreach ($bin in $bins) {
+      Assert-Folio (@(($pathAfter -split ';') -ieq $bin).Count -eq 1) 'Installer lost or duplicated a bin entry.'
+    }
+    Assert-Folio ($machinePathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'Machine')) 'Machine PATH changed.'
+    Write-Output 'PASS: both parallel install entries preserved, reinstall deduplicated, machine PATH unchanged.'
+  }
+} finally {
+  foreach ($job in $jobs) { Remove-Job -Job $job -Force }
+  if ($VerifyUserPath) { [Environment]::SetEnvironmentVariable('Path', $pathBefore, 'User') }
+  if ($occupied) { $occupied.Stop() }
+  if (Test-Path -LiteralPath (Join-Path $env:FOLIO_BIN_DIR 'folio.cmd')) { & (Join-Path $env:FOLIO_BIN_DIR 'folio.cmd') stop | Out-Null }
+  if ($paseoStarted -and (Test-Path -LiteralPath $paseoPidFile)) {
+    if (-not $cli) {
+      $manifest = Join-Path $cliPackage 'package.json'
+      if (Test-Path -LiteralPath $manifest) {
+        $cli = Join-Path $cliPackage ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).bin.paseo
+      }
+    }
+    if ($cli) { Invoke-PaseoLifecycle stop | Out-Null }
+  }
+  if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
+  Pop-Location
+  & $node -e 'require(''node:fs'').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })' -- $root
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Could not remove the disposable fixture.'
+}
