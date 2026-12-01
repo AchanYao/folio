@@ -51,6 +51,37 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}) {
   return { ...desk, request, connectionId, id, first, agentId, token, mcp, call, current, reject, remote, template, project };
 }
 
+it.each([false, true])("uses the dispatch-time count for a reused Agent (reset during lookup: %s)", async (reset) => {
+  const f = await setup(true, undefined, { maxRejects: 1 });
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const refresh = f.session.refreshAgent.bind(f.session);
+  vi.spyOn(f.session, "refreshAgent").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await resume.promise;
+    return refresh(...args);
+  });
+  const launch = f.reject();
+  try {
+    await entered.promise;
+    expect(f.session.sends).toHaveLength(0);
+    if (reset) {
+      expect((await f.request(`/tasks/${f.id}/reject-count/reset`, "POST", {})).status).toBe(200);
+      expect(f.session.sends).toHaveLength(0);
+      expect(f.current().status).toBe("starting");
+    }
+  } finally {
+    resume.resolve();
+    await launch;
+  }
+  expect(f.session.creates).toHaveLength(1);
+  expect(f.session.sends).toHaveLength(1);
+  const text = f.session.sends[0]!.text;
+  const important = "[IMPORTANT — REJECT THRESHOLD REACHED]";
+  if (reset) expect(text).not.toContain(important);
+  else expect(text).toContain(`${important}\nThis task has been sent back 1 times (guidance threshold: 1; hard limit: 2).`);
+});
+
 it.each(["idle", "closed", "error", "running", "initializing"] as const)("refreshes and delivers to the same %s Agent with its original token", async (status) => {
   const f = await setup();
   await f.call("deliver_stage", { summary: "首轮完成" });

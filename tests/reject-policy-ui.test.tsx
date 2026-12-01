@@ -70,20 +70,29 @@ describe("reject policy ui", () => {
     expect(document.body.textContent ?? "").not.toContain("允许阶段 Agent 打回前序阶段");
     expect(document.body.textContent ?? "").not.toContain("不允许打回");
     expect(document.querySelector('[aria-label="模板阶段"] input[type="number"]')).toBeNull();
-    expect((document.querySelector('input[aria-label="自动打回上限"]') as HTMLInputElement).value).toBe("3");
+    expect(control("打回提示阈值").value).toBe("3");
+    expect(document.body.textContent).toContain("硬上限 6 次");
+    expect(control("超限引导提示词（可选）")).toBeInstanceOf(HTMLTextAreaElement);
+    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
+    expect(control("Send-back guidance threshold").value).toBe("3");
+    expect(control("Send-back guidance (optional)").getAttribute("placeholder")).toContain("built-in English guidance");
+    expect(document.body.textContent).toContain("hard limit of 6");
+    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "zh-CN" })); });
 
     await act(async () => {
       setControl("阶段类型", "delay");
     });
-    expect(document.querySelector('input[aria-label="自动打回上限"]')).not.toBeNull();
+    expect(control("打回提示阈值").value).toBe("3");
     expect(document.body.textContent ?? "").not.toContain("不允许打回");
 
     await act(async () => {
       setControl("阶段类型", "human_only");
       setControl("模板名称", "无开关");
       setControl("阶段名称", "验收");
-      setControl("自动打回上限", "5");
+      setControl("打回提示阈值", "5");
+      setControl("超限引导提示词（可选）", "先确认要验收的字段。");
     });
+    expect(document.body.textContent).toContain("硬上限 10 次");
     expect(document.body.textContent ?? "").not.toContain("保存打回策略");
     await act(async () => {
       button("创建模板").click();
@@ -95,10 +104,18 @@ describe("reject policy ui", () => {
     if (!Array.isArray(stages)) return;
     const first = stages[0] as { kind?: string; maxRejects?: number; defaultRejectPosition?: number | null };
     expect(created?.body?.maxRejects).toBe(5);
+    expect(created?.body?.rejectLimitPrompt).toBe("先确认要验收的字段。");
     expect(first).toMatchObject({ kind: "human_only", defaultRejectPosition: null });
     expect(first).not.toHaveProperty("maxRejects");
     expect(first).not.toHaveProperty("allowAgentReject");
     expect(JSON.stringify(created?.body)).not.toContain("allowAgentReject");
+    expect(document.body.textContent).toContain("先确认要验收的字段。");
+    expect(document.body.textContent).toContain("硬上限 10 次");
+    await act(async () => { button("编辑模板").click(); });
+    await act(async () => { button("复制").click(); });
+    expect(control("模板名称").value).toBe("无开关 副本");
+    expect(control("打回提示阈值").value).toBe("5");
+    expect(control("超限引导提示词（可选）").value).toBe("先确认要验收的字段。");
   });
 
   it("saves a task stage policy without a reject switch", async () => {
@@ -122,7 +139,7 @@ describe("reject policy ui", () => {
         },
       }));
     });
-    expect(document.querySelector(".console-top")?.textContent).toContain("打回次数：已用 1 / 2 次");
+    expect(document.querySelector(".console-top")?.textContent).toContain("打回次数：已用 1 次（提示阈值 2 / 硬上限 4）");
     await act(async () => { button("重置打回次数").click(); });
     expect(resets).toBe(1);
     expect(document.querySelector("form")).toBeNull();

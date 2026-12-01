@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
 import { FOLIO_LANGUAGE_HEADER, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
+import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
@@ -82,6 +83,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: maxRejectsOf(body.maxRejects),
+      reject_limit_prompt: rejectLimitPromptOf(body.rejectLimitPrompt),
       archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver") ?? 0,
       archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete") ?? 0,
       reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent") ?? 0,
@@ -119,6 +121,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
+      reject_limit_prompt: body.rejectLimitPrompt === undefined ? undefined : rejectLimitPromptOf(body.rejectLimitPrompt),
       archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
       archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
       reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
@@ -726,7 +729,7 @@ function allowAgentEditTaskOf(value: unknown): number {
 export function maxRejectsOf(value: unknown): number {
   if (value === undefined) return 3;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
-    throw new HttpError(400, "bad_field", "自动打回上限必须是 1 到 20 的整数。");
+    throw new HttpError(400, "bad_field", "打回提示阈值必须是 1 到 20 的整数。");
   }
   return value;
 }
@@ -739,9 +742,13 @@ function defaultRejectPositionOf(value: unknown): number | null {
   return value;
 }
 
+export function rejectLimitPromptOf(value: unknown): string {
+  return text(value ?? "", "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
+}
+
 function parseTaskStagePolicy(body: Record<string, unknown>): { allow_agent_edit_task: number } {
-  if (Object.hasOwn(body, "maxRejects") || Object.hasOwn(body, "defaultRejectPosition")) {
-    throw new HttpError(400, "bad_field", "打回上限和默认打回目标请在流程模板配置，不支持在任务内修改。");
+  if (["maxRejects", "defaultRejectPosition", "rejectLimitPrompt"].some((key) => Object.hasOwn(body, key))) {
+    throw new HttpError(400, "bad_field", "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。");
   }
   if (typeof body.allowAgentEditTask !== "boolean") {
     throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");

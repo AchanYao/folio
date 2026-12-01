@@ -1,6 +1,7 @@
 import { formatWhen } from "@/lib/format";
 import type { Translator } from "@/lib/language";
 import { LEGACY_WORKSPACE_RESTORE_SUFFIX, type Language, type MessageKey } from "@/lib/messages";
+import { rejectHardLimit } from "@shared/reject-policy";
 import type { PaseoSessionFailure, StageRunDto, TaskDto, TaskStageDto } from "@shared/types";
 
 const SESSION_FAILURE: Record<PaseoSessionFailure, MessageKey> = {
@@ -97,12 +98,15 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     const guidance = sendBack ? t(next) + (addRestoreAdvice ? ` ${t("restoreWorkspaceBeforeSendBack")}` : "") : undefined;
     return { ...action("workflowFailed", reason, guidance), raw, rawRunId: raw ? latest?.id : undefined };
   }
-  if (run?.autoRejectParked) return {
-    label: t("needsHuman"),
-    detail: task.autoRejectCount >= task.maxRejects
-      ? t("autoSendBackLimitReached", task.autoRejectCount, task.maxRejects) : t("parkedByAutoSendBackLimit"),
-    next: choose,
-  };
+  if (run?.autoRejectParked) {
+    const hardLimit = rejectHardLimit(task.maxRejects);
+    return {
+      label: t("needsHuman"),
+      detail: task.autoRejectCount >= hardLimit
+        ? t("autoSendBackLimitReached", task.autoRejectCount, hardLimit) : t("parkedByAutoSendBackLimit"),
+      next: choose,
+    };
+  }
   if (state === "waiting_timer" || run?.status === "waiting_timer") return {
     label: t("timedWait"), detail: run?.wakeAt ? t("resumeAtTime", formatWhen(run.wakeAt, language, "absolute")) : t("timedWaitsArePartOf"),
     next: primary === "skipWaitAdvance" ? t("detailSkipWaiting", t(primary)) : choose,

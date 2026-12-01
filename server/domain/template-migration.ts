@@ -38,9 +38,10 @@ export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken:
       taskId, template: plan.template, stages: plan.next, delivered: plan.delivered,
       currentTemplateStageId: plan.currentTemplateStageId, unlockStages: plan.unlockStages, previousAgentStages: plan.previousAgentStages, timestamp,
     });
-    const { maxRejects, archiveAgentOnStageDeliver, archiveWorkspaceOnWorkflowComplete, reuseStageAgent } = plan.preview.policyDiff;
+    const { maxRejects, rejectLimitPrompt, archiveAgentOnStageDeliver, archiveWorkspaceOnWorkflowComplete, reuseStageAgent } = plan.preview.policyDiff;
     const policy = [
-      maxRejects.before !== maxRejects.after && `自动打回上限 ${maxRejects.before} → ${maxRejects.after}`,
+      maxRejects.before !== maxRejects.after && `打回提示阈值 ${maxRejects.before} → ${maxRejects.after}`,
+      rejectLimitPrompt.before !== rejectLimitPrompt.after && `超限引导提示词${rejectLimitPrompt.after ? "已更新" : "已恢复为内置默认引导"}`,
       archiveAgentOnStageDeliver.before !== archiveAgentOnStageDeliver.after && `阶段交付后归档 Agent：${archiveAgentOnStageDeliver.after ? "开启" : "关闭"}`,
       archiveWorkspaceOnWorkflowComplete.before !== archiveWorkspaceOnWorkflowComplete.after && `流程完成后归档工作区：${archiveWorkspaceOnWorkflowComplete.after ? "开启" : "关闭"}`,
       reuseStageAgent.before !== reuseStageAgent.after && `优先复用同阶段 Agent：${reuseStageAgent.after ? "开启" : "关闭"}`,
@@ -296,9 +297,10 @@ function describeStages(previous: TaskStageRow[], next: WorkflowStageRow[], mapp
   return diff;
 }
 
-function comparePolicies(task: TaskRow, next: Pick<TaskRow, "max_rejects" | "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">): Preview["policyDiff"] {
+function comparePolicies(task: TaskRow, next: Pick<TaskRow, "max_rejects" | "reject_limit_prompt" | "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">): Preview["policyDiff"] {
   return {
     maxRejects: { before: task.max_rejects, after: next.max_rejects },
+    rejectLimitPrompt: { before: task.reject_limit_prompt, after: next.reject_limit_prompt },
     archiveAgentOnStageDeliver: { before: task.archive_agent_on_stage_deliver === 1, after: next.archive_agent_on_stage_deliver === 1 },
     archiveWorkspaceOnWorkflowComplete: { before: task.archive_workspace_on_workflow_complete === 1, after: next.archive_workspace_on_workflow_complete === 1 },
     reuseStageAgent: { before: task.reuse_stage_agent === 1, after: next.reuse_stage_agent === 1 },

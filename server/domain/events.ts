@@ -94,6 +94,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
     current_run_id: null,
     auto_reject_count: 0,
     max_rejects: 3,
+    reject_limit_prompt: "",
     auto_reject_source_stage_id: null,
     created_at: now,
     updated_at: now,

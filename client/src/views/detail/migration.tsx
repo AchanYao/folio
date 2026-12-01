@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { rejectHardLimit } from "@shared/reject-policy";
 import type { TaskTemplateMigrationPreview } from "@shared/types";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -153,7 +154,12 @@ export function TemplateMigration({
               <section aria-label={t("migrationPolicyChanges")}>
                 <h4>{t("migrationPolicyChanges")}</h4>
                 <dl className="read-values">
-                  <div><dt>{t("migrationSendBackLimit")}</dt><dd>{preview.policyDiff.maxRejects.before} → {preview.policyDiff.maxRejects.after}</dd></div>
+                  <div><dt>{t("sendBackThreshold")}</dt><dd>{preview.policyDiff.maxRejects.before} → {preview.policyDiff.maxRejects.after}</dd></div>
+                  <div><dt>{t("sendBackHardLimit")}</dt><dd>{rejectHardLimit(preview.policyDiff.maxRejects.before)} → {rejectHardLimit(preview.policyDiff.maxRejects.after)}</dd></div>
+                  {preview.policyDiff.rejectLimitPrompt.before !== preview.policyDiff.rejectLimitPrompt.after && <>
+                    <div><dt>{t("migrationPreviousGuidance")}</dt><dd className="break">{preview.policyDiff.rejectLimitPrompt.before || t("sendBackDefaultGuidance")}</dd></div>
+                    <div><dt>{t("migrationUpdatedGuidance")}</dt><dd className="break">{preview.policyDiff.rejectLimitPrompt.after || t("sendBackDefaultGuidance")}</dd></div>
+                  </>}
                   <div><dt>{t("migrationSendBacksUsed")}</dt><dd>{t("migrationSendBacksKept", preview.policyDiff.autoRejectCount.before)}</dd></div>
                   <div><dt>{t("migrationArchiveAgent")}</dt><dd>{flag(preview.policyDiff.archiveAgentOnStageDeliver.before)} → {flag(preview.policyDiff.archiveAgentOnStageDeliver.after)}</dd></div>
                   <div><dt>{t("migrationArchiveWorkspace")}</dt><dd>{flag(preview.policyDiff.archiveWorkspaceOnWorkflowComplete.before)} → {flag(preview.policyDiff.archiveWorkspaceOnWorkflowComplete.after)}</dd></div>

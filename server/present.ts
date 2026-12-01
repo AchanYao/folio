@@ -69,6 +69,7 @@ export function presentTask(row: TaskRow): TaskDto {
     externalUrl: row.external_url,
     externalSourceId: row.external_source_id,
     maxRejects: row.max_rejects,
+    rejectLimitPrompt: row.reject_limit_prompt,
     autoRejectCount: row.auto_reject_count,
     autoRejectSourceStageId: null,
   };
@@ -151,6 +152,7 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
     description: row.description,
     catalogConnectionId: row.catalog_connection_id,
     maxRejects: row.max_rejects,
+    rejectLimitPrompt: row.reject_limit_prompt,
     archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
     archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
     reuseStageAgent: row.reuse_stage_agent === 1,

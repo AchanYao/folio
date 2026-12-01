@@ -1,3 +1,4 @@
+import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { StageKind, WorkflowState } from "@shared/types.js";
 import type { DeskStore, TaskRow } from "../db.js";
@@ -142,15 +143,16 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
         en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
       }));
     }
+    const hardLimit = rejectHardLimit(task.max_rejects);
     const parked: LocalizedDetail | null = currentRun?.auto_reject_parked === 1
-      ? task.auto_reject_count >= task.max_rejects
+      ? task.auto_reject_count >= hardLimit
         ? {
-          "zh-CN": `自动打回已达上限（${task.auto_reject_count}/${task.max_rejects}），需要人工通过或打回。`,
-          en: `Automatic send-backs have reached the limit (${task.auto_reject_count}/${task.max_rejects}); a human must approve or send back.`,
+          "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${hardLimit}），需要人工通过或打回。`,
+          en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${hardLimit}); a human must approve or send back.`,
         }
         : {
-          "zh-CN": "此前因自动打回达到上限而挂起。仍需人工通过或打回。",
-          en: "Paused earlier because automatic send-backs reached the limit. A human still needs to approve or send back.",
+          "zh-CN": "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
+          en: "Previously paused at the automatic send-back limit; a human must still approve or send back.",
         }
       : null;
     const executionError = task.workflow_state === "awaiting_delivery"

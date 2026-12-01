@@ -1473,13 +1473,19 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     });
     const reworkToken = bindRunToken(desk.store, reworkRun, "开发再来");
     expect((await agent(desk, reworkToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "再交给审查" })).status).toBe(200);
+    const secondReview = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const secondReviewToken = bindRunToken(desk.store, secondReview, "审查二次打回");
+    expect((await agent(desk, secondReviewToken, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "第 2 次仍可打回" })).status).toBe(200);
+    const secondRework = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const secondReworkToken = bindRunToken(desk.store, secondRework, "开发第三轮");
+    expect((await agent(desk, secondReworkToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "第三轮交付" })).status).toBe(200);
     const parkedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
     expect(desk.store.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
       current_stage_id: reviewStage.id,
       current_run_id: parkedRun,
-      auto_reject_count: 1,
+      auto_reject_count: 2,
     });
 
     const limited = await adminToken(desk, auth, "不能代过");
@@ -1492,7 +1498,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "waiting_human",
       current_stage_id: reviewStage.id,
       current_run_id: parkedRun,
-      auto_reject_count: 1,
+      auto_reject_count: 2,
     });
     expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", auto_reject_parked: 1 });
     expect(desk.store.getTaskStage(reviewStage.id)?.status).toBe("active");

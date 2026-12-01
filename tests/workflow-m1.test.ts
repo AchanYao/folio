@@ -276,6 +276,7 @@ describe("workflow schema upgrade", () => {
       description: "自定义",
       catalog_connection_id: null,
       max_rejects: 3,
+      reject_limit_prompt: "",
       created_at: now,
       updated_at: now,
     });
@@ -794,6 +795,7 @@ describe("workflow human API", () => {
       description: "",
       catalog_connection_id: null,
       max_rejects: 3,
+      reject_limit_prompt: "",
       created_at: now,
       updated_at: now,
     });

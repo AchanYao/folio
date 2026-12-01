@@ -284,7 +284,7 @@ describe("inject folio mcp", () => {
     assertInjected(session.creates[1]?.options, [...STAGE_TOOLS, "reject_stage"]);
     expect(session.creates[1]?.options.prompt).toContain("reject_stage");
     expect(session.creates[1]?.options.prompt).toContain("必须填写 targetStageId");
-    expect(session.creates[1]?.options.prompt).toContain("任务上限 3");
+    expect(session.creates[1]?.options.prompt).toContain("本任务已打回 0 次，提示阈值 3 次，硬上限 6 次");
 
     const yolo = new FakeSession();
     yolo.holdWaits = true;

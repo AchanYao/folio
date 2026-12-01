@@ -289,7 +289,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   expect(reset()).toBeUndefined();
   store.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
   await mount();
-  await until(() => expect(reset()?.parentElement?.textContent).toContain("打回次数：已用 2 /"));
+  await until(() => expect(reset()?.parentElement?.textContent).toMatch(/打回次数：已用 2 次（提示阈值 \d+ \/ 硬上限 \d+）/));
 
   const forward = fetch;
   const gate = Promise.withResolvers<void>();
@@ -310,7 +310,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   vi.stubGlobal("fetch", forward);
   await click(reset);
   await until(() => expect(reset()).toBeUndefined());
-  expect(document.querySelector(".console-top")?.textContent).toContain("打回次数：已用 0 /");
+  expect(document.querySelector(".console-top")?.textContent).toMatch(/打回次数：已用 0 次（提示阈值 \d+ \/ 硬上限 \d+）/);
   expect(document.body.textContent).toContain("打回次数已重置");
   expect(requests).toContainEqual({ method: "POST", pathname: path, body: {}, status: 200 });
   expect(store.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));

@@ -114,6 +114,7 @@ function body(): {
     reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     maxRejects: 3,
+    rejectLimitPrompt: "",
     autoRejectCount: 1,
     autoRejectSourceStageId: null,
   };
@@ -242,6 +243,7 @@ function preview(overrides: Partial<Preview> = {}): Preview {
     nextStage: { id: "stg_2", position: 1, name: "独立审查", kind: "human_only" },
     policyDiff: {
       maxRejects: { before: 3, after: 5 },
+      rejectLimitPrompt: { before: "", after: "先对齐验收标准。\nReview the original requirements." },
       archiveAgentOnStageDeliver: { before: false, after: true },
       reuseStageAgent: { before: false, after: true },
       archiveWorkspaceOnWorkflowComplete: { before: false, after: false },
@@ -292,12 +294,18 @@ describe("template migration ui", () => {
     await click("Migrate template version");
     await until(() => expect(dialog()?.textContent).toContain("There is still an open run."));
     expect(dialog()?.textContent).toContain("Stage changes");
+    expect(dialog()?.textContent).toContain("Hard limit");
+    expect(dialog()?.textContent).toContain("6 → 10");
+    expect(dialog()?.textContent).toContain("Built-in English guidance");
+    expect(dialog()?.textContent).toContain("先对齐验收标准。\nReview the original requirements.");
     expect(dialog()?.textContent).toMatch(/Prefer reusing the stage Agent\s*No → Yes/);
     expect(dialog()?.textContent).toContain("独立审查 · Human only");
     expect(button("Confirm migration").disabled).toBe(true);
     const language = document.querySelector<HTMLSelectElement>(".language-select")!;
     await act(async () => { language.value = "zh-CN"; language.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(dialog()?.textContent).toContain("仍有开放运行。");
+    expect(dialog()?.textContent).toContain("内置默认英文引导");
+    expect(dialog()?.textContent).toContain("先对齐验收标准。\nReview the original requirements.");
     expect(dialog()?.textContent).toMatch(/优先复用同阶段 Agent\s*否 → 是/);
     expect(dialog()?.textContent).toContain("独立审查 · 纯人工");
     expect(button("确认迁移").disabled).toBe(true);
@@ -540,6 +548,7 @@ function templateFixture(): WorkflowTemplateDto {
     description: "",
     catalogConnectionId: null,
     maxRejects: 3,
+    rejectLimitPrompt: "",
     archiveAgentOnStageDeliver: false,
     reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,

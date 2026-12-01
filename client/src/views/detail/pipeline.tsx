@@ -2,6 +2,7 @@ import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useState, type ReactNode } from "react";
+import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
@@ -56,7 +57,10 @@ export function Pipeline({
       <header className="console-top pipeline-top">
         <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span></div>
         <div className="chips">
-          <span className="tiny" aria-live="polite">{t("sendBacksUsed", autoRejectCount, maxRejects)}</span>
+          <span className="tiny" aria-live="polite">
+            {t("sendBacksUsed", autoRejectCount, maxRejects, rejectHardLimit(maxRejects))}
+            {autoRejectCount >= maxRejects && <span className="block">{t("sendBackGuidanceActive")}</span>}
+          </span>
           {reuseStageAgent ? <span className="tiny">{t("stageAgentReuseStatus", t("stageAgentReuseOn"))}</span> : null}
           {autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
           {migrationAction}

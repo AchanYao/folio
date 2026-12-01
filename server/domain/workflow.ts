@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
+import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { AcceptanceAction, ModelCandidate, ModelSwitchEvent, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
@@ -609,14 +610,16 @@ export class WorkflowEngine {
       }
       if (OPEN_RUN_STATUS[freshRun.status] !== true) throw new HttpError(409, "not_active", "这次运行已经结束。");
       const target = resolveAgentRejectTarget(freshStage, this.store.listTaskStages(task.id), input.targetStageId);
-      if (freshTask.auto_reject_count >= freshTask.max_rejects) {
+      const hardLimit = rejectHardLimit(freshTask.max_rejects);
+      if (freshTask.auto_reject_count >= hardLimit) {
+        const limitMessage = `自动打回已达硬上限（${freshTask.auto_reject_count}/${hardLimit}）`;
         const parked = {
           id: newId("cmt"),
           task_id: task.id,
           stage_run_id: freshRun.id,
           actor_type: "system" as const,
           actor_name: "Folio",
-          body: `自动打回已达上限（${freshTask.auto_reject_count}/${freshTask.max_rejects}）。本次未打回。原因：${reason}`,
+          body: `${limitMessage}。本次未打回。原因：${reason}`,
           created_at: now,
         };
         this.store.revokeRunTokens(freshRun.id, now);
@@ -631,7 +634,7 @@ export class WorkflowEngine {
           updated_at: now,
         });
         this.store.insertComment(parked);
-        this.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `自动打回已达上限（${freshTask.auto_reject_count}/${freshTask.max_rejects}）：${reason}`);
+        this.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}：${reason}`);
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
       const comment = {
@@ -669,7 +672,7 @@ export class WorkflowEngine {
       await this.deliverStage(outcome.prepared.run.task_id, outcome.prepared.run.id, { kind: "system", name: "定时器" }, { summary: "定时等待已到期" });
     }
     await this.drainWaitingSlots(task.project_id);
-    if (outcome.kind === "parked") throw new HttpError(409, "auto_reject_limit", "自动打回已达上限，任务已交给人工。当前令牌已失效。");
+    if (outcome.kind === "parked") throw new HttpError(409, "auto_reject_limit", "自动打回已达硬上限，任务已交给人工。当前令牌已失效。");
   }
 
   async updateTaskContentByRun(
@@ -1815,7 +1818,7 @@ export class WorkflowEngine {
       const generation = this.observations.connectionGeneration(connectionId);
       const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(task, stage, { ...run, spawn_nonce: nonce }, token, selected, true, pending.reason, null, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, pending.reason, null, nonce, connectionId, placement, cwd),
           endpointGeneration,
       ));
       this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome);
@@ -1897,7 +1900,7 @@ export class WorkflowEngine {
     const generation = this.observations.connectionGeneration(connectionId);
     const outcome = await this.observations.command(() => this.bridge.createAgent(
         connectionId,
-        this.agentOptions(task, stage, fresh, token, selected, false, null, null, nonce, connectionId, placement, cwd),
+        this.agentOptions(stage, fresh, token, selected, false, null, null, nonce, connectionId, placement, cwd),
         endpointGeneration,
     ));
     if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
@@ -2494,7 +2497,7 @@ export class WorkflowEngine {
         const generation = this.observations.connectionGeneration(connectionId);
         const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(task, stage, { ...run, attempt: run.attempt, spawn_nonce: nonce }, token, next, true, reason, lastMessage, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, { ...run, attempt: run.attempt, spawn_nonce: nonce }, token, next, true, reason, lastMessage, nonce, connectionId, placement, cwd),
           endpointGeneration,
         ));
         if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
@@ -2784,7 +2787,6 @@ export class WorkflowEngine {
   }
 
   private agentOptions(
-    task: TaskRow,
     stage: TaskStageRow,
     run: StageRunRow,
     token: string,
@@ -2797,6 +2799,8 @@ export class WorkflowEngine {
     placement: WorkspacePlacement,
     cwd: string,
   ): CreateAgentOptions {
+    // Workspace lookup can yield to a reject-count reset. Read at dispatch so both prompt sections agree.
+    const task = this.requireTask(run.task_id);
     const project = this.store.getProject(task.project_id);
     const inject = this.injectsFolioMcp(connectionId);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
@@ -2894,6 +2898,7 @@ export class WorkflowEngine {
       `当前阶段：${stage.name}（${stage.kind}）`,
       mode,
       stage.prompt_template ? `角色说明：${stage.prompt_template}` : "",
+      this.rejectLimitGuidance(task, inject, tools.includes("reject_stage")),
       history,
       attachments ? `附件：\n${attachments}` : "附件：无",
       inject
@@ -2959,7 +2964,25 @@ export class WorkflowEngine {
     const aim = target && target.position < stage.position
       ? `省略 targetStageId 会打到「${target.name}」。`
       : "必须填写 targetStageId。";
-    return `可以调用 reject_stage 打回更早阶段。${aim}本任务已打回 ${task.auto_reject_count} 次，任务上限 ${task.max_rejects}。达到上限后再自动打回会被拒绝并交给人。`;
+    const hardLimit = rejectHardLimit(task.max_rejects);
+    return `可以调用 reject_stage 打回更早阶段。${aim}本任务已打回 ${task.auto_reject_count} 次，提示阈值 ${task.max_rejects} 次，硬上限 ${hardLimit} 次。达到硬上限后再自动打回会被拦截并交给人工。`;
+  }
+
+  private rejectLimitGuidance(task: TaskRow, inject: boolean, canReject: boolean): string {
+    const { auto_reject_count: count, max_rejects: softLimit } = task;
+    if (count < softLimit) return "";
+    const hardLimit = rejectHardLimit(softLimit);
+    const state = `[IMPORTANT — REJECT THRESHOLD REACHED]\nThis task has been sent back ${count} times (guidance threshold: ${softLimit}; hard limit: ${hardLimit}). Once the count reaches ${hardLimit}, the next valid automatic send-back is blocked and handed to a human.`;
+    if (task.reject_limit_prompt.trim()) return `${state}\n${task.reject_limit_prompt}`;
+
+    const review = "Change your approach now. Before doing more rework, read the previous send-back comments and deliveries. Determine whether the implementation fell short or whether the requirements, design, or acceptance criteria conflict or lack information. Do not repeat the same local fixes.";
+    const handoff = inject
+      ? "record the points of agreement, the evidence for each disagreement, and the open questions in a task comment"
+      : "report the points of agreement, the evidence for each disagreement, and the open questions in your reply if you cannot comment on the task";
+    const reviseUpstream = inject && canReject
+      ? "Prefer using reject_stage to send the task back to the upstream stage that owns the decision. If it cannot be resolved there or the send-back is unavailable, stop and ask for human review."
+      : "Ask a human to confirm the upstream decision rather than guessing.";
+    return `${state}\n${review}\nIf the scope is unclear or upstream definitions conflict: ${reviseUpstream} When handing off to a human, ${handoff}. Then stop without calling deliver_stage.`;
   }
 
   private linkLine(taskId: string, link: TaskLinkRow, inject: boolean): string {

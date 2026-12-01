@@ -591,6 +591,7 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     maxRejects: 3,
+    rejectLimitPrompt: "",
     autoRejectCount: 0,
     autoRejectSourceStageId: null,
   };

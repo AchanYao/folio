@@ -2,6 +2,7 @@ import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -52,7 +53,7 @@ type StageDraft = {
 };
 
 type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
-type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
+type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string; catalogConnectionId: string; stages: StageDraft[] };
 
 const ARCHIVE_OPTIONS = [
   { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档该次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
@@ -200,7 +201,11 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
           ) : selected ? <div className="section">
             <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button></div>
             <p className="muted">{selected.description || "未填写说明"}</p>
-            <p>自动打回上限：{selected.maxRejects} 次（整张任务共享）</p>
+            <p lang={policyLanguage}>{translate(policyLanguage, "sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
+            <div lang={policyLanguage}>
+              <strong>{translate(policyLanguage, "sendBackGuidance")}</strong>
+              <p className="break muted">{selected.rejectLimitPrompt || translate(policyLanguage, "sendBackDefaultGuidance")}</p>
+            </div>
             <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => label).join(" · ") || "不自动归档"}</p>
             <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "stageAgentReuseStatus",
               translate(policyLanguage, selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
@@ -243,7 +248,7 @@ function TemplateForm({
 }) {
   const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();
-  const [validationError, setValidationError] = useState("");
+  const [validationError, setValidationError] = useState<string | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" }>("");
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() => Object.fromEntries(catalogCache));
   const [catalogError, setCatalogError] = useState<{ id: string; message: string } | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
@@ -304,6 +309,8 @@ function TemplateForm({
   const roles = draftRoles(editor.stages);
   const index = Math.max(0, editor.stages.findIndex((item) => item.key === stageKey));
   const stage = editor.stages[index];
+  const maxRejects = Number(editor.maxRejects);
+  const validThreshold = Number.isInteger(maxRejects) && maxRejects >= 1 && maxRejects <= 20;
   function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || catalogBlocked) return;
@@ -313,9 +320,12 @@ function TemplateForm({
       setValidationError("模板名称须为 1 到 80 个字符。");
       return;
     }
-    const maxRejects = Number(editor.maxRejects);
-    if (!Number.isInteger(maxRejects) || maxRejects < 1 || maxRejects > 20) {
-      setValidationError("自动打回上限必须是 1 到 20 的整数。");
+    if (!validThreshold) {
+      setValidationError({ key: "sendBackInvalidThreshold" });
+      return;
+    }
+    if (editor.rejectLimitPrompt.trim().length > MAX_REJECT_LIMIT_PROMPT) {
+      setValidationError({ key: "sendBackGuidanceTooLong" });
       return;
     }
     const stages = [];
@@ -337,9 +347,16 @@ function TemplateForm({
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
         <Field label="说明" hint="选填"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
       </div>
-      <Field label="自动打回上限" hint="整张任务共享。用完后再自动打回会挂起等待人工。人工打回计入次数，但不受上限拦截。">
-        <input aria-label="自动打回上限" className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
-      </Field>
+      <div className="form-grid" lang={policyLanguage}>
+        <Field label={translate(policyLanguage, "sendBackThreshold")} hint={validThreshold
+          ? translate(policyLanguage, "sendBackThresholdHint", maxRejects, rejectHardLimit(maxRejects))
+          : translate(policyLanguage, "sendBackThresholdRule")}>
+          <input aria-label={translate(policyLanguage, "sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
+        </Field>
+        <Field label={translate(policyLanguage, "sendBackGuidanceOptional")} hint={translate(policyLanguage, "sendBackGuidanceHint", MAX_REJECT_LIMIT_PROMPT)}>
+          <textarea aria-label={translate(policyLanguage, "sendBackGuidanceOptional")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={translate(policyLanguage, "sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
+        </Field>
+      </div>
       <fieldset className="template-archive">
         <legend className="tiny">Paseo 自动归档</legend>
         <div className="split">
@@ -369,7 +386,9 @@ function TemplateForm({
           {catalogSelectedId === "" ? <span className="pool-host-hint">该模板还未保存加载模型列表的宿主机，请选择后保存。</span> : null}
         </label>
       ) : null}
-      {validationError && <p className="note bad" role="alert">{validationError}</p>}
+      {validationError && <p className="note bad" role="alert" lang={typeof validationError === "string" ? undefined : policyLanguage}>
+        {typeof validationError === "string" ? validationError : translate(policyLanguage, validationError.key, MAX_REJECT_LIMIT_PROMPT)}
+      </p>}
       <section className="console-frame" aria-label="模板阶段">
         <div className="console-grid">
           <nav className="console-index template-stage-index" aria-label="阶段索引">
@@ -761,7 +780,7 @@ function blankStage(kind: StageKind): StageDraft {
 }
 
 function blankEditor(): EditorState {
-  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
+  return { id: null, name: "", description: "", maxRejects: "3", rejectLimitPrompt: "", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
 }
 
 function fromTemplate(template: WorkflowTemplateDto): EditorState {
@@ -777,6 +796,7 @@ function fromTemplate(template: WorkflowTemplateDto): EditorState {
     name: template.name,
     description: template.description,
     maxRejects: String(template.maxRejects),
+    rejectLimitPrompt: template.rejectLimitPrompt,
     catalogConnectionId: template.catalogConnectionId ?? "",
     archiveAgentOnStageDeliver: template.archiveAgentOnStageDeliver,
     archiveWorkspaceOnWorkflowComplete: template.archiveWorkspaceOnWorkflowComplete,
@@ -854,6 +874,7 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
     name: editor.name.trim(),
     description: editor.description,
     maxRejects: Number(editor.maxRejects),
+    rejectLimitPrompt: editor.rejectLimitPrompt.trim(),
     archiveAgentOnStageDeliver: editor.archiveAgentOnStageDeliver,
     archiveWorkspaceOnWorkflowComplete: editor.archiveWorkspaceOnWorkflowComplete,
     reuseStageAgent: editor.reuseStageAgent,

@@ -182,6 +182,7 @@ export type TaskDto = {
   externalUrl: string;
   externalSourceId: string | null;
   maxRejects: number;
+  rejectLimitPrompt: string;
   autoRejectCount: number;
   autoRejectSourceStageId: string | null;
   currentStageName?: string | null;
@@ -285,6 +286,7 @@ export type WorkflowTemplateDto = {
   description: string;
   catalogConnectionId: string | null;
   maxRejects: number;
+  rejectLimitPrompt: string;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
   reuseStageAgent: boolean;
@@ -372,6 +374,7 @@ export type TaskTemplateMigrationPreview = {
   nextStage: MigrationStage | null;
   policyDiff: {
     maxRejects: { before: number; after: number };
+    rejectLimitPrompt: { before: string; after: string };
     archiveAgentOnStageDeliver: { before: boolean; after: boolean };
     archiveWorkspaceOnWorkflowComplete: { before: boolean; after: boolean };
     reuseStageAgent: { before: boolean; after: boolean };

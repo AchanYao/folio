@@ -140,6 +140,7 @@ describe("template catalog connection", () => {
       description: "未选",
       catalog_connection_id: null,
       max_rejects: 3,
+      reject_limit_prompt: "",
       created_at: now,
       updated_at: now,
     }, [{

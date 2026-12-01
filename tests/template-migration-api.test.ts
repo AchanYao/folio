@@ -19,6 +19,43 @@ afterEach(async () => {
 });
 
 describe("task template migration API", () => {
+  it("previews and migrates a prompt-only change without resetting the send-back count", async () => {
+    const desk = await bootDesk();
+    const project = await createProject(desk, "Prompt migration");
+    const template = await createTemplate(desk, [
+      { name: "Review", kind: "human_only", position: 0, promptTemplate: "", autoAdvance: true },
+    ]);
+    const task = await createTask(desk, project, "Migrate this task", template.id);
+    const other = await createTask(desk, project, "Do not migrate this task", template.id);
+    desk.store.updateTask(task.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
+    const path = `/api/tasks/${task.id}/template-migration`;
+    const guidance = "请先复核验收标准。\nKeep this line unchanged.";
+
+    expect((await humanJson(desk, "PATCH", `/api/templates/${template.id}`, { rejectLimitPrompt: guidance })).status).toBe(200);
+    const before = snapshot(desk, task.id);
+    const result = await humanJson(desk, "POST", `${path}/preview`);
+    expect(result.status).toBe(200);
+    const preview = await responseJson<PreviewBody>(result);
+    expect(preview).toMatchObject({
+      canMigrate: true, hasChanges: true, planToken: expect.any(String),
+      policyDiff: { rejectLimitPrompt: { before: "", after: guidance }, autoRejectCount: { before: 2, after: 2 } },
+    });
+    expect(snapshot(desk, task.id)).toEqual(before);
+
+    const migrated = await humanJson(desk, "POST", path, { planToken: preview.planToken });
+    expect(migrated.status).toBe(200);
+    expect(await migrated.json()).toMatchObject({ task: { id: task.id, rejectLimitPrompt: guidance, autoRejectCount: 2 } });
+    expect(desk.store.getTask(task.id)).toMatchObject({ reject_limit_prompt: guidance, auto_reject_count: 2, workflow_state: "idle", current_run_id: null });
+    expect(desk.store.getTask(other.id)).toMatchObject({ reject_limit_prompt: "" });
+
+    expect((await humanJson(desk, "PATCH", `/api/templates/${template.id}`, { rejectLimitPrompt: null })).status).toBe(200);
+    const clear = await responseJson<PreviewBody>(await humanJson(desk, "POST", `${path}/preview`));
+    expect(clear).toMatchObject({ hasChanges: true, policyDiff: { rejectLimitPrompt: { before: guidance, after: "" } } });
+    const cleared = await humanJson(desk, "POST", path, { planToken: clear.planToken });
+    expect(cleared.status).toBe(200);
+    expect(await cleared.json()).toMatchObject({ task: { rejectLimitPrompt: "", autoRejectCount: 2 } });
+  });
+
   it("keeps stage ids on PATCH and ignores supplied ids on create", async () => {
     const desk = await bootDesk();
     const template = await createTemplate(desk, [
