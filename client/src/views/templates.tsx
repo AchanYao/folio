@@ -29,6 +29,7 @@ type DelayMode = "relative" | "absolute" | "daily";
 
 type StageDraft = {
   key: string;
+  sourceStageId: string | null;
   name: string;
   kind: StageKind;
   promptTemplate: string;
@@ -178,7 +179,12 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                 }
               })}
               onCancel={() => { selectEditor(null); setError(null); }}
-              onCopy={() => selectEditor({ ...editor, id: null, name: `${editor.name} 副本`.slice(0, 80) })}
+              onCopy={() => selectEditor({
+                ...editor,
+                id: null,
+                name: `${editor.name} 副本`.slice(0, 80),
+                stages: editor.stages.map((stage) => ({ ...stage, sourceStageId: null })),
+              })}
               onDelete={() => void run(async () => {
                 if (!editor.id) { selectEditor(null); return; }
                 if (!window.confirm(`删除模板「${editor.name}」？已挂上的任务不会被删掉。`)) return;
@@ -309,7 +315,7 @@ function TemplateForm({
     const stages = [];
     for (const [position, item] of editor.stages.entries()) {
       try {
-        stages.push(stagePayload(item, position, editor.stages));
+        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null));
       } catch (err) {
         setStageKey(item.key);
         setInvalidKey(item.key);
@@ -720,6 +726,7 @@ function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch:
 function blankStage(kind: StageKind): StageDraft {
   return {
     key: nextKey(),
+    sourceStageId: null,
     name: "",
     kind,
     promptTemplate: "",
@@ -791,6 +798,7 @@ function draftRoles(stages: StageDraft[]) {
 
 function fromStage(stage: WorkflowStageDto): StageDraft {
   const draft = blankStage(stage.kind);
+  draft.sourceStageId = stage.id;
   draft.name = stage.name;
   draft.promptTemplate = stage.promptTemplate;
   draft.connectionId = stage.connectionId ?? "";
@@ -840,13 +848,14 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
   };
 }
 
-function stagePayload(stage: StageDraft, position: number, stages: StageDraft[]) {
+function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null) {
   const name = stage.name.trim();
   if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
   if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
   const targetIndex = stage.kind === "agent" ? stages.findIndex((item) => item.key === stage.defaultRejectKey) : -1;
   const base = {
     position,
+    ...(sourceStageId ? { id: sourceStageId } : {}),
     name,
     kind: stage.kind,
     promptTemplate: stage.promptTemplate,

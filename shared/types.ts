@@ -345,6 +345,40 @@ export type StageRunDto = {
   paseoWorkspaceId: string | null;
 };
 
+export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
+
+export type TaskTemplateMigrationPreview = {
+  canMigrate: boolean;
+  hasChanges: boolean;
+  planToken: string | null;
+  taskCategory: "unstarted" | "in_progress" | "completed";
+  blockingReasons: { code: string; message: string; messageByLanguage?: Record<FolioLanguage, string> }[];
+  stageDiff: {
+    action: "unchanged" | "updated" | "added" | "removed" | "reordered" | "ambiguous";
+    previous: (MigrationStage & { status: TaskStageStatus }) | null;
+    next: MigrationStage | null;
+    configurationChanged: boolean;
+    resultStatus: "delivered" | "pending" | "archived_history" | null;
+  }[];
+  nextStage: MigrationStage | null;
+  policyDiff: {
+    maxRejects: { before: number; after: number };
+    archiveAgentOnStageDeliver: { before: boolean; after: boolean };
+    archiveWorkspaceOnWorkflowComplete: { before: boolean; after: boolean };
+    autoRejectCount: { before: number; after: number };
+  };
+  affectedUnlockLinks: {
+    id: string;
+    targetTaskId: string;
+    targetTaskTitle: string;
+    previousStageName: string;
+    nextStageName: string | null;
+    compatible: boolean;
+  }[];
+  warnings: string[];
+  warningsByLanguage?: Record<FolioLanguage, string[]>;
+};
+
 export type CurrentWorkspaceDto = {
   url: string;
   workspaceId: string;

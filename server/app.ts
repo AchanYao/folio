@@ -712,6 +712,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
+    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),
     attachments: store.listAttachments(id).map(presentAttachment),

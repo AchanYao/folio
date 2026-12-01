@@ -12,11 +12,17 @@ import { redactSensitiveText } from "../redact.js";
 export function spawnWorkspaceBinding(run: StageRunRow, workspaceId: string | null | undefined) {
   const id = workspaceId?.trim() || null;
   const createsWorkspace = run.workspace_creation_nonce !== null && run.workspace_creation_nonce === run.spawn_nonce;
+  const keepsWorkspace = !createsWorkspace && (!id || id === run.paseo_workspace_id);
   return {
     paseo_workspace_id: id ?? (createsWorkspace ? null : run.paseo_workspace_id),
-    workspace_created_by_folio: id && createsWorkspace ? 1
-      : !createsWorkspace && (!id || id === run.paseo_workspace_id) ? run.workspace_created_by_folio : 0,
+    workspace_created_by_folio: id && createsWorkspace ? 1 : keepsWorkspace ? run.workspace_created_by_folio : 0,
+    workspace_creation_cwd: id && createsWorkspace ? run.cwd : keepsWorkspace ? run.workspace_creation_cwd : null,
   };
+}
+
+export function workspaceOriginCwd(run: StageRunRow): string | null {
+  // Legacy cwd is evidence only while it still belongs to the workspace-creating spawn.
+  return run.workspace_creation_cwd ?? (run.workspace_creation_nonce !== null && run.workspace_creation_nonce === run.spawn_nonce ? run.cwd : null);
 }
 
 export class WorkflowArchive {

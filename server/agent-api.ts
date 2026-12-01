@@ -42,6 +42,7 @@ import { readExplained } from "./paseo/explain.js";
 import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
 import { buildInbox } from "./domain/inbox.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import {
   presentActivity,
   presentArtifact,
@@ -401,6 +402,18 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"))) });
   });
 
+  app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {
+    requireAdmin(c, "forbidden");
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id")));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
+    const actor = requireAdmin(c, "forbidden");
+    const body = await readJson(c);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+  });
+
   app.post("/api/agent/v1/tasks/:id/stages/:stageId/approve", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
@@ -472,9 +485,9 @@ function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioA
   return c.get("folioActor");
 }
 
-function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>): DeskAgentActor {
+function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, errorCode = "admin_required"): DeskAgentActor {
   const actor = actorOf(c);
-  if (actor.kind !== "agent" || actor.scope !== "admin") throw new HttpError(403, "admin_required", "这个接口只对 admin 令牌开放。");
+  if (actor.kind !== "agent" || actor.scope !== "admin") throw new HttpError(403, errorCode, "这个接口只对 admin 令牌开放。");
   return actor;
 }
 
@@ -488,6 +501,7 @@ function taskDetail(store: DeskStore, id: string) {
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: store.listTaskStages(id).map(presentTaskStage),
+    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
     runs: store.listStageRuns(id).map(presentStageRun),
     comments: store.listComments(id).map(presentComment),
     attachments: store.listAttachments(id).map(presentAttachment),

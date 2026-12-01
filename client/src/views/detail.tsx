@@ -12,6 +12,7 @@ import { errorText, taskStatusLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
+import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
 import { PropertiesPanel } from "./detail/properties";
 
@@ -23,6 +24,7 @@ type DetailPayload = {
   associations: AssociationDto[];
   dispatches: DispatchDto[];
   stages: TaskStageDto[];
+  archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
   comments: CommentDto[];
   attachments: AttachmentDto[];
@@ -311,6 +313,11 @@ export function TaskDetail({
       ) : null}
       <Pipeline
         stages={stages}
+        migrationAction={task.templateId ? (
+          <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
+            onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
+        ) : null}
+        archivedStages={data.archivedStages}
         runs={data.runs}
         currentStageId={task.currentStageId}
         currentRunId={task.currentRunId}

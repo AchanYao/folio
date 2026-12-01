@@ -58,7 +58,7 @@ export function buildTaskContext(store: DeskStore, taskId: string) {
   const commentRows = store.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
-  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => runView(store, row, false));
+  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   return {
     task: presentTask(task),
     stages: store.listTaskStages(taskId).map(presentTaskStage),

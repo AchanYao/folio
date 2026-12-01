@@ -25,14 +25,14 @@ export function requestLanguage(headerValue: string | undefined): RequestLanguag
 }
 
 export function errorBody(
-  input: { code: string; message: string; hint?: string },
+  input: { code: string; message: string; hint?: string; englishMessage?: string },
   request: RequestLanguage,
   external = false,
 ): LocalizedErrorBody {
   const chinese = { message: input.message, hint: input.hint };
   if (!request.explicit || external) return { code: input.code, ...chinese };
   const english: LocalizedTextDto = {
-    message: englishErrorMessage(input.message),
+    message: input.englishMessage ?? englishErrorMessage(input.message),
     hint: input.hint === undefined ? undefined : lookup(ERROR_HINT_EN, input.hint) ?? templatedHint(input.hint) ?? input.hint,
   };
   const translations = { "zh-CN": chinese, en: english };

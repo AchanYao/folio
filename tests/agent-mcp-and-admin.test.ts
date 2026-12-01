@@ -50,6 +50,8 @@ const ADMIN_TOOLS = [
   "ingest_external_event",
   "list_external_events",
   "list_schedules",
+  "preview_task_template_migration",
+  "migrate_task_template",
 ];
 
 describe("agent mcp and admin", () => {

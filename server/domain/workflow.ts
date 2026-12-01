@@ -17,7 +17,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
 import { classifyStart } from "./events.js";
 import { buildTaskHistoryXml, PROMPT_HISTORY_LIMIT, truncateUtf16, type HistoryComment, type HistoryRun } from "./task-history.js";
-import { spawnWorkspaceBinding, WorkflowArchive } from "./workflow-archive.js";
+import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
 
 const QUOTA = /429|rate[\s_-]*limit|quota|usage limit|insufficient_quota|too many requests|credit|limit exceeded|overloaded|529/i;
 const OPEN_RUN_STATUS: Record<string, true> = {
@@ -50,6 +50,13 @@ type WorkspacePlacement =
   | { mode: "reuse"; workspaceId: string; connectionId: string; endpointGeneration: number }
   | { mode: "unreachable"; error: string }
   | { mode: "fail"; error: string };
+
+function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string) {
+  if (placement.mode !== "reuse") return { workspace_creation_nonce: nonce, cwd };
+  const retainsOrigin = run.workspace_created_by_folio === 1 && run.paseo_workspace_id === placement.workspaceId
+    && run.connection_id === placement.connectionId && (run.paseo_endpoint_generation ?? 0) === placement.endpointGeneration;
+  return { workspace_creation_nonce: null, workspace_creation_cwd: retainsOrigin ? workspaceOriginCwd(run) : null };
+}
 
 const STAGE_TOOLS = [
   "get_task_context",
@@ -222,8 +229,8 @@ export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
   if (!source) return true;
   if (source.status === "done") return true;
   if (!link.unlock_stage_id) return false;
-  const stage = store.getTaskStage(link.unlock_stage_id);
-  return stage?.status === "delivered";
+  const stage = store.getActiveTaskStage(link.unlock_stage_id);
+  return stage?.task_id === source.id && stage.status === "delivered";
 }
 
 export function blocksWouldCycle(store: DeskStore, sourceId: string, targetId: string, ignoreLinkId?: string): boolean {
@@ -452,7 +459,7 @@ export class WorkflowEngine {
   async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; expectedRunId?: string | null }): Promise<void> {
     const task = this.requireTask(taskId);
     this.assertExpectedRun(task, input.expectedRunId);
-    const stage = this.store.getTaskStage(stageId);
+    const stage = this.store.getActiveTaskStage(stageId);
     if (!stage || stage.task_id !== taskId) throw new HttpError(404, "not_found", "阶段不存在。");
     const next = this.store.listTaskStages(taskId).find((item) => item.position > stage.position);
     if (stage.status === "delivered" && next) {
@@ -476,7 +483,7 @@ export class WorkflowEngine {
     }
     const task = this.requireTask(taskId);
     this.assertExpectedRun(task, input.expectedRunId);
-    const target = this.store.getTaskStage(targetStageId);
+    const target = this.store.getActiveTaskStage(targetStageId);
     if (!target || target.task_id !== taskId) throw new HttpError(400, "bad_stage", "打回目标阶段不存在。");
     const current = task.current_stage_id ? this.store.getTaskStage(task.current_stage_id) : null;
     if (!current) throw new HttpError(409, "no_stage", "任务还没有进入阶段。");
@@ -499,7 +506,7 @@ export class WorkflowEngine {
     };
     const prepared = this.store.transaction(() => {
       const freshTask = this.store.getTask(taskId);
-      const freshTarget = this.store.getTaskStage(target.id);
+      const freshTarget = this.store.getActiveTaskStage(target.id);
       if (!freshTask || !freshTarget || freshTarget.task_id !== taskId) return null;
       this.assertExpectedRun(freshTask, input.expectedRunId);
       const freshRun = freshTask.current_run_id ? this.store.getStageRun(freshTask.current_run_id) : null;
@@ -920,7 +927,7 @@ export class WorkflowEngine {
 
   private pendingStage(task: TaskRow): TaskStageRow | null {
     if (task.current_stage_id) {
-      const pointed = this.store.getTaskStage(task.current_stage_id);
+      const pointed = this.store.getActiveTaskStage(task.current_stage_id);
       if (pointed && pointed.task_id === task.id && pointed.status === "pending") return pointed;
     }
     return this.store.listTaskStages(task.id).find((item) => item.status !== "delivered" && item.status !== "skipped") ?? null;
@@ -1004,7 +1011,7 @@ export class WorkflowEngine {
   ): StageMaterial | null {
     {
       const task = this.store.getTask(taskId);
-      const stage = this.store.getTaskStage(taskStageId);
+      const stage = this.store.getActiveTaskStage(taskStageId);
       if (!task || !stage || stage.task_id !== taskId) return null;
       const project = this.store.getProject(task.project_id);
       if (!project) return null;
@@ -1066,6 +1073,7 @@ export class WorkflowEngine {
       paseo_endpoint_generation: null,
       workspace_created_by_folio: 0,
       workspace_creation_nonce: null,
+      workspace_creation_cwd: null,
       provider: human || delay ? null : (this.candidates(stage)[0]?.provider ?? stage.provider),
       candidate_index: 0,
       fallback_history_json: "[]",
@@ -1554,7 +1562,7 @@ export class WorkflowEngine {
     run: StageRunRow,
     agentId: string,
     title: string | null,
-    binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "cwd">>,
+    binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd">>,
   ): boolean {
     const now = this.stamp();
     const adopted = this.store.transaction(() => {
@@ -1703,6 +1711,7 @@ export class WorkflowEngine {
         this.holdForRecovery(this.store.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
         return;
       }
+      const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
       const armed = this.store.transaction(() => {
         const current = this.store.getStageRun(run.id);
         if (!current || !this.runIsCurrent(current.id, "starting", expectedIndex)) return false;
@@ -1717,7 +1726,7 @@ export class WorkflowEngine {
         if (!tokenRow) return false;
         this.store.updateStageRun(current.id, {
           spawn_nonce: nonce,
-          workspace_creation_nonce: placement.mode === "reuse" ? null : nonce,
+          ...workspaceSpawnFields(current, placement, nonce, cwd),
           ...(placement.mode === "reuse" && connectionId !== current.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -1740,7 +1749,7 @@ export class WorkflowEngine {
       const generation = this.observations.connectionGeneration(connectionId);
       const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(task, stage, { ...run, spawn_nonce: nonce }, token, selected, true, pending.reason, null, nonce, connectionId, placement),
+          this.agentOptions(task, stage, { ...run, spawn_nonce: nonce }, token, selected, true, pending.reason, null, nonce, connectionId, placement, cwd),
           endpointGeneration,
       ));
       this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome);
@@ -1784,7 +1793,8 @@ export class WorkflowEngine {
     }
     const connectionId = placement.mode === "reuse" ? placement.connectionId : fresh.connection_id;
     const cwd = fresh.cwd ?? "";
-    if (!connectionId || !cwd) {
+    // Paseo selects an existing workspace by ID; only launches by path require a cwd.
+    if (!connectionId || (placement.mode !== "reuse" && !cwd)) {
       if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, "阶段缺少 Paseo 连接、工作目录或模型。");
       return;
     }
@@ -1803,7 +1813,7 @@ export class WorkflowEngine {
       if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return false;
       this.store.updateStageRun(fresh.id, {
         spawn_nonce: nonce,
-        workspace_creation_nonce: placement.mode === "reuse" ? null : nonce,
+        ...workspaceSpawnFields(fresh, placement, nonce, cwd),
         connection_id: connectionId,
         paseo_endpoint_generation: endpointGeneration,
         updated_at: this.stamp(),
@@ -1814,7 +1824,7 @@ export class WorkflowEngine {
     const generation = this.observations.connectionGeneration(connectionId);
     const outcome = await this.observations.command(() => this.bridge.createAgent(
         connectionId,
-        this.agentOptions(task, stage, fresh, token, selected, false, null, null, nonce, connectionId, placement),
+        this.agentOptions(task, stage, fresh, token, selected, false, null, null, nonce, connectionId, placement, cwd),
         endpointGeneration,
     ));
     if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
@@ -2118,6 +2128,7 @@ export class WorkflowEngine {
         return;
       }
       const oldAgentId = run.paseo_agent_id;
+      const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
       const nonce = randomBytes(16).toString("base64url");
       let token = "";
       const armed = this.store.transaction(() => {
@@ -2132,7 +2143,7 @@ export class WorkflowEngine {
           // The old workspace stays. The detail link hides while this run is starting
           // without an agent, and a failed replacement still has a worktree to reuse.
           spawn_nonce: nonce,
-          workspace_creation_nonce: placement.mode === "reuse" ? null : nonce,
+          ...workspaceSpawnFields(this.store.getStageRun(run.id) ?? run, placement, nonce, cwd),
           ...(placement.mode === "reuse" && connectionId !== run.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -2157,7 +2168,7 @@ export class WorkflowEngine {
         const generation = this.observations.connectionGeneration(connectionId);
         const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(task, stage, { ...run, attempt: run.attempt, spawn_nonce: nonce }, token, next, true, reason, lastMessage, nonce, connectionId, placement),
+          this.agentOptions(task, stage, { ...run, attempt: run.attempt, spawn_nonce: nonce }, token, next, true, reason, lastMessage, nonce, connectionId, placement, cwd),
           endpointGeneration,
         ));
         if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
@@ -2359,7 +2370,7 @@ export class WorkflowEngine {
     if (!role) return { mode: "local" };
     const owner = stages.find((item) => item.position === role.ownerPosition);
     if (!owner) return { mode: "local" };
-    const source = this.workspaceSourceRun(task.id, owner.id, run);
+    const source = this.workspaceSourceRun(task.id, owner, run);
     if (!source) {
       if (role.role === "owner") return { mode: "branch-off" };
       return { mode: "fail", error: `找不到前序 worktree：同项目阶段『${owner.name}』还没有建过代理` };
@@ -2395,9 +2406,9 @@ export class WorkflowEngine {
     });
   }
 
-  private workspaceSourceRun(taskId: string, ownerStageId: string, hint: StageRunRow): StageRunRow | null {
-    const rows = this.store.listStageRuns(taskId).filter((item) => item.task_stage_id === ownerStageId && (item.paseo_agent_id || item.paseo_workspace_id));
-    if (hint.task_stage_id === ownerStageId && (hint.paseo_agent_id || hint.paseo_workspace_id)) {
+  private workspaceSourceRun(taskId: string, owner: TaskStageRow, hint: StageRunRow): StageRunRow | null {
+    const rows = this.store.listStageRuns(taskId).filter((item) => item.task_stage_id === owner.id && (item.paseo_agent_id || item.paseo_workspace_id));
+    if (hint.task_stage_id === owner.id && (hint.paseo_agent_id || hint.paseo_workspace_id)) {
       const index = rows.findIndex((item) => item.id === hint.id);
       if (index >= 0) {
         const current = rows[index];
@@ -2410,7 +2421,9 @@ export class WorkflowEngine {
       if (left.started_at !== right.started_at) return left.started_at < right.started_at ? 1 : -1;
       return left.id < right.id ? 1 : -1;
     });
-    return rows[0] ?? null;
+    if (rows[0]) return rows[0];
+    const carried = owner.carried_workspace_run_id ? this.store.getStageRun(owner.carried_workspace_run_id) : null;
+    return carried?.task_id === taskId && carried.paseo_workspace_id ? carried : null;
   }
 
   private workspaceBinding(run: StageRunRow, created: CreatedAgent & { endpointGeneration: number }, placement: WorkspacePlacement) {
@@ -2433,6 +2446,7 @@ export class WorkflowEngine {
     nonce: string,
     connectionId: string,
     placement: WorkspacePlacement,
+    cwd: string,
   ): CreateAgentOptions {
     const project = this.store.getProject(task.project_id);
     const inject = this.injectsFolioMcp(connectionId);
@@ -2458,7 +2472,7 @@ export class WorkflowEngine {
     if (inject) env.FOLIO_TOKEN = token;
     return {
       provider: selected.provider,
-      cwd: run.cwd || project?.default_cwd || "",
+      cwd,
       title: truncateUtf16(`[${shortTaskId(task.id)}] ${stage.name} - ${task.title}`, TITLE_UNITS),
       prompt,
       modeId: selected.modeId ?? null,

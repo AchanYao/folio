@@ -1,7 +1,7 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { StageRunDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
@@ -10,6 +10,7 @@ import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/l
 
 export function Pipeline({
   stages,
+  archivedStages = [],
   runs,
   currentStageId,
   currentRunId,
@@ -20,9 +21,12 @@ export function Pipeline({
   resetPending,
   onSavePolicy,
   currentLabel,
+  migrationAction,
 }: {
   currentLabel?: string;
+  migrationAction?: ReactNode;
   stages: TaskStageDto[];
+  archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
   currentStageId: string | null;
   currentRunId: string | null;
@@ -37,7 +41,7 @@ export function Pipeline({
   const t = useTranslator();
   const [openId, setOpenId] = useState<string | null>(currentStageId ?? stages[0]?.id ?? null);
   const open = stages.find((stage) => stage.id === openId) ?? stages.find((stage) => stage.id === currentStageId) ?? stages[0];
-  if (!open) return null;
+  if (!open) return migrationAction ?? null;
   const attempts = runs.filter((run) => run.taskStageId === open.id).sort((a, b) => b.attempt - a.attempt);
   const latest = attempts[0];
   const current = open.id === currentStageId;
@@ -51,6 +55,7 @@ export function Pipeline({
         <div className="chips">
           <span className="tiny" aria-live="polite">{t("sendBacksUsed", autoRejectCount, maxRejects)}</span>
           {autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
+          {migrationAction}
         </div>
       </header>
       <div className="console-grid">
@@ -77,6 +82,31 @@ export function Pipeline({
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} />}
         </article>
       </div>
+      {archivedStages.length > 0 && (
+        <section className="console-block archived-stage-history" aria-label={t("archivedStageHistory")}>
+          <header><h4>{t("archivedStageHistory")}</h4><small>{t("stageCount", archivedStages.length)}</small></header>
+          <p className="tiny">{t("archivedStageHistoryHelp")}</p>
+          {archivedStages.map((stage) => {
+            const attempts = runs.filter((run) => run.taskStageId === stage.id).sort((a, b) => b.attempt - a.attempt);
+            return (
+              <details className="history-run" key={stage.id}>
+                <summary>
+                  <strong className="break">{t("previousWorkflowStage", stage.name)}</strong>&#x3000;
+                  <span className="tiny">{t("archivedStageState", attempts.length, stageStatusLabel(stage.status, language))}</span>
+                </summary>
+                {attempts.length === 0
+                  ? <p className="tiny">{t("archivedStageNoRuns")}</p>
+                  : attempts.map((run) => (
+                    <details className="history-run" key={run.id}>
+                      <summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></summary>
+                      <RunInfo run={run} />
+                    </details>
+                  ))}
+              </details>
+            );
+          })}
+        </section>
+      )}
     </section>
   );
 }

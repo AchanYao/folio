@@ -1,0 +1,456 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
+import { readStageRuns } from "../server/agent-ops.js";
+import type { OpenedDesk } from "../server/open.js";
+import { authed, boot, cleanup, login } from "./helpers.js";
+
+const opened: (OpenedDesk & { root: string })[] = [];
+
+afterEach(async () => {
+  for (const desk of opened.splice(0)) {
+    await desk.close();
+    await cleanup(desk.root);
+  }
+});
+
+const human = { kind: "human_only" as const };
+const WORKTREE_CWD = "/worktrees/original-workspace";
+
+async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspace = false, ownerCwd: string | null = "/repo", withFallback = false) {
+  const desk = await boot();
+  opened.push(desk);
+  const auth = await login(desk.app, desk.passphrase);
+  const request = (path: string, method = "GET", body?: unknown) => desk.app.request(`http://localhost/api${path}`, authed(auth, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }));
+  let connectionId: string | undefined;
+  if (agentOwner) {
+    desk.session.holdWaits = true;
+    const response = await request("/connections", "POST", { name: "Fake Paseo", url: "ws://127.0.0.1:6767/ws" });
+    expect(response.status).toBe(201);
+    connectionId = (await response.json()).connection.id;
+    expect((await request(`/connections/${connectionId}/watch`, "POST", {})).status).toBe(200);
+  }
+  const { template } = await (await request("/templates", "POST", {
+    name: "阶段迁移测试", catalogConnectionId: connectionId,
+    stages: names.map((name, position) => ({ ...human, name, position, autoAdvance: false,
+      ...(agentOwner && position === 0 ? { kind: "agent", connectionId, cwd: ownerCwd, provider: "codex/gpt-6.1-sol", isolateWorkspace,
+        ...(withFallback ? { modelCandidates: ["codex/gpt-6.1-sol", "omp/viate/grok-4.7"].map((provider) => ({ provider })) } : {}) } : {}) })),
+  })).json() as { template: { id: string; stages: WorkflowStageDto[] } };
+  const { project } = await (await request("/projects", "POST", { name: "迁移项目", defaultConnectionId: connectionId, defaultCwd: agentOwner ? "/repo" : undefined })).json();
+  async function create(title: string): Promise<string> {
+    const { task } = await (await request("/tasks", "POST", { projectId: project.id, title, description: "保留正文", templateId: template.id })).json();
+    return task.id;
+  }
+  const id = await create("待迁移");
+  const taskPath = `/tasks/${id}`;
+  const edit = (stages: object[], extra = {}) => request(`/templates/${template.id}`, "PATCH", { stages, ...extra });
+  const preview = async (): Promise<TaskTemplateMigrationPreview> => {
+    const response = await request(`${taskPath}/template-migration/preview`, "POST");
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const confirm = (planToken: string | null) => request(`${taskPath}/template-migration`, "POST", { planToken });
+  const stages = () => desk.store.listTaskStages(id);
+  const task = () => desk.store.getTask(id)!;
+  const runs = () => desk.store.listStageRuns(id);
+  const start = () => request(`${taskPath}/start`, "POST");
+  const editStages = () => template.stages.map((stage) => ({ ...stage }));
+  function pauseAfter(count: number) {
+    // Most scenarios target the migration's acceptance of a persisted boundary, independently of launch.
+    const original = stages();
+    original.slice(0, count).forEach(({ id: stageId }) => desk.store.updateTaskStage(stageId, { status: "delivered", updated_at: "delivered" }));
+    desk.store.updateTask(id, { workflow_state: "waiting_human", current_stage_id: original[count - 1]!.id, updated_at: "delivered" });
+  }
+  async function deliverWorkspaceOwner() {
+    const { session, store, engine } = desk;
+    session.createdWorkspaceId = "ws_original";
+    const createAgent = session.createAgent.bind(session);
+    session.createAgent = async (options) => {
+      const created = await createAgent(options);
+      // Like the SDK's workspace reuse path, return the workspace's execution directory.
+      return options.workspaceId ? { ...created, cwd: WORKTREE_CWD } : created;
+    };
+    expect((await start()).status).toBe(200);
+    const ownerRun = runs()[0]!;
+    expect(ownerRun.cwd).toBe("/repo");
+    expect(session.creates[0]?.options).toMatchObject({ cwd: "/repo", worktree: { mode: "branch-off" } });
+    if (withFallback) {
+      session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂重建" });
+      await expect.poll(() => store.getStageRun(ownerRun.id)).toMatchObject({
+        status: "running", provider: "omp/viate/grok-4.7", cwd: WORKTREE_CWD, paseo_workspace_id: "ws_original",
+      });
+      expect(session.creates[1]?.options.workspaceId).toBe("ws_original");
+      expect(session.creates[1]?.options.worktree).toBeUndefined();
+    }
+    await engine.deliverStage(id, ownerRun.id, { kind: "agent", name: "开发", stageRunId: ownerRun.id }, { summary: "已交付" });
+    expect(task().workflow_state).toBe("waiting_human");
+    return ownerRun.id;
+  }
+  return { ...desk, connectionId, request, create, id, taskPath, template, edit, preview, confirm, stages, task, runs, start, editStages, pauseAfter, deliverWorkspaceOwner };
+}
+
+const arrange = (stages: object[]) => stages.map((stage, position) => ({ ...stage, position }));
+
+describe("task template migration", () => {
+  it("keeps stable template IDs, changes neither snapshot on save or preview, and replaces only the selected idle task", async () => {
+    const f = await setup();
+    const peer = await f.create("仍用旧流程");
+    const before = f.stages();
+    const peerBefore = f.store.listTaskStages(peer);
+    const [a, b, c] = f.editStages();
+    for (const stage of [{ ...a, id: "stg_unknown" }, a]) {
+      const response = await f.edit(arrange([a!, stage!]), { maxRejects: 1 });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "bad_stages" } });
+      expect(f.store.listWorkflowStages(f.template.id).map(({ id }) => id)).toEqual([a!.id, b!.id, c!.id]);
+      expect(f.store.getWorkflowTemplate(f.template.id)?.max_rejects).toBe(3);
+    }
+    const saved = await f.edit(arrange([{ ...c, name: "C 改名" }, { ...human, name: "X" }, a!]), { maxRejects: 8, archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true });
+    expect(saved.status).toBe(200);
+    const { template } = await saved.json();
+    expect(template.stages.map((stage: WorkflowStageDto) => stage.id)).toEqual([c!.id, expect.not.stringMatching(new RegExp(`${a!.id}|${b!.id}|${c!.id}`)), a!.id]);
+    expect(f.stages()).toEqual(before);
+    expect(f.store.listTaskStages(peer)).toEqual(peerBefore);
+    f.store.updateTask(f.id, { auto_reject_count: 2, updated_at: "counted" });
+    const activity = f.store.listActivity(f.id);
+    const task = f.task();
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, hasChanges: true, taskCategory: "unstarted", nextStage: { name: "C 改名", position: 0 }, policyDiff: {
+      maxRejects: { before: 3, after: 8 }, archiveAgentOnStageDeliver: { before: false, after: true },
+      archiveWorkspaceOnWorkflowComplete: { before: false, after: true }, autoRejectCount: { before: 2, after: 2 },
+    } });
+    expect(plan.stageDiff).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "reordered", configurationChanged: true, previous: expect.objectContaining({ name: "C" }), next: expect.objectContaining({ name: "C 改名" }) }),
+      expect.objectContaining({ action: "removed", previous: expect.objectContaining({ name: "B" }), next: null }),
+      expect.objectContaining({ action: "added", previous: null, next: expect.objectContaining({ name: "X" }), resultStatus: "pending" }),
+    ]));
+    expect(await f.preview()).toEqual(plan);
+    expect(f.store.listActivity(f.id)).toEqual(activity);
+    expect(f.task()).toEqual(task);
+    expect(f.stages()).toEqual(before);
+    expect(f.runs()).toEqual([]);
+    const response = await f.confirm(plan.planToken);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ task: { id: f.id, description: "保留正文", workflowState: "idle", currentStageId: null, currentRunId: null, autoRejectCount: 2 } });
+    expect(f.stages().map(({ name, status }) => [name, status])).toEqual([["C 改名", "pending"], ["X", "pending"], ["A", "pending"]]);
+    expect(f.runs()).toEqual([]);
+    expect(f.store.listTaskStages(peer)).toEqual(peerBefore);
+    expect(f.store.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")).toMatchObject({ actor_type: "human", body: expect.stringContaining("C 改名") });
+    expect(await f.preview()).toMatchObject({ canMigrate: false, hasChanges: false, planToken: null, blockingReasons: [{ code: "migration_no_changes" }] });
+    expect((await f.start()).status).toBe(200);
+    expect(f.store.getTaskStage(f.task().current_stage_id!)?.name).toBe(plan.nextStage!.name);
+    expect((await f.request(`/tasks/${peer}/start`, "POST")).status).toBe(200);
+    expect(f.store.getTaskStage(f.store.getTask(peer)!.current_stage_id!)?.name).toBe("A");
+  });
+
+  it.each(["waiting_dependencies", "waiting_slot"] as const)("preserves %s both before launch and between stages", async (state) => {
+    const f = await setup();
+    const [a, b, c] = f.editStages();
+    const peer = await f.create("已交付前缀");
+    const peerStages = f.store.listTaskStages(peer);
+    f.store.updateTaskStage(peerStages[0]!.id, { status: "delivered", updated_at: "delivered" });
+    f.store.updateTask(peer, { workflow_state: state, current_stage_id: peerStages[1]!.id, updated_at: "waiting" });
+    f.store.updateTask(f.id, { workflow_state: state, current_stage_id: f.stages()[0]!.id, updated_at: "waiting" });
+    expect((await f.edit(arrange([a!, c!, b!]))).status).toBe(200);
+    for (const [id, category, next] of [[f.id, "unstarted", "A"], [peer, "in_progress", "C"]] as const) {
+      const url = `/tasks/${id}/template-migration`;
+      const previewResponse = await f.request(`${url}/preview`, "POST");
+      expect(previewResponse.status).toBe(200);
+      const plan = await previewResponse.json();
+      expect(plan).toMatchObject({ canMigrate: true, taskCategory: category, nextStage: { name: next } });
+      expect((await f.request(url, "POST", { planToken: plan.planToken })).status).toBe(200);
+      const task = f.store.getTask(id)!;
+      expect(task).toMatchObject({ workflow_state: state, current_run_id: null });
+      expect(f.store.getTaskStage(task.current_stage_id!)?.name).toBe(next);
+      expect(f.store.listStageRuns(id)).toEqual([]);
+    }
+  });
+
+  it("keeps actual delivery name and artifacts when inserting work after a manual boundary, then advances to the previewed stage", async () => {
+    const f = await setup(["A", "B"], true);
+    expect((await f.start()).status).toBe(200);
+    const originalRun = f.runs()[0]!;
+    expect(originalRun.status).toBe("running");
+    await f.engine.deliverStage(f.id, originalRun.id, { kind: "agent", name: "交付 Agent", stageRunId: originalRun.id }, { summary: "A 的成果" });
+    expect(f.task()).toMatchObject({ workflow_state: "waiting_human", current_run_id: originalRun.id });
+    const oldRun = f.runs()[0]!;
+    const attachment = new FormData();
+    attachment.set("file", new File(["旧文件"], "delivery.txt"));
+    const auth = await login(f.app, f.passphrase);
+    const headers = new Headers(authed(auth).headers);
+    headers.delete("content-type");
+    expect((await f.app.request(`http://localhost/api${f.taskPath}/attachments`, { method: "POST", headers, body: attachment })).status).toBe(201);
+    expect((await f.request(`${f.taskPath}/comments`, "POST", { body: "原评论" })).status).toBe(201);
+    expect((await f.request(`${f.taskPath}/artifacts`, "POST", { label: "原产物", href: "https://example.com/delivery" })).status).toBe(201);
+    const detailsBefore = await (await f.request(f.taskPath)).json();
+    const [a, b] = f.editStages();
+    expect((await f.edit(arrange([{ ...a, name: "A 新名", autoAdvance: true }, { ...human, name: "X" }, b!]))).status).toBe(200);
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, taskCategory: "in_progress", nextStage: { name: "X" } });
+    expect(plan.warnings.some((item) => item.includes("不会重跑"))).toBe(true);
+    expect((await f.confirm(plan.planToken)).status).toBe(200);
+    expect(f.task()).toMatchObject({ workflow_state: "waiting_human", current_run_id: null });
+    expect(f.runs()).toEqual([oldRun]);
+    const active = f.stages();
+    expect(active.map(({ name, status }) => [name, status])).toEqual([["A 新名", "delivered"], ["X", "pending"], ["B", "pending"]]);
+    const detailsAfter = await (await f.request(f.taskPath)).json();
+    expect(detailsAfter).toMatchObject({ task: { id: f.id, description: "保留正文" }, comments: detailsBefore.comments, attachments: detailsBefore.attachments, artifacts: detailsBefore.artifacts,
+      archivedStages: [{ id: oldRun.task_stage_id, name: "A" }], runs: [{ id: oldRun.id, taskStageId: oldRun.task_stage_id, deliverySummary: "A 的成果" }] });
+    expect(readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", agentKey: "admin", tokenId: "fixture", canApproveHumanStages: false }, f.id, { runId: oldRun.id })).toMatchObject({ run: { stageName: "A" } });
+    const advanced = await f.request(`${f.taskPath}/stages/${active[0]!.id}/approve`, "POST", { expectedRunId: null });
+    expect(advanced.status).toBe(200);
+    expect(f.store.getTaskStage(f.runs()[1]!.task_stage_id)?.name).toBe(plan.nextStage!.name);
+  });
+
+  it("archives a removed failed attempt, sends back to the previewed stage, and keeps a manually blocked card blocked on migration", async () => {
+    const f = await setup();
+    f.pauseAfter(1);
+    const b = f.stages()[1]!;
+    expect((await f.request(`${f.taskPath}/stages/${f.stages()[0]!.id}/approve`, "POST", { expectedRunId: null })).status).toBe(200);
+    const run = f.runs()[0]!;
+    f.store.updateStageRun(run.id, { status: "error", error: "启动失败", finished_at: "failed", updated_at: "failed" });
+    f.store.updateTask(f.id, { workflow_state: "failed", status: "blocked", updated_at: "failed" });
+    const failed = f.runs();
+    const [a, , c] = f.editStages();
+    expect((await f.edit(arrange([a!, c!]))).status).toBe(200);
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, nextStage: { name: "C" } });
+    expect(plan.stageDiff).toEqual(expect.arrayContaining([expect.objectContaining({ action: "removed", resultStatus: "archived_history", previous: expect.objectContaining({ id: b.id }) })]));
+    expect((await f.confirm(plan.planToken)).status).toBe(200);
+    expect(f.task()).toMatchObject({ workflow_state: "failed", current_run_id: null, status: "blocked" });
+    expect(f.runs()).toEqual(failed);
+    const details = await (await f.request(f.taskPath)).json();
+    expect(details.archivedStages).toMatchObject([{ id: b.id, name: "B" }]);
+    const planTarget = f.task().current_stage_id;
+    expect(f.stages().find(({ id }) => id === planTarget)?.name).toBe(plan.nextStage!.name);
+    const count = f.task().auto_reject_count;
+    expect((await f.request(`${f.taskPath}/retry`, "POST", { expectedRunId: null })).status).toBe(404);
+    expect(f.runs()).toEqual(failed);
+    expect((await f.request(`${f.taskPath}/stages/${planTarget}/reject`, "POST", { expectedRunId: null, reason: "按新版流程接续" })).status).toBe(200);
+    expect(f.runs()).toHaveLength(failed.length + 1);
+    expect(f.runs()[0]).toEqual(failed[0]);
+    expect(f.task().auto_reject_count).toBe(count + 1);
+    expect(f.store.getTaskStage(f.runs()[1]!.task_stage_id)?.name).toBe(plan.nextStage!.name);
+  });
+
+  it.each([
+    ["insert", "migration_delivered_prefix_changed"], ["swap delivered", "migration_delivered_prefix_changed"],
+    ["delete delivered", "migration_delivered_stage_removed"], ["recreate same name", "migration_delivered_stage_removed"],
+    ["change kind", "migration_delivered_stage_changed"], ["delete remainder", "migration_no_remaining_stage"],
+  ])("rejects %s rather than miscounting an old delivery", async (change, code) => {
+    const f = await setup();
+    f.pauseAfter(2);
+    const [a, b, c] = f.editStages();
+    const x = { ...human, name: "X" };
+    const changes: Record<string, object[]> = {
+      insert: [a!, x, b!, c!], "swap delivered": [b!, a!, c!], "delete delivered": [a!, c!],
+      "recreate same name": [a!, { ...human, name: "B", autoAdvance: false }, c!],
+      "change kind": [a!, { id: b!.id, name: "B", kind: "delay", delaySeconds: 3600 }, c!], "delete remainder": [a!, b!],
+    };
+    expect((await f.edit(arrange(changes[change]!))).status).toBe(200);
+    const before = f.stages();
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: false, planToken: null, nextStage: null });
+    expect(plan.blockingReasons.map((reason) => reason.code)).toEqual(change === "swap delivered" ? [code, code] : [code]);
+    expect((await f.confirm("not-a-plan")).status).toBe(409);
+    expect(f.stages()).toEqual(before);
+    expect(f.runs()).toEqual([]);
+  });
+
+  it("permits a legacy unique mapping but refuses a duplicate legacy mapping for a delivered prefix", async () => {
+    const f = await setup([" A ", "B"]);
+    f.pauseAfter(1);
+    f.store.db.prepare("UPDATE task_stages SET source_stage_id = 'stg_pre_migration' WHERE id = ?").run(f.stages()[0]!.id);
+    const [a, b] = f.editStages();
+    expect((await f.edit(arrange([a!, { ...human, name: " A " }, b!]))).status).toBe(200);
+    expect(await f.preview()).toMatchObject({ canMigrate: false, blockingReasons: [{ code: "migration_ambiguous_mapping" }] });
+    expect((await f.edit(arrange([a!, { ...human, name: "X" }, b!]))).status).toBe(200);
+    expect(await f.preview()).toMatchObject({ canMigrate: true, nextStage: { name: "X" } });
+  });
+
+  it.each([
+    ["running", "starting", null, "启动"], ["running", "starting", "unreconciled", "对账"],
+    ["running", "running", null, "运行中"], ["waiting_human", "waiting_human", null, "人工"],
+    ["waiting_human", "waiting_human", "parked", "上限"], ["waiting_timer", "waiting_timer", null, "定时"],
+    ["awaiting_delivery", "awaiting_delivery", null, "补交付"], ["awaiting_delivery", "awaiting_delivery", "error", "报错"],
+    ["blocked", "running", null, "权限"], ["blocked", "running", "transport", "通信"],
+  ] as const)("rejects non-quiescent %s / %s (%s)", async (state, status, flag, message) => {
+    const f = await setup();
+    expect((await f.start()).status).toBe(200);
+    const run = f.runs()[0]!;
+    f.store.updateStageRun(run.id, { status, updated_at: "open", ...(flag === "unreconciled" ? { spawn_nonce: "n", unreconciled_nonce: "n" } : {}),
+      ...(flag === "parked" ? { auto_reject_parked: 1 } : {}), ...(flag === "error" ? { error: "执行失败" } : {}),
+      ...(flag === "transport" ? { paseo_unreachable_at: "offline" } : {}) });
+    f.store.updateTask(f.id, { workflow_state: state, updated_at: "open" });
+    expect((await f.edit(arrange([...f.editStages(), { ...human, name: "X" }]))).status).toBe(200);
+    const before = [f.task(), f.stages(), f.runs()];
+    expect(await f.preview()).toMatchObject({ canMigrate: false, blockingReasons: [{ code: "migration_unsafe_state", message: expect.stringContaining(message) }] });
+    const response = await f.confirm("not-a-plan");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "migration_unsafe_state" } });
+    expect([f.task(), f.stages(), f.runs()]).toEqual(before);
+  });
+
+  it.each([{ status: "done" }, { workflow_state: "completed" }] as const)("rejects already finished task: %o", async (patch) => {
+    const f = await setup();
+    f.store.updateTask(f.id, { ...patch, updated_at: "finished" });
+    expect(await f.preview()).toMatchObject({ taskCategory: "completed", canMigrate: false, blockingReasons: [{ code: "migration_task_completed" }] });
+  });
+
+  it.each(["template", "launch", "unlock"])("invalidates the plan after a %s change, with no writes or duplicate dispatch", async (change) => {
+    const f = await setup();
+    const nextStages = arrange([...f.editStages(), { ...human, name: "X" }]);
+    expect((await f.edit(nextStages)).status).toBe(200);
+    const plan = await f.preview();
+    expect(plan.canMigrate).toBe(true);
+    if (change === "template") expect((await f.edit(arrange(f.store.listWorkflowStages(f.template.id).map((stage) => ({ ...human, id: stage.id, name: stage.name, autoAdvance: Boolean(stage.auto_advance) }))))).status).toBe(200);
+    if (change === "launch") expect((await f.start()).status).toBe(200);
+    if (change === "unlock") {
+      const peer = await f.create("下游");
+      expect((await f.request(`${f.taskPath}/links`, "POST", { targetTaskId: peer, relation: "blocks", unlockStageId: f.stages()[0]!.id })).status).toBe(201);
+    }
+    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const response = await f.confirm(plan.planToken);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
+    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+  });
+
+  it("protects unlock references and remaps a kept stage to its active replacement", async () => {
+    const f = await setup();
+    const peer = await f.create("下游任务");
+    const source = f.stages()[1]!;
+    expect((await f.request(`${f.taskPath}/links`, "POST", { targetTaskId: peer, relation: "blocks", unlockStageId: source.id })).status).toBe(201);
+    const [a, b, c] = f.editStages();
+    expect((await f.edit(arrange([a!, c!]))).status).toBe(200);
+    expect(await f.preview()).toMatchObject({ canMigrate: false, blockingReasons: [{ code: "migration_unlock_stage_broken" }], affectedUnlockLinks: [{ targetTaskId: peer, targetTaskTitle: "下游任务", previousStageName: "B", compatible: false }] });
+    const fresh = f.store.listWorkflowStages(f.template.id);
+    expect(fresh.map(({ id }) => id)).not.toContain(b!.id);
+    // Use a second task whose referenced stage has not been deleted.
+    const survivor = f.stages()[0]!;
+    const link = f.store.listTaskLinks(f.id)[0]!;
+    f.store.updateOwnedTaskLink(f.id, link.id, "blocks", survivor.id);
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, affectedUnlockLinks: [{ targetTaskId: peer, previousStageName: "A", nextStageName: "A", compatible: true }] });
+    const response = await f.confirm(plan.planToken);
+    expect(response.status).toBe(200);
+    const result = await response.json() as { stages: TaskStageDto[] };
+    expect(f.store.getTaskLink(link.id)?.unlock_stage_id).toBe(result.stages[0]!.id);
+  });
+
+  it("refuses a follower when a delivered stage had never created a worktree", async () => {
+    const f = await setup(["A", "B"], true);
+    expect((await f.start()).status).toBe(200);
+    const runId = f.runs()[0]!.id;
+    await f.engine.deliverStage(f.id, runId, { kind: "agent", name: "旧流程", stageRunId: runId }, { summary: "本地交付" });
+    const [a, b] = f.editStages();
+    expect((await f.edit(arrange([{ ...a, isolateWorkspace: true }, { ...b, kind: "agent", provider: a!.provider, connectionId: a!.connectionId, cwd: a!.cwd }]))).status).toBe(200);
+    expect(await f.preview()).toMatchObject({ canMigrate: false, blockingReasons: [{ code: "migration_workspace_broken", message: expect.stringContaining("A") }] });
+  });
+
+  it("reuses a delivered owner's worktree and passes the original stage name into the next agent's prompt", async () => {
+    const f = await setup(["A 旧名", "B"], true, true);
+    f.session.createdWorkspaceId = "ws_original";
+    expect((await f.start()).status).toBe(200);
+    const runId = f.runs()[0]!.id;
+    expect(f.session.creates[0]?.options.worktree?.mode).toBe("branch-off");
+    await f.engine.deliverStage(f.id, runId, { kind: "agent", name: "交付 Agent", stageRunId: runId }, { summary: "A 的交付" });
+    const [a, b] = f.editStages();
+    expect((await f.edit(arrange([{ ...a, name: "A 新名" }, { ...b, kind: "agent", provider: a!.provider, connectionId: a!.connectionId, cwd: a!.cwd }]))).status).toBe(200);
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, nextStage: { name: "B" } });
+    expect((await f.confirm(plan.planToken)).status).toBe(200);
+    expect(f.session.creates).toHaveLength(1);
+    expect((await f.request(`${f.taskPath}/stages/${f.stages()[0]!.id}/approve`, "POST", { expectedRunId: null })).status).toBe(200);
+    expect(f.session.creates).toHaveLength(2);
+    expect(f.session.creates[1]?.options.workspaceId).toBe("ws_original");
+    expect(f.session.creates[1]?.options.worktree).toBeUndefined();
+    expect(f.session.creates[1]?.options.prompt).toMatch(/<task-history[\s\S]*A 旧名[\s\S]*A 的交付/);
+  });
+
+  it.each([
+    ["/repo-new", null, false], ["/repo-new", "/repo/", false],
+    ["/repo-new", null, true], ["/repo-new", "/repo/", true],
+    ["", null, false], ["", null, true],
+  ] as const)("reuses the delivered worktree after a default cwd change to '%s' with new stage cwd %s (respawn: %s)", async (defaultCwd, cwd, respawn) => {
+    const f = await setup(["A", "B"], true, true, null, respawn);
+    await f.deliverWorkspaceOwner();
+    const launches = respawn ? 2 : 1;
+    expect((await f.request(`/projects/${f.task().project_id}`, "PATCH", { defaultCwd })).status).toBe(200);
+    const [a, b] = f.editStages();
+    expect((await f.edit([{ ...a, cwd }, { ...b, kind: "agent", provider: a!.provider, connectionId: a!.connectionId, cwd }])).status).toBe(200);
+    const plan = await f.preview();
+    expect(plan).toMatchObject({ canMigrate: true, nextStage: { name: "B" } });
+    const originalRuns = f.runs();
+    expect((await f.confirm(plan.planToken)).status).toBe(200);
+    expect(f.session.creates).toHaveLength(launches);
+    expect(f.runs()).toEqual(originalRuns);
+    expect((await f.request(`${f.taskPath}/stages/${f.stages()[0]!.id}/approve`, "POST", { expectedRunId: null })).status).toBe(200);
+    expect(f.task().workflow_state).toBe("running");
+    const nextRun = f.runs().find(({ id }) => id === f.task().current_run_id);
+    expect(nextRun).toMatchObject({ status: "running", paseo_workspace_id: "ws_original", cwd: WORKTREE_CWD });
+    expect(f.runs()).toHaveLength(originalRuns.length + 1);
+    expect(f.session.creates).toHaveLength(launches + 1);
+    expect(f.session.creates[launches]?.options).toMatchObject({ workspaceId: "ws_original" });
+    expect(f.session.creates[launches]?.options.worktree).toBeUndefined();
+    expect(f.store.getTaskStage(f.task().current_stage_id!)?.name).toBe(plan.nextStage?.name);
+  });
+
+  it.each([
+    ["follower cwd", false], ["owner cwd", false], ["host", false],
+    ["follower cwd", true], ["host", true], ["worktree cwd", true],
+  ] as const)("rejects a worktree continuation across an explicit %s change without affecting the task (respawn: %s)", async (change, respawn) => {
+    const f = await setup(["A", "B"], true, true, null, respawn);
+    await f.deliverWorkspaceOwner();
+    const defaultCwd = change === "worktree cwd" ? WORKTREE_CWD : "/repo-new";
+    expect((await f.request(`/projects/${f.task().project_id}`, "PATCH", { defaultCwd })).status).toBe(200);
+    let connectionId = f.connectionId;
+    if (change === "host") {
+      const result = await f.request("/connections", "POST", { name: "另一台 Paseo", url: "ws://127.0.0.1:6768/ws" });
+      expect(result.status).toBe(201);
+      connectionId = (await result.json()).connection.id;
+    }
+    const [a, b] = f.editStages();
+    const follower = { ...b, kind: "agent", provider: a!.provider, connectionId: a!.connectionId };
+    expect((await f.edit([a!, follower])).status).toBe(200);
+    const previousPlan = await f.preview();
+    expect(previousPlan.canMigrate).toBe(true);
+    expect((await f.edit([
+      { ...a, connectionId, cwd: change === "owner cwd" ? defaultCwd : null },
+      { ...follower, connectionId, cwd: change === "follower cwd" || change === "worktree cwd" ? defaultCwd : null },
+    ])).status).toBe(200);
+
+    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    expect(await f.preview()).toMatchObject({ canMigrate: false, planToken: null, nextStage: null, blockingReasons: [{
+      code: "migration_workspace_broken",
+      message: expect.stringMatching(change === "host" ? /宿主/ : change === "worktree cwd" ? /\/worktrees\/original-workspace.*「\/repo」/ : /\/repo-new.*「\/repo」/),
+    }] });
+    const stale = await f.confirm(previousPlan.planToken);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
+    const blocked = await f.confirm("not-a-plan");
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: { code: "migration_workspace_broken" } });
+    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect(f.session.creates).toHaveLength(respawn ? 2 : 1);
+  });
+
+  it.each([false, true])("uses only provable legacy worktree origin data (respawn: %s)", async (respawn) => {
+    const f = await setup(["A", "B"], true, true, null, respawn);
+    const runId = await f.deliverWorkspaceOwner();
+    // Existing databases gain the column with NULL; nothing reconstructs a lost source directory.
+    f.store.updateStageRun(runId, { workspace_creation_cwd: null, updated_at: f.store.getStageRun(runId)!.updated_at });
+    const [a, b] = f.editStages();
+    const cwd = respawn ? WORKTREE_CWD : "/repo";
+    expect((await f.edit([{ ...a, cwd }, { ...b, kind: "agent", provider: a!.provider, connectionId: a!.connectionId, cwd }])).status).toBe(200);
+    if (respawn) {
+      expect(await f.preview()).toMatchObject({ canMigrate: false, planToken: null, blockingReasons: [{
+        code: "migration_workspace_broken", message: expect.stringContaining("无法证实原 worktree 来自新版明确指定的目录"),
+      }] });
+    } else {
+      expect(await f.preview()).toMatchObject({ canMigrate: true, nextStage: { name: "B" } });
+    }
+  });
+});

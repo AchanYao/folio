@@ -93,6 +93,8 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>) 
 }
 
 export function updateTemplate(store: DeskStore, id: string, body: Record<string, unknown>) {
+  if (!store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
   const updated = store.updateWorkflowTemplate(id, {
     name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
@@ -101,7 +103,7 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
     archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
     archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
     updated_at: new Date().toISOString(),
-    stages: body.stages === undefined ? undefined : parseStages(body.stages),
+    stages,
   });
   if (!updated) throw new HttpError(404, "not_found", "流程模板不存在。");
   return updated;

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
-import { normalizeStageModels, type ModelCandidate, type StageKind } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, normalizeStageModels, type ModelCandidate, type StageKind } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
@@ -12,7 +12,9 @@ import { HttpError } from "./errors.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
 import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
 import {
@@ -91,7 +93,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const current = opts.store.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    const stages = body.stages === undefined ? undefined : parseStages(body.stages);
+    const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
     const effectiveStages = stages ?? opts.store.listWorkflowStages(id);
     const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
@@ -245,6 +247,19 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
+  app.post("/api/tasks/:id/template-migration/preview", (c) => {
+    human(c);
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined));
+  });
+
+  app.post("/api/tasks/:id/template-migration", async (c) => {
+    const actor = human(c);
+    const body = await readJson(c);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+  });
+
   app.post("/api/tasks/:id/stages/:stageId/approve", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
@@ -285,7 +300,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    const stage = opts.store.getTaskStage(c.req.param("stageId"));
+    const stage = opts.store.getActiveTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
     const patch = parseTaskStagePolicy(body);
     opts.store.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
@@ -374,12 +389,16 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   return task;
 }
 
-export function parseStages(value: unknown): WorkflowStageInput[] {
+export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "bad_stages", "阶段需要是非空列表。");
   if (value.length > 30) throw new HttpError(400, "bad_stages", "阶段太多。");
   const stages = value.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_stages", "阶段格式不对。");
     const record = item as Record<string, unknown>;
+    const id = opts.preserveIds ? record.id : undefined;
+    if (id !== undefined && (typeof id !== "string" || !id.trim() || id.length > 80)) {
+      throw new HttpError(400, "bad_stages", "阶段 ID 格式不对。");
+    }
     const kind = stageKindOf(text(record.kind, "阶段类型", 1, 40));
     const position = record.position === undefined ? index : positionOf(record.position);
     if (kind === "delay") assertDelayHasNoExecutionConfig(record);
@@ -397,6 +416,7 @@ export function parseStages(value: unknown): WorkflowStageInput[] {
       for (const candidate of models.modelCandidates) assertProviderModelFormat(candidate.provider);
     }
     return {
+      ...(id ? { id } : {}),
       position,
       name: text(record.name, "阶段名", 1, 80),
       kind,
@@ -712,7 +732,7 @@ export function unlockOf(store: DeskStore, relation: "relates_to" | "blocks" | "
   }
   if (relation !== "blocks") throw new HttpError(400, "bad_unlock_stage", "只有阻塞关联可以指定解锁阶段。");
   const id = text(value, "解锁阶段", 1, 80);
-  const stage = store.getTaskStage(id);
+  const stage = store.getActiveTaskStage(id);
   if (!stage || stage.task_id !== sourceTaskId) {
     throw new HttpError(400, "bad_unlock_stage", "解锁阶段必须属于上游任务。");
   }

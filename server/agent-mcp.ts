@@ -25,10 +25,11 @@ import {
 } from "./agent-ops.js";
 import { ingestFromBody } from "./domain/events.js";
 import { buildInbox } from "./domain/inbox.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "./http-body.js";
-import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTemplate } from "./present.js";
+import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTaskStage, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
@@ -64,6 +65,8 @@ const ADMIN_TOOLS = [
   "ingest_external_event",
   "list_external_events",
   "list_schedules",
+  "preview_task_template_migration",
+  "migrate_task_template",
 ] as const;
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
@@ -221,6 +224,13 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     };
   }
   if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId)) };
+  if (name === "preview_task_template_migration") {
+    return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args));
+  }
+  if (name === "migrate_task_template") {
+    const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args))) };
   if (name === "approve_stage") {
@@ -322,6 +332,7 @@ const STAGE_ITEM: JsonField = {
   type: "object",
   description: "流程阶段",
   properties: {
+    id: { type: "string", description: "阶段 id。更新既有模板时传原 id 可原地保留该阶段；省略表示新增，创建模板时忽略" },
     name: { type: "string", description: "阶段名" },
     kind: { type: "string", description: "agent、human_only 或 delay" },
     promptTemplate: { type: "string", description: "阶段提示词" },
@@ -424,6 +435,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }),
   ingest_external_event: schema("投递一条标准化外部事件。仅 admin。", { sourceId: field("string", "事件源"), sourceType: field("string", "来源类型"), externalKey: field("string", "外部键"), deliveryId: field("string", "投递号"), eventType: field("string", "事件类型"), title: field("string", "标题"), body: field("string", "正文"), projectId: field("string", "项目"), templateId: field("string", "模板"), autoStart: field("boolean", "是否自动启动"), priority: field("string", "优先级") }, ["externalKey", "eventType", "title"]),
   list_external_events: schema("查看最近的外部事件。仅 admin。", { sourceId: field("string", "事件源"), status: field("string", "状态"), limit: field("number", "条数") }),
+  preview_task_template_migration: schema("只读预览任务迁移到新版流程模板的阶段对照、策略变化与首个待执行阶段。仅 admin。", { taskId: field("string", "任务 id") }, ["taskId"]),
+  migrate_task_template: schema("按预览令牌确认把单张任务迁移到新版流程模板。仅 admin。预览过期或不可迁移时拒绝，不修改数据。", { taskId: field("string", "任务 id"), planToken: field("string", "预览返回的 planToken") }, ["taskId", "planToken"]),
 };
 
 function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {
