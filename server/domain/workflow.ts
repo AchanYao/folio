@@ -101,6 +101,21 @@ type TurnBaseline = {
   lastError: string | null;
 };
 
+type ReuseDispatch = {
+  agentId: string;
+  title: string | null;
+  workspaceId: string | null;
+  cwd: string;
+  baseline: ReuseBaseline;
+};
+
+type ReuseBaseline = {
+  turnId: string | null;
+  messageId?: string; // set when a same-session 429 continuation replaces the initial reuse prompt
+};
+
+const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
+
 type StageMaterial = {
   kind: "human" | "agent" | "delay" | "queued";
   run: StageRunRow;
@@ -789,8 +804,8 @@ export class WorkflowEngine {
     await this.resumePendingExternalStarts();
     for (const run of this.store.listStageRunsByStatus(["starting", "running"])) {
       if (this.stopped) return;
-      if (this.tracked.has(run.id) || this.launching.has(run.id)) continue;
-      await this.reconcileRun(run);
+      if (this.tracked.has(run.id)) continue;
+      await this.reconcileRun(run.id);
     }
     this.settleLaunchingEvents();
     if (this.stopped) return;
@@ -1312,7 +1327,7 @@ export class WorkflowEngine {
           if (run.connection_id !== connectionId) continue;
           if (state.ready) {
             this.directoryTerminal.delete(run.id);
-            void this.reconcileRun(run).catch((error: unknown) => this.reportReconcile(error));
+            void this.reconcileRun(run.id).catch((error: unknown) => this.reportReconcile(error));
           } else {
             this.markUnreachable(run, state.reason ?? "连接尚未就绪。");
           }
@@ -1322,11 +1337,7 @@ export class WorkflowEngine {
       case "directory":
         if (this.observations.currentConnection(event.connectionId, event.generation)) this.onAgents(event.connectionId, event.generation, event.agents, event.first);
         return;
-      case "retry": {
-        const run = this.store.getStageRun(event.runId);
-        if (run) return this.reconcileRun(run);
-        return;
-      }
+      case "retry": return this.reconcileRun(event.runId);
       case "wait": return this.commitWait(event);
       case "check": return this.commitCheck(event);
     }
@@ -1397,13 +1408,16 @@ export class WorkflowEngine {
         if (!fresh || !this.ownsObservation(fresh, ticket) || this.watches.get(run.id)?.serial !== serial) return;
         this.holdForRecovery(fresh, answer.reason, answer.unreachable);
       });
+    } else if (run.reuse_baseline_json && answer.value.status !== "timeout") {
+      // Wait receipts and directory entries describe an Agent, not a Folio run.
+      await this.observations.verify(ticket, false, answer.value);
     } else {
       await this.onTerminal(ticket, answer.value, serial);
     }
     if (!this.stopped && this.watches.get(run.id)?.serial === serial && this.ownsObservation(run, ticket)) this.tracked.delete(run.id);
   }
 
-  private async commitCheck({ ticket, answer }: Extract<WorkflowObservation, { kind: "check" }>): Promise<void> {
+  private async commitCheck({ ticket, answer, finish }: Extract<WorkflowObservation, { kind: "check" }>): Promise<void> {
     let receipt: WaitReceipt | null = null;
     let settlesStart = false;
     await this.exclusive(ticket.runId, async () => {
@@ -1425,11 +1439,38 @@ export class WorkflowEngine {
         return;
       }
       const agent = answer.value;
-      const directory = this.bridge.cachedAgent(ticket.connectionId, ticket.agentId);
-      if (agent && directory && agent.updatedAt < directory.updatedAt) {
+      const stale = () => {
+        const directory = this.bridge.cachedAgent(ticket.connectionId, ticket.agentId);
+        return agent && directory && agent.updatedAt < directory.updatedAt;
+      };
+      if (stale()) {
         // A current request can still return a snapshot older than one already received.
         this.observations.retry(run.id, this.directoryRetryMs);
         return;
+      }
+      const baseline = run.reuse_baseline_json ? JSON.parse(run.reuse_baseline_json) as ReuseBaseline : null;
+      let turnId = agent?.activeTurn?.turnId ?? null;
+      if (baseline && agent && !agent.archivedAt && agent.pendingPermissions.length === 0
+        && (agent.status === "unknown" || (turnId && turnId === baseline.turnId))) {
+        this.observations.retry(run.id, this.directoryRetryMs);
+        return;
+      }
+      if (baseline && agent && !agent.archivedAt && !(agent.status === "closed" && agent.resumable === false)
+        && (agent.status === "error" || agent.status === "idle" || agent.status === "closed" || agent.pendingPermissions.length > 0)) {
+        // Authority over session status is not authority over which prompt
+        // ended. Only the exact admitted dispatch may change this run's state.
+        const messageId = baseline.messageId ?? (run.spawn_nonce && reuseMessageId(run.id, run.spawn_nonce));
+        const proof = messageId && run.paseo_endpoint_generation != null
+          ? await this.observations.matchPromptTurn(ticket.connectionId, ticket.agentId, messageId,
+            { kind: "observed", previousTurnId: baseline.turnId, snapshot: agent }, run.paseo_endpoint_generation)
+          : null;
+        const fresh = this.observedRun(run.id);
+        if (this.stopped || !fresh || !this.ownsObservation(fresh, ticket)) return;
+        if (!proof?.ok || !proof.value || stale()) {
+          this.observations.retry(run.id, this.directoryRetryMs);
+          return;
+        }
+        turnId = proof.value;
       }
       this.observations.clearRetry(run.id);
       if (!agent) return this.failSession(run, "missing");
@@ -1442,6 +1483,9 @@ export class WorkflowEngine {
       this.observations.accept(ticket, agent);
       if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
       const pending = agent.pendingPermissions[0];
+      const lastMessage = finish && !finish.finalActivity && finish.status === agent.status
+        && (finish.turnId === turnId || (!baseline && finish.turnId == null)) && (finish.status !== "error" || finish.error === agent.lastError)
+        ? finish.lastMessage : null;
       if (pending) {
         this.resumeRun(run, false);
         this.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
@@ -1449,9 +1493,10 @@ export class WorkflowEngine {
       } else if (agent.status === "closed") {
         this.parkIdle(run, true);
       } else if (agent.status === "idle") {
+        if (lastMessage) this.store.updateStageRun(run.id, { last_message: redactSensitiveText(lastMessage, this.bridge.knownSecrets()), updated_at: this.stamp() });
         if (run.status !== "awaiting_delivery" || run.paseo_unreachable_at) this.parkIdle(run);
       } else if (agent.status === "error") {
-        receipt = { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null };
+        receipt = { status: "error", error: agent.lastError, lastMessage, turnId };
       } else {
         if (run.paseo_unreachable_at || run.status !== "running" || this.store.getTask(run.task_id)?.workflow_state === "blocked") {
           this.resumeRun(run, false);
@@ -1465,6 +1510,10 @@ export class WorkflowEngine {
 
   private async recoverStarting(run: StageRunRow, connectionId: string): Promise<void> {
     if (this.stopped) return;
+    if (run.reuse_dispatch_json) {
+      await this.reconcileReuse(run, connectionId);
+      return;
+    }
     const stage = this.store.getTaskStage(run.task_stage_id);
     const task = this.store.getTask(run.task_id);
     if (!stage || !task) {
@@ -1472,7 +1521,7 @@ export class WorkflowEngine {
       return;
     }
     const deferred = this.deferredTokens.get(run.id);
-    if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at)) {
+    if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at || task.reuse_stage_agent === 1)) {
       const pending = parsePendingSwitch(run.pending_switch_json);
       if (pending) {
         await this.continuePendingSwitch(run, stage, task, pending);
@@ -1603,6 +1652,8 @@ export class WorkflowEngine {
         paseo_agent_title: title,
         ...binding,
         provider: switchPlan?.targetProvider ?? current.provider,
+        agent_token_id: switchPlan?.newTokenId ?? tokens[0]?.id ?? null,
+        reuse_baseline_json: null,
         candidate_index: switchPlan?.targetCandidateIndex ?? current.candidate_index,
         fallback_history_json: JSON.stringify(history),
         pending_switch_json: null,
@@ -1672,7 +1723,7 @@ export class WorkflowEngine {
   private claimDirectoryStarts(connectionId: string, agents: NormalizedAgent[]): void {
     for (const run of this.store.listStageRunsByStatus(["starting"])) {
       if (this.launching.has(run.id)) continue;
-      if (run.connection_id !== connectionId || run.paseo_agent_id) continue;
+      if (run.connection_id !== connectionId || run.paseo_agent_id || run.reuse_dispatch_json) continue;
       const task = this.store.getTask(run.task_id);
       if (!task || task.current_run_id !== run.id) continue;
       const pending = parsePendingSwitch(run.pending_switch_json);
@@ -1682,13 +1733,13 @@ export class WorkflowEngine {
     }
   }
 
-  private noteUnreconciledSpawn(run: StageRunRow): void {
+  private noteUnreconciledSpawn(run: StageRunRow, body = UNRECONCILED_SPAWN_BODY): void {
     const current = this.store.getStageRun(run.id) ?? run;
     if (current.status === "starting" && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
       this.store.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: this.stamp() });
     }
-    if (this.store.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === UNRECONCILED_SPAWN_BODY)) return;
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, UNRECONCILED_SPAWN_BODY);
+    if (this.store.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) return;
+    this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
   }
 
   private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch): Promise<void> {
@@ -1774,14 +1825,16 @@ export class WorkflowEngine {
   }
 
   private async spawnAgent(run: StageRunRow, token: string): Promise<void> {
-    const task = this.store.getTask(run.task_id);
-    const stage = this.store.getTaskStage(run.task_stage_id);
-    const fresh = this.store.getStageRun(run.id) ?? run;
+    const fresh = this.observedRun(run.id);
+    // The durable reservation survives the in-memory launch lock. Only recovery
+    // may settle an outstanding dispatch; starting alone doesn't permit a new one.
+    if (this.stopped || fresh?.status !== "starting" || this.launching.has(fresh.id)
+      || fresh.paseo_agent_id || fresh.spawn_nonce || fresh.reuse_dispatch_json) return;
+    const task = this.store.getTask(fresh.task_id);
+    const stage = this.store.getTaskStage(fresh.task_stage_id);
     if (!task || !stage) return;
     const expectedStatus = "starting" as const;
     const expectedIndex = fresh.candidate_index;
-    if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return;
-    if (this.launching.has(fresh.id)) return;
     if (fresh.connection_id && !this.observations.ready(fresh.connection_id)) {
       this.deferredTokens.set(fresh.id, token);
       this.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
@@ -1823,7 +1876,12 @@ export class WorkflowEngine {
       this.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
       return;
     }
-    const nonce = fresh.spawn_nonce ?? randomBytes(16).toString("base64url");
+    if (task.reuse_stage_agent === 1) {
+      const reused = await this.tryStageAgentReuse(task, stage, fresh, selected, placement, connectionId, endpointGeneration, token);
+      if (!reused) return;
+      token = reused.token;
+    }
+    const nonce = randomBytes(16).toString("base64url");
     const stamped = this.store.transaction(() => {
       if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return false;
       this.store.updateStageRun(fresh.id, {
@@ -1849,6 +1907,238 @@ export class WorkflowEngine {
     } finally {
       this.launching.delete(fresh.id);
     }
+  }
+
+  private async tryStageAgentReuse(
+    task: TaskRow, stage: TaskStageRow, run: StageRunRow, selected: ModelCandidate,
+    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, token: string,
+  ): Promise<{ token: string } | null> {
+    const history = this.store.latestStageAgent(run);
+    const candidate = history?.candidate;
+    const agentId = candidate?.paseo_agent_id;
+    if (!candidate || !agentId || !history) return { token };
+    const system = { kind: "system", name: "Folio" } as const;
+    const skip = (reason: string) => {
+      this.activity(task.id, system, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
+      return { token };
+    };
+    const connection = this.store.getConnection(connectionId);
+    const family = selected.provider.split("/")[0];
+    const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
+    if (!sameEndpoint(candidate, connection) || connection.endpoint_generation !== endpointGeneration) return skip("宿主机或端点已变更");
+    if (placement.mode === "branch-off" || (candidate.paseo_workspace_id && candidate.paseo_workspace_id !== workspaceId)
+      || (placement.mode === "local" && stage.cwd && stage.cwd !== candidate.cwd)) return skip("工作区或目录已变更");
+    if (candidate.provider?.split("/")[0] !== family) return skip("模型提供方已变更");
+    if (this.store.listStageRuns(task.id).some((item) => item.paseo_agent_id === agentId && item.connection_id === connectionId
+      && OPEN_RUN_STATUS[item.status] && item.auto_reject_parked !== 1)) return skip("原代理仍绑定到未结束的运行");
+
+    const inject = connection.inject_folio_mcp === 1;
+    const generation = this.observations.connectionGeneration(connectionId);
+    const stillCurrent = () => !this.stopped && this.runIsCurrent(run.id, "starting", run.candidate_index);
+    const sameDispatchSettings = () => {
+      const latest = this.store.getConnection(connectionId);
+      return latest?.endpoint_generation === endpointGeneration && latest.inject_folio_mcp === connection.inject_folio_mcp
+        && this.observations.currentConnection(connectionId, generation);
+    };
+    const defer = (reason: string, unreachable = true) => {
+      this.deferredTokens.set(run.id, token);
+      this.holdForRecovery(this.store.getStageRun(run.id) ?? run, reason, unreachable);
+      return null;
+    };
+    const incompatible = (agent: NormalizedAgent | null): string | null => {
+      if (!agent) return "宿主机已确认代理不存在";
+      if (agent.archivedAt !== null) return "代理已归档";
+      if (agent.pendingPermissions.length) return "代理有待批权限";
+      if (agent.status === "closed" && agent.resumable === false) return "原会话不可续用";
+      if (agent.id !== agentId || (agent.labels?.["folio.task_id"] && agent.labels["folio.task_id"] !== task.id)
+        || (agent.labels?.["folio.stage_id"] && !history.stageIds.includes(agent.labels["folio.stage_id"]))) return "代理归属不一致";
+      if (workspaceId && agent.workspaceId !== workspaceId) return "原代理不在目标工作区";
+      if (placement.mode === "local" && stage.cwd && agent.cwd !== stage.cwd) return "原代理目录不一致";
+      if (agent.provider.split("/")[0] !== family) return "模型提供方不一致";
+      if ((agent.labels?.["folio.mcp"] === "1") !== inject) return "Folio MCP 注入设置不一致";
+      return null;
+    };
+
+    // Archive work can itself be waiting on a stage launch. Defer via recovery
+    // rather than blocking this launch on it or reusing an Agent being archived.
+    if (this.archive.hasPendingAgentArchive(candidate.id)) return defer("上次交付的 Agent 归档尚未结束，等候核实。", false);
+    let answer = await this.observations.inspect(connectionId, agentId);
+    if (!stillCurrent()) return null;
+    if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
+    if (!answer.ok) return defer(answer.reason, answer.unreachable);
+    let agent = answer.value;
+    if (agent?.status === "unknown") return defer("宿主机未确认原代理状态。", false);
+    const reason = incompatible(agent);
+    if (!agent || reason) return skip(reason ?? "代理不存在");
+
+    let originalTokenId: string | null = null;
+    if (inject) {
+      // Older Folio runs did not record the credential identity. Only adopt an unambiguous original.
+      const legacy = candidate.agent_token_id ? [] : this.store.listRunTokens(candidate.id);
+      originalTokenId = candidate.agent_token_id ?? (legacy.length === 1 ? legacy[0]!.id : null);
+      const original = originalTokenId ? this.store.getRunToken(originalTokenId) : null;
+      const tokenRun = original && this.store.getStageRun(original.stage_run_id);
+      if (!original || original.revoked_at === null || original.task_id !== task.id || !tokenRun
+        || !history.stageIds.includes(tokenRun.task_stage_id)) return skip("没有可转绑的原阶段令牌");
+    }
+    if (candidate.task_stage_id !== stage.id) {
+      const previousStage = this.store.getTaskStage(candidate.task_stage_id);
+      const previous = previousStage && this.candidates(previousStage)[candidate.candidate_index];
+      // An omitted setter leaves the remote config intact; use normal creation for a removed override.
+      if ((!selected.modeId && previous?.modeId && agent.modeId)
+        || (!selected.thinkingOptionId && previous?.thinkingOptionId && agent.thinkingOptionId)) {
+        return skip("无法确认原代理已恢复模型默认设置");
+      }
+    }
+    const configMatches = (snapshot: NormalizedAgent) => {
+      const provider = snapshot.provider.includes("/") || !snapshot.model ? snapshot.provider : `${snapshot.provider}/${snapshot.model}`;
+      return provider === selected.provider && (!selected.modeId || snapshot.modeId === selected.modeId)
+        && (!selected.thinkingOptionId || snapshot.thinkingOptionId === selected.thinkingOptionId);
+    };
+    if (!configMatches(agent)) {
+      const switched = await this.observations.command(() => this.bridge.switchAgentModel(connectionId, agentId, {
+        provider: selected.provider, modeId: selected.modeId ?? null, thinkingOptionId: selected.thinkingOptionId ?? null,
+      }, endpointGeneration));
+      if (!stillCurrent()) return null;
+      if (!sameDispatchSettings()) return defer("切换模型期间宿主机连接或设置已变化。");
+      if (switched.kind === "rejected") return skip(switched.reason);
+      if (switched.kind !== "accepted") return defer(switched.reason);
+      // Applying config can take time. Recheck archive and permission status immediately before send.
+      answer = await this.observations.inspect(connectionId, agentId);
+      if (!stillCurrent()) return null;
+      if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
+      if (!answer.ok) return defer(answer.reason, answer.unreachable);
+      agent = answer.value;
+      if (agent?.status === "unknown") return defer("宿主机未确认原代理状态。", false);
+      const reason = incompatible(agent);
+      if (!agent || reason) return skip(reason ?? "代理不存在");
+      if (!configMatches(agent)) return skip("宿主机未应用本轮模型设置");
+    }
+
+    const dispatch: ReuseDispatch = { agentId, title: agent.title, workspaceId: agent.workspaceId ?? workspaceId,
+      cwd: agent.cwd || candidate.cwd || run.cwd || "",
+      baseline: { turnId: agent.activeTurn?.turnId ?? null } };
+    const payload = JSON.stringify(dispatch);
+    const nonce = randomBytes(16).toString("base64url");
+    const now = this.stamp();
+    const latestTask = this.store.getTask(task.id) ?? task;
+    const prompt = `任务再次进入「${stage.name}」（第 ${run.attempt} 次），请沿用本会话，按最新任务内容和打回意见重新完成本阶段。当前运行 ID：${run.id}。`
+      + (inject ? " 调用 Folio 工具时请省略 stageRunId（使用当前令牌绑定的运行），不要传旧的 FOLIO_STAGE_RUN_ID。" : "")
+      + "\n\n" + this.buildPrompt(latestTask, stage, this.store.getProject(task.project_id)?.name ?? "", run.id, inject);
+    const prepared = this.store.transaction(() => {
+      if (!stillCurrent() || !sameDispatchSettings()) return false;
+      // The old turn has the same bearer as its successor. Reserve its token ID,
+      // but grant no access until the host acknowledgement or reconciliation.
+      this.store.revokeRunTokens(run.id, now);
+      this.store.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
+        spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId, updated_at: now });
+      return true;
+    });
+    if (!prepared) return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
+    this.deferredTokens.delete(run.id);
+    const outcome = await this.observations.command(() => this.bridge.send(connectionId, agentId, prompt, {
+      messageId: reuseMessageId(run.id, nonce), activeTurnBehavior: "interrupt",
+    }, endpointGeneration));
+    const current = this.store.getStageRun(run.id);
+    if (!current || !stillCurrent() || current.reuse_dispatch_json !== payload || current.spawn_nonce !== nonce) return null;
+    const sameEndpointNow = this.runOnCurrentEndpoint(current);
+    const online = sameEndpointNow && this.observations.currentConnection(connectionId, generation);
+    if (outcome.kind === "accepted") {
+      this.confirmReuse(current, dispatch, online);
+      return null;
+    }
+    if (outcome.kind === "unknown" || (outcome.kind === "rejected" && !online) || !sameEndpointNow) {
+      this.holdForRecovery(current, outcome.reason);
+      return null;
+    }
+    const unsent = outcome.kind === "not_sent";
+    this.store.transaction(() => {
+      const stamp = this.stamp();
+      this.store.revokeRunTokens(run.id, stamp);
+      if (!unsent) token = this.issueToken(run, stage, stamp);
+      this.store.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null, updated_at: stamp });
+    });
+    if (unsent) {
+      // No request left Folio. On recovery obtain a new pre-issued token and recheck the original Agent.
+      this.holdForRecovery(current, outcome.reason);
+      return null;
+    }
+    return skip(outcome.reason);
+  }
+
+  private async reconcileReuse(run: StageRunRow, connectionId: string): Promise<void> {
+    const dispatch = JSON.parse(run.reuse_dispatch_json!) as ReuseDispatch;
+    const nonce = run.spawn_nonce;
+    const endpointGeneration = run.paseo_endpoint_generation;
+    if (!nonce || endpointGeneration == null) return;
+    const generation = this.observations.connectionGeneration(connectionId);
+    const currentRun = () => {
+      const current = this.observedRun(run.id);
+      return !this.stopped && current?.status === "starting" && current.spawn_nonce === nonce
+        && this.runOnCurrentEndpoint(current) ? current : null;
+    };
+    this.launching.add(run.id);
+    try {
+      const answer = await this.observations.inspect(connectionId, dispatch.agentId);
+      let current = currentRun();
+      if (!current) return;
+      if (!answer.ok) {
+        this.holdForRecovery(current, answer.reason, answer.unreachable);
+        return;
+      }
+      const agent = answer.value;
+      const turnId = agent?.activeTurn?.turnId;
+      if (agent?.id === dispatch.agentId && agent.status === "running" && agent.archivedAt === null && turnId && turnId !== dispatch.baseline.turnId) {
+        // A new turn alone could be a human's unrelated prompt. Correlate the daemon's
+        // admitted user message with this exact attempt before activating its bearer.
+        const proof = await this.observations.matchPromptTurn(connectionId, dispatch.agentId, reuseMessageId(run.id, nonce),
+          { kind: "active", turnId }, endpointGeneration);
+        current = currentRun();
+        if (!current) return;
+        if (!proof.ok || !this.observations.currentConnection(connectionId, generation)) {
+          this.holdForRecovery(current, proof.ok ? "查证期间连接已变化。" : proof.reason, proof.ok || proof.unreachable);
+          return;
+        }
+        if (proof.value) {
+          this.confirmReuse(current, dispatch, true);
+          return;
+        }
+      }
+      this.clearUnreachable(current, "原代理尚未确认收到本轮任务，未另建代理。");
+      this.noteUnreconciledSpawn(current, "无法确认原代理是否收到本轮任务。请先在 Paseo 核实；若确认未启动，可打回重做。");
+      this.observations.retry(current.id, this.directoryRetryMs);
+    } finally {
+      this.launching.delete(run.id);
+    }
+  }
+
+  private confirmReuse(run: StageRunRow, dispatch: ReuseDispatch, online: boolean): void {
+    const stage = this.store.getTaskStage(run.task_stage_id);
+    const confirmed = this.store.transaction(() => {
+      const connection = run.connection_id ? this.store.getConnection(run.connection_id) : null;
+      // Delivery identifies the Agent to bind, but a policy change in flight can
+      // forbid reactivating its bearer. Keep the token ID as history, not access.
+      if (run.agent_token_id && sameEndpoint(run, connection) && connection.inject_folio_mcp === 1
+        && !this.store.rebindRevokedRunToken(run.agent_token_id, run, `${stage?.name ?? run.task_stage_id} #${run.attempt}`)) return false;
+      if (online) this.clearUnreachable(run, "原代理已收到本轮任务。");
+      else this.markUnreachable(run, "续跑回执跨连接代，等待查证。");
+      this.store.updateStageRun(run.id, { paseo_agent_id: dispatch.agentId, paseo_agent_title: dispatch.title,
+        paseo_workspace_id: dispatch.workspaceId, cwd: dispatch.cwd, workspace_created_by_folio: 0,
+        reuse_dispatch_json: null, reuse_baseline_json: JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
+        ...(online ? { status: "running" as const } : {}), updated_at: this.stamp() });
+      this.activity(run.task_id, { kind: "system", name: "Folio" }, "stage_agent_reused", `沿用原阶段代理 ${dispatch.agentId} 继续「${stage?.name ?? run.task_stage_id}」（第 ${run.attempt} 次）。`);
+      return true;
+    });
+    if (!confirmed) {
+      this.noteUnreconciledSpawn(run, "宿主已确认续跑，但无法转绑原阶段令牌。请在 Paseo 核实本轮运行。");
+      return;
+    }
+    this.agentNotes.delete(`${run.connection_id}:${dispatch.agentId}`);
+    this.baselines.delete(run.id);
+    this.advanceTurnGeneration(run.id);
+    this.observations.clearRetry(run.id);
+    this.settleLaunchingEvents();
+    if (this.runOnCurrentEndpoint(run)) this.followCreated(run.id);
   }
 
   private handleCreateFailure(run: StageRunRow, outcome: { kind: "rejected" | "not_sent" | "unknown"; reason: string }, token: string, placement: WorkspacePlacement): void {
@@ -1950,6 +2240,10 @@ export class WorkflowEngine {
       this.backfillWorkspace(run, agent, connection.endpoint_generation);
       if (run.auto_reject_parked === 1) continue;
       if (!this.noteAgent(connectionId, agent, run.candidate_index)) continue;
+      if (run.reuse_baseline_json && (agent.status === "error" || agent.status === "idle" || agent.pendingPermissions.length > 0)) {
+        void this.observations.verify(target);
+        continue;
+      }
       const note = this.agentNotes.get(`${connectionId}:${agent.id}`);
       this.observeLiveTurn(run, agent);
       const task = this.store.getTask(run.task_id);
@@ -2063,7 +2357,7 @@ export class WorkflowEngine {
           this.consumeAgentError(run, errorText ?? "");
           this.rememberBaseline(run, errorText ?? "");
           if (run.status !== "running") this.resumeRun(run, false);
-          await this.switchModel(run, ticket, errorText ?? "429", safeLast);
+          await this.switchModel(run, ticket, errorText ?? "429", safeLast, result.turnId ?? null);
           return;
         }
         this.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
@@ -2071,7 +2365,7 @@ export class WorkflowEngine {
     });
   }
 
-  private async switchModel(run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null): Promise<void> {
+  private async switchModel(run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null, failedTurnId: string | null): Promise<void> {
     const secrets = this.bridge.knownSecrets();
     reason = redactSensitiveText(reason, secrets);
     lastMessage = lastMessage ? redactSensitiveText(lastMessage, secrets) : null;
@@ -2105,6 +2399,7 @@ export class WorkflowEngine {
       return false;
     };
     if (!stillOnEndpoint()) return;
+    let continuationMessageId: string | null = null;
     if (sameProvider) {
       let outcome = await this.observations.command(() => this.bridge.switchAgentModel(sourceConnectionId, sourceAgentId, {
           provider: next.provider,
@@ -2115,16 +2410,24 @@ export class WorkflowEngine {
       if (outcome.kind === "accepted") {
         // Same session is not reconfigured. folio.mcp=1 is written only when that session was created with MCP.
         const sessionHasMcp = this.bridge.cachedAgent(run.connection_id, run.paseo_agent_id)?.labels?.["folio.mcp"] === "1";
+        continuationMessageId = newId("msg");
+        const messageId = continuationMessageId;
         outcome = await this.observations.command(() => this.bridge.send(
           sourceConnectionId,
           sourceAgentId,
           continuationText(reason, lastMessage, this.injectsFolioMcp(sourceConnectionId) && sessionHasMcp),
           {
-            messageId: newId("msg"),
+            messageId,
             activeTurnBehavior: "interrupt",
           },
         ));
-        if (!stillOnEndpoint()) return;
+        // The admitted continuation may publish a new active turn before its
+        // ACK and supersede the failure's observation ticket. That does not
+        // invalidate the send; the run, endpoint and connection must still match.
+        if (run.reuse_baseline_json && outcome.kind === "accepted") {
+          if (!still("running") || !this.runOnCurrentEndpoint(run)
+            || !this.observations.currentConnection(sourceConnectionId, ticket.generation)) return;
+        } else if (!stillOnEndpoint()) return;
       }
       if (outcome.kind === "rejected") mode = "respawn";
       else if (outcome.kind !== "accepted") {
@@ -2221,6 +2524,9 @@ export class WorkflowEngine {
         candidate_index: nextIndex,
         fallback_history_json: JSON.stringify(history),
         pending_switch_json: null,
+        reuse_baseline_json: run.reuse_baseline_json && continuationMessageId
+          ? JSON.stringify({ turnId: failedTurnId, messageId: continuationMessageId } satisfies ReuseBaseline)
+          : null,
         updated_at: now,
       });
       return true;
@@ -2855,8 +3161,11 @@ export class WorkflowEngine {
     }
   }
 
-  private async reconcileRun(run: StageRunRow): Promise<void> {
-    if (this.stopped || !this.observedRun(run.id) || this.launching.has(run.id)) return;
+  private async reconcileRun(runId: string): Promise<void> {
+    if (this.stopped || this.launching.has(runId)) return;
+    // Startup scans await other runs; a retry may have dispatched this run meanwhile.
+    const run = this.observedRun(runId);
+    if (!run) return;
     const connectionId = run.connection_id;
     if (!connectionId || !this.observations.ready(connectionId)) {
       this.markUnreachable(run, "连接尚未就绪。");

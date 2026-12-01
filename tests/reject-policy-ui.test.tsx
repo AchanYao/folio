@@ -114,6 +114,7 @@ describe("reject policy ui", () => {
         currentStageId: "stg_agent",
         currentRunId: null,
         autoRejectCount: 1,
+        reuseStageAgent: false,
         maxRejects: 2,
         onResetRejectCount: async () => { resets += 1; },
         onSavePolicy: async (stageId, body) => {
@@ -152,6 +153,7 @@ describe("reject policy ui", () => {
         currentStageId: "stg_delay",
         currentRunId: null,
         autoRejectCount: 0,
+        reuseStageAgent: false,
         maxRejects: 2,
         onResetRejectCount: async () => {},
         onSavePolicy: async () => {},

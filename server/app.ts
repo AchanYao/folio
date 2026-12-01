@@ -245,6 +245,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       template_id: templateId,
       archive_agent_on_stage_deliver: 0,
       archive_workspace_on_workflow_complete: 0,
+      reuse_stage_agent: 0,
       current_stage_id: null,
       workflow_state: "idle",
       external_ref: null,

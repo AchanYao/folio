@@ -16,6 +16,7 @@ export function Pipeline({
   currentRunId,
   featuredErrorRunId,
   autoRejectCount,
+  reuseStageAgent,
   maxRejects,
   onResetRejectCount,
   resetPending,
@@ -32,6 +33,7 @@ export function Pipeline({
   currentRunId: string | null;
   featuredErrorRunId?: string | null;
   autoRejectCount: number;
+  reuseStageAgent: boolean;
   maxRejects: number;
   onResetRejectCount: () => Promise<void>;
   resetPending?: boolean;
@@ -55,6 +57,7 @@ export function Pipeline({
         <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span></div>
         <div className="chips">
           <span className="tiny" aria-live="polite">{t("sendBacksUsed", autoRejectCount, maxRejects)}</span>
+          {reuseStageAgent ? <span className="tiny">{t("stageAgentReuseStatus", t("stageAgentReuseOn"))}</span> : null}
           {autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
           {migrationAction}
         </div>

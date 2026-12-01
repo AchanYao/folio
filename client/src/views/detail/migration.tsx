@@ -157,6 +157,7 @@ export function TemplateMigration({
                   <div><dt>{t("migrationSendBacksUsed")}</dt><dd>{t("migrationSendBacksKept", preview.policyDiff.autoRejectCount.before)}</dd></div>
                   <div><dt>{t("migrationArchiveAgent")}</dt><dd>{flag(preview.policyDiff.archiveAgentOnStageDeliver.before)} → {flag(preview.policyDiff.archiveAgentOnStageDeliver.after)}</dd></div>
                   <div><dt>{t("migrationArchiveWorkspace")}</dt><dd>{flag(preview.policyDiff.archiveWorkspaceOnWorkflowComplete.before)} → {flag(preview.policyDiff.archiveWorkspaceOnWorkflowComplete.after)}</dd></div>
+                  <div><dt>{t("reuseStageAgent")}</dt><dd>{flag(preview.policyDiff.reuseStageAgent.before)} → {flag(preview.policyDiff.reuseStageAgent.after)}</dd></div>
                 </dl>
               </section>
               <section aria-label={t("migrationUnlockLinks")}>

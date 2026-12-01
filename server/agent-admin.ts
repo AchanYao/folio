@@ -7,7 +7,7 @@ import { HttpError } from "./errors.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { isTaskLinkDuplicate, maxRejectsOf, parseArchiveFlag, parseCatalogConnectionId, parseStages, relationOf, templateIdForNewTask, unlockOf } from "./workflow-api.js";
+import { isTaskLinkDuplicate, maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, relationOf, templateIdForNewTask, unlockOf } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 export type AdminOptions = {
@@ -82,8 +82,9 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>) 
     description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
     catalog_connection_id: body.catalogConnectionId === undefined ? null : parseCatalogConnectionId(store, body.catalogConnectionId),
     max_rejects: maxRejectsOf(body.maxRejects),
-    archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
-    archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+    archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
+    archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+    reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
     created_at: now,
     updated_at: now,
   }, stages);
@@ -100,8 +101,9 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
     description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
     catalog_connection_id: body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId),
     max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
-    archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
-    archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+    archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
+    archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+    reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
     updated_at: new Date().toISOString(),
     stages,
   });
@@ -144,6 +146,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     template_id: templateId,
     archive_agent_on_stage_deliver: 0,
     archive_workspace_on_workflow_complete: 0,
+    reuse_stage_agent: 0,
     current_stage_id: null,
     workflow_state: "idle",
     external_ref: null,

@@ -109,6 +109,7 @@ describe("agent edit task controls", () => {
       currentStageId: stage.id,
       currentRunId: null,
       autoRejectCount: 0,
+      reuseStageAgent: false,
       maxRejects: 3,
       onResetRejectCount: async () => {},
       onSavePolicy: async (_stageId, body) => {

@@ -108,6 +108,8 @@ describe("template create draft", () => {
     };
     const agent = () => checkbox("阶段交付后自动归档 Agent");
     const workspace = () => checkbox("流程完成后自动归档 Workspace");
+    const reuse = () => checkbox("优先复用同阶段 Agent");
+    expect(reuse().checked).toBe(false);
     expect([agent().checked, workspace().checked]).toEqual([false, false]);
     const hint = document.getElementById(workspace().getAttribute("aria-describedby") ?? "")?.textContent;
     expect(hint).toMatch(/worktree 目录由 Paseo 移除/);
@@ -121,9 +123,11 @@ describe("template create draft", () => {
       setControl("阶段名称", "人工处理");
       setControl("阶段类型", "human_only");
       agent().click();
+      reuse().click();
     });
     await act(async () => { button("创建模板").click(); });
     expect(host.textContent).toContain("阶段交付后自动归档 Agent");
+    expect(host.textContent).toContain("优先复用同阶段 Agent");
     expect(host.textContent).not.toContain("流程完成后自动归档 Workspace");
     await act(async () => { button("编辑模板").click(); });
     expect([agent().checked, workspace().checked]).toEqual([true, false]);
@@ -133,6 +137,7 @@ describe("template create draft", () => {
     await act(async () => { button("编辑模板").click(); });
     await act(async () => { button("复制").click(); });
     expect([agent().checked, workspace().checked]).toEqual([true, true]);
+    expect(reuse().checked).toBe(true);
     expect(control("模板名称").value).toBe("归档设置 副本");
   });
 

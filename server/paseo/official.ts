@@ -28,6 +28,9 @@ import {
  */
 export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
 
+export type PromptTurn = { kind: "active"; turnId: string }
+  | { kind: "observed"; previousTurnId: string | null; snapshot: NormalizedAgent };
+
 export type DeskSession = {
   connect(): Promise<void>;
   close(): Promise<void>;
@@ -41,6 +44,7 @@ export type DeskSession = {
     onSubscription: (phase: "healthy" | "error", warning?: string) => void,
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
+  matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
   send(
     agentId: string,
     text: string,
@@ -382,6 +386,37 @@ export class OfficialSession implements DeskSession {
     const result = await handle.refresh();
     if (!result) return null;
     return normalizeAgent(result.agent as RawAgentSnapshot);
+  }
+
+  async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
+    const page = await this.client.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 32, wholeTurns: true });
+    const raw = page.agent;
+    if (page.agentId !== agentId || raw?.id !== agentId || raw.archivedAt || page.hasNewer || page.gap || page.staleCursor) return null;
+    // Rejected starts can leave a submitted prompt in history, but they have no admitted turn.
+    if (expected.kind === "active") {
+      return raw.status === "running" && raw.activeTurn?.turnId === expected.turnId
+        && page.entries.some(({ item, turnId }) => turnId === expected.turnId
+          && item.type === "user_message" && item.clientMessageId === messageId) ? expected.turnId : null;
+    }
+    // The timeline arrives with its own host snapshot. A newer state (even one
+    // with the same timestamp) cannot attribute the earlier refresh's terminal.
+    const agent = normalizeAgent(raw);
+    const seen = expected.snapshot;
+    const activeTurn = agent.activeTurn?.turnId ?? null;
+    if (agent.status !== seen.status || agent.updatedAt !== seen.updatedAt || agent.lastError !== seen.lastError
+      || activeTurn !== (seen.activeTurn?.turnId ?? null) || agent.pendingPermissions.length !== seen.pendingPermissions.length
+      || agent.pendingPermissions.some((permission, index) => permission.id !== seen.pendingPermissions[index]?.id)) return null;
+    // Terminal snapshots often omit activeTurn. Use the latest interaction in
+    // the complete tail, including later tagged events and rejected prompts.
+    let latestTurn = activeTurn;
+    for (let index = page.entries.length - 1; index >= 0; index--) {
+      const { item, turnId } = page.entries[index]!;
+      if (turnId && latestTurn && turnId !== latestTurn) return null;
+      latestTurn ??= turnId ?? null;
+      if (item.type !== "user_message") continue;
+      return item.clientMessageId === messageId && turnId && turnId !== expected.previousTurnId && turnId === latestTurn ? turnId : null;
+    }
+    return null;
   }
 
   async send(

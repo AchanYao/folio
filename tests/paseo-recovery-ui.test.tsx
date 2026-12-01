@@ -588,6 +588,7 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     externalUrl: "",
     externalSourceId: null,
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     maxRejects: 3,
     autoRejectCount: 0,

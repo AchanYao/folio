@@ -309,6 +309,7 @@ export function TaskDetail({
       ) : null}
       <Pipeline
         stages={stages}
+        reuseStageAgent={task.reuseStageAgent}
         migrationAction={task.templateId ? (
           <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
             onMigrated={async () => { await refreshDetail(false); onChanged(); }} />

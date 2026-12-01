@@ -2,7 +2,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import { redactSensitiveText } from "../redact.js";
 import type { PaseoBridge, WorkflowConnectionState } from "./bridge.js";
 import { commandFailureKind } from "./explain.js";
-import type { WaitReceipt } from "./official.js";
+import type { PromptTurn, WaitReceipt } from "./official.js";
 
 export type ObservationTarget = {
   runId: string;
@@ -20,7 +20,7 @@ export type WorkflowObservation =
   | { kind: "connection"; connectionId: string; generation: number; state: WorkflowConnectionState }
   | { kind: "directory"; connectionId: string; generation: number; agents: NormalizedAgent[]; first: boolean }
   | { kind: "wait"; ticket: ObservationTicket; serial: number; answer: Answer<WaitReceipt> }
-  | { kind: "check"; ticket: ObservationTicket; answer: Answer<NormalizedAgent | null> }
+  | { kind: "check"; ticket: ObservationTicket; answer: Answer<NormalizedAgent | null>; finish?: WaitReceipt }
   | { kind: "retry"; runId: string };
 
 type Link = WorkflowConnectionState & { generation: number };
@@ -132,7 +132,7 @@ export class WorkflowObservations {
       this.emit({ kind: "wait", ticket, serial, answer }));
   }
 
-  verify(target: ObservationTarget, supersede = false): Promise<void> {
+  verify(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
     if (this.closed || !this.ready(target.connectionId)) return Promise.resolve();
     const previous = this.checks.get(target.runId);
     const ticket = this.ticket(target);
@@ -143,7 +143,7 @@ export class WorkflowObservations {
     const check = { ticket, inFlight: true };
     this.checks.set(target.runId, check);
     return this.read(() => this.bridge.inspectLive(ticket.connectionId, ticket.agentId))
-      .then((answer) => this.emit({ kind: "check", ticket, answer }))
+      .then((answer) => this.emit({ kind: "check", ticket, answer, finish }))
       .finally(() => { check.inFlight = false; });
   }
 
@@ -158,6 +158,10 @@ export class WorkflowObservations {
 
   async inspect(connectionId: string, agentId: string): Promise<Answer<NormalizedAgent | null>> {
     return this.readCurrent(connectionId, () => this.bridge.inspectLive(connectionId, agentId));
+  }
+
+  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<Answer<string | null>> {
+    return this.readCurrent(connectionId, () => this.bridge.matchPromptTurn(connectionId, agentId, messageId, expected, endpointGeneration));
   }
 
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<Answer<T>> {

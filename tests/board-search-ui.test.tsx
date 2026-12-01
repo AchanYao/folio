@@ -44,6 +44,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     updatedAt: "2026-01-02T00:00:00.000Z",
     templateId: null,
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     currentStageId: null,
     currentRunId: null,

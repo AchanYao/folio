@@ -9,6 +9,7 @@ import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
+import { translate, type Language } from "@/lib/messages";
 import {
   catalogConnectionPatch,
   clearRejectedCatalog,
@@ -51,7 +52,7 @@ type StageDraft = {
 };
 
 type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
-type EditorState = ArchivePolicy & { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
+type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; catalogConnectionId: string; stages: StageDraft[] };
 
 const ARCHIVE_OPTIONS = [
   { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档该次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
@@ -64,7 +65,7 @@ function nextKey(): string {
   return `stg_${draftSeq}`;
 }
 
-export function Templates({ connections, onChanged }: { connections: ConnectionDto[]; onChanged?: () => void }) {
+export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: () => void; policyLanguage?: Language }) {
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
@@ -148,6 +149,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <TemplateForm
               key={editor.id ?? "draft"}
               editor={editor}
+              policyLanguage={policyLanguage}
               connections={connections}
               catalogCache={catalogCache}
               busy={busy}
@@ -200,6 +202,8 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <p className="muted">{selected.description || "未填写说明"}</p>
             <p>自动打回上限：{selected.maxRejects} 次（整张任务共享）</p>
             <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => label).join(" · ") || "不自动归档"}</p>
+            <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "stageAgentReuseStatus",
+              translate(policyLanguage, selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
             <h3>流程阶段 · {selected.stages.length}</h3>
             {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
           </div> : (
@@ -216,6 +220,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
 
 function TemplateForm({
   editor,
+  policyLanguage,
   connections,
   catalogCache,
   busy,
@@ -226,6 +231,7 @@ function TemplateForm({
   onDelete,
 }: {
   editor: EditorState;
+  policyLanguage: Language;
   connections: ConnectionDto[];
   catalogCache: Map<string, Catalog>;
   busy: boolean;
@@ -347,6 +353,12 @@ function TemplateForm({
           ))}
         </div>
       </fieldset>
+      <label className="template-archive-option" lang={policyLanguage}>
+        <input type="checkbox" checked={editor.reuseStageAgent} aria-labelledby="reuse-stage-agent-label" aria-describedby="reuse-stage-agent-hint"
+          onChange={(event) => onChange({ ...editor, reuseStageAgent: event.target.checked })} />
+        <span id="reuse-stage-agent-label">{translate(policyLanguage, "reuseStageAgent")}</span>
+        <small className="tiny" id="reuse-stage-agent-hint">{translate(policyLanguage, "reuseStageAgentHint")}</small>
+      </label>
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
           <span>选择宿主机以加载模型列表</span>
@@ -749,7 +761,7 @@ function blankStage(kind: StageKind): StageDraft {
 }
 
 function blankEditor(): EditorState {
-  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, stages: [blankStage("agent")] };
+  return { id: null, name: "", description: "", maxRejects: "3", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
 }
 
 function fromTemplate(template: WorkflowTemplateDto): EditorState {
@@ -768,6 +780,7 @@ function fromTemplate(template: WorkflowTemplateDto): EditorState {
     catalogConnectionId: template.catalogConnectionId ?? "",
     archiveAgentOnStageDeliver: template.archiveAgentOnStageDeliver,
     archiveWorkspaceOnWorkflowComplete: template.archiveWorkspaceOnWorkflowComplete,
+    reuseStageAgent: template.reuseStageAgent,
     stages: withIsolation(stages),
   };
 }
@@ -843,6 +856,7 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
     maxRejects: Number(editor.maxRejects),
     archiveAgentOnStageDeliver: editor.archiveAgentOnStageDeliver,
     archiveWorkspaceOnWorkflowComplete: editor.archiveWorkspaceOnWorkflowComplete,
+    reuseStageAgent: editor.reuseStageAgent,
     ...catalogConnectionPatch(editor.catalogConnectionId, connectionIds),
     stages,
   };

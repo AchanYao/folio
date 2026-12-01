@@ -33,6 +33,10 @@ export class WorkflowArchive {
 
   constructor(private store: DeskStore, private bridge: PaseoBridge, private stamp: () => string) {}
 
+  hasPendingAgentArchive(runId: string): boolean {
+    return this.pendingAgents.has(runId);
+  }
+
   enqueue(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void {
     if (this.closed) return;
     const task = this.store.getTask(taskId);

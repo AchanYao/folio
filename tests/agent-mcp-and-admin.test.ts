@@ -55,6 +55,35 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it.each(["REST", "MCP"] as const)("validates and persists the template reuse preference through Admin %s", async (surface) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const admin = await issueToken(desk, auth, await issueIdentity(desk, auth, "模板管理员"), "admin", "admin", false);
+    const save = async (input: object, id?: string) => {
+      if (surface === "REST") {
+        const reply = await agentJson(desk, admin, id ? "PATCH" : "POST", `/api/agent/v1/templates${id ? `/${id}` : ""}`, input);
+        return { status: reply.status, data: await reply.json() };
+      }
+      const { body } = await rpc(desk, admin, 1, "tools/call", {
+        name: id ? "update_template" : "create_template", arguments: { ...input, ...(id ? { templateId: id } : {}) },
+      });
+      return { status: toolStatus(body), data: toolJson(body) };
+    };
+    const fields = { name: "复用策略", stages: [stage("验收", "human_only", 0)] };
+    const before = desk.store.listWorkflowTemplates();
+    expect(await save({ ...fields, reuseStageAgent: "true" })).toMatchObject({ status: 400 });
+    expect(desk.store.listWorkflowTemplates()).toEqual(before);
+    const created = await save(fields);
+    expect(created).toMatchObject({ status: surface === "REST" ? 201 : 200, data: { template: { reuseStageAgent: false } } });
+    const id = created.data.template.id as string;
+    expect((await save({ reuseStageAgent: true }, id)).data).toMatchObject({ template: { reuseStageAgent: true } });
+    expect((await save({ name: "更新名称" }, id)).data).toMatchObject({ template: { name: "更新名称", reuseStageAgent: true } });
+    const saved = desk.store.getWorkflowTemplate(id);
+    expect(await save({ name: "不能写入", reuseStageAgent: null }, id)).toMatchObject({ status: 400 });
+    expect(desk.store.getWorkflowTemplate(id)).toEqual(saved);
+    expect((await save({ reuseStageAgent: false }, id)).data).toMatchObject({ template: { reuseStageAgent: false } });
+  });
+
   it.each(["human REST", "admin REST", "admin MCP"] as const)("does not redo a failed later stage via %s start", async (entry) => {
     const session = new FakeSession();
     session.holdWaits = true;
@@ -610,6 +639,11 @@ describe("agent mcp and admin", () => {
     expect(JSON.stringify(toolJson(omitted.body))).toContain(taskId);
     const adminList = await rpc(desk, admin, 3, "tools/list", {});
     const tools = adminList.body.result?.tools ?? [];
+    for (const name of ["create_template", "update_template"]) {
+      const schema = tools.find((tool) => tool.name === name)?.inputSchema;
+      expect(schema).toMatchObject({ type: "object", properties: { reuseStageAgent: { type: "boolean" } } });
+      for (const key of ["oneOf", "anyOf", "allOf", "not"]) expect(schema).not.toHaveProperty(key);
+    }
     const stages = (tools.find((tool) => tool.name === "create_template")?.inputSchema?.properties as {
       stages?: { items?: { properties?: Record<string, unknown> } };
     } | undefined)?.stages;

@@ -118,6 +118,8 @@ export type NormalizedAgent = {
   provider: string;
   model: string | null;
   cwd: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
   status: AgentLifecycle | "unknown";
   activeTurn: { turnId: string; startedAt: string | null } | null;
   pendingPermissions: Array<{
@@ -173,6 +175,7 @@ export type TaskDto = {
   templateId: string | null;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
+  reuseStageAgent: boolean;
   currentStageId: string | null;
   currentRunId: string | null;
   workflowState: WorkflowState;
@@ -284,6 +287,7 @@ export type WorkflowTemplateDto = {
   maxRejects: number;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
+  reuseStageAgent: boolean;
   createdAt: string;
   updatedAt: string;
   stages: WorkflowStageDto[];
@@ -370,6 +374,7 @@ export type TaskTemplateMigrationPreview = {
     maxRejects: { before: number; after: number };
     archiveAgentOnStageDeliver: { before: boolean; after: boolean };
     archiveWorkspaceOnWorkflowComplete: { before: boolean; after: boolean };
+    reuseStageAgent: { before: boolean; after: boolean };
     autoRejectCount: { before: number; after: number };
   };
   affectedUnlockLinks: {

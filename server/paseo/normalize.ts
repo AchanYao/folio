@@ -14,6 +14,8 @@ export type RawAgentSnapshot = {
   title?: string | null;
   provider?: string;
   model?: string | null;
+  currentModeId?: string | null;
+  thinkingOptionId?: string | null;
   cwd?: string;
   status?: string;
   activeTurn?: { turnId?: string; startedAt?: string | null } | null;
@@ -43,6 +45,8 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     title: raw.title ?? null,
     provider: raw.provider ?? "unknown",
     model: raw.model ?? raw.runtimeInfo?.model ?? null,
+    ...(raw.currentModeId === undefined ? {} : { modeId: raw.currentModeId }),
+    ...(raw.thinkingOptionId === undefined ? {} : { thinkingOptionId: raw.thinkingOptionId }),
     cwd: raw.cwd ?? "",
     status,
     activeTurn: raw.activeTurn?.turnId

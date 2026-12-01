@@ -111,6 +111,7 @@ function body(): {
     externalUrl: "",
     externalSourceId: null,
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     maxRejects: 3,
     autoRejectCount: 1,
@@ -242,6 +243,7 @@ function preview(overrides: Partial<Preview> = {}): Preview {
     policyDiff: {
       maxRejects: { before: 3, after: 5 },
       archiveAgentOnStageDeliver: { before: false, after: true },
+      reuseStageAgent: { before: false, after: true },
       archiveWorkspaceOnWorkflowComplete: { before: false, after: false },
       autoRejectCount: { before: 1, after: 1 },
     },
@@ -290,11 +292,13 @@ describe("template migration ui", () => {
     await click("Migrate template version");
     await until(() => expect(dialog()?.textContent).toContain("There is still an open run."));
     expect(dialog()?.textContent).toContain("Stage changes");
+    expect(dialog()?.textContent).toMatch(/Prefer reusing the stage Agent\s*No → Yes/);
     expect(dialog()?.textContent).toContain("独立审查 · Human only");
     expect(button("Confirm migration").disabled).toBe(true);
     const language = document.querySelector<HTMLSelectElement>(".language-select")!;
     await act(async () => { language.value = "zh-CN"; language.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(dialog()?.textContent).toContain("仍有开放运行。");
+    expect(dialog()?.textContent).toMatch(/优先复用同阶段 Agent\s*否 → 是/);
     expect(dialog()?.textContent).toContain("独立审查 · 纯人工");
     expect(button("确认迁移").disabled).toBe(true);
     expect(calls.filter(({ method }) => method !== "GET").map(({ path }) => path)).toEqual(["/api/tasks/tsk_1/template-migration/preview"]);
@@ -537,6 +541,7 @@ function templateFixture(): WorkflowTemplateDto {
     catalogConnectionId: null,
     maxRejects: 3,
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     createdAt,
     updatedAt: createdAt,

@@ -668,7 +668,7 @@ describe("workflow template archive settings", () => {
     await f.deliver(task.id);
     await f.bridge.drain();
     for (const table of ["workflow_templates", "tasks"]) {
-      for (const column of ["archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete"]) {
+      for (const column of ["archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"]) {
         f.store.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
       }
     }
@@ -676,7 +676,7 @@ describe("workflow template archive settings", () => {
     for (let i = 0; i < 2; i += 1) {
       const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
       try {
-        const off = { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 0 };
+        const off = { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 0 };
         expect(reopened.getWorkflowTemplate(template.id)).toMatchObject(off);
         expect(reopened.getTask(task.id)).toMatchObject(off);
         expect(reopened.getStageRun(run.id)).toMatchObject({ workspace_created_by_folio: 0, workspace_creation_nonce: null, paseo_workspace_id: run.paseo_workspace_id });
@@ -688,7 +688,7 @@ describe("workflow template archive settings", () => {
 
   it.each(["human REST", "Admin REST", "Admin MCP"])("validates, persists and snapshots independent flags via %s", async (surface) => {
     const f = await setup();
-    const flags = (a: boolean, w: boolean) => ({ archiveAgentOnStageDeliver: a, archiveWorkspaceOnWorkflowComplete: w });
+    const flags = (a: boolean, w: boolean, reuse = false) => ({ archiveAgentOnStageDeliver: a, archiveWorkspaceOnWorkflowComplete: w, reuseStageAgent: reuse });
     const { identity } = await (await f.request("POST", "/api/identities", { displayName: "管家" })).json();
     const { secret: token } = await (await f.request("POST", "/api/tokens", { agentKey: identity.agentKey, name: "管家", scope: "admin" })).json();
     async function templateRequest(id: string | undefined, body: Record<string, unknown>) {
@@ -706,10 +706,10 @@ describe("workflow template archive settings", () => {
     }
     const created = (await templateRequest(undefined, { name: "配置", stages: [humanStage] })).template;
     expect(created).toMatchObject(flags(false, false));
-    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: true })).template).toMatchObject(flags(true, false));
+    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: true, reuseStageAgent: true })).template).toMatchObject(flags(true, false, true));
     const before = await f.task(created.id);
-    expect((await templateRequest(created.id, { archiveWorkspaceOnWorkflowComplete: true })).template).toMatchObject(flags(true, true));
-    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: false })).template).toMatchObject(flags(false, true));
+    expect((await templateRequest(created.id, { archiveWorkspaceOnWorkflowComplete: true })).template).toMatchObject(flags(true, true, true));
+    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: false, reuseStageAgent: false })).template).toMatchObject(flags(false, true));
     const after = await f.task(created.id);
     for (const invalid of [null, "true", 1, ""]) {
       for (const field of Object.keys(flags(false, false))) {
@@ -718,7 +718,7 @@ describe("workflow template archive settings", () => {
       }
     }
     expect((await f.request("DELETE", `/api/templates/${created.id}`)).status).toBe(200);
-    expect((await (await f.request("GET", `/api/tasks/${before.id}`)).json()).task).toMatchObject(flags(true, false));
+    expect((await (await f.request("GET", `/api/tasks/${before.id}`)).json()).task).toMatchObject(flags(true, false, true));
     expect((await (await f.request("GET", `/api/tasks/${after.id}`)).json()).task).toMatchObject(flags(false, true));
     expect(await f.task(null)).toMatchObject(flags(false, false));
   });

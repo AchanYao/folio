@@ -169,6 +169,8 @@ Agent 明确报告执行报错时，若未触发模型切换，阶段进入待�
 
 流程模板可独立开启「阶段交付后自动归档 Agent」和「流程完成后自动归档 Workspace」。两项默认关闭，已建任务保留创建时的设置。归档 Workspace 会一并收起其中的 Agent 和终端，受管 worktree 目录由 Paseo 移除。Folio 在归档前核对归属，并按 Paseo 公开 Agent 目录核对共用情况；发现共用、无法确认归属或无法完成核对时跳过（例如目录超过单次返回的 200 条上限）。
 
+「优先复用同阶段 Agent」是独立的模板开关，默认关闭。任务创建时保存该设置，只随主动模板迁移更新。任务重入同一 Agent 阶段时，Folio 向 Paseo 核实最近一次绑定的 Agent；兼容且可续用时沿用原会话。已归档或有待批权限的 Agent 不发续跑消息；确认原 Agent 不可用时新建，断联或投递结果未知时等待查证，不重复派发。
+
 核对后、归档请求发出前新启动的 Agent 仍可能被一并归档。Paseo 公开目录中看不到的 Agent（例如其 provider 不可用或被隐藏，或 Paseo 内部 Agent）无法核对，会随 Workspace 一并归档。移除的 worktree 中未提交的改动可能丢失。若打回已完成的任务需要复用已归档的 Workspace，请先在 Paseo 恢复该 Workspace，再打回。
 
 归档失败或结果未确认时，Folio 不会重试，可在 Paseo 手动归档。两项都开启且末段为 Agent 阶段时，只有 Paseo 确认末段 Agent 已归档，Folio 才会继续处理 Workspace 归档。

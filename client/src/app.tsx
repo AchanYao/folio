@@ -526,7 +526,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
               />
             ) : null}
             {view !== "overview" && view !== "board" ? <ChineseManagementBody>
-              {view === "templates" ? <Templates connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
+              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
               {view === "schedules" ? <Schedules connections={connections} /> : null}
               {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}

@@ -493,6 +493,7 @@ it("keeps shared form tooltips in Chinese inside the out-of-scope management bod
   await click(() => document.querySelector(".manage-links button[aria-label='Workflow templates']"));
   await click(() => button("新建模板"));
   expect(document.querySelector(".content .req")?.getAttribute("title")).toBe("必填");
+  expect(document.querySelector("#reuse-stage-agent-label")?.textContent).toBe("Prefer reusing the stage Agent");
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
 });
 

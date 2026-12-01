@@ -1,6 +1,8 @@
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
 import { readStageRuns } from "../server/agent-ops.js";
+import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
@@ -94,6 +96,48 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
 const arrange = (stages: object[]) => stages.map((stage, position) => ({ ...stage, position }));
 
 describe("task template migration", () => {
+  it("backfills reuse as disabled for existing rows and preserves updates on the next boot", async () => {
+    const f = await setup();
+    const file = path.join(f.root, "old-reuse.sqlite");
+    await f.store.db.backup(file);
+    const old = new DeskStore(file);
+    try {
+      old.db.exec("ALTER TABLE tasks DROP COLUMN reuse_stage_agent; ALTER TABLE workflow_templates DROP COLUMN reuse_stage_agent;");
+    } finally {
+      old.close();
+    }
+    const migrated = new DeskStore(file);
+    try {
+      expect(migrated.getWorkflowTemplate(f.template.id)?.reuse_stage_agent).toBe(0);
+      expect(migrated.getTask(f.id)?.reuse_stage_agent).toBe(0);
+      migrated.updateWorkflowTemplate(f.template.id, { reuse_stage_agent: 1, updated_at: "updated" });
+    } finally {
+      migrated.close();
+    }
+    const reopened = new DeskStore(file);
+    try {
+      expect(reopened.getWorkflowTemplate(f.template.id)?.reuse_stage_agent).toBe(1);
+      expect(reopened.getTask(f.id)?.reuse_stage_agent).toBe(0);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("keeps the reuse preference in each snapshot until explicitly migrated", async () => {
+    const f = await setup();
+    const bad = await f.request(`/templates/${f.template.id}`, "PATCH", { reuseStageAgent: null });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: { code: "bad_field" } });
+    const saved = await f.request(`/templates/${f.template.id}`, "PATCH", { reuseStageAgent: true });
+    expect(await saved.json()).toMatchObject({ template: { reuseStageAgent: true } });
+    const peer = await f.create("新快照");
+    expect(await (await f.request(`/tasks/${peer}`)).json()).toMatchObject({ task: { reuseStageAgent: true } });
+    expect(await (await f.request(f.taskPath)).json()).toMatchObject({ task: { reuseStageAgent: false } });
+    const preview = await f.preview();
+    expect(preview).toMatchObject({ canMigrate: true, policyDiff: { reuseStageAgent: { before: false, after: true } } });
+    expect(await (await f.confirm(preview.planToken)).json()).toMatchObject({ task: { reuseStageAgent: true } });
+    expect(f.store.listActivity(f.id)).toContainEqual(expect.objectContaining({ kind: "workflow_migrated", body: expect.stringContaining("优先复用同阶段 Agent") }));
+  });
   it("keeps stable template IDs, changes neither snapshot on save or preview, and replaces only the selected idle task", async () => {
     const f = await setup();
     const peer = await f.create("仍用旧流程");
