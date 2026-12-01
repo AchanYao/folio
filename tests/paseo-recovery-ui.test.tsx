@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
-import { EXECUTION_ERROR_HELP, PASEO_UNREACHABLE_BANNER } from "../client/src/lib/labels.js";
+import { PASEO_UNREACHABLE_BANNER } from "../client/src/lib/labels.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
 import type { AcceptanceAction, ActivityDto, InboxItemDto, StageRunDto, TaskDto, TaskStageDto } from "../shared/types.js";
@@ -22,6 +22,140 @@ afterEach(() => {
 });
 
 describe("paseo recovery ui", () => {
+  it.each([
+    ["running", "running", "无需人工介入"],
+    ["running", "starting", "无需人工介入"],
+    ["running", "delivered", "等待状态同步"],
+    ["waiting_dependencies", "starting", "前置任务满足解锁条件后会自动启动"],
+    ["waiting_slot", "starting", "项目并发槽位空出后会自动继续"],
+    ["waiting_timer", "waiting_timer", "到期后会自动继续"],
+    ["waiting_human", "waiting_human", "等待负责人完成并确认"],
+  ] as const)("explains what to wait for in %s / %s", async (workflow, status, explanation) => {
+    const body = payload();
+    body.task.workflowState = workflow;
+    body.runs[0]!.status = status;
+    if (workflow === "waiting_human") {
+      body.stages[0]!.kind = "human_only";
+      body.runs[0]!.kind = "human_only";
+    }
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.textContent).toContain(explanation);
+    expect(panel.textContent).toContain("阶段 1 / 1");
+    expect(panel.textContent).toContain("开发");
+    if (workflow === "waiting_timer") expect(panel.textContent).not.toContain("跳过等待");
+  });
+
+  it.each([
+    [null, "未记录具体失败原因（原因未知）"],
+    ["ERR_INTERNAL_9042", "原因未知"],
+    ["HTTP 500: job 401 failed", "原因未知"],
+    ["阶段缺少 Paseo 连接、工作目录或模型。", "缺少必要的连接、工作目录或模型配置"],
+    ["找不到前序 worktree：阶段『验收』没有 workspace", "找不到前置阶段的工作区"],
+    ["连接端点已变更，无法继续这次运行。", "连接端点已变更"],
+    ["阶段『开发』的 worktree 来源已变更。", "工作区来源已变更"],
+    ["provider: HTTP 429 Too Many Requests", "配额或频率限制"],
+    ["HTTP 403 Forbidden", "认证或访问权限"],
+    ["Error: connect ECONNREFUSED 127.0.0.1:8000", "连接被拒绝或请求超时"],
+  ] as const)("explains a terminal failure (%s) and retains the original diagnostic separately", async (error, explanation) => {
+    const body = payload();
+    body.task.workflowState = "failed";
+    Object.assign(body.runs[0]!, { status: "error", error });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.querySelector("p")?.textContent).toContain(explanation);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent ?? null).toBe(error);
+    expect(panel.textContent).not.toContain("在 Paseo 继续");
+    expect([...panel.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["打回重做"]);
+  });
+
+  describe.each(["failed", "awaiting_delivery"] as const)("diagnostic evidence in %s", (state) => {
+    it.each([
+      ["Error: ENOENT: no such file or directory, open '/tmp/quota/report.json'", null],
+      ["EACCES: permission denied, open '/tmp/forbidden/auth failed.txt'", null],
+      ["HTTP 500: reading https://example.invalid/timeout/rate-limit", null],
+      ["Error: script \"authentication failed\" exited with code 403", null],
+      ["429/reports/usage limit.json", null],
+      ["429\nFailed to read local settings", null],
+      ["500", null],
+      ["Failed to read timeout settings\nRequest timed out", null],
+      ["429", ["配额或频率限制", "quota or rate limit", "等待额度恢复", "Wait for the limit to reset"]],
+      ["529", ["配额或频率限制", "quota or rate limit", "等待额度恢复", "Wait for the limit to reset"]],
+      ["HTTP 429 Too Many Requests", ["配额或频率限制", "quota or rate limit", "等待额度恢复", "Wait for the limit to reset"]],
+      ["429 insufficient_quota", ["配额或频率限制", "quota or rate limit", "等待额度恢复", "Wait for the limit to reset"]],
+      ["401", ["认证或访问权限", "rejected authentication or access", "核对远端凭证与权限", "Check the remote credentials and permissions"]],
+      ["403", ["认证或访问权限", "rejected authentication or access", "核对远端凭证与权限", "Check the remote credentials and permissions"]],
+      ["HTTP 403 Forbidden", ["认证或访问权限", "rejected authentication or access", "核对远端凭证与权限", "Check the remote credentials and permissions"]],
+      ["Error: connect ECONNREFUSED 127.0.0.1:8000", ["连接被拒绝或请求超时", "connection was refused or the request timed out", "确认远端服务可用", "Check that the remote service is available"]],
+    ] as const)("classifies %s without changing diagnostics or available actions", async (raw, known) => {
+      const body = payload();
+      const terminal = state === "failed";
+      body.task.workflowState = state;
+      Object.assign(body.runs[0]!, { status: terminal ? "error" : state, error: raw });
+      const writes: string[] = [];
+      api.request = (async (path: string, init?: RequestInit) => {
+        if (init?.method && init.method !== "GET") writes.push(path);
+        return body;
+      }) as typeof api.request;
+      view = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => { view?.render(createElement(LanguageProvider, {
+        children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+      })); });
+
+      const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+      for (const language of ["zh-CN", "en"] as const) {
+        await act(async () => {
+          select.value = language;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        const en = language === "en";
+        const panel = document.querySelector(".decision-panel")!;
+        expect(panel.querySelector("p")?.textContent).toContain(known ? known[en ? 1 : 0] : en ? "unknown" : "原因未知");
+        const next = panel.querySelector(".decision-next")?.textContent;
+        if (terminal && known) {
+          expect(next).toContain(known[en ? 3 : 2]);
+        } else if (terminal) {
+          expect(next).toBe(en ? "You can send back to this stage or an earlier stage to start again." : "可打回当前或更早阶段重做。");
+        } else {
+          expect(next).toBe(en ? "You can continue in the original Paseo session. Choose based on the result: Send back."
+            : "可在 Paseo 原会话继续。 根据结果选择：打回重做。");
+        }
+        expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false]]);
+      }
+      expect(writes).toEqual([]);
+    });
+  });
+
+  it("keeps a failed execution resumable without promising an unavailable approval", async () => {
+    const body = payload();
+    const raw = "Request timed out\nPaseo: 原文のまま";
+    body.task.workflowState = "awaiting_delivery";
+    Object.assign(body.runs[0]!, { status: "awaiting_delivery", error: raw });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(LanguageProvider, {
+      children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+    })); });
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.querySelector("p")?.textContent).toContain("连接被拒绝或请求超时");
+    expect(panel.textContent).toContain("可在 Paseo 原会话继续");
+    expect(panel.textContent).not.toMatch(/通过|验收/);
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => {
+      select.value = "en";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(panel.querySelector("p")?.textContent).toContain("connection was refused or the request timed out");
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
+    expect(panel.textContent).not.toMatch(/approve|accept/i);
+  });
+
   it("switches workflow chrome without replacing the stored idle collection activity", async () => {
     const body = payload();
     body.task.workflowState = "awaiting_delivery";
@@ -89,7 +223,7 @@ describe("paseo recovery ui", () => {
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
 
     expect(document.body.textContent).toContain("disk full（/tmp/folio）");
-    expect(document.body.textContent).toContain(EXECUTION_ERROR_HELP);
+    expect(document.querySelector(".decision-panel")?.textContent).toContain("可在 Paseo 原会话继续");
     expect(document.body.textContent).toContain("待人工处理");
     for (const label of ["通过并推进", "打回重做"]) {
       expect(button(label).disabled).toBe(false);
@@ -117,6 +251,7 @@ describe("paseo recovery ui", () => {
     })); });
     const panel = document.querySelector(".decision-panel")!;
     expect(panel.textContent).toContain(en);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe("raw diagnostic");
     expect(panel.textContent).toContain("Send back");
     expect(button("Send back").disabled).toBe(false);
     expect(document.querySelector(".unavailable-actions")).toBeNull();
@@ -126,8 +261,75 @@ describe("paseo recovery ui", () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(panel.textContent).toContain(zh);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe("raw diagnostic");
     expect(panel.textContent).not.toContain("通信中断");
     expect(button("打回重做").disabled).toBe(false);
+  });
+
+  it.each([
+    ["找不到前序 worktree：同项目阶段『开发』还没有建过代理", "找不到前置阶段的工作区"],
+    ["连接端点已变更，无法复用阶段『开发』的 worktree。", "Paseo 连接端点已变更"],
+    ["阶段『开发』的 worktree 来源已变更。", "工作区来源已变更"],
+    ["Workspace has no available directory", "工作区已归档或不存在"],
+  ] as const)("keeps the actionable workspace cause with the engine's structured flags (%s)", async (raw, explanation) => {
+    const body = payload();
+    body.task.workflowState = "failed";
+    Object.assign(body.runs[0]!, { status: "error", error: raw, paseoSessionFailure: "invalid_workspace", workspaceRestoreSuggested: true });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(TaskDetail, props())); });
+
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.querySelector("p")?.textContent).toContain(explanation);
+    expect(panel.querySelector(".decision-next")?.textContent).toMatch(/先在 Paseo 恢复原 Workspace.*检查工作区配置.*再打回当前阶段重做/);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
+    expect(button("打回重做").disabled).toBe(false);
+  });
+
+  describe.each(["flag", "legacy suffix"] as const)("conditional Workspace recovery from %s", (format) => {
+    it.each([
+      ["ERR_INTERNAL_9042", "原因未知", "unknown", "可打回当前或更早阶段重做。", "You can send back to this stage or an earlier stage to start again."],
+      ["HTTP 429 Too Many Requests", "配额或频率限制", "quota or rate limit", "等待额度恢复或调整模型配置后，可打回重做。", "Wait for the limit to reset or adjust the model settings, then send back."],
+      ["429", "配额或频率限制", "quota or rate limit", "等待额度恢复或调整模型配置后，可打回重做。", "Wait for the limit to reset or adjust the model settings, then send back."],
+    ])("keeps the reason and next step for %s independent of the restore advice", async (raw, zhReason, enReason, zhNext, enNext) => {
+      const body = payload();
+      body.task.workflowState = "failed";
+      body.task.archiveWorkspaceOnWorkflowComplete = true;
+      Object.assign(body.runs[0]!, {
+        status: "error",
+        error: format === "flag" ? raw : `${raw}\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。`,
+        workspaceRestoreSuggested: format === "flag" ? true : undefined,
+      });
+      const writes: string[] = [];
+      api.request = (async (path: string, init?: RequestInit) => {
+        if (init?.method && init.method !== "GET") writes.push(path);
+        return body;
+      }) as typeof api.request;
+      view = createRoot(document.body.appendChild(document.createElement("div")));
+      await act(async () => { view?.render(createElement(LanguageProvider, {
+        children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+      })); });
+
+      const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+      const panel = document.querySelector(".decision-panel")!;
+      for (const language of ["zh-CN", "en"] as const) {
+        await act(async () => {
+          select.value = language;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        const en = language === "en";
+        const reason = panel.querySelector("p")?.textContent;
+        expect(reason).toContain(en ? enReason : zhReason);
+        expect(reason).not.toMatch(/Workspace|工作区/);
+        const next = panel.querySelector(".decision-next")?.textContent;
+        expect(next?.startsWith(en ? enNext : zhNext)).toBe(true);
+        expect(next).toContain(en ? "If this Workspace was archived in Paseo, restore it there before sending back the current stage."
+          : "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。");
+        expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false]]);
+      }
+      expect(writes).toEqual([]);
+    });
   });
 
   it.each(["structured", "legacy"])("localizes the %s Workspace restore instruction only in the current action", async (format) => {
@@ -150,7 +352,7 @@ describe("paseo recovery ui", () => {
       children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
     })); });
     const panel = document.querySelector(".decision-panel")!;
-    expect(panel.querySelector("p")?.textContent).toBe(rawError);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(rawError);
     expect(panel.textContent).toContain("If this Workspace was archived in Paseo, restore it there before sending back the current stage.");
     expect(panel.textContent).not.toContain("先在 Paseo 恢复");
     if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
@@ -160,7 +362,7 @@ describe("paseo recovery ui", () => {
       select.value = "zh-CN";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(panel.querySelector("p")?.textContent).toBe(rawError);
+    expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(rawError);
     expect(panel.textContent).toContain("请先在 Paseo 恢复后再打回当前阶段重做。");
     expect(panel.textContent).not.toContain(oldHelp);
     if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
@@ -187,8 +389,8 @@ describe("paseo recovery ui", () => {
   });
 
   it.each([
-    { workflow: "running", status: "starting", unreconciled: true, primary: true, help: "请先在 Paseo 确认远端未启动" },
-    { workflow: "failed", status: "error", unreconciled: false, primary: false, help: "确认后可打回当前或更早阶段重做" },
+    { workflow: "running", status: "starting", unreconciled: true, primary: true, help: "请先在 Paseo 核实远端是否已启动" },
+    { workflow: "failed", status: "error", unreconciled: false, primary: false, help: "可打回当前或更早阶段重做" },
     { workflow: "awaiting_delivery", status: "awaiting_delivery", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
     { workflow: "waiting_human", status: "waiting_human", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
     { workflow: "blocked", status: "running", unreconciled: false, primary: false, help: "Folio 不会代批" },
@@ -231,7 +433,7 @@ describe("paseo recovery ui", () => {
     }) as typeof api.request;
     view = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
-    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("尚待核对");
+    expect(document.querySelector(".decision-panel h3")?.textContent).toBe("待对账");
     await act(async () => { button("打回重做").click(); });
     await fillRejectReason("已核实尝试 1 未启动");
     detail = structuredClone(unreconciled);
@@ -240,7 +442,7 @@ describe("paseo recovery ui", () => {
 
     detail = replacement;
     await act(async () => { view?.render(createElement(TaskDetail, { ...props(), revision: 2 })); });
-    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("正在运行");
+    expect(document.querySelector(".decision-panel h3")?.textContent).toBe("运行中");
     const staleSubmit = [...document.querySelectorAll("button")].find((control) => control.textContent === "确认打回");
     await act(async () => { staleSubmit?.click(); });
     expect(writes).toEqual([]);
@@ -268,13 +470,13 @@ describe("paseo recovery ui", () => {
     }) as typeof api.request;
     view = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
-    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("尚待核对");
+    expect(document.querySelector(".decision-panel h3")?.textContent).toBe("待对账");
     await act(async () => { button("打回重做").click(); });
     await fillRejectReason("尝试 1 未启动");
 
     detail = payload(); // The directory has now found the original Agent, not a replacement attempt.
     await act(async () => { view?.render(createElement(TaskDetail, { ...props(), revision: 1 })); });
-    expect(document.querySelector(".decision-panel h3")?.textContent).toContain("正在运行");
+    expect(document.querySelector(".decision-panel h3")?.textContent).toBe("运行中");
     const staleSubmit = [...document.querySelectorAll("button")].find((control) => control.textContent === "确认打回");
     await act(async () => { staleSubmit?.click(); });
     expect(writes).toEqual([]);

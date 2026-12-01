@@ -52,7 +52,6 @@ export const STAGE_KIND_LABEL: Record<StageKind, string> = {
   agent: stageKindLabel("agent", "zh-CN"), human_only: stageKindLabel("human_only", "zh-CN"), delay: stageKindLabel("delay", "zh-CN"),
 };
 export const PASEO_UNREACHABLE_BANNER = translate("zh-CN", "paseoUnreachableBanner");
-export const EXECUTION_ERROR_HELP = translate("zh-CN", "executionErrorHelp");
 
 export function inboxBadge(item: InboxItemDto, language: Language = "zh-CN"): string {
   return translate(language, item.reason === "awaiting_review" && item.stageKind === "human_only" ? "needsHumanReview" : inbox[item.reason]);

@@ -45,7 +45,8 @@ export function Pipeline({
   const attempts = runs.filter((run) => run.taskStageId === open.id).sort((a, b) => b.attempt - a.attempt);
   const latest = attempts[0];
   const current = open.id === currentStageId;
-  const featured = current ? attempts.find((run) => run.id === currentRunId && run.id !== featuredErrorRunId) : latest;
+  const featured = current ? attempts.find((run) => run.id === currentRunId) : latest;
+  const featuredText = featured && ((featured.id !== featuredErrorRunId && featured.error) || featured.deliverySummary || featured.lastMessage);
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   return (
@@ -64,7 +65,7 @@ export function Pipeline({
           {stages.map((stage) => (
             <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}${stage.id === currentStageId ? t("currentStage322") : ""}`} onClick={() => setOpenId(stage.id)}>
               <span className="stage-index" aria-hidden="true">{stage.status === "delivered" ? "✓" : number(stage.position + 1)}</span>
-              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}{stage.id === currentStageId ? t("currentStage322") : ""}</small></span>
+              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}</small></span>
             </button>
           ))}
         </nav>
@@ -73,11 +74,14 @@ export function Pipeline({
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status}>
             <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}</div>
-            {featured && <><p className="break">{featured.error || featured.deliverySummary || featured.lastMessage}</p><details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featured.error || featured.deliverySummary || featured.lastMessage} /></details></>}
+            {featured && <>
+              {featuredText && <p className="break">{featuredText}</p>}
+              <details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} /></details>
+            </>}
           </div>}
           <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
             {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
-            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} omit={run.id === featuredErrorRunId ? run.error : null} /></details>)}
+            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
           </div>
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} />}
         </article>
@@ -113,14 +117,14 @@ export function Pipeline({
 
 function number(value: number) { return String(value).padStart(2, "0"); }
 
-function RunInfo({ run, omit }: { run: StageRunDto; omit?: string | null }) {
+function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   return <div className="run-info">
     <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button>}</span></div>
     {run.wakeAt && <p>{t("scheduledWakeTime", formatWhen(run.wakeAt, language), formatWhen(run.wakeAt, language, "absolute"))}</p>}
     {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
-    {[...new Set([run.deliverySummary, run.lastMessage, run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
+    {[...new Set([run.deliverySummary, run.lastMessage, errorShownAbove ? null : run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
   </div>;
 }
 
