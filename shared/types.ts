@@ -20,17 +20,16 @@ export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
 
-export type WorkflowState =
-  | "idle"
-  | "waiting_dependencies"
-  | "waiting_slot"
-  | "waiting_timer"
-  | "running"
-  | "waiting_human"
-  | "awaiting_delivery"
-  | "blocked"
-  | "completed"
-  | "failed";
+export const WORKFLOW_STATES = [
+  "idle", "waiting_dependencies", "waiting_slot", "waiting_timer", "running", "waiting_human",
+  "awaiting_delivery", "blocked", "completed", "failed",
+] as const;
+
+export type WorkflowState = (typeof WORKFLOW_STATES)[number];
+
+export function isWorkflowState(value: string): value is WorkflowState {
+  return (WORKFLOW_STATES as readonly string[]).includes(value);
+}
 
 export type StageKind = "agent" | "human_only" | "delay";
 
@@ -190,6 +189,7 @@ export type TaskDto = {
   currentStagePosition?: number | null;
   stageCount?: number;
   linkCount?: number;
+  waitingOn?: Array<{ taskId: string; title: string; unlockStageName: string | null }>;
 };
 
 export type AcceptanceAction =
@@ -441,7 +441,11 @@ export type TaskLinkDto = {
   createdBy: string;
   createdAt: string;
   peer: TaskLinkPeerDto;
+  satisfied?: boolean;
+  sourceStages?: LinkStageDto[];
 };
+
+export type LinkStageDto = Pick<TaskStageDto, "id" | "name" | "position">;
 
 export type AgentIdentityDto = {
   id: string;

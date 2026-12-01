@@ -26,8 +26,8 @@ import { Templates } from "./views/templates";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 
-function taskListKey(query: string, projectId: string, status: string, owner: string): string {
-  return `${query.trim()}\n${projectId}\n${status}\n${owner}`;
+function taskListKey(query: string, projectId: string, status: string, owner: string, onlyWaiting: boolean): string {
+  return `${query.trim()}\n${projectId}\n${status}\n${owner}\n${onlyWaiting}`;
 }
 
 export function App() {
@@ -81,6 +81,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
   const [owner, setOwner] = useState("");
+  const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
   const [revision, setRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -157,12 +158,13 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
-      const key = taskListKey(debouncedQuery, projectId, status, owner);
+      const key = taskListKey(debouncedQuery, projectId, status, owner, onlyWaiting);
       if (announce) setTasksPhase("loading");
       const params = new URLSearchParams();
       if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
       if (projectId) params.set("projectId", projectId);
       if (status) params.set("status", status);
+      if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
       if (owner === "human") params.set("ownerType", "human");
       if (owner && owner !== "human") params.set("ownerAgentKey", owner);
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
@@ -193,7 +195,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
       stop = true;
       window.clearInterval(timer);
     };
-  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, owner, taskReload, view, taskId]);
+  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, owner, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (!humanName) return;
@@ -267,7 +269,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
   const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
-  const taskListAligned = tasksFor === taskListKey(query, projectId, status, owner);
+  const taskListAligned = tasksFor === taskListKey(query, projectId, status, owner, onlyWaiting);
   const boardTasks = taskListAligned ? tasks : [];
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
@@ -282,12 +284,14 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     setProjectId("");
     setStatus("");
     setOwner("");
+    setOnlyWaiting(false);
   }
 
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
     setOwner("");
+    setOnlyWaiting(false);
     setStatus(next);
     navigate("board");
     contentRef.current?.scrollTo({ top: 0 });
@@ -324,6 +328,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     setProjectId("");
     setStatus("");
     setOwner("");
+    setOnlyWaiting(false);
     showOnBoard();
   }
 
@@ -331,6 +336,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     setProjectId("");
     setStatus("");
     setOwner("");
+    setOnlyWaiting(false);
     openTask(id, trigger);
   }
 
@@ -510,6 +516,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 projectId={projectId}
                 status={status}
                 owner={owner}
+                onlyWaiting={onlyWaiting}
                 query={query}
                 mode={mode}
                 activeId={taskId}
@@ -518,6 +525,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onProject={setProjectId}
                 onStatus={setStatus}
                 onOwner={setOwner}
+                onOnlyWaiting={setOnlyWaiting}
                 onMode={setMode}
                 onOpen={openTask}
                 onClearQuery={clearQuery}

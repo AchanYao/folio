@@ -49,6 +49,8 @@ Open <http://127.0.0.1:47321>. The passphrase is `demo-owner`.
 
 You can bookmark or share any main page or task detail using the address bar. A recipient with access can open the link directly; signing in or refreshing keeps the destination. Board filters and detail tabs are not part of the link.
 
+In a task's **Links** tab, choose **Blocked by** to select a prerequisite, or **Blocks** to link from the prerequisite itself. Choose one of the prerequisite's stages or wait for the whole task to complete. Either task can edit the unlock condition. Use **Only tasks waiting on dependencies** in Board or List to find waiting tasks; open one to see which prerequisites are still unmet. Linking does not start a task that has not been started.
+
 - Data is in `data/demo`, separate from `data/desk`
 - The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
 - Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic

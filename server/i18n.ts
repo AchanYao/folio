@@ -236,6 +236,8 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "这次运行已经结束。": "This run has already ended.",
   "这条任务对这个会话已有尚未结束的派发，没有再次发送。": "This task already has an unfinished dispatch to this session; nothing was sent again.",
   "这条关联已经存在。": "This link already exists.",
+  "关联方向无效；只有阻塞关联支持反向添加。": "Invalid link direction. Only blocking links can be added in reverse.",
+  "无效的流程状态。": "Invalid workflow state.",
   "这条连接不是实时的。请先测试并开始观察，Folio 不会凭空填写代理状态，也不会发送。": "This connection is not live. Test it and start watching first; Folio will not invent agent state or send anything.",
   "连接不存在。": "Connection not found.",
   "链接里不能有控制字符。": "Links cannot contain control characters.",

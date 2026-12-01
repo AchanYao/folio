@@ -1176,6 +1176,7 @@ export class DeskStore {
   listTasks(filter: {
     projectId?: string;
     status?: string;
+    workflowState?: WorkflowState;
     ownerAgentKey?: string;
     ownerType?: string;
     q?: string;
@@ -1189,6 +1190,10 @@ export class DeskStore {
     if (filter.status) {
       where.push("t.status = ?");
       args.push(filter.status);
+    }
+    if (filter.workflowState) {
+      where.push("t.workflow_state = ?");
+      args.push(filter.workflowState);
     }
     if (filter.ownerType) {
       where.push("t.owner_type = ?");

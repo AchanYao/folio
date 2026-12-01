@@ -3,11 +3,14 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { LinkRelation, TaskDto, TaskLinkDto, TaskStageDto } from "@shared/types";
+import type { LinkRelation, LinkStageDto, TaskDto, TaskLinkDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { errorText, linkLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
+
+type NewLinkRelation = LinkRelation | "blocks_incoming";
+type StageLookup = { target: string; stages: LinkStageDto[] } | { target: string; error: DisplayText };
 
 export function LinksPanel({
   taskId,
@@ -18,21 +21,30 @@ export function LinksPanel({
 }: {
   taskId: string;
   links: TaskLinkDto[];
-  stages: TaskStageDto[];
+  stages: LinkStageDto[];
   onOpen: (id: string) => void;
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [target, setTarget] = useState("");
-  const [relation, setRelation] = useState<LinkRelation>("relates_to");
+  const [relation, setRelation] = useState<NewLinkRelation>("relates_to");
   const [unlock, setUnlock] = useState("");
+  const [lookup, setLookup] = useState<StageLookup | null>(null);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const op = usePending();
   const [error, setError] = useState<DisplayText | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [query, setQuery] = useState("");
   const projectOptions = [...new Map(tasks.map((item) => [item.projectId, item.projectName])).entries()].sort((left, right) => left[1].localeCompare(right[1], "zh"));
+  const incoming = relation === "blocks_incoming";
+  const blocking = incoming || relation === "blocks";
+  const selectedLookup = incoming && lookup?.target === target ? lookup : null;
+  const stageError = selectedLookup && "error" in selectedLookup ? selectedLookup.error : null;
+  const loadingStages = incoming && Boolean(target) && !selectedLookup;
+  const stageOptions = incoming ? (selectedLookup && "stages" in selectedLookup ? selectedLookup.stages : []) : stages;
+  const canAdd = Boolean(target) && !loadingStages && !stageError;
 
   useEffect(() => {
     let stop = false;
@@ -44,38 +56,55 @@ export function LinksPanel({
     return () => { stop = true; };
   }, [taskId]);
 
+  useEffect(() => {
+    if (!incoming || !target) return;
+    let active = true;
+    api.request<{ stages: LinkStageDto[] }>(`/api/tasks/${encodeURIComponent(target)}/stages`).then((payload) => {
+      if (active) setLookup({ target, stages: payload.stages });
+    }).catch((err: unknown) => {
+      if (active) setLookup({ target, error: errorText(err) });
+    });
+    return () => { active = false; };
+  }, [incoming, target, lookupAttempt]);
+
+  function chooseTarget(next: string) {
+    setTarget(next);
+    setUnlock("");
+    setLookup(null);
+  }
+
   async function add(event: FormEvent) {
     event.preventDefault();
-    if (!op.begin()) return;
+    if (!canAdd || !op.begin()) return;
     setError(null);
     try {
       await api.request(`/api/tasks/${taskId}/links`, {
         method: "POST",
         body: JSON.stringify({
           targetTaskId: target,
-          relation,
-          unlockStageId: relation === "blocks" ? unlock || null : null,
+          relation: incoming ? "blocks" : relation,
+          ...(incoming ? { direction: "incoming" } : {}),
+          unlockStageId: blocking ? unlock || null : null,
         }),
       });
-      setTarget("");
-      setUnlock("");
+      chooseTarget("");
       notify(message("taskLinkAdded"));
-      onChanged();
+      await onChanged();
     } catch (err) {
       setError(errorText(err));
     } finally { op.end(); }
   }
 
-  async function retarget(link: TaskLinkDto, next: LinkRelation) {
+  async function update(link: TaskLinkDto, patch: { relation: LinkRelation } | { unlockStageId: string | null }) {
     if (!op.begin()) return;
     setError(null);
     try {
       await api.request(`/api/tasks/${taskId}/links/${link.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ relation: next, unlockStageId: next === "blocks" ? link.unlockStageId : null }),
+        body: JSON.stringify(patch),
       });
-      notify(message("linkRelationshipUpdated"));
-      onChanged();
+      notify(message("relation" in patch ? "linkRelationshipUpdated" : "linkUnlockUpdated"));
+      await onChanged();
     } catch (err) {
       setError(errorText(err));
     } finally { op.end(); }
@@ -87,17 +116,19 @@ export function LinksPanel({
     try {
       await api.request(`/api/tasks/${taskId}/links/${id}`, { method: "DELETE" });
       notify(message("linkRemoved"));
-      onChanged();
+      await onChanged();
     } catch (err) {
       setError(errorText(err));
     } finally { op.end(); }
   }
 
   return (
-    <fieldset className="section" disabled={op.pending} aria-busy={op.pending}>
-      {error ? <p className="note bad">{display(error, language)}</p> : null}
+    <fieldset className="section links-panel" disabled={op.pending} aria-busy={op.pending}>
+      {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {links.length === 0 ? <p className="tiny">{t("noCrossProjectLinksYet")}</p> : links.map((link) => {
         const outgoing = link.sourceTaskId === taskId;
+        const sourceStages = link.sourceStages ?? (outgoing ? stages : []);
+        const archivedStageId = sourceStages.some((stage) => stage.id === link.unlockStageId) ? null : link.unlockStageId;
         const unlockText = link.relation === "blocks"
           ? link.unlockStageName ? t("unlockAtStageDelivery", link.unlockStageName) : t("unlockedWhenTheTaskCompletes")
           : "";
@@ -109,15 +140,24 @@ export function LinksPanel({
               <span className="chip" data-kind={link.peer.status}>{taskStatusLabel(link.peer.status, language)}</span>
               {link.peer.currentStageName ? <span className="tiny">{link.peer.currentStageName} · {workflowLabel(link.peer.workflowState, language)}</span> : null}
             </div>
-            <button type="button" className="row-title linkish" onClick={() => onOpen(link.peer.id)}>{link.peer.title || link.peer.id}</button>
+            <button type="button" className="row-title linkish break" onClick={() => onOpen(link.peer.id)}>{link.peer.title || link.peer.id}</button>
             {unlockText ? <div className="tiny">{unlockText}</div> : null}
             <div className="detail-actions">
-              <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void retarget(link, event.target.value as LinkRelation)}>
+              <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
                   <option value="relates_to">{t("related")}</option>
-                  <option value="blocks">{t("blocks")}</option>
+                  <option value="blocks">{linkLabel("blocks", outgoing, language)}</option>
                   <option value="parent_of">{t("parentChild")}</option>
                 </select>
               </label>
+              {link.relation === "blocks" && (sourceStages.length > 0 || archivedStageId) ? (
+                <label className="tiny">{t("unlockCondition")}
+                  <select name="unlockStageId" aria-label={t("changeUnlockStage", link.peer.title)} value={link.unlockStageId ?? ""} onChange={(event) => void update(link, { unlockStageId: event.target.value || null })}>
+                    <option value="">{t("unlockedWhenTheTaskCompletes")}</option>
+                    {archivedStageId ? <option value={archivedStageId} disabled>{link.unlockStageName ? t("archivedUnlockStage", link.unlockStageName) : t("unavailableUnlockStage")}</option> : null}
+                    {sourceStages.map((stage) => <option value={stage.id} key={stage.id}>{stage.name}</option>)}
+                  </select>
+                </label>
+              ) : null}
               <Button type="button" size="sm" variant="ghost" onClick={() => void remove(link.id)}>{t("delete")}</Button>
             </div>
           </article>
@@ -126,34 +166,40 @@ export function LinksPanel({
       <form className="form-grid" onSubmit={add}>
         <ConstraintField label={t("targetTask")} prefix={
           <div className="split">
-            <select aria-label={t("filterByProject")} value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+            <select aria-label={t("filterByProject")} value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); chooseTarget(""); }}>
               <option value="">{t("allProjects")}</option>
               {projectOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-            <input aria-label={t("searchForTargetTask")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("titleOrProject")} />
+            <input aria-label={t("searchForTargetTask")} value={query} onChange={(event) => { setQuery(event.target.value); chooseTarget(""); }} placeholder={t("titleOrProject")} />
           </div>
         }>
-          <select value={target} onChange={(event) => setTarget(event.target.value)} required>
+          <select value={target} onChange={(event) => chooseTarget(event.target.value)} required>
             <option value="">{t("chooseATask")}</option>
             {tasks.filter((item) => (!projectFilter || item.projectId === projectFilter) && (!query.trim() || `${item.title} ${item.projectName}`.toLowerCase().includes(query.trim().toLowerCase()))).map((item) => <option key={item.id} value={item.id}>[{item.projectName}] {item.title}</option>)}
           </select>
         </ConstraintField>
         <Field label={t("relationship")}>
-          <select value={relation} onChange={(event) => setRelation(event.target.value as LinkRelation)}>
+          <select name="relation" value={relation} onChange={(event) => { setRelation(event.target.value as NewLinkRelation); setLookup(null); setUnlock(""); }}>
             <option value="relates_to">{t("related")}</option>
             <option value="blocks">{t("blocksThisTaskIsUpstream")}</option>
+            <option value="blocks_incoming">{t("blockedByThisTaskWaits")}</option>
             <option value="parent_of">{t("parentChild")}</option>
           </select>
         </Field>
-        {relation === "blocks" && stages.length > 0 ? (
-          <Field label={t("upstreamStageWhoseDeliveryUnlocks")}>
-            <select value={unlock} onChange={(event) => setUnlock(event.target.value)}>
+        {loadingStages ? <p className="tiny" role="status">{t("loadingUpstreamStages")}</p> : null}
+        {stageError ? <div className="note bad">
+          <p role="alert">{t("couldNotLoadUpstreamStages")} {display(stageError, language)}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setLookup(null); setLookupAttempt((count) => count + 1); }}>{t("retry")}</Button>
+        </div> : null}
+        {blocking && stageOptions.length > 0 ? (
+          <Field label={t("upstreamStageWhoseDeliveryUnlocks")} hint={stageOptions.find((stage) => stage.id === unlock)?.name}>
+            <select name="unlockStageId" value={unlock} onChange={(event) => setUnlock(event.target.value)}>
               <option value="">{t("unlockedWhenTheTaskCompletes")}</option>
-              {stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
+              {stageOptions.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
             </select>
           </Field>
-        ) : null}
-        <Button type="submit" disabled={!target}>{t("addLink")}</Button>
+        ) : blocking && canAdd ? <p className="tiny">{t("unlockedWhenTheTaskCompletes")}</p> : null}
+        <Button type="submit" disabled={!canAdd}>{t("addLink")}</Button>
       </form>
     </fieldset>
   );

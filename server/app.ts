@@ -2,12 +2,12 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { FOLIO_LANGUAGE_HEADER, isTaskStatus, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { dispatchTask } from "./domain/dispatch.js";
-import { canAcceptUnstagedTask, humanAcceptanceAction, type WorkflowEngine } from "./domain/workflow.js";
+import { canAcceptUnstagedTask, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
 import { englishErrorMessage, errorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
@@ -15,14 +15,14 @@ import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
 import { mountScheduleApi } from "./schedules-api.js";
 import { presentActivity, presentArtifact, presentAssociation, presentDispatch, presentProject, presentTask, presentToken } from "./present.js";
-import { presentAttachment, presentComment, presentStageRun, presentTaskLink, presentTaskStage } from "./present.js";
+import { presentAttachment, presentComment, presentStageRun, presentTaskStage } from "./present.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./paseo/target.js";
 import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { mountWorkflowApi, templateIdForNewTask } from "./workflow-api.js";
+import { mountWorkflowApi, presentHumanTaskLink, templateIdForNewTask } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 const COOKIE = "folio_session";
@@ -211,9 +211,14 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/tasks", (c) => {
     requireHuman(c, opts.store);
+    const workflowState = c.req.query("workflowState");
+    if (workflowState !== undefined && !isWorkflowState(workflowState)) {
+      throw new HttpError(400, "bad_workflow_state", "无效的流程状态。");
+    }
     const tasks = opts.store.listTasks({
       projectId: empty(c.req.query("projectId")),
       status: empty(c.req.query("status")),
+      workflowState,
       ownerAgentKey: empty(c.req.query("ownerAgentKey")),
       ownerType: empty(c.req.query("ownerType")),
       q: empty(c.req.query("q")),
@@ -717,7 +722,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),
     attachments: store.listAttachments(id).map(presentAttachment),
-    links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
+    links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     currentWorkspace: resolveCurrentWorkspace({
       task,
       store,
@@ -730,13 +735,22 @@ function taskDetail(opts: DeskAppOptions, id: string) {
 function presentListedTask(store: DeskStore, row: TaskRow) {
   const stages = store.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
+  const links = store.listTaskLinks(row.id);
+  const waitingOn = row.workflow_state === "waiting_dependencies" ? links
+    .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
+    .map((link) => ({
+      taskId: link.source_task_id,
+      title: store.getTask(link.source_task_id)?.title ?? link.source_task_id,
+      unlockStageName: link.unlock_stage_id ? store.getTaskStage(link.unlock_stage_id)?.name ?? null : null,
+    })) : undefined;
   return {
     ...presentTask(row),
     currentStageName: current?.name ?? null,
     currentStageKind: current?.kind ?? null,
     currentStagePosition: current ? current.position + 1 : null,
     stageCount: stages.length,
-    linkCount: store.listTaskLinks(row.id).length,
+    linkCount: links.length,
+    waitingOn,
   };
 }
 

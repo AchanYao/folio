@@ -3,7 +3,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_STATUSES, isTaskStatus, type AgentIdentityDto, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
-import { taskStatusHint, taskStatusLabel, workflowChip } from "@/lib/labels";
+import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 
 export function Board({
   tasks,
@@ -12,6 +12,7 @@ export function Board({
   projectId,
   status,
   owner,
+  onlyWaiting,
   query,
   mode,
   activeId,
@@ -20,6 +21,7 @@ export function Board({
   onProject,
   onStatus,
   onOwner,
+  onOnlyWaiting,
   onMode,
   onOpen,
   onClearQuery,
@@ -32,6 +34,7 @@ export function Board({
   projectId: string;
   status: string;
   owner: string;
+  onlyWaiting: boolean;
   query: string;
   mode: "board" | "list";
   activeId: string | null;
@@ -40,6 +43,7 @@ export function Board({
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
   onOwner: (owner: string) => void;
+  onOnlyWaiting: (waiting: boolean) => void;
   onMode: (mode: "board" | "list") => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
@@ -55,6 +59,7 @@ export function Board({
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
     owner ? { id: "owner", label: ownerName ?? t("owner"), clear: () => onOwner("") } : null,
+    onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
   const updating = phase === "loading" && tasks.length > 0;
@@ -72,6 +77,8 @@ export function Board({
         </div>
       </header>
       <div className="toolbar">
+        <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
+          aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
         <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -94,7 +101,7 @@ export function Board({
             <span aria-hidden="true">×</span>
           </button>
         ))}
-        {filters.length > 1 ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
+        {filters.length > 1 || onlyWaiting ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
       </div>
       {error && tasks.length > 0 ? (
         <p className="note bad">{display(error, language)} <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button></p>
@@ -127,7 +134,7 @@ export function Board({
         </div>
       ) : mode === "list" ? (
         <div className="table-wrap">
-          <table className="list">
+          <table className="list task-list">
             <thead>
               <tr>
                 <th>{t("status")}</th>
@@ -202,15 +209,25 @@ export function Board({
 function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
-  const flow = workflowChip(task, language);
+  const waiting = task.workflowState === "waiting_dependencies";
+  const flow = workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
   const external = task.externalRef || (task.externalUrl ? t("external") : "");
+  const dependencies = waiting ? task.waitingOn : undefined;
+  const first = dependencies?.[0];
+  const count = dependencies?.length ?? 0;
   if (!project && !flow && !external && !task.linkCount) return null;
   return (
-    <div className="chips">
-      {project ? <span className="tiny">{task.projectName}</span> : null}
-      {flow ? <span className="chip" data-kind={task.workflowState}>{flow}</span> : null}
-      {external ? <span className="chip">{external}</span> : null}
-      {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
-    </div>
+    <>
+      <div className="chips">
+        {project ? <span className="tiny">{task.projectName}</span> : null}
+        {flow ? <span className="chip" data-kind={task.workflowState}>{flow}</span> : null}
+        {external ? <span className="chip">{external}</span> : null}
+        {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
+      </div>
+      {first && <p className="tiny waiting-summary">
+        {first.unlockStageName ? t("waitingOnStage", first.title, first.unlockStageName) : t("waitingOnTask", first.title)}
+        {count > 1 ? ` · ${t("waitingOnTotal", count)}` : null}
+      </p>}
+    </>
   );
 }

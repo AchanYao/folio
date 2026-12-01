@@ -112,6 +112,89 @@ async function click(find: () => HTMLElement | null | undefined) {
   await act(async () => find()!.click());
 }
 
+async function selectOption(selector: string, value: string) {
+  const field = () => document.querySelector<HTMLSelectElement>(selector);
+  await until(() => expect([...field()?.options ?? []].map((option) => option.value)).toContain(value));
+  await act(async () => {
+    field()!.value = value;
+    field()!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("creates an incoming link, loads only the selected upstream stages, and edits the unlock point from both ends", async () => {
+  window.history.replaceState(null, "", "/tasks");
+  const { store, tasks, requests } = await openDeskPage();
+  await openBoardTask(tasks.idle);
+  await click(() => button("关联"));
+  await selectOption(".links-panel form select[name='relation']", "blocks_incoming");
+  const target = ".links-panel form select[required]";
+  // Hold the first real response until after the second upstream is selected.
+  const fetch = globalThis.fetch;
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const response = await fetch(path, init);
+    if (path === `/api/tasks/${tasks.human.id}/stages`) await gate;
+    return response;
+  });
+  await selectOption(target, tasks.human.id);
+  expect(button("添加关联")?.disabled).toBe(true);
+  await selectOption(target, tasks.middle.id);
+  const createUnlock = ".links-panel form select[name='unlockStageId']";
+  const stageId = store.listTaskStages(tasks.middle.id)[1]!.id;
+  await selectOption(createUnlock, stageId);
+  await act(async () => release());
+  expect(document.querySelector<HTMLSelectElement>(createUnlock)?.value).toBe(stageId);
+  await click(() => button("添加关联"));
+  await until(() => expect(button("关联 (1)")).toBeTruthy());
+  expect(store.getTask(tasks.idle.id)?.workflow_state).toBe("idle");
+  expect(requests).toContainEqual(expect.objectContaining({ method: "POST", status: 201,
+    body: { direction: "incoming", relation: "blocks", targetTaskId: tasks.middle.id, unlockStageId: stageId } }));
+  const edit = ".links-panel article select[name='unlockStageId']";
+  await selectOption(edit, "");
+  await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("整单完成解锁"));
+  await click(() => button(tasks.middle.title));
+  await click(() => button("关联 (1)"));
+  await selectOption(edit, stageId);
+  await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("交付「收尾」即解锁"));
+  await selectOption(".links-panel article select:not([name='unlockStageId'])", "relates_to");
+  await until(() => expect(document.querySelector(edit)).toBeNull());
+  await selectOption(".links-panel article select", "blocks");
+  await until(() => expect(document.querySelector<HTMLSelectElement>(edit)?.value).toBe(""));
+});
+
+it("finds waiting tasks in both views and explains only unmet dependencies without opening the Links tab", async () => {
+  window.history.replaceState(null, "", "/tasks");
+  const { store, tasks, requests } = await openDeskPage();
+  const target = tasks.waitingDependencies.id;
+  for (const [i, [source, stageId]] of ([[tasks.middle.id, tasks.middle.stageId], [tasks.auto.id, tasks.auto.stageId], [tasks.plainBacklog.id, null]] as const).entries()) {
+    store.insertTaskLink({ id: newId("lnk"), source_task_id: source, target_task_id: target, relation: "blocks", unlock_stage_id: stageId, created_by: "测试", created_at: new Date(i).toISOString() });
+  }
+  await click(() => document.querySelector(".toolbar button[aria-pressed='false']"));
+  const row = () => document.querySelector(`[data-task-id='${target}']`);
+  await until(() => expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收"));
+  expect(row()?.textContent).toContain("等 2 项");
+  expect(requests.some(({ pathname }) => pathname.includes("workflowState=waiting_dependencies"))).toBe(true);
+  expect(document.querySelectorAll(".task-card")).toHaveLength(1);
+  await click(() => button("列表"));
+  expect(row()?.tagName).toBe("TR");
+  expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收");
+  await click(() => row() as HTMLElement);
+  await until(() => expect(button("关联 (3)")).toBeTruthy());
+  const panel = document.querySelector(".decision-panel")!;
+  expect(panel.textContent).toContain("交付「人工验收」即解锁");
+  expect(panel.textContent).toContain("整单完成解锁");
+  expect(panel.textContent).not.toContain(tasks.auto.title);
+  await chooseLanguage("en", topbar());
+  expect(button("Links (3)")).toBeTruthy();
+  expect(panel.textContent).toContain("Unlocked when the task completes");
+  await click(() => button(tasks.middle.title));
+  await until(() => expect(window.location.pathname).toBe(`/tasks/${tasks.middle.id}`));
+  await click(() => button("Back to tasks"));
+  await until(() => expect(document.querySelectorAll(".list tbody tr")).toHaveLength(1));
+  await click(() => document.querySelector(".filter-bar .chip-remove"));
+  await until(() => expect(document.querySelectorAll(".list tbody tr").length).toBeGreaterThan(1));
+});
+
 const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 function languagePicker(scope: ParentNode): HTMLSelectElement {

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen, newIdempotencyKey } from "@/lib/format";
-import { errorText, taskStatusLabel } from "@/lib/labels";
+import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
@@ -131,7 +131,8 @@ export function TaskDetail({
   }, [refreshDetail, revision]);
 
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
-  const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer";
+  const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
+    || data?.task.workflowState === "waiting_dependencies";
   useEffect(() => {
     if (!dynamic) return;
     const timer = window.setInterval(() => {
@@ -229,6 +230,8 @@ export function TaskDetail({
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t });
+  const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
+    link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
   return (
     <div className="detail detail-page page-wrap">
       <header className="task-detail-heading">
@@ -246,6 +249,16 @@ export function TaskDetail({
           <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
         </div>
         <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>{action.detail}</p>
+        {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
+          {waitingOn.map((link) => <li key={link.id}>
+            <button type="button" className="linkish" onClick={() => onOpenTask(link.peer.id)}>{link.peer.title || link.peer.id}</button>
+            <span className="tiny">{[
+              link.peer.workflowState === "idle" ? taskStatusLabel(link.peer.status, language) : workflowLabel(link.peer.workflowState, language),
+              link.peer.currentStageName,
+              link.unlockStageName ? t("unlockAtStageDelivery", link.unlockStageName) : t("unlockedWhenTheTaskCompletes"),
+            ].filter(Boolean).join(" · ")}</span>
+          </li>)}
+        </ul>}
         {action.next && <p className="decision-next">{action.next}</p>}
         {stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
         {posting && <p role="status">{t("submitting")}</p>}
@@ -332,12 +345,13 @@ export function TaskDetail({
       <div className="tabs" role="tablist" aria-label={t("taskSections")}>
         <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>{t("activityComments")}</button>
         <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => setTab("files")}>{t("attachmentsArtifacts")}</button>
-        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{t("links")}</button>
+        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
         <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
       </div>
       {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} onChanged={onChanged} /> : null}
       {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} onChanged={onChanged} /> : null}
-      {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} onOpen={onOpenTask} onChanged={onChanged} /> : null}
+      {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} onOpen={onOpenTask}
+        onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
       {tab === "props" ? (
         <PropertiesPanel
           task={task}
