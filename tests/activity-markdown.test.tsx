@@ -16,6 +16,110 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("renders aligned pipe tables with inline Markdown in both history bodies", async () => {
+  const body = [
+    "Name | Status | Reference",
+    ":--- | :---: | ---:",
+    "**Build** | *Done* | [Report](https://example.test/)",
+    "`a\\|b` | a\\|b | `` `quote` ``",
+    "Only one |",
+    "One | Two | Three | Discarded",
+  ].join("\n");
+  const rows = await render(body, body);
+  for (const row of rows) {
+    expect(row.querySelectorAll("table")).toHaveLength(1);
+    const table = row.querySelector("table")!;
+    const headers = [...table.querySelectorAll<HTMLTableCellElement>("thead > tr > th")];
+    expect(headers.map((th) => th.textContent)).toEqual(["Name", "Status", "Reference"]);
+    expect(headers.map((th) => th.style.textAlign)).toEqual(["left", "center", "right"]);
+    expect([...table.querySelectorAll<HTMLTableRowElement>("tbody > tr")].map((tr) => [...tr.cells].map((td) => td.textContent))).toEqual([
+      ["Build", "Done", "Report"], ["a|b", "a|b", "`quote`"], ["Only one", "", ""], ["One", "Two", "Three"],
+    ]);
+    expect(table.querySelector("td > strong")?.textContent).toBe("Build");
+    expect(table.querySelector("td > em")?.textContent).toBe("Done");
+    expect([...table.querySelectorAll("td > code")].map((code) => code.textContent)).toEqual(["a|b", "`quote`"]);
+    expect(table.querySelector("td > a")?.getAttribute("href")).toBe("https://example.test/");
+  }
+});
+
+it("renders two tables in a stored comment without changing its original or metadata", async () => {
+  const body = [
+    "### 开发返工 · 待审", "", "原始记录", "第二行", "",
+    "| 打回项 | 红测与修复 |", "| --- | --- |",
+    `| **工作区** | 保留 \`undefined\` 与显式 \`null\`。${"较长的说明文本。".repeat(15)} |`,
+    "| 状态 | 保留原会话 |", "",
+    "- 复验", "  - 重启", "", "```text", "keep original", "```", "",
+    "| 后缀 | 前置状态 / 操作 | 预期 |", "| --- | --- | --- |",
+    "| `closed` | 检查当前行动 | 待补交付 |", "| `outage` | 检查按钮 | 禁用 |", "",
+    "预览进程已停。",
+  ].join("\n");
+  const [comment] = await render(body);
+  expect([...comment.querySelectorAll("table thead")].map((head) => [...head.querySelectorAll("th")].map((th) => th.textContent))).toEqual([
+    ["打回项", "红测与修复"], ["后缀", "前置状态 / 操作", "预期"],
+  ]);
+  expect(comment.querySelector("h6")?.textContent).toBe("开发返工 · 待审");
+  expect(comment.querySelectorAll("p > br")).toHaveLength(1);
+  expect(comment.querySelector("ul ul li")?.textContent).toBe("重启");
+  expect(comment.querySelector("pre > code")?.textContent).toBe("keep original\n");
+  expect(comment.querySelector(".activity-markdown > p:last-child")?.textContent).toBe("预览进程已停。");
+  const meta = `审阅者 · 评论 · ${formatWhen(commentAt)}`;
+  expect(comment.querySelector(".comment-meta")?.textContent).toBe(meta);
+
+  await act(async () => comment.querySelector<HTMLButtonElement>('[aria-label="编辑评论"]')!.click());
+  expect(comment.querySelector("textarea")?.value).toBe(body);
+  expect(comment.querySelector("table")).toBeNull();
+  expect(comment.querySelector(".comment-meta")?.textContent).toBe(meta);
+  await act(async () => [...comment.querySelectorAll("button")].find((button) => button.textContent === "取消")!.click());
+  expect(comment.querySelectorAll("table")).toHaveLength(2);
+
+  await act(async () => comment.querySelector<HTMLButtonElement>('[aria-label="删除评论"]')!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect([...dialog.querySelectorAll(".comment-meta")].map((el) => el.textContent)).toEqual(["审阅者", `${body.slice(0, 160)}…`]);
+  expect(dialog.querySelector("table")).toBeNull();
+});
+
+it("does not parse table-like code, invalid separators or other GFM syntax", async () => {
+  const pipeText = ["| A | B |", "| --- | --- |", "| one | two |"];
+  const body = [
+    "```", ...pipeText, "```", "", "~~~", ...pipeText, "~~~", "",
+    ...pipeText.map((line) => `    ${line}`), "",
+    "A | B", "--- | not a separator", "", "C | D", "",
+    "https://example.test/ ~~keep~~ [^note]", "", "- [x] keep", "", "[^note]: literal",
+  ].join("\n");
+  const [comment] = await render(body);
+  expect(comment.querySelector("table, a, del, input, sup")).toBeNull();
+  expect([...comment.querySelectorAll("pre > code")].map((el) => el.textContent)).toEqual(Array(3).fill(`${pipeText.join("\n")}\n`));
+  // CommonMark treats the footnote-shaped definition as a link reference; its relative href is rejected.
+  expect([...comment.querySelectorAll(".activity-markdown > p")].map((el) => el.textContent)).toEqual([
+    "A | B\n--- | not a separator", "C | D", "https://example.test/ ~~keep~~ ^note",
+  ]);
+  expect(comment.querySelector("li")?.textContent).toBe("[x] keep");
+});
+
+it("keeps HTML, unsafe links, images and bare URLs inert inside table cells", async () => {
+  vi.stubGlobal("URL", Object.defineProperty(class extends URL {}, "canParse", { value: undefined }));
+  const literal = "<script>alert(1)</script> <img src=x onerror=alert(1)> <b>HTML</b> <iframe>";
+  const body = [
+    "| Topic | Value |", "| --- | --- |",
+    `| HTML | ${literal} |`,
+    "| Links | [TLS](https://example.test/) [HTTP](http://example.test/) [Mail](mailto:review@example.test) https://example.test/bare |",
+    "| Disallowed | [Script](javascript:alert(1)) [Mixed](JaVaScRiPt:alert(1)) [Entity](jav&#x61;script:alert(1)) [Space](java&#x09;script:alert(1)) [Data](data:text/plain,test) [File](file:///tmp/file) [VB](vbscript:msgbox(1)) [Relative](/somewhere) [Protocol relative](//example.test) [Malformed](https://) ![Image](https://example.test/image.png) |",
+  ].join("\n");
+  const rows = await render(body, body);
+  for (const row of rows) {
+    expect(row.querySelector("table")).not.toBeNull();
+    expect(row.querySelector("script, img, b, iframe")).toBeNull();
+    expect([...row.querySelectorAll("td:nth-child(2)")].map((el) => el.textContent)).toEqual([
+      literal, "TLS HTTP Mail https://example.test/bare", "Script Mixed Entity Space Data File VB Relative Protocol relative Malformed Image",
+    ]);
+    expect([...row.querySelectorAll<HTMLAnchorElement>("td a")].map((el) => [el.getAttribute("href"), el.target, el.rel])).toEqual([
+      ["https://example.test/", "_blank", "noreferrer noopener"],
+      ["http://example.test/", "_blank", "noreferrer noopener"],
+      ["mailto:review@example.test", "_blank", "noreferrer noopener"],
+    ]);
+  }
+});
+
 async function render(comment: string, flow = "打回到验收：请补证据") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   view = createRoot(document.body.appendChild(document.createElement("div")));

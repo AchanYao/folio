@@ -416,6 +416,16 @@ select { width: auto; max-width: 100%; }
 .activity-markdown :not(pre) > code { padding: 0.08em 0.25em; }
 .activity-markdown pre { max-width: 100%; overflow-x: auto; padding: 6px 8px; white-space: pre; }
 .activity-markdown blockquote { border-inline-start: 2px solid hsl(var(--border)); padding-inline-start: 0.65em; }
+.activity-markdown-table:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.activity-markdown-table > table { width: 100%; border-collapse: collapse; }
+.activity-markdown-table :is(th, td) {
+  min-width: 6rem;
+  padding: 4px 8px;
+  border: 1px solid hsl(var(--border));
+  text-align: start;
+  vertical-align: top;
+}
+.activity-markdown-table th { background: hsl(var(--muted)); font-weight: 650; }
 .break { overflow-wrap: anywhere; white-space: pre-wrap; }
 .visually-hidden {
   position: absolute;

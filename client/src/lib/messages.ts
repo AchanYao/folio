@@ -314,6 +314,7 @@ const messages = {
   externalSource: ["外部来源", "External source"],
   openExternalLink: ["打开外部链接", "Open external link"],
   activityComments: ["活动与评论", "Activity & comments"],
+  markdownTable: ["Markdown 表格", "Markdown table"],
   attachmentsArtifacts: ["附件与产物", "Attachments & artifacts"],
   links: ["关联", "Links"],
   properties: ["属性", "Properties"],
