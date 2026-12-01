@@ -662,6 +662,18 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .session-search { width: min(280px, 100%); flex: 1 1 180px; }
 .token-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .token-row > .chips { min-width: 0; }
+.hosts-page, .hosts-dialog { overflow-wrap: anywhere; }
+.hosts-page .page-head { min-height: 32px; }
+.hosts-page .tabs button:focus-visible { outline-offset: -2px; }
+.hosts-page .host-card-head > *, .hosts-page :is(.field, .chip, .session-card),
+.hosts-page fieldset, .hosts-dialog fieldset { min-width: 0; }
+.hosts-page .split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hosts-page .session-top .chip { max-width: 60%; }
+.hosts-page .token-row > button { flex: none; }
+.hosts-page summary { cursor: pointer; }
+.hosts-page summary:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.hosts-page .identities-panel[open] > summary { margin-bottom: 8px; }
+.hosts-page .identities-panel > :is(button, form) { margin-bottom: 8px; }
 .audit-log { max-height: 320px; overflow: auto; }
 .disclosure { background: none; border: 0; padding: 0; font-weight: 650; text-align: left; color: inherit; }
 .login {
@@ -785,6 +797,10 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .toolbar select { flex: 1 1 100%; width: 100%; }
   .waiting-filter, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
   .detail-page .tabs button { min-height: 44px; }
+  .hosts-page :is(.page-head, button, summary, .choice), .hosts-dialog .choice { min-height: 44px; }
+  .hosts-page .split { grid-template-columns: minmax(0, 1fr); }
+  .hosts-page summary { padding-block: 12px; }
+  :is(.hosts-page, .hosts-dialog) .choice { align-items: center; }
   button.chip-remove, .filter-bar .linkish, .search-foot { min-height: 44px; }
   .empty button { min-height: 44px; }
   .detail .chips button { min-height: 44px; }

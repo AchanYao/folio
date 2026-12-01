@@ -1,4 +1,4 @@
-import type { ErrorTranslationsDto, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
+import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
 
 /**
  * Server-side localization for the human HTTP interface only.
@@ -37,6 +37,20 @@ export function errorBody(
   };
   const translations = { "zh-CN": chinese, en: english };
   return { code: input.code, ...translations[request.language], translations };
+}
+
+/**
+ * Localizes an explained connection error (already scrubbed by the bridge) for
+ * the human interface, keeping both copies so a language switch needs no refetch.
+ */
+export function explainedErrorBody(input: ExplainedError, request: RequestLanguage): ExplainedError {
+  const body = errorBody(input, request);
+  return {
+    code: body.code,
+    message: body.message,
+    hint: body.hint ?? input.hint,
+    ...(body.translations ? { translations: body.translations } : {}),
+  };
 }
 
 export function englishErrorMessage(text: string): string {

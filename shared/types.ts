@@ -518,7 +518,7 @@ export type ExternalEventDto = {
 export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
 export const SDK_PIN = "0.17.1";
 
-export type ExplainedError = { code: string; message: string; hint: string };
+export type ExplainedError = { code: string; message: string; hint: string; translations?: ErrorTranslationsDto };
 
 export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
@@ -544,6 +544,7 @@ export type ConnectionDto = {
   nextRetryAt: string | null;
   retryAttempt: number;
   lastError: ExplainedError | null;
+  placeText?: Record<FolioLanguage, string>;
   overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];

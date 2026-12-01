@@ -533,11 +533,11 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onRetry={() => setTaskReload((value) => value + 1)}
               />
             ) : null}
-            {view !== "overview" && view !== "board" ? <ChineseManagementBody>
+            {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
               {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
               {view === "schedules" ? <Schedules connections={connections} /> : null}
-              {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
             </ChineseManagementBody> : null}
           </div>
         </section>

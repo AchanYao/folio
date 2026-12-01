@@ -24,7 +24,7 @@ export function Dialog({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
-        <DialogPrimitive.Content className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogPrimitive.Content {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
           <DialogPrimitive.Title className="dialog-title">{title}</DialogPrimitive.Title>
           {description ? <DialogPrimitive.Description className="dialog-desc">{description}</DialogPrimitive.Description> : null}
           {children}

@@ -9,7 +9,7 @@ import { buildInbox } from "./domain/inbox.js";
 import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
-import { englishErrorMessage, errorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
+import { englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
@@ -515,15 +515,21 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
     const connections = opts.bridge.view();
-    if (!c.get("requestLanguage")?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
+    const request = c.get("requestLanguage");
+    if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
     const relayUrls = new Map(opts.store.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
     return c.json({ connections: connections.map((connection) => {
       const relayUrl = relayUrls.get(connection.id);
       const error = connection.lastError?.message;
-      return { ...connection, overviewText: {
-        "zh-CN": error ?? connection.place,
-        en: error ? englishErrorMessage(error) : relayUrl ? relayPlace(relayUrl, "en") : connection.place,
-      } };
+      return {
+        ...connection,
+        placeText: { "zh-CN": connection.place, en: relayUrl ? relayPlace(relayUrl, "en") : connection.place },
+        lastError: connection.lastError ? explainedErrorBody(connection.lastError, request) : null,
+        overviewText: {
+          "zh-CN": error ?? connection.place,
+          en: error ? englishErrorMessage(error) : relayUrl ? relayPlace(relayUrl, "en") : connection.place,
+        },
+      };
     }), suggestedUrl: SUGGESTED_DAEMON_URL });
   });
 
@@ -631,7 +637,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     requireHuman(c, opts.store);
     if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     const result = await opts.bridge.test(c.req.param("id"));
-    return c.json(result);
+    if (result.ok) return c.json(result);
+    return c.json({ ok: false, error: explainedErrorBody(result.error, c.get("requestLanguage") ?? LEGACY_LANGUAGE) });
   });
 
   app.post("/api/connections/:id/watch", async (c) => {
