@@ -63,9 +63,7 @@ describe("workflow M2 close A", () => {
     const patched = await json(desk, auth, "PATCH", `/api/tasks/${doneId}`, { status: "in_progress" });
     expect(patched.status).toBe(409);
     expect((await load(desk, auth, doneId)).task.status).toBe("done");
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "看板" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "看板", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "看板" });
     const secret = ((await token.json()) as { secret: string }).secret;
     const adminPatch = await desk.app.request(`http://localhost/api/agent/v1/tasks/${doneId}`, {
       method: "PATCH",

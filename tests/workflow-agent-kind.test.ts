@@ -909,9 +909,7 @@ describe("unified agent stage", () => {
     });
     expect(human.status).toBe(201);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const secret = ((await token.json()) as { secret: string }).secret;
     for (const kind of ["agent_auto", "agent_human"]) {
       const mcp = await mcpCall(desk, secret, { name: `MCP-${kind}`, stages: [{ name: "开发", kind, position: 0 }] });

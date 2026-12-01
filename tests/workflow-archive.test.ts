@@ -780,8 +780,7 @@ describe("workflow template archive settings", () => {
   it.each(["human REST", "Admin REST", "Admin MCP"])("validates, persists and snapshots independent flags via %s", async (surface) => {
     const f = await setup();
     const flags = (a: boolean, w: boolean, reuse = false) => ({ archiveAgentOnStageDeliver: a, archiveWorkspaceOnWorkflowComplete: w, reuseStageAgent: reuse });
-    const { identity } = await (await f.request("POST", "/api/identities", { displayName: "管家" })).json();
-    const { secret: token } = await (await f.request("POST", "/api/tokens", { agentKey: identity.agentKey, name: "管家", scope: "admin" })).json();
+    const { secret: token } = await (await f.request("POST", "/api/tokens", { name: "管家" })).json();
     async function templateRequest(id: string | undefined, body: Record<string, unknown>) {
       const method = id ? "PATCH" : "POST";
       const suffix = id ? `/${id}` : "";

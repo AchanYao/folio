@@ -50,20 +50,16 @@ describe("workflow M2 final close", () => {
     expect(row?.title).toBe("只改标题");
   });
 
-  it("does not let a task_worker progress overwrite an accept that landed while the body was reading", async () => {
+  it("does not let client progress overwrite an accept that landed while the body was reading", async () => {
     const session = new FakeSession();
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "旧工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "旧工人", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "旧工人" });
     expect(minted.status).toBe(201);
     const secret = ((await minted.json()) as { secret: string }).secret;
     const project = await makeProject(desk, auth, "旧身份", null, 0);
     const templateId = await makeTemplate(desk, auth, [stage("人工验收", "human_only", 0, [])]);
     const taskId = await makeTask(desk, auth, project, "会被验收", templateId);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const progressGate = heldBody(JSON.stringify({ note: "还在写进度" }));
     const pendingProgress = desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/progress`, {
@@ -480,9 +476,7 @@ describe("workflow M2 final close", () => {
     const taskId = await makeTask(desk, auth, project, "阶段令牌", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管理" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin", canApproveHumanStages: true });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const admin = ((await minted.json()) as { secret: string }).secret;
     const listed = await mcp(desk, admin, "tools/list", {});
     const tools = ((listed.result as { tools: Array<{ name: string; inputSchema: Record<string, unknown> }> }).tools);

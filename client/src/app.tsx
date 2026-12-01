@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Server, X } from "lucide-react";
-import type { AgentIdentityDto, ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -26,8 +26,8 @@ import { Templates } from "./views/templates";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 
-function taskListKey(query: string, projectId: string, status: string, owner: string, onlyWaiting: boolean): string {
-  return `${query.trim()}\n${projectId}\n${status}\n${owner}\n${onlyWaiting}`;
+function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean): string {
+  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}`;
 }
 
 export function App() {
@@ -80,7 +80,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
-  const [owner, setOwner] = useState("");
   const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
   const [revision, setRevision] = useState(0);
@@ -103,13 +102,11 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const { data: projects } = projectResource;
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
-  const identityResource = useResource<AgentIdentityDto>("/api/identities", "identities", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
   const needsTemplates = creating !== null || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
-  const { data: identities } = identityResource;
   const { data: tokens } = tokenResource;
   const { data: templates } = templateResource;
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -158,15 +155,13 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
-      const key = taskListKey(debouncedQuery, projectId, status, owner, onlyWaiting);
+      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
       if (announce) setTasksPhase("loading");
       const params = new URLSearchParams();
       if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
       if (projectId) params.set("projectId", projectId);
       if (status) params.set("status", status);
       if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
-      if (owner === "human") params.set("ownerType", "human");
-      if (owner && owner !== "human") params.set("ownerAgentKey", owner);
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
         if (stop || seq !== taskSeq.current) return;
         tasksKeyRef.current = key;
@@ -195,7 +190,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
       stop = true;
       window.clearInterval(timer);
     };
-  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, owner, onlyWaiting, taskReload, view, taskId]);
+  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (!humanName) return;
@@ -269,7 +264,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
   const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
-  const taskListAligned = tasksFor === taskListKey(query, projectId, status, owner, onlyWaiting);
+  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting);
   const boardTasks = taskListAligned ? tasks : [];
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
@@ -283,14 +278,12 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     clearQuery();
     setProjectId("");
     setStatus("");
-    setOwner("");
     setOnlyWaiting(false);
   }
 
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
-    setOwner("");
     setOnlyWaiting(false);
     setStatus(next);
     navigate("board");
@@ -327,7 +320,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   function showSearchOnBoard() {
     setProjectId("");
     setStatus("");
-    setOwner("");
     setOnlyWaiting(false);
     showOnBoard();
   }
@@ -335,7 +327,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   function openSearchHit(id: string, trigger?: HTMLElement | null) {
     setProjectId("");
     setStatus("");
-    setOwner("");
     setOnlyWaiting(false);
     openTask(id, trigger);
   }
@@ -476,7 +467,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
             <ResourceError label={t("hostConnections")} resource={connectionResource} />
             {view === "overview" ? <ResourceError label={t("backlog")} resource={inboxResource} /> : null}
             {view === "overview" && needsTemplates ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
-            {view === "board" || view === "agents" ? <ResourceError label={t("agentIdentity")} resource={identityResource} /> : null}
             {view === "agents" ? <ResourceError label={t("tokens")} resource={tokenResource} /> : null}
             {view === "overview" ? (
               <Overview
@@ -499,9 +489,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 key={taskId}
                 taskId={taskId}
                 projects={projects}
-                identities={identities}
                 connections={connections}
-                humanName={humanName}
                 revision={revision}
                 onChanged={() => setRevision((value) => value + 1)}
                 onClose={closeTask}
@@ -512,10 +500,8 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
               <Board
                 tasks={boardTasks}
                 projects={projects}
-                identities={identities}
                 projectId={projectId}
                 status={status}
-                owner={owner}
                 onlyWaiting={onlyWaiting}
                 query={query}
                 mode={mode}
@@ -524,7 +510,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 error={boardError}
                 onProject={setProjectId}
                 onStatus={setStatus}
-                onOwner={setOwner}
                 onOnlyWaiting={setOnlyWaiting}
                 onMode={setMode}
                 onOpen={openTask}
@@ -533,7 +518,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onRetry={() => setTaskReload((value) => value + 1)}
               />
             ) : null}
-            {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
             {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
               {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
@@ -553,7 +538,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
         templates={templates}
         templateResource={templateResource}
         connections={connections}
-        identities={identities}
         humanName={humanName}
         onClose={() => setCreating(null)}
         onRefresh={() => setRevision((value) => value + 1)}
@@ -590,7 +574,6 @@ function CreateDialog({
   templates,
   templateResource,
   connections,
-  identities,
   humanName,
   onClose,
   onRefresh,
@@ -601,7 +584,6 @@ function CreateDialog({
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
-  identities: AgentIdentityDto[];
   humanName: string;
   onClose: () => void;
   onRefresh: () => void;
@@ -694,7 +676,6 @@ function CreateDialog({
         onCreated(createdId);
         return;
       }
-      const ownerType = String(form.get("ownerType") ?? "human");
       const created = await api.request<{ task: TaskDto }>("/api/tasks", {
         method: "POST",
         body: JSON.stringify({
@@ -705,9 +686,7 @@ function CreateDialog({
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
           reviewerName: form.get("reviewerName") || humanName,
-          ownerType,
           ownerName: form.get("ownerName") || humanName,
-          ownerAgentKey: ownerType === "agent" ? form.get("ownerAgentKey") : undefined,
         }),
       });
       if (startNow && templateId) {
@@ -798,22 +777,7 @@ function CreateDialog({
             <Field label={t("nextStep")}><input name="nextAction" /></Field>
             <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
             <Field label={t("reviewer")}><input name="reviewerName" defaultValue={humanName} /></Field>
-            <div className="split">
-              <Field label={t("ownerType")}>
-                <select name="ownerType" defaultValue="human">
-                  <option value="human">{t("human")}</option>
-                  <option value="agent">{t("agentIdentity")}</option>
-                </select>
-              </Field>
-              <Field label={t("personSName")}><input name="ownerName" defaultValue={humanName} /></Field>
-            </div>
-            {identities.length > 0 ? (
-              <Field label={t("ifOwnedByAnAgent")}>
-                <select name="ownerAgentKey" defaultValue={identities[0]?.agentKey}>
-                  {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
-                </select>
-              </Field>
-            ) : <p className="tiny">{t("noAgentIdentitiesYetYou")}</p>}
+            <Field label={t("owner")}><input name="ownerName" defaultValue={humanName} maxLength={40} /></Field>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}

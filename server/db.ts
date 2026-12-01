@@ -96,24 +96,27 @@ export type ConnectionRow = {
   updated_at: string;
 };
 
-export type IdentityRow = {
-  id: string;
-  agent_key: string;
-  display_name: string;
-  created_at: string;
-};
-
 export type TokenRow = {
   id: string;
   name: string;
-  agent_key: string;
   token_hash: string;
   token_prefix: string;
-  scope: string;
-  can_approve_human_stages: number;
+  scope: "admin";
+  can_approve_human_stages: 1;
   created_at: string;
   revoked_at: string | null;
 };
+
+const CLIENT_TOKEN_COLUMNS = `
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'admin',
+  can_approve_human_stages INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+`;
 
 export type SessionRow = {
   id: string;
@@ -559,12 +562,6 @@ export class DeskStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS agent_identities (
-        id TEXT PRIMARY KEY,
-        agent_key TEXT NOT NULL UNIQUE,
-        display_name TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -634,17 +631,7 @@ export class DeskStore {
         observed_at TEXT NOT NULL,
         PRIMARY KEY (connection_id, agent_id)
       );
-      CREATE TABLE IF NOT EXISTS agent_tokens (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        agent_key TEXT NOT NULL,
-        token_hash TEXT NOT NULL UNIQUE,
-        token_prefix TEXT NOT NULL,
-        scope TEXT NOT NULL DEFAULT 'task_worker',
-        can_approve_human_stages INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        revoked_at TEXT
-      );
+      CREATE TABLE IF NOT EXISTS agent_tokens (${CLIENT_TOKEN_COLUMNS});
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
         csrf TEXT NOT NULL,
@@ -797,6 +784,7 @@ export class DeskStore {
     `);
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
+      this.migrateClientTokens();
       this.backfillLegacyModelCandidates();
       this.archiveOpenBlockers();
       this.dropAllowAgentRejectColumn();
@@ -807,6 +795,36 @@ export class DeskStore {
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_workspace ON stage_runs(connection_id, paseo_workspace_id)");
     this.convergeOpenStageRuns();
+  }
+
+  private migrateClientTokens(): void {
+    this.ensureColumn("agent_tokens", "scope", "scope TEXT NOT NULL DEFAULT 'admin'");
+    this.ensureColumn("agent_tokens", "can_approve_human_stages", "can_approve_human_stages INTEGER NOT NULL DEFAULT 1");
+    this.ensureColumn("tasks", "owner_agent_key", "owner_agent_key TEXT");
+    const tokenColumns = this.db.pragma("table_info(agent_tokens)") as Array<{ name: string }>;
+    if (tokenColumns.some(({ name }) => name === "agent_key")) {
+      // Remove the legacy token key, including any FK, before dropping the identity table.
+      this.db.exec(`
+        CREATE TABLE agent_tokens_new (${CLIENT_TOKEN_COLUMNS});
+        INSERT INTO agent_tokens_new (id, name, token_hash, token_prefix, created_at, revoked_at)
+          SELECT id, name, token_hash, token_prefix, created_at, revoked_at FROM agent_tokens;
+        DROP TABLE agent_tokens;
+        ALTER TABLE agent_tokens_new RENAME TO agent_tokens;
+      `);
+    } else {
+      this.db.exec(`UPDATE agent_tokens SET scope = 'admin', can_approve_human_stages = 1
+        WHERE scope IS NOT 'admin' OR can_approve_human_stages IS NOT 1`);
+    }
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_identities'").get()) {
+      this.db.exec(`UPDATE tasks SET owner_name = COALESCE(
+        (SELECT display_name FROM agent_identities WHERE agent_key = tasks.owner_agent_key), owner_name)
+        WHERE (owner_type = 'agent' OR owner_agent_key IS NOT NULL) AND TRIM(owner_name) = ''`);
+    }
+    this.db.exec(`
+      UPDATE tasks SET owner_type = 'human', owner_agent_key = NULL
+        WHERE owner_type = 'agent' OR owner_agent_key IS NOT NULL;
+      DROP TABLE IF EXISTS agent_identities;
+    `);
   }
 
   private rebuildLegacyStageChecks(): void {
@@ -971,8 +989,6 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "reuse_baseline_json", "reuse_baseline_json TEXT");
     this.ensureColumn("stage_runs", "agent_token_id", "agent_token_id TEXT");
     this.ensureColumn("task_links", "unlock_stage_id", "unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL");
-    this.ensureColumn("agent_tokens", "scope", "scope TEXT NOT NULL DEFAULT 'task_worker'");
-    this.ensureColumn("agent_tokens", "can_approve_human_stages", "can_approve_human_stages INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("workflow_templates", "catalog_connection_id", "catalog_connection_id TEXT");
     for (const table of ["workflow_templates", "tasks"]) {
       this.ensureColumn(table, "reject_limit_prompt", "reject_limit_prompt TEXT NOT NULL DEFAULT ''");
@@ -1192,8 +1208,6 @@ export class DeskStore {
     projectId?: string;
     status?: string;
     workflowState?: WorkflowState;
-    ownerAgentKey?: string;
-    ownerType?: string;
     q?: string;
   }): TaskRow[] {
     const where: string[] = [];
@@ -1209,14 +1223,6 @@ export class DeskStore {
     if (filter.workflowState) {
       where.push("t.workflow_state = ?");
       args.push(filter.workflowState);
-    }
-    if (filter.ownerType) {
-      where.push("t.owner_type = ?");
-      args.push(filter.ownerType);
-    }
-    if (filter.ownerAgentKey) {
-      where.push("t.owner_agent_key = ?");
-      args.push(filter.ownerAgentKey);
     }
     if (filter.q) {
       where.push("(t.title LIKE ? OR t.description LIKE ? OR t.next_action LIKE ? OR p.name LIKE ?)");
@@ -1513,23 +1519,6 @@ export class DeskStore {
     this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
   }
 
-  listIdentities(): IdentityRow[] {
-    return this.db.prepare("SELECT * FROM agent_identities ORDER BY created_at ASC").all() as IdentityRow[];
-  }
-
-  getIdentityByKey(agentKey: string): IdentityRow | null {
-    return (
-      (this.db.prepare("SELECT * FROM agent_identities WHERE agent_key = ?").get(agentKey) as IdentityRow | undefined) ??
-      null
-    );
-  }
-
-  insertIdentity(row: IdentityRow): void {
-    this.db
-      .prepare("INSERT INTO agent_identities(id, agent_key, display_name, created_at) VALUES (?, ?, ?, ?)")
-      .run(row.id, row.agent_key, row.display_name, row.created_at);
-  }
-
   listTokens(): TokenRow[] {
     return this.db.prepare("SELECT * FROM agent_tokens ORDER BY created_at DESC").all() as TokenRow[];
   }
@@ -1538,13 +1527,12 @@ export class DeskStore {
     this.db
       .prepare(
         `INSERT INTO agent_tokens(
-          id, name, agent_key, token_hash, token_prefix, scope, can_approve_human_stages, created_at, revoked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, name, token_hash, token_prefix, scope, can_approve_human_stages, created_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
         row.name,
-        row.agent_key,
         row.token_hash,
         row.token_prefix,
         row.scope,
@@ -1555,7 +1543,7 @@ export class DeskStore {
   }
 
   revokeToken(id: string, revokedAt: string): void {
-    this.db.prepare("UPDATE agent_tokens SET revoked_at = ? WHERE id = ?").run(revokedAt, id);
+    this.db.prepare("UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(revokedAt, id);
   }
 
   findTokenByHash(hash: string): TokenRow | null {

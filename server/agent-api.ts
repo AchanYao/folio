@@ -88,23 +88,19 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     }
     const token = opts.store.findTokenByHash(hashToken(raw));
     if (!token) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
-    const identity = opts.store.getIdentityByKey(token.agent_key);
-    if (!identity) throw new HttpError(401, "agent_auth", "令牌对应的代理身份不存在。");
-    if (token.scope !== "task_worker" && token.scope !== "admin") throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
     c.set("folioActor", {
       kind: "agent",
-      scope: token.scope,
-      name: identity.display_name,
-      agentKey: identity.agent_key,
+      scope: "admin",
+      name: token.name,
       tokenId: token.id,
-      canApproveHumanStages: token.scope === "admin" && token.can_approve_human_stages === 1,
+      canApproveHumanStages: true,
     });
     await next();
   });
 
   app.get("/api/agent/v1/tasks", (c) => {
     const actor = actorOf(c);
-    const tasks = actor.kind === "agent" && actor.scope === "admin"
+    const tasks = actor.kind === "agent"
       ? filteredTasks(opts.store, {
           projectId: queryOf(c.req.query("projectId")),
           status: queryOf(c.req.query("status")),
@@ -302,7 +298,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.post("/api/agent/v1/tasks/:id/accept", (c) => {
     const actor = actorOf(c);
-    if (actor.kind === "agent" && actor.scope === "admin") {
+    if (actor.kind === "agent") {
       const runId = opts.store.getTask(c.req.param("id"))?.current_run_id;
       if (runId && opts.store.getStageRun(runId)?.paseo_unreachable_at) {
         throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
@@ -503,7 +499,7 @@ function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioA
 
 function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, errorCode = "admin_required"): DeskAgentActor {
   const actor = actorOf(c);
-  if (actor.kind !== "agent" || actor.scope !== "admin") throw new HttpError(403, errorCode, "这个接口只对 admin 令牌开放。");
+  if (actor.kind !== "agent") throw new HttpError(403, errorCode, "这个接口只对 admin 令牌开放。");
   return actor;
 }
 

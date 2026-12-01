@@ -583,15 +583,11 @@ describe("workflow M2 signoff probes", () => {
     const taskId = await makeTask(desk, auth, project, "阶段令牌", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
     expect(minted.status).toBe(201);
     const deskToken = ((await minted.json()) as { secret: string }).secret;
     expect(deskToken.startsWith("desk_")).toBe(true);
     const owned = await makeTask(desk, auth, project, "工人的任务", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${owned}`, { ownerType: "agent", ownerName: "工人", ownerAgentKey: agentKey })).status).toBe(200);
     const server = serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -875,14 +871,10 @@ describe("workflow M2 signoff probes", () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
     const project = await makeProject(desk, auth, "不确定写入", null, 0);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = requiredString(objectField(await identity.json(), "identity"), "agentKey");
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
     expect(minted.status).toBe(201);
     const token = requiredString(await minted.json(), "secret");
     const taskId = await makeTask(desk, auth, project, "网关 504", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerName: "工人", ownerAgentKey: agentKey })).status).toBe(200);
     const invoke = async (env: ToolEnv, method: string, params?: unknown) => {
       let reply = "{}";
       await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), (value) => {
@@ -911,14 +903,10 @@ describe("workflow M2 signoff probes", () => {
     expect(artifact.result?.isError).toBe(true);
     expect(desk.store.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
 
-    const legacyIdentity = await json(desk, auth, "POST", "/api/identities", { displayName: "降级工人" });
-    expect(legacyIdentity.status).toBe(201);
-    const legacyKey = requiredString(objectField(await legacyIdentity.json(), "identity"), "agentKey");
-    const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { agentKey: legacyKey, name: "降级工人", scope: "task_worker" });
+    const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { name: "降级工人" });
     expect(legacyMinted.status).toBe(201);
     const legacyToken = requiredString(await legacyMinted.json(), "secret");
     const legacyTask = await makeTask(desk, auth, project, "目录 503", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${legacyTask}`, { ownerType: "agent", ownerName: "降级工人", ownerAgentKey: legacyKey })).status).toBe(200);
     const down: ToolEnv = {
       base: "http://localhost",
       token: legacyToken,

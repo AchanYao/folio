@@ -318,7 +318,6 @@ function props(taskId: string, revision: number) {
   return {
     taskId,
     projects: [],
-    identities: [],
     connections: [],
     humanName: "负责人",
     revision,

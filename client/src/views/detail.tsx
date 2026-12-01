@@ -3,7 +3,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
+import { type AcceptanceAction, type ActivityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
@@ -71,9 +71,7 @@ type RejectDraft = { taskId: string; stageId: string; expectedRunId: string | nu
 export function TaskDetail({
   taskId,
   projects,
-  identities,
   connections,
-  humanName,
   revision,
   onChanged,
   onClose,
@@ -81,9 +79,7 @@ export function TaskDetail({
 }: {
   taskId: string;
   projects: ProjectDto[];
-  identities: AgentIdentityDto[];
   connections: ConnectionDto[];
-  humanName: string;
   revision: number;
   onChanged: () => void;
   onClose: () => void;
@@ -409,11 +405,9 @@ export function TaskDetail({
           task={task}
           stages={stages}
           projects={projects}
-          identities={identities}
           connections={connections}
           associations={data.associations}
           dispatches={data.dispatches}
-          humanName={humanName}
           idempotencyKey={key}
           onChanged={onChanged}
         />

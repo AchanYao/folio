@@ -242,7 +242,7 @@ describe("task template migration", () => {
     const detailsAfter = await (await f.request(f.taskPath)).json();
     expect(detailsAfter).toMatchObject({ task: { id: f.id, description: "保留正文" }, comments: detailsBefore.comments, attachments: detailsBefore.attachments, artifacts: detailsBefore.artifacts,
       archivedStages: [{ id: oldRun.task_stage_id, name: "A" }], runs: [{ id: oldRun.id, taskStageId: oldRun.task_stage_id, deliverySummary: "A 的成果" }] });
-    expect(readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", agentKey: "admin", tokenId: "fixture", canApproveHumanStages: false }, f.id, { runId: oldRun.id })).toMatchObject({ run: { stageName: "A" } });
+    expect(readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", canApproveHumanStages: true }, f.id, { runId: oldRun.id })).toMatchObject({ run: { stageName: "A" } });
     const advanced = await f.request(`${f.taskPath}/stages/${active[0]!.id}/approve`, "POST", { expectedRunId: null });
     expect(advanced.status).toBe(200);
     expect(f.store.getTaskStage(f.runs()[1]!.task_stage_id)?.name).toBe(plan.nextStage!.name);

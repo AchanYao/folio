@@ -105,8 +105,7 @@ describe("task template migration API", () => {
     expect(createdBody.template.stages[0]?.id).toMatch(/^stg_/);
     expect(createdBody.template.stages[0]?.id).not.toBe("stg_forged");
 
-    const identity = await issueIdentity(desk, "模板管理员");
-    const admin = await issueToken(desk, identity, "模板管理员", "admin");
+    const admin = await issueToken(desk, "模板管理员");
     const adminResponse = await agentJson(desk, admin, "PATCH", `/api/agent/v1/templates/${template.id}`, {
       stages: [{ id: saved.template.stages[1]!.id, name: "C 管理改名", kind: "human_only", position: 0, promptTemplate: "c2", autoAdvance: true }],
     });
@@ -290,22 +289,23 @@ describe("task template migration API", () => {
     await patchTemplate(desk, template.id, [
       { name: "新需求", kind: "human_only", position: 0, promptTemplate: "需求 2", autoAdvance: true },
     ]);
-    const identity = await issueIdentity(desk, "管家");
-    const worker = await issueToken(desk, identity, "工人", "task_worker");
-    const admin = await issueToken(desk, identity, "管家", "admin");
+    const stageTask = await createTask(desk, project, "单阶段权限夹具", template.id);
+    expect((await humanJson(desk, "POST", `/api/tasks/${stageTask.id}/start`, {})).status).toBe(200);
+    const stageToken = bindRunToken(desk.store, desk.store.getTask(stageTask.id)!.current_run_id!);
+    const admin = await issueToken(desk, "管家");
 
-    expect((await agentJson(desk, worker, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`)).status).toBe(403);
-    expect((await agentJson(desk, worker, "POST", `/api/agent/v1/tasks/${task.id}/template-migration`, { planToken: "x" })).status).toBe(403);
-    const workerList = await rpc(desk, worker, 1, "tools/list", {});
-    const workerNames = toolNames(workerList.body);
-    expect(workerNames).not.toContain("preview_task_template_migration");
-    expect(workerNames).not.toContain("migrate_task_template");
-    const workerCall = await rpc(desk, worker, 2, "tools/call", {
+    expect((await agentJson(desk, stageToken, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`)).status).toBe(403);
+    expect((await agentJson(desk, stageToken, "POST", `/api/agent/v1/tasks/${task.id}/template-migration`, { planToken: "x" })).status).toBe(403);
+    const stageListResult = await rpc(desk, stageToken, 1, "tools/list", {});
+    const stageNames = toolNames(stageListResult.body);
+    expect(stageNames).not.toContain("preview_task_template_migration");
+    expect(stageNames).not.toContain("migrate_task_template");
+    const stageCall = await rpc(desk, stageToken, 2, "tools/call", {
       name: "migrate_task_template",
       arguments: { taskId: task.id, planToken: "x" },
     });
-    expect(toolFailed(workerCall.body)).toBe(true);
-    expect(toolErrorCode(workerCall.body)).toBe("forbidden");
+    expect(toolFailed(stageCall.body)).toBe(true);
+    expect(toolErrorCode(stageCall.body)).toBe("forbidden");
 
     const adminPreview = await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`);
     expect(adminPreview.status).toBe(200);
@@ -485,15 +485,8 @@ async function previewTask(desk: Desk, taskId: string): Promise<PreviewBody> {
   return responseJson<PreviewBody>(response);
 }
 
-async function issueIdentity(desk: Desk, name: string): Promise<string> {
-  const response = await humanJson(desk, "POST", "/api/identities", { displayName: name });
-  expect(response.status).toBe(201);
-  const body = await responseJson<{ identity: { agentKey: string } }>(response);
-  return body.identity.agentKey;
-}
-
-async function issueToken(desk: Desk, agentKey: string, name: string, scope: "task_worker" | "admin"): Promise<string> {
-  const response = await humanJson(desk, "POST", "/api/tokens", { agentKey, name, scope });
+async function issueToken(desk: Desk, name: string): Promise<string> {
+  const response = await humanJson(desk, "POST", "/api/tokens", { name });
   expect(response.status).toBe(201);
   const body = await responseJson<{ secret: string }>(response);
   return body.secret;

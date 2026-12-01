@@ -219,11 +219,9 @@ Paseo 释放闲置的 Agent 进程但保留会话时，阶段会等待交付。�
 
 ## 代理怎么回报
 
-人在「宿主机」页建立身份并签发令牌。令牌只显示一次，前缀形如 `desk_`。它绑定那个身份，不看请求体里的 `role` 或 `status`。
+在「宿主机 → 令牌」填写名称即可签发客户端令牌（`desk_`）。客户端操作以令牌名署名。明文只显示一次；丢失令牌或不再信任该客户端时，可单独吊销。
 
-`task_worker` 可以列出分给自己的任务、记进度和产物、提交验收。不能把任务标成完成，不能验收，也看不到别人的任务。
-
-`admin` 走 `/api/agent/v1/*` 和 `POST /api/agent/v1/mcp`，可以管项目、模板、任务流程、关联、连接和事件源。默认不能代过 `human_only`。签发时打开 `canApproveHumanStages` 才允许代过纯人工终审。密钥和口令仍然不回给令牌。
+**仅签发给完全信任的客户端。** 每枚客户端令牌通过 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 获得全局管理权限，也可代过 `human_only` 纯人工阶段。令牌仍不能读取密钥、修改负责人鉴权，或验收、完成无流程任务。升级后原有客户端令牌无需重签即获得相同权限，已吊销的令牌不会恢复。
 
 仅 `admin` 可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`。必须传 `reason`；有流程的任务还必须传 `expectedRunId`（没有当前运行时显式传 `null`）。
 
@@ -237,7 +235,7 @@ npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://examp
 npm run desk -- tasks submit --id tsk_... --note "请验收"
 ```
 
-给别的本地代理用的 MCP 适配器是标准输入上的 JSON-RPC。它会向 Folio 要当前令牌的工具表：阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`，也不会公布必然失败的 `submit_for_review`。旧的 `task_worker` 身份在发现成功后仍追加 `list_my_tasks`、`post_progress`、`submit_for_review`；发现失败时才退回原来的四个旧工具。
+标准输入上的 JSON-RPC 适配器公布 Folio 返回的工具表。阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`。工具发现失败时，只有外部客户端令牌会退回原来的四个 REST 工具。
 
 ```bash
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
@@ -277,7 +275,7 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 这是单人、本机、环回地址上的工具。
 
 - 谁能读 `owner-passphrase.txt`，谁就能当这个主人
-- 谁能读代理令牌，谁就能以那个代理身份写它自己的任务
+- 拿到客户端令牌的人可管理 Folio 全局，并代过纯人工阶段
 - 浏览器只留 HttpOnly 会话 cookie。CSRF 令牌在登录后由内存持有。Paseo 密码和代理令牌不进 `localStorage`
 - 变更请求要带 `x-desk-csrf`，并且 `Origin` 必须和页面同一个主机
 - 应用默认拒绝监听非环回地址。容器模式只额外允许容器内的 `0.0.0.0`。请求的 Host 默认仍必须是环回；`DESK_ALLOWED_HOSTS` 可以点名放行隧道域名。守护进程端点也不能指到公网

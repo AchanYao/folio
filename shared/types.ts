@@ -476,21 +476,13 @@ export type TaskLinkDto = {
 
 export type LinkStageDto = Pick<TaskStageDto, "id" | "name" | "position">;
 
-export type AgentIdentityDto = {
-  id: string;
-  agentKey: string;
-  displayName: string;
-  createdAt: string;
-};
-
 export type TokenDto = {
   id: string;
   name: string;
-  agentKey: string;
   tokenPrefix: string;
   createdAt: string;
   revokedAt: string | null;
-  scope: "task_worker" | "admin";
+  scope: "admin";
   canApproveHumanStages: boolean;
 };
 

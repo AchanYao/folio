@@ -521,8 +521,7 @@ describe("task history prompt injection", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     const createsBefore = session.creates.length;
-    const admin = await issue(desk, auth, "管家", "admin");
-    const worker = await issue(desk, auth, "工人", "task_worker");
+    const admin = await issue(desk, auth, "管家");
 
     const first = await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${taskId}/comments?limit=2`);
     expect(first.status).toBe(200);
@@ -643,29 +642,25 @@ describe("task history prompt injection", () => {
     const foreignTask = await rpc(desk, token, "tools/call", { name: "get_stage_runs", arguments: { taskId: otherId } });
     expect(toolJson(foreignTask.body)).toMatchObject({ status: 403, code: "forbidden" });
     const runListed = await rpc(desk, token, "tools/list", {});
-    const workerListed = await rpc(desk, worker, "tools/list", {});
     const adminListed = await rpc(desk, admin, "tools/list", {});
     expect(toolNames(runListed.body)).toEqual(STAGE_TOOLS);
-    expect(toolNames(workerListed.body)).toEqual(STAGE_TOOLS);
     expect(toolNames(adminListed.body)).toContain("reset_reject_count");
-    for (const listed of [runListed, workerListed, adminListed]) {
+    for (const listed of [runListed, adminListed]) {
       for (const tool of listed.body.result?.tools ?? []) {
         expect(tool.inputSchema?.type).toBe("object");
         expect(JSON.stringify(tool.inputSchema)).not.toMatch(/"oneOf"|"anyOf"|"allOf"|"not"/);
       }
     }
     const runCommentTool = runListed.body.result?.tools?.find((tool) => tool.name === "get_task_comments");
-    const workerCommentTool = workerListed.body.result?.tools?.find((tool) => tool.name === "get_task_comments");
     const adminRunTool = adminListed.body.result?.tools?.find((tool) => tool.name === "get_stage_runs");
     expect(runCommentTool?.inputSchema?.required ?? []).not.toContain("taskId");
-    expect(workerCommentTool?.inputSchema?.required).toContain("taskId");
     expect(adminRunTool?.inputSchema?.required).toContain("taskId");
     expect(preapproved(session.creates[0]?.options.toolPolicy)).toEqual(STAGE_TOOLS);
 
-    const workerDenied = await agentJson(desk, worker, "GET", `/api/agent/v1/tasks/${taskId}/comments`);
-    expect(workerDenied.status).toBe(403);
-    const workerRun = await agentJson(desk, worker, "GET", `/api/agent/v1/tasks/${taskId}/runs/run_ms_0`);
-    expect(workerRun.status).toBe(403);
+    const foreignComments = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${otherId}/comments`);
+    expect(foreignComments.status).toBe(403);
+    const foreignRun = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${otherId}/runs/run_other`);
+    expect(foreignRun.status).toBe(403);
 
     const detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs.find((item) => item.status === "running")!.id, {
@@ -1051,11 +1046,8 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function issue(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, scope: "task_worker" | "admin"): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(identity.status).toBe(201);
-  const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name, scope, canApproveHumanStages: false });
+async function issue(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+  const token = await json(desk, auth, "POST", "/api/tokens", { name });
   expect(token.status).toBe(201);
   return ((await token.json()) as { secret: string }).secret;
 }

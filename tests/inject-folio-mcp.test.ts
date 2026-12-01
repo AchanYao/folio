@@ -124,10 +124,10 @@ describe("inject folio mcp", () => {
     expect(explicit.status).toBe(201);
     expect(((await explicit.json()) as { connection: { injectFolioMcp: boolean } }).connection.injectFolioMcp).toBe(false);
 
-    const worker = await issue(desk, auth, "worker", "task_worker");
+    const client = await issue(desk, auth, "外部客户端");
     const agentPatch = await desk.app.request(`http://localhost/api/connections/${connectionId}`, {
       method: "PATCH",
-      headers: { authorization: `Bearer ${worker}`, "content-type": "application/json", origin: "http://localhost" },
+      headers: { authorization: `Bearer ${client}`, "content-type": "application/json", origin: "http://localhost" },
       body: JSON.stringify({ injectFolioMcp: true }),
     });
     expect(agentPatch.status).toBe(401);
@@ -376,9 +376,7 @@ describe("inject folio mcp", () => {
     const revoked = await rpc(desk, secondToken, "tools/call", { name: "get_task_context", arguments: {} });
     expect(revoked.status).toBe(401);
 
-    const worker = await issue(desk, auth, "工人", "task_worker");
-    expect(toolNames((await rpc(desk, worker, "tools/list", {})).body)).not.toContain("reject_stage");
-    const admin = await issue(desk, auth, "管家", "admin");
+    const admin = await issue(desk, auth, "管家");
     const adminTools = (await rpc(desk, admin, "tools/list", {})).body.result?.tools ?? [];
     expect(adminTools.find((tool) => tool.name === "reject_stage")?.description).toContain("仅 admin");
     expect(adminTools.find((tool) => tool.name === "reset_reject_count")?.inputSchema?.required).toEqual(["taskId"]);
@@ -537,10 +535,9 @@ describe("inject folio mcp", () => {
     const taskId = await makeTask(desk, auth, project, "校验附件", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const worker = await issue(desk, auth, "目录工人", "task_worker");
-    const admin = await issue(desk, auth, "目录管家", "admin");
+    const admin = await issue(desk, auth, "目录管家");
 
-    for (const token of [runToken, worker, admin]) {
+    for (const token of [runToken, admin]) {
       const listed = await rpc(desk, token, "tools/list", {});
       const tools = listed.body.result?.tools ?? [];
       expect(tools.length).toBeGreaterThan(0);
@@ -562,7 +559,7 @@ describe("inject folio mcp", () => {
     }
 
     const before = desk.store.listAttachments(taskId).length;
-    for (const token of [runToken, worker, admin]) {
+    for (const token of [runToken, admin]) {
       const names = toolNames((await rpc(desk, token, "tools/list", {})).body);
       expect(names).not.toContain("upload_attachment");
     }
@@ -748,12 +745,8 @@ async function issue(
   desk: OpenedDesk,
   auth: { cookie: string; csrf: string },
   name: string,
-  scope: "task_worker" | "admin",
 ): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(identity.status).toBe(201);
-  const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name, scope, canApproveHumanStages: false });
+  const token = await json(desk, auth, "POST", "/api/tokens", { name });
   expect(token.status).toBe(201);
   return ((await token.json()) as { secret: string }).secret;
 }

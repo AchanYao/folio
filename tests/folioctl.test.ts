@@ -518,13 +518,8 @@ describe("folioctl upload and download", () => {
     const projectId = textField(record(await project.json()).project, "id");
     const task = await human(desk, auth, "/api/tasks", { projectId, title: "上传" });
     taskId = textField(record(await task.json()).task, "id");
-    const identity = await human(desk, auth, "/api/identities", { displayName: "管家" });
-    const agentKey = textField(record(await identity.json()).identity, "agentKey");
     const minted = await human(desk, auth, "/api/tokens", {
-      agentKey,
       name: "管家",
-      scope: "admin",
-      canApproveHumanStages: false,
     });
     token = textField(record(await minted.json()), "secret");
   });
@@ -855,13 +850,8 @@ describe("folioctl real process", () => {
     const projectId = textField(record(await project.json()).project, "id");
     const task = await human(desk, auth, "/api/tasks", { projectId, title: "管道" });
     taskId = textField(record(await task.json()).task, "id");
-    const identity = await human(desk, auth, "/api/identities", { displayName: "管道管家" });
-    const agentKey = textField(record(await identity.json()).identity, "agentKey");
     const minted = await human(desk, auth, "/api/tokens", {
-      agentKey,
       name: "管道管家",
-      scope: "admin",
-      canApproveHumanStages: false,
     });
     token = textField(record(await minted.json()), "secret");
     server = createServer(getRequestListener(desk.app.fetch));

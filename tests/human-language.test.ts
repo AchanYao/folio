@@ -224,20 +224,15 @@ it("localizes connection validation and token checks the hosts view can trigger"
     },
   } });
 
-  const identity = await app.request("http://localhost/api/identities", authed(auth, {
-    method: "POST",
-    body: JSON.stringify({ displayName: "本机" }),
-  }));
-  const agentKey = (await identity.json() as { identity: { agentKey: string } }).identity.agentKey;
   const badApproval = await app.request("http://localhost/api/tokens", authed(auth, {
     method: "POST",
     headers: { "x-folio-language": "en" },
-    body: JSON.stringify({ agentKey, name: "工作令牌", canApproveHumanStages: "yes" }),
+    body: JSON.stringify({ name: "工作令牌", canApproveHumanStages: false }),
   }));
   expect(badApproval.status).toBe(400);
   expect(await badApproval.json()).toMatchObject({ error: {
     code: "bad_field",
-    message: "canApproveHumanStages must be true or false.",
-    translations: { "zh-CN": { message: "canApproveHumanStages 需要是布尔值。" } },
+    message: "Client tokens must be able to pass human-only stages on your behalf.",
+    translations: { "zh-CN": { message: "客户端令牌必须能够代过纯人工阶段。" } },
   } });
 });

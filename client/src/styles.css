@@ -677,8 +677,6 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .hosts-page .token-row > button { flex: none; }
 .hosts-page summary { cursor: pointer; }
 .hosts-page summary:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
-.hosts-page .identities-panel[open] > summary { margin-bottom: 8px; }
-.hosts-page .identities-panel > :is(button, form) { margin-bottom: 8px; }
 .audit-log { max-height: 320px; overflow: auto; }
 .disclosure { background: none; border: 0; padding: 0; font-weight: 650; text-align: left; color: inherit; }
 .login {

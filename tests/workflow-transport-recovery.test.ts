@@ -322,10 +322,7 @@ async function detail(desk: Desk, auth: Auth, taskId: string) {
 }
 
 async function issueAdmin({ desk, auth }: Prepared): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "回归管理员" });
-  expect(identity.status).toBe(201);
-  const { identity: { agentKey } } = await identity.json() as { identity: { agentKey: string } };
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "回归管理员", scope: "admin", canApproveHumanStages: true });
+  const token = await json(desk, auth, "POST", "/api/tokens", { name: "回归管理员" });
   expect(token.status).toBe(201);
   return (await token.json() as { secret: string }).secret;
 }

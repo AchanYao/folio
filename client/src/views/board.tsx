@@ -1,6 +1,6 @@
 import { display, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_STATUSES, isTaskStatus, type AgentIdentityDto, type ProjectDto, type TaskDto } from "@shared/types";
+import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
@@ -8,10 +8,8 @@ import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/
 export function Board({
   tasks,
   projects,
-  identities,
   projectId,
   status,
-  owner,
   onlyWaiting,
   query,
   mode,
@@ -20,7 +18,6 @@ export function Board({
   error,
   onProject,
   onStatus,
-  onOwner,
   onOnlyWaiting,
   onMode,
   onOpen,
@@ -30,10 +27,8 @@ export function Board({
 }: {
   tasks: TaskDto[];
   projects: ProjectDto[];
-  identities: AgentIdentityDto[];
   projectId: string;
   status: string;
-  owner: string;
   onlyWaiting: boolean;
   query: string;
   mode: "board" | "list";
@@ -42,7 +37,6 @@ export function Board({
   error: DisplayText | null;
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
-  onOwner: (owner: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
   onMode: (mode: "board" | "list") => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
@@ -53,12 +47,10 @@ export function Board({
   const language = useLanguage();
   const t = useTranslator();
   const projectName = projects.find((project) => project.id === projectId)?.name;
-  const ownerName = owner === "human" ? t("human") : identities.find((identity) => identity.agentKey === owner)?.displayName;
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
-    owner ? { id: "owner", label: ownerName ?? t("owner"), clear: () => onOwner("") } : null,
     onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
@@ -86,11 +78,6 @@ export function Board({
         <select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
           <option value="">{t("allStatuses")}</option>
           {TASK_STATUSES.map((item) => <option key={item} value={item}>{taskStatusLabel(item, language)}</option>)}
-        </select>
-        <select aria-label={t("owner")} value={owner} onChange={(event) => onOwner(event.target.value)}>
-          <option value="">{t("allOwners")}</option>
-          <option value="human">{t("human")}</option>
-          {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
         </select>
       </div>
       <div className="filter-bar">

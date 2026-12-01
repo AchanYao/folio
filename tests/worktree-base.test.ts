@@ -493,13 +493,7 @@ async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-  expect(identity.status).toBe(201);
-  const identityBody: unknown = await identity.json();
-  if (!identityBody || typeof identityBody !== "object" || !("identity" in identityBody)) throw new Error("missing identity");
-  const row = identityBody.identity;
-  if (!row || typeof row !== "object" || !("agentKey" in row) || typeof row.agentKey !== "string") throw new Error("missing identity");
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey: row.agentKey, name: "管家", scope: "admin", canApproveHumanStages: false });
+  const token = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(token.status).toBe(201);
   const tokenBody: unknown = await token.json();
   if (!tokenBody || typeof tokenBody !== "object" || !("secret" in tokenBody) || typeof tokenBody.secret !== "string") throw new Error("missing token");

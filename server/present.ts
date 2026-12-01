@@ -309,16 +309,14 @@ export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: stri
 }
 
 export function presentToken(row: TokenRow): TokenDto {
-  const scope = row.scope === "admin" ? "admin" : "task_worker";
   return {
     id: row.id,
     name: row.name,
-    agentKey: row.agent_key,
     tokenPrefix: row.token_prefix,
     createdAt: row.created_at,
     revokedAt: row.revoked_at,
-    scope,
-    canApproveHumanStages: scope === "admin" && row.can_approve_human_stages === 1,
+    scope: row.scope,
+    canApproveHumanStages: row.can_approve_human_stages === 1,
   };
 }
 

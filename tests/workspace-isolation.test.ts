@@ -123,8 +123,7 @@ describe("workspace isolation save and runtime", () => {
     const session = new FakeSession();
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey);
+    const admin = await issueToken(desk, auth);
     const same = [agent("开发", 0, true), agent("审查", 1, true)];
     const created = await json(desk, auth, "POST", "/api/templates", { name: "同组", stages: same });
     expect(created.status).toBe(400);
@@ -656,20 +655,8 @@ async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
   }
 }
 
-async function issueIdentity(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
-  const response = await json(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(response.status).toBe(201);
-  const body: unknown = await response.json();
-  if (!body || typeof body !== "object" || !("identity" in body)) throw new Error("missing identity");
-  const identity = body.identity;
-  if (!identity || typeof identity !== "object" || !("agentKey" in identity) || typeof identity.agentKey !== "string") {
-    throw new Error("missing identity");
-  }
-  return identity.agentKey;
-}
-
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, agentKey: string): Promise<string> {
-  const response = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin", canApproveHumanStages: false });
+async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+  const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   const body: unknown = await response.json();
   if (!body || typeof body !== "object" || !("secret" in body) || typeof body.secret !== "string") throw new Error("missing token");

@@ -61,9 +61,7 @@ describe("workflow M2 review batch 1", () => {
 
     const agentTemplate = await makeTemplate(desk, auth, [stage("只交给代理", "agent", 0, ["omp/viate/grok-4.7"])]);
     const agentTask = await makeTask(desk, auth, project, "代理末段", agentTemplate);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "代管" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "代管", scope: "admin", canApproveHumanStages: true });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "代管" });
     const secret = ((await token.json()) as { secret: string }).secret;
     expect((await json(desk, auth, "POST", `/api/tasks/${agentTask}/start`, {})).status).toBe(200);
     const agentDetail = await load(desk, auth, agentTask);

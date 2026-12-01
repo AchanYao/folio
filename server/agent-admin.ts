@@ -131,7 +131,6 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
   const project = store.getProject(text(body.projectId, "项目", 1, 80));
   if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
   const status = body.status ? parseStatus(body.status) : "backlog";
-  const owner = parseOwner(store, body, actor.name);
   const now = new Date().toISOString();
   const templateId = templateIdForNewTask(store, project.default_template_id, body.templateId);
   const row: TaskRow = {
@@ -140,9 +139,9 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     title: text(body.title, "标题", 1, 160),
     description: text(body.description ?? "", "说明", 0, 20000),
     status,
-    owner_type: owner.ownerType,
-    owner_name: owner.ownerName,
-    owner_agent_key: owner.ownerAgentKey,
+    owner_type: "human",
+    owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
+    owner_agent_key: null,
     reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
@@ -214,15 +213,12 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
     ) {
       throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
     }
-    const owner = body.ownerType === undefined && body.ownerAgentKey === undefined && body.ownerName === undefined
-      ? null
-      : parseOwner(store, { ownerType: current.owner_type, ownerName: current.owner_name, ownerAgentKey: current.owner_agent_key, ...body }, actor.name);
     store.updateTask(current.id, {
       ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
       ...(body.status === undefined ? {} : { status: parseStatus(body.status) }),
-      ...(owner ? { owner_type: owner.ownerType, owner_name: owner.ownerName, owner_agent_key: owner.ownerAgentKey } : {}),
+      ...(body.ownerName === undefined ? {} : { owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40) }),
       ...(body.reviewerName === undefined ? {} : { reviewer_name: text(body.reviewerName, "验收人", 1, 40) }),
       ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
       ...(body.acceptanceCriteria === undefined ? {} : { acceptance_criteria: text(body.acceptanceCriteria, "验收标准", 0, 4000) }),
@@ -371,19 +367,6 @@ function record(store: DeskStore, taskId: string, actor: DeskAgentActor, kind: s
     body,
     created_at: new Date().toISOString(),
   });
-}
-
-function parseOwner(store: DeskStore, body: Record<string, unknown>, fallbackName: string): {
-  ownerType: "human" | "agent";
-  ownerName: string;
-  ownerAgentKey: string | null;
-} {
-  const ownerType = body.ownerType === "agent" ? "agent" : "human";
-  if (ownerType === "human") return { ownerType, ownerName: text(body.ownerName ?? fallbackName, "负责人", 1, 40), ownerAgentKey: null };
-  const agentKey = text(body.ownerAgentKey, "代理身份", 1, 80);
-  const identity = store.getIdentityByKey(agentKey);
-  if (!identity) throw new HttpError(400, "bad_agent", "负责人要选一个已存在的代理身份，不能只在请求里写一个角色。");
-  return { ownerType, ownerName: identity.display_name, ownerAgentKey: identity.agent_key };
 }
 
 function parseStatus(value: unknown): TaskStatus {

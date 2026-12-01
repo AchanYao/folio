@@ -62,7 +62,6 @@ function detailProps(onChanged: () => void = () => undefined) {
   return {
     taskId: "tsk_1",
     projects: [],
-    identities: [],
     connections: [],
     humanName: "负责人",
     revision: 0,

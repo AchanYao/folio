@@ -1,10 +1,9 @@
 export type DeskAgentActor = {
   kind: "agent";
-  scope: "task_worker" | "admin";
+  scope: "admin";
   name: string;
-  agentKey: string;
   tokenId: string;
-  canApproveHumanStages: boolean;
+  canApproveHumanStages: true;
 };
 
 export type RunActor = {

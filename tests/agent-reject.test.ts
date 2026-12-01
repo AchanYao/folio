@@ -197,10 +197,7 @@ describe("agent reject policy", () => {
   it("sets and clears the guide through both admin template transports", async () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    expect(identity.status).toBe(201);
-    const identityBody = await identity.json() as { identity: { agentKey: string } };
-    const credentials = await json(desk, auth, "POST", "/api/tokens", { agentKey: identityBody.identity.agentKey, name: "管理模板", scope: "admin" });
+    const credentials = await json(desk, auth, "POST", "/api/tokens", { name: "管理模板" });
     expect(credentials.status).toBe(201);
     const { secret: admin } = await credentials.json() as { secret: string };
     const stages = [{ name: "验收", kind: "human_only", position: 0 }];
@@ -566,12 +563,7 @@ describe("agent reject policy", () => {
       headers: { authorization: `Bearer ${token}` },
     })).status).toBe(200);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const worker = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" })).json()) as { secret: string }).secret;
-    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" })).json()) as { secret: string }).secret;
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
-    expect((await agent(desk, worker, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "工人打回", targetStageId: devId })).status).toBe(403);
+    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { name: "管家" })).json()) as { secret: string }).secret;
     expect((await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "管家打回", targetStageId: devId })).status).toBe(403);
     expect((await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewId}/reject`, {
       reason: "走管理口",
@@ -583,7 +575,7 @@ describe("agent reject policy", () => {
     expect(edited.status).toBe(200);
     expect(await edited.json()).toMatchObject({ stage: { allowAgentEditTask: true, defaultRejectPosition: null } });
     const resetPath = `/api/agent/v1/tasks/${taskId}/reject-count/reset`;
-    for (const scoped of [token, worker]) {
+    for (const scoped of [token]) {
       expect((await mcp(desk, scoped, "tools/list", {})).result?.tools?.map((tool) => tool.name)).not.toContain("reset_reject_count");
       expect(toolStatus(await mcp(desk, scoped, "tools/call", { name: "reset_reject_count", arguments: { taskId } }))).toBe(403);
       expect((await agent(desk, scoped, "POST", resetPath, {})).status).toBe(403);
@@ -859,9 +851,7 @@ describe("agent reject policy", () => {
     expect(detail.status).toBe(200);
     expect(detailBody.stages.every((item) => !Object.hasOwn(item, "allowAgentReject"))).toBe(true);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" })).json()) as { secret: string }).secret;
+    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { name: "管家" })).json()) as { secret: string }).secret;
     const adminTools = await mcp(desk, admin, "tools/list", {});
     const createTool = (adminTools.result?.tools ?? []).find((tool) => tool.name === "create_template");
     expect(JSON.stringify(createTool)).not.toContain("allowAgentReject");

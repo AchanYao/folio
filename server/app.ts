@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import type { DeskStore, TaskRow } from "./db.js";
+import type { DeskStore, TaskRow, TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
@@ -220,8 +220,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       projectId: empty(c.req.query("projectId")),
       status: empty(c.req.query("status")),
       workflowState,
-      ownerAgentKey: empty(c.req.query("ownerAgentKey")),
-      ownerType: empty(c.req.query("ownerType")),
       q: empty(c.req.query("q")),
     });
     return c.json({ tasks: tasks.map((row) => presentListedTask(opts.store, row)) });
@@ -233,7 +231,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const project = opts.store.getProject(text(body.projectId, "项目", 1, 80));
     if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
     const status = body.status ? parseStatus(body.status, "patch") : "backlog";
-    const owner = parseOwner(opts.store, body, actor.name);
     const now = new Date().toISOString();
     const templateId = templateIdForNewTask(opts.store, project.default_template_id, body.templateId);
     const row: TaskRow = {
@@ -242,9 +239,9 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       title: text(body.title, "标题", 1, 160),
       description: text(body.description ?? "", "说明", 0, 20000),
       status,
-      owner_type: owner.ownerType,
-      owner_name: owner.ownerName,
-      owner_agent_key: owner.ownerAgentKey,
+      owner_type: "human",
+      owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
+      owner_agent_key: null,
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
@@ -310,15 +307,12 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       ) {
         throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
       }
-      const owner = body.ownerType === undefined && body.ownerAgentKey === undefined && body.ownerName === undefined
-        ? null
-        : parseOwner(opts.store, { ...currentToOwner(current), ...body }, actor.name);
       opts.store.updateTask(current.id, {
         ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
         ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
         ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
         ...(body.status === undefined ? {} : { status: parseStatus(body.status, "patch") }),
-        ...(owner ? { owner_type: owner.ownerType, owner_name: owner.ownerName, owner_agent_key: owner.ownerAgentKey } : {}),
+        ...(body.ownerName === undefined ? {} : { owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40) }),
         ...(body.reviewerName === undefined ? {} : { reviewer_name: text(body.reviewerName, "验收人", 1, 40) }),
         ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
         ...(body.acceptanceCriteria === undefined ? {} : { acceptance_criteria: text(body.acceptanceCriteria, "验收标准", 0, 4000) }),
@@ -462,32 +456,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     return c.json({ dispatch: presentDispatch(opts.store.getDispatch(row.id) ?? row) });
   });
 
-  app.get("/api/identities", (c) => {
-    requireHuman(c, opts.store);
-    return c.json({
-      identities: opts.store.listIdentities().map((row) => ({
-        id: row.id,
-        agentKey: row.agent_key,
-        displayName: row.display_name,
-        createdAt: row.created_at,
-      })),
-    });
-  });
-
-  app.post("/api/identities", async (c) => {
-    requireHuman(c, opts.store);
-    const body = await readBody(c);
-    const now = new Date().toISOString();
-    const row = {
-      id: newId("idn"),
-      agent_key: newId("agt"),
-      display_name: text(body.displayName, "代理名称", 1, 40),
-      created_at: now,
-    };
-    opts.store.insertIdentity(row);
-    return c.json({ identity: { id: row.id, agentKey: row.agent_key, displayName: row.display_name, createdAt: row.created_at } }, 201);
-  });
-
   app.get("/api/tokens", (c) => {
     requireHuman(c, opts.store);
     return c.json({ tokens: opts.store.listTokens().map(presentToken) });
@@ -496,28 +464,26 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/tokens", async (c) => {
     requireHuman(c, opts.store);
     const body = await readBody(c);
-    const agentKey = text(body.agentKey, "代理", 1, 80);
-    const identity = opts.store.getIdentityByKey(agentKey);
-    if (!identity) throw new HttpError(400, "bad_agent", "先建立代理身份，再签发令牌。令牌不能靠请求体自称是人。");
+    const name = text(body.name, "令牌名", 1, 40);
+    if (body.scope !== undefined && body.scope !== "admin") {
+      throw new HttpError(400, "bad_scope", "客户端令牌只支持 admin 权限。");
+    }
+    if (body.canApproveHumanStages !== undefined && body.canApproveHumanStages !== true) {
+      throw new HttpError(400, "bad_field", "客户端令牌必须能够代过纯人工阶段。");
+    }
     const token = newToken();
-    const now = new Date().toISOString();
-    const scope = body.scope === undefined ? "task_worker" : body.scope;
-    if (scope !== "task_worker" && scope !== "admin") throw new HttpError(400, "bad_scope", "令牌范围只能是 task_worker 或 admin。");
-    const canApprove = body.canApproveHumanStages === undefined ? false : body.canApproveHumanStages;
-    if (typeof canApprove !== "boolean") throw new HttpError(400, "bad_field", "canApproveHumanStages 需要是布尔值。");
-    if (canApprove && scope !== "admin") throw new HttpError(400, "bad_scope", "只有 admin 令牌可以代过纯人工阶段。");
-    const row = {
+    const row: TokenRow = {
       id: newId("tok"),
-      name: text(body.name ?? identity.display_name, "令牌名", 1, 40),
-      agent_key: identity.agent_key,
+      name,
       token_hash: hashToken(token),
       token_prefix: token.slice(0, 12),
-      scope,
-      can_approve_human_stages: canApprove ? 1 : 0,
-      created_at: now,
+      scope: "admin",
+      can_approve_human_stages: 1,
+      created_at: new Date().toISOString(),
       revoked_at: null,
     };
     opts.store.insertToken(row);
+    c.header("Cache-Control", "no-store");
     return c.json({ token: presentToken(row), secret: token }, 201);
   });
 
@@ -822,25 +788,6 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
-}
-
-function parseOwner(store: DeskStore, body: Record<string, unknown>, fallbackHuman: string): {
-  ownerType: "human" | "agent";
-  ownerName: string;
-  ownerAgentKey: string | null;
-} {
-  const ownerType = body.ownerType === "agent" ? "agent" : "human";
-  if (ownerType === "human") {
-    return { ownerType, ownerName: text(body.ownerName ?? fallbackHuman, "负责人", 1, 40), ownerAgentKey: null };
-  }
-  const agentKey = text(body.ownerAgentKey, "代理身份", 1, 80);
-  const identity = store.getIdentityByKey(agentKey);
-  if (!identity) throw new HttpError(400, "bad_agent", "负责人要选一个已存在的代理身份，不能只在请求里写一个角色。");
-  return { ownerType, ownerName: identity.display_name, ownerAgentKey: identity.agent_key };
-}
-
-function currentToOwner(task: TaskRow): Record<string, unknown> {
-  return { ownerType: task.owner_type, ownerName: task.owner_name, ownerAgentKey: task.owner_agent_key };
 }
 
 function parseStatus(value: unknown, via: "patch" | "accept"): TaskStatus {

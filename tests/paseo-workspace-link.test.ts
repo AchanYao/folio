@@ -135,10 +135,7 @@ describe("current paseo workspace", () => {
     expect(detail.currentWorkspace?.url).not.toContain("ws://");
     expect(detail.currentWorkspace?.url).not.toContain("daemon-secret-HIDE");
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    expect(identity.status).toBe(201);
-    const agentKey = fieldFrom(await identity.json(), "identity", "agentKey");
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
     expect(token.status).toBe(201);
     const secret = fieldFrom(await token.json(), "secret", "secret");
     const agentDetail = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}`, {

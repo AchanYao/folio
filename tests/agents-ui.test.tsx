@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { AgentIdentityDto, ConnectionDto, TokenDto } from "../shared/types.js";
+import type { ConnectionDto, TokenDto } from "../shared/types.js";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { sampleAgent } from "./helpers.js";
@@ -11,10 +11,8 @@ let root: Root | undefined;
 const oldName = "本机 mcp-cli";
 const primary = "bg-[hsl(var(--primary))]";
 const timestamp = new Date(Date.now() - 3 * 60_000).toISOString();
-const identity = { id: "old", agentKey: "old-key", displayName: oldName, createdAt: timestamp } satisfies AgentIdentityDto;
-
-async function mount({ connections = [], identities = [], tokens = [] }: {
-  connections?: ConnectionDto[]; identities?: AgentIdentityDto[]; tokens?: TokenDto[];
+async function mount({ connections = [], tokens = [] }: {
+  connections?: ConnectionDto[]; tokens?: TokenDto[];
 } = {}) {
   window.history.replaceState(null, "", "/hosts");
   localStorage.setItem("folio.interface-language", "en");
@@ -24,13 +22,6 @@ async function mount({ connections = [], identities = [], tokens = [] }: {
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections });
-    if (url === "/api/identities") {
-      if (init?.method === "POST") {
-        identities.push({ ...identity, displayName: JSON.parse(String(init.body)).displayName });
-        return Response.json({ identity: identities.at(-1) }, { status: 201 });
-      }
-      return Response.json({ identities });
-    }
     if (url === "/api/tokens") return init?.method === "POST"
       ? Response.json({ secret: "fixture-one-time-secret" }, { status: 201 }) : Response.json({ tokens });
     if (url === "/api/tokens/old") return Response.json({ ok: true });
@@ -115,52 +106,43 @@ it("keeps one primary action for the current tab and tells an empty account how 
   expect(button("+ Add host")).toBeUndefined();
   expect(button("New token")?.classList.contains(primary)).toBe(true);
   expect(page().textContent).toContain("No tokens yet.");
+  expect(page().textContent).toMatch(/manage all of Folio.*pass human-only stages/i);
+  expect(page().textContent).not.toMatch(/legacy identities|task_worker/i);
   await click("New token");
-  expect(page().textContent).toContain("Create an identity first.");
-  expect(button("Issue token")).toBeUndefined();
-  await click("Cancel");
-  await act(async () => page().querySelector("summary")!.click());
-  await click("New identity");
   const form = page().querySelector("form")!;
-  actions(form, "Create identity");
-  await enter(form.querySelector("input")!, "Build team");
+  actions(form, "Issue token");
+  expect(form.textContent).toMatch(/manage all of Folio.*pass human-only stages/i);
+  expect(form.querySelectorAll("input, select")).toHaveLength(1);
+  await enter(form.querySelector("input")!, "Cursor 本机");
   await submit(form);
-  await click("New token");
-  expect(page().querySelector("form input")?.getAttribute("value")).toBe("Work token");
-  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/identities"]);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([["/api/tokens", { name: "Cursor 本机" }]]);
+  expect(fetch.mock.calls.some(([url]) => url === "/api/identities")).toBe(false);
 });
 
-it("explains scope once, preserves user names and drafts, and issues a token with explicit approval only", async () => {
-  const fetch = await mount({ identities: [identity], tokens: [{ ...identity, name: oldName, tokenPrefix: "desk_fixture", scope: "task_worker", canApproveHumanStages: false, revokedAt: null }] });
+it("keeps the warning localized, preserves drafts and token names, and clears the one-time token on close", async () => {
+  const fetch = await mount({ tokens: [{ id: "old", createdAt: timestamp, name: oldName, tokenPrefix: "desk_fixture", scope: "admin", canApproveHumanStages: true, revokedAt: null }] });
   await click("Tokens (1)");
   expect(page().textContent).toContain(oldName);
-  expect(page().textContent).toMatch(/task_worker.*assigned tasks.*admin.*manage Folio/i);
-  expect(page().textContent).toContain("Approving human-only stages is off by default.");
+  expect(page().textContent).toMatch(/manage all of Folio.*pass human-only stages.*only to clients you fully trust/i);
   expect(page().textContent).not.toMatch(/REST|HTTP MCP/);
   expect(button("Revoke")?.closest(".token-row")).not.toBeNull();
   expect(page().textContent).toContain("3 min ago");
   await click("New token");
   const form = page().querySelector("form")!;
   actions(form, "Issue token");
-  const [holder, scope] = form.querySelectorAll("select");
-  expect(holder.labels[0]?.textContent?.trim()).toBe("Token identity");
-  expect(scope.labels[0]?.textContent?.trim()).toBe("Scope");
-  expect(holder.selectedOptions[0].textContent).toBe(oldName);
-  expect([...scope.options].map((item) => item.textContent)).toEqual(["task_worker", "admin"]);
+  expect(form.querySelector("select, input[type=checkbox]")).toBeNull();
   expect(button("New token")).toBeUndefined();
   const name = form.querySelector("input")!;
   await choose("zh-CN");
+  expect(form.textContent).toMatch(/管理 Folio 全局.*代过纯人工阶段.*仅签发给完全信任的客户端/);
   expect(name.value).toBe("工作令牌");
   expect(page().textContent).toContain("3 分钟前");
   await enter(name, "我的 MCP 客户端");
   await choose("en");
   expect(name.value).toBe("我的 MCP 客户端");
-  await select(scope, "admin");
-  const approval = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  expect(approval.checked).toBe(false);
   await submit(form);
   const write = fetch.mock.calls.find(([url, init]) => url === "/api/tokens" && init?.method === "POST")!;
-  expect(JSON.parse(String(write[1]?.body))).toEqual({ agentKey: "old-key", name: "我的 MCP 客户端", scope: "admin", canApproveHumanStages: false });
+  expect(JSON.parse(String(write[1]?.body))).toEqual({ name: "我的 MCP 客户端" });
   expect(dialog().textContent).toContain("fixture-one-time-secret");
   expect(dialog().textContent).toContain("This token is shown only once");
   await choose("zh-CN", dialog());
@@ -168,6 +150,8 @@ it("explains scope once, preserves user names and drafts, and issues a token wit
   await click("关闭", dialog());
   expect(document.body.textContent).not.toContain("fixture-one-time-secret");
   expect(Object.values({ ...localStorage })).not.toContain("fixture-one-time-secret");
+  await click("吊销");
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url)).toEqual(["/api/tokens/old"]);
 });
 
 it("re-renders stored host statuses and errors without a language-triggered API write", async () => {

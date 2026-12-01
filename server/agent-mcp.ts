@@ -110,7 +110,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
       if (message.method === "tools/list") {
         const runReject = runRejectListed(opts.store, actor);
         const runEdit = runEditTaskAllowed(opts.store, actor);
-        const names = actor.kind === "agent" && actor.scope === "admin"
+        const names = actor.kind === "agent"
           ? [...STAGE_TOOLS, ...ADMIN_TOOLS]
           : [
               ...STAGE_TOOLS,
@@ -137,7 +137,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "缺少工具名。" } });
         const runRejectCall = name === "reject_stage" && actor.kind === "run";
         const runEditCall = name === "update_task" && actor.kind === "run";
-        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && actor.scope === "admin" && ADMIN_SET[name] === true) || runRejectCall || runEditCall;
+        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && ADMIN_SET[name] === true) || runRejectCall || runEditCall;
         if (!STAGE_SET[name] && !ADMIN_SET[name]) {
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
@@ -195,7 +195,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
-  if (actor.kind !== "agent" || actor.scope !== "admin") {
+  if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store) };
@@ -412,6 +412,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     projectId: field("string", "项目"),
     title: field("string", "标题"),
     description: field("string", "说明，0 到 20000 字"),
+    ownerName: field("string", "负责人"),
     templateId: field("string", "模板 id。省略时用项目默认模板"),
     acceptanceCriteria: field("string", "验收标准，0 到 4000 字"),
     nextAction: field("string", "下一步，0 到 500 字"),
@@ -423,9 +424,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     description: field("string", "说明"),
     projectId: field("string", "所属项目"),
     status: field("string", "状态"),
-    ownerType: field("string", "human 或 agent"),
     ownerName: field("string", "负责人"),
-    ownerAgentKey: field("string", "负责人代理"),
     reviewerName: field("string", "验收人"),
     nextAction: field("string", "下一步"),
     acceptanceCriteria: field("string", "验收标准"),

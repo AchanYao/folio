@@ -10,7 +10,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { presentTemplate } from "../server/present.js";
-import { authed, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindRunToken, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -468,18 +468,15 @@ describe("template catalog connection", () => {
     const templates = ((await listed.json()) as { templates: TemplateBody["template"][] }).templates;
     expect(templates.find((item) => item.id === id)?.catalogConnectionId).toBe(mac);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", {
-      agentKey,
-      name: "工人",
-      scope: "task_worker",
-      canApproveHumanStages: false,
-    });
-    expect(token.status).toBe(201);
-    const worker = ((await token.json()) as { secret: string }).secret;
-    const denied = await agentJson(desk, worker, "PATCH", `/api/agent/v1/templates/${id}`, { catalogConnectionId: mac });
+    const project = await json(desk, auth, "POST", "/api/projects", { name: "权限项目" });
+    expect(project.status).toBe(201);
+    const projectId = ((await project.json()) as { project: { id: string } }).project.id;
+    const task = await json(desk, auth, "POST", "/api/tasks", { projectId, templateId: id, title: "权限夹具" });
+    expect(task.status).toBe(201);
+    const taskId = ((await task.json()) as { task: { id: string } }).task.id;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const denied = await agentJson(desk, runToken, "PATCH", `/api/agent/v1/templates/${id}`, { catalogConnectionId: mac });
     expect(denied.status).toBe(403);
     expect(((await denied.json()) as { error?: { code?: string } }).error?.code).toBe("admin_required");
     const again = await json(desk, auth, "GET", "/api/templates");
@@ -533,14 +530,8 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string },
 }
 
 async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-  expect(identity.status).toBe(201);
-  const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
   const token = await json(desk, auth, "POST", "/api/tokens", {
-    agentKey,
-    name: "管家",
-    scope: "admin",
-    canApproveHumanStages: false,
+      name: "管家",
   });
   expect(token.status).toBe(201);
   return ((await token.json()) as { secret: string }).secret;

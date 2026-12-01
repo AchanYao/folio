@@ -92,10 +92,8 @@ function board(extra: {
   return createElement(Board, {
     tasks: [task()],
     projects: [],
-    identities: [],
     projectId: "",
     status: "",
-    owner: "",
     onlyWaiting: false,
     query: "",
     mode: "board",
@@ -104,7 +102,6 @@ function board(extra: {
     error: null,
     onProject: () => {},
     onStatus: () => {},
-    onOwner: () => {},
     onOnlyWaiting: () => {},
     onMode: () => {},
     onOpen: () => {},
@@ -290,7 +287,6 @@ describe("board search and filters", () => {
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });
       if (path.endsWith("/api/inbox")) return body({ items: [] });
       if (path.endsWith("/api/connections")) return body({ connections: [] });
-      if (path.endsWith("/api/identities")) return body({ identities: [] });
       if (path.endsWith("/api/tokens")) return body({ tokens: [] });
       if (path.endsWith("/api/templates")) return body({ templates: [] });
       if (path.endsWith("/api/tasks")) {
@@ -359,7 +355,6 @@ describe("board search and filters", () => {
       if (path.endsWith("/api/tasks")) return body({ tasks: [task()] });
       if (path.endsWith("/api/inbox")) return body({ items: [] });
       if (path.endsWith("/api/connections")) return body({ connections: [] });
-      if (path.endsWith("/api/identities")) return body({ identities: [] });
       if (path.endsWith("/api/tokens")) return body({ tokens: [] });
       if (path.endsWith("/api/templates")) return body({ templates: [] });
       if (path.includes("/api/tasks/")) return body({ task: task(), artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });

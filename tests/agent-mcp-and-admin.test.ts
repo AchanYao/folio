@@ -59,7 +59,7 @@ describe("agent mcp and admin", () => {
   it.each(["REST", "MCP"] as const)("validates and persists the template reuse preference through Admin %s", async (surface) => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
-    const admin = await issueToken(desk, auth, await issueIdentity(desk, auth, "模板管理员"), "admin", "admin", false);
+    const admin = await issueToken(desk, auth, "模板管理员");
     const save = async (input: object, id?: string) => {
       if (surface === "REST") {
         const reply = await agentJson(desk, admin, id ? "PATCH" : "POST", `/api/agent/v1/templates${id ? `/${id}` : ""}`, input);
@@ -93,9 +93,7 @@ describe("agent mcp and admin", () => {
     const taskId = await makeTask(desk, auth, project, "Decided against", template);
     const doneId = await makeTask(desk, auth, project, "Approved work", template);
     const plainId = await makeTask(desk, auth, project, "Unstaged work", null);
-    const identity = await issueIdentity(desk, auth, "Closure admin");
-    const admin = await issueToken(desk, auth, identity, "Closure admin", "admin", false);
-    const worker = await issueToken(desk, auth, identity, "Worker", "task_worker", false);
+    const admin = await issueToken(desk, auth, "Closure admin");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/start`, {})).status).toBe(200);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/accept`, { expectedRunId: desk.store.getTask(doneId)!.current_run_id })).status).toBe(200);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
@@ -103,7 +101,7 @@ describe("agent mcp and admin", () => {
     const run = bindRunToken(desk.store, expectedRunId);
     const close = `/api/agent/v1/tasks/${taskId}/close`;
     const args = { taskId, expectedRunId, reason: "Vendor shipped it" };
-    for (const token of [run, worker]) {
+    for (const token of [run]) {
       expect(toolNames((await rpc(desk, token, 1, "tools/list", {})).body)).not.toContain("close_task");
       const rejected = await rpc(desk, token, 2, "tools/call", { name: "close_task", arguments: args });
       expect(JSON.parse(rejected.body.result!.content![0]!.text!)).toMatchObject({ status: 403, code: "forbidden" });
@@ -154,8 +152,7 @@ describe("agent mcp and admin", () => {
     const auth = await login(desk.app, desk.passphrase);
     const project = await makeProject(desk, auth, "Closure history", await connect(desk, auth));
     const taskId = await makeTask(desk, auth, project, "Keep the original outcome", null);
-    const identity = await issueIdentity(desk, auth, "Closure admin");
-    const admin = await issueToken(desk, auth, identity, "Closure admin", "admin", false);
+    const admin = await issueToken(desk, auth, "Closure admin");
     const humanPath = `/api/tasks/${taskId}`;
     const agentPath = `/api/agent/v1/tasks/${taskId}`;
     const original = { label: "Original result", href: "https://example.com/original" };
@@ -190,7 +187,7 @@ describe("agent mcp and admin", () => {
     const project = await makeProject(desk, auth, "流程", await connect(desk, auth));
     const template = await makeTemplate(desk, auth, [stage("规划", "agent", 0), stage("开发", "agent", 1)]);
     const taskId = await makeTask(desk, auth, project, "后续阶段启动失败", template);
-    const admin = await issueToken(desk, auth, await issueIdentity(desk, auth, "调用方"), "admin", "admin", false);
+    const admin = await issueToken(desk, auth, "调用方");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const firstId = desk.store.getTask(taskId)!.current_run_id!;
     session.failCreate = new Error("第二阶段被 Paseo 拒绝");
@@ -262,16 +259,14 @@ describe("agent mcp and admin", () => {
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const run = desk.store.getTask(taskId)!.current_run_id!;
     const stageToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
-    const key = await issueIdentity(desk, auth, "调用方");
-    const admin = await issueToken(desk, auth, key, "admin", "admin", false);
-    const worker = await issueToken(desk, auth, key, "worker", "task_worker", false);
+    const admin = await issueToken(desk, auth, "admin");
 
     const human = await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {});
     const management = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/retry`, {});
     expect([human.status, management.status]).toEqual([404, 404]);
     expect(toolNames((await rpc(desk, admin, 1, "tools/list", {})).body)).not.toContain("retry_stage");
     expect([...tools, ...extendedTools].map((tool) => tool.name)).not.toContain("retry_stage");
-    for (const token of [admin, stageToken, worker]) {
+    for (const token of [admin, stageToken]) {
       const result = await rpc(desk, token, 2, "tools/call", { name: "retry_stage", arguments: { taskId } });
       expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "没有这个工具：retry_stage" } } });
     }
@@ -473,7 +468,7 @@ describe("agent mcp and admin", () => {
     expect(desk.store.listProjects().some((projectRow) => projectRow.name === "越权")).toBe(false);
   });
 
-  it("gives admin tokens the management surface without secrets, and gates human stages", async () => {
+  it("gives admin tokens the management surface without secrets, and authorizes human stages", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.catalog = {
@@ -482,24 +477,21 @@ describe("agent mcp and admin", () => {
     };
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
-    const identity = await issueIdentity(desk, auth, "管家");
-    const badScope = await humanJson(desk, auth, "POST", "/api/tokens", { agentKey: identity, name: "坏范围", scope: "root" });
+    const badScope = await humanJson(desk, auth, "POST", "/api/tokens", { name: "坏范围", scope: "root" });
     expect(badScope.status).toBe(400);
     const workerFlag = await humanJson(desk, auth, "POST", "/api/tokens", {
-      agentKey: identity,
       name: "工人越权",
       scope: "task_worker",
       canApproveHumanStages: true,
     });
     expect(workerFlag.status).toBe(400);
-    const plain = await humanJson(desk, auth, "POST", "/api/tokens", { agentKey: identity, name: "默认" });
+    const plain = await humanJson(desk, auth, "POST", "/api/tokens", { name: "可代审客户端" });
     expect(plain.status).toBe(201);
-    const plainBody = (await plain.json()) as { token: { scope: string; canApproveHumanStages: boolean } };
-    expect(plainBody.token.scope).toBe("task_worker");
-    expect(plainBody.token.canApproveHumanStages).toBe(false);
+    const plainBody = (await plain.json()) as { secret: string; token: { scope: string; canApproveHumanStages: boolean } };
+    expect(plainBody.token.scope).toBe("admin");
+    expect(plainBody.token.canApproveHumanStages).toBe(true);
 
-    const limited = await issueToken(desk, auth, identity, "不能代点", "admin", false);
-    const allowed = await issueToken(desk, auth, identity, "可以代点", "admin", true);
+    const client = plainBody.secret;
     const connection = await humanJson(desk, auth, "POST", "/api/connections", {
       name: "本机",
       url: "ws://127.0.0.1:6767/ws",
@@ -509,7 +501,7 @@ describe("agent mcp and admin", () => {
     const connectionId = ((await connection.json()) as { connection: { id: string } }).connection.id;
     expect((await humanJson(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
 
-    const createdProject = await agentJson(desk, limited, "POST", "/api/agent/v1/projects", {
+    const createdProject = await agentJson(desk, client, "POST", "/api/agent/v1/projects", {
       name: "代理项目",
       defaultConnectionId: connectionId,
       defaultCwd: "/work/app",
@@ -520,15 +512,15 @@ describe("agent mcp and admin", () => {
     const projectId = createdProjectBody.project.id;
     expect(createdProjectBody.project.maxConcurrency).toBe(2);
 
-    const seeded = await agentJson(desk, limited, "POST", "/api/agent/v1/templates/seed-defaults", {});
+    const seeded = await agentJson(desk, client, "POST", "/api/agent/v1/templates/seed-defaults", {});
     expect([200, 201]).toContain(seeded.status);
-    const template = await agentJson(desk, limited, "POST", "/api/agent/v1/templates", {
+    const template = await agentJson(desk, client, "POST", "/api/agent/v1/templates", {
       name: "代理模板",
       stages: [stage("开发", "agent", 0), stage("人工验收", "human_only", 1)],
     });
     expect(template.status).toBe(201);
     const templateId = ((await template.json()) as { template: { id: string } }).template.id;
-    const task = await agentJson(desk, limited, "POST", "/api/agent/v1/tasks", {
+    const task = await agentJson(desk, client, "POST", "/api/agent/v1/tasks", {
       projectId,
       title: "代理任务",
       templateId,
@@ -536,7 +528,7 @@ describe("agent mcp and admin", () => {
     });
     expect(task.status).toBe(201);
     const taskId = ((await task.json()) as { task: { id: string } }).task.id;
-    expect((await agentJson(desk, limited, "POST", `/api/agent/v1/tasks/${taskId}/start`, {})).status).toBe(200);
+    expect((await agentJson(desk, client, "POST", `/api/agent/v1/tasks/${taskId}/start`, {})).status).toBe(200);
     const detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(
       taskId,
@@ -546,23 +538,23 @@ describe("agent mcp and admin", () => {
     );
     const humanStage = (await load(desk, auth, taskId)).stages[1]!.id;
     const humanRun = desk.store.getTask(taskId)?.current_run_id;
-    const blocked = await agentJson(desk, limited, "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点", expectedRunId: humanRun });
+    const blocked = await agentJson(desk, bindRunToken(desk.store, humanRun!), "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点", expectedRunId: humanRun });
     expect(blocked.status).toBe(403);
-    const approved = await agentJson(desk, allowed, "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点通过", expectedRunId: humanRun });
+    const approved = await agentJson(desk, client, "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点通过", expectedRunId: humanRun });
     expect(approved.status).toBe(200);
     expect((await load(desk, auth, taskId)).task.status).toBe("done");
 
-    const inbox = await agentJson(desk, limited, "GET", "/api/agent/v1/inbox");
+    const inbox = await agentJson(desk, client, "GET", "/api/agent/v1/inbox");
     expect(inbox.status).toBe(200);
-    const connections = await agentJson(desk, limited, "GET", "/api/agent/v1/connections");
+    const connections = await agentJson(desk, client, "GET", "/api/agent/v1/connections");
     const connectionText = JSON.stringify(await connections.json());
     expect(connectionText).not.toContain("super-secret-daemon");
     expect(connectionText).toContain("hasPassword");
-    const catalog = await agentJson(desk, limited, "GET", `/api/agent/v1/connections/${connectionId}/catalog`);
+    const catalog = await agentJson(desk, client, "GET", `/api/agent/v1/connections/${connectionId}/catalog`);
     expect(catalog.status).toBe(200);
     expect(JSON.stringify(await catalog.json())).not.toContain("super-secret-daemon");
 
-    const source = await agentJson(desk, limited, "POST", "/api/agent/v1/event-sources", {
+    const source = await agentJson(desk, client, "POST", "/api/agent/v1/event-sources", {
       name: "聊天",
       sourceType: "chat_digest",
       webhookSecret: "hook-secret-once",
@@ -573,31 +565,26 @@ describe("agent mcp and admin", () => {
     expect(JSON.stringify(sourceBody)).not.toContain("hook-secret-once");
     expect(desk.secrets.getEventSecret(sourceBody.source.id)).toBe("hook-secret-once");
     expect(sourceBody.source.hasWebhookSecret).toBe(true);
-    const listedSources = JSON.stringify(await (await agentJson(desk, limited, "GET", "/api/agent/v1/event-sources")).json());
+    const listedSources = JSON.stringify(await (await agentJson(desk, client, "GET", "/api/agent/v1/event-sources")).json());
     expect(listedSources).not.toContain("hook-secret-once");
     expect(listedSources).toContain("hasWebhookSecret");
 
-    const listedTools = await rpc(desk, limited, 1, "tools/list", {});
+    const listedTools = await rpc(desk, client, 1, "tools/list", {});
     const names = toolNames(listedTools.body);
     expect(STAGE_TOOLS.every((name) => names.includes(name))).toBe(true);
     expect(ADMIN_TOOLS.every((name) => names.includes(name))).toBe(true);
   });
 
-  it("keeps task_worker tokens off the admin routes", async () => {
+  it("keeps run tokens off admin routes and limits them to their own task", async () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
-    const identity = await issueIdentity(desk, auth, "记录员");
-    const token = await issueToken(desk, auth, identity, "记录员", "task_worker", false);
-    const project = await humanJson(desk, auth, "POST", "/api/projects", { name: "旧项目", summary: "" });
-    const projectId = ((await project.json()) as { project: { id: string } }).project.id;
-    const task = await humanJson(desk, auth, "POST", "/api/tasks", {
-      projectId,
-      title: "自己的任务",
-      ownerType: "agent",
-      ownerAgentKey: identity,
-      status: "ready",
-    });
-    const taskId = ((await task.json()) as { task: { id: string } }).task.id;
+    const projectId = await makeProject(desk, auth, "单阶段边界", await connect(desk, auth));
+    const otherId = await makeTask(desk, auth, projectId, "其他任务", null);
+    const templateId = await makeTemplate(desk, auth, [stage("人工", "human_only", 0)]);
+    const taskId = await makeTask(desk, auth, projectId, "自己的任务", templateId);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    expect((await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${otherId}/context`)).status).toBe(403);
     const progress = await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/progress`, { note: "还在写" });
     expect(progress.status).toBe(200);
     expect((await agentJson(desk, token, "POST", "/api/agent/v1/projects", { name: "不该有" })).status).toBe(403);
@@ -624,8 +611,7 @@ describe("agent mcp and admin", () => {
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskB}/links`, { targetTaskId: taskC, relation: "relates_to" })).status).toBe(201);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin", false);
+    const admin = await issueToken(desk, auth, "管家");
 
     expect((await desk.app.request("http://localhost/api/agent/v1/mcp")).status).toBe(405);
     const modern = await rpc(desk, token, 1, "initialize", { protocolVersion: "2025-03-26" });
@@ -727,8 +713,7 @@ describe("agent mcp and admin", () => {
     const taskId = await makeTask(desk, auth, project, "上下文", templateId);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin", false);
+    const admin = await issueToken(desk, auth, "管家");
     const runList = await rpc(desk, token, 1, "tools/list", {});
     const context = runList.body.result?.tools?.find((tool) => tool.name === "get_task_context");
     expect(context?.inputSchema?.required ?? []).not.toContain("taskId");
@@ -759,7 +744,7 @@ describe("agent mcp and admin", () => {
     expect(tools.find((tool) => tool.name === "get_task_context")?.inputSchema?.required).toContain("taskId");
     expect(tools.find((tool) => tool.name === "update_task")?.inputSchema?.properties).toMatchObject({
       acceptanceCriteria: expect.anything(),
-      ownerAgentKey: expect.anything(),
+      ownerName: expect.anything(),
     });
   });
 
@@ -771,8 +756,7 @@ describe("agent mcp and admin", () => {
     const connectionId = await connect(desk, auth);
     const project = await makeProject(desk, auth, "定时项目", connectionId);
     const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0)]);
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin", false);
+    const admin = await issueToken(desk, auth, "管家");
 
     const started = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,
@@ -838,8 +822,7 @@ describe("agent mcp and admin", () => {
     const project = await makeProject(desk, auth, "有默认模板", connectionId);
     const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0)]);
     expect((await humanJson(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateId })).status).toBe(200);
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin", false);
+    const admin = await issueToken(desk, auth, "管家");
 
     const idle = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: bare,
@@ -923,8 +906,7 @@ describe("agent mcp and admin", () => {
     const project = await makeProject(desk, auth, "单槽", connectionId);
     expect((await humanJson(desk, auth, "PATCH", `/api/projects/${project}`, { maxConcurrency: 1 })).status).toBe(200);
     const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0)]);
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin", false);
+    const admin = await issueToken(desk, auth, "管家");
 
     const first = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,
@@ -1038,25 +1020,16 @@ async function makeTask(
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function issueIdentity(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
-  const response = await humanJson(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { identity: { agentKey: string } }).identity.agentKey;
-}
-
 async function issueToken(
   desk: OpenedDesk,
   auth: { cookie: string; csrf: string },
-  agentKey: string,
   name: string,
-  scope: "task_worker" | "admin",
-  canApproveHumanStages: boolean,
 ): Promise<string> {
-  const response = await humanJson(desk, auth, "POST", "/api/tokens", { agentKey, name, scope, canApproveHumanStages });
+  const response = await humanJson(desk, auth, "POST", "/api/tokens", { name });
   expect(response.status).toBe(201);
   const body = (await response.json()) as { secret: string; token: { scope: string; canApproveHumanStages: boolean } };
-  expect(body.token.scope).toBe(scope);
-  expect(body.token.canApproveHumanStages).toBe(canApproveHumanStages);
+  expect(body.token.scope).toBe("admin");
+  expect(body.token.canApproveHumanStages).toBe(true);
   return body.secret;
 }
 

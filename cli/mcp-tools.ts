@@ -2,19 +2,6 @@ export type ToolEnv = { base: string; token: string; fetchImpl?: typeof fetch };
 
 const discoveredServerTools = new Map<string, Set<string>>();
 const toolDiscovery = new Map<string, "remote" | "legacy">();
-const ADMIN_DISCOVERY: Record<string, true> = {
-  get_inbox: true,
-  list_projects: true,
-  create_project: true,
-  update_project: true,
-  list_templates: true,
-  create_template: true,
-  update_template: true,
-  approve_stage: true,
-  reject_stage: true,
-  close_task: true,
-  list_connections: true,
-};
 
 export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> {
   const legacy = tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
@@ -30,15 +17,7 @@ export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string;
     if (Array.isArray(listed) && listed.length > 0 && listed.every((tool) => typeof tool?.name === "string")) {
       discoveredServerTools.set(env.token, new Set(listed.map((tool) => tool.name)));
       toolDiscovery.set(env.token, "remote");
-      if (runToken) return listed;
-      const keepLegacy = !listed.some((tool) => ADMIN_DISCOVERY[tool.name] === true);
-      const head = tools.flatMap((tool) => {
-        const remote = listed.find((item) => item.name === tool.name);
-        if (remote) return [remote];
-        if (!keepLegacy) return [];
-        return [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }];
-      });
-      return [...head, ...listed.filter((tool) => !tools.some((item) => item.name === tool.name))];
+      return listed;
     }
   } catch {
     discoveredServerTools.delete(env.token);
@@ -62,12 +41,12 @@ export function toolEnvFromProcess(source: NodeJS.ProcessEnv = process.env): Too
 export const tools = [
   {
     name: "list_my_tasks",
-    description: "列出这个令牌所属代理被分配的任务。不能看到别人的任务，也不能验收。",
+    description: "从旧版 REST 接口列出当前令牌可见的任务。",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "post_progress",
-    description: "为自己的任务记下进度和下一步。不会把任务标成完成。",
+    description: "为任务记下进度和下一步。不会把任务标成完成。",
     inputSchema: {
       type: "object",
       properties: {
@@ -80,7 +59,7 @@ export const tools = [
   },
   {
     name: "add_artifact",
-    description: "为自己的任务加上产物链接。",
+    description: "为任务加上产物链接。",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, label: { type: "string" }, href: { type: "string" } },
@@ -89,7 +68,7 @@ export const tools = [
   },
   {
     name: "submit_for_review",
-    description: "把自己的任务提交给人验收。这不是完成。",
+    description: "把无流程任务提交给人验收。这不是完成。",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, note: { type: "string" } },

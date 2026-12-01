@@ -5,7 +5,6 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import {
   TASK_STATUSES,
-  type AgentIdentityDto,
   type AssociationDto,
   type ConnectionDto,
   type DispatchDto,
@@ -22,22 +21,18 @@ export function PropertiesPanel({
   task,
   stages,
   projects,
-  identities,
   connections,
   associations,
   dispatches,
-  humanName,
   idempotencyKey,
   onChanged,
 }: {
   task: TaskDto;
   stages: TaskStageDto[];
   projects: ProjectDto[];
-  identities: AgentIdentityDto[];
   connections: ConnectionDto[];
   associations: AssociationDto[];
   dispatches: DispatchDto[];
-  humanName: string;
   idempotencyKey: string;
   onChanged: () => void;
 }) {
@@ -56,14 +51,12 @@ export function PropertiesPanel({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const ownerType = String(form.get("ownerType") ?? "human");
+    const ownerName = form.get("ownerName");
     const body: Record<string, unknown> = {
       title: form.get("title"),
       projectId: form.get("projectId"),
       description: form.get("description"),
-      ownerType,
-      ownerName: form.get("ownerName") || humanName,
-      ownerAgentKey: ownerType === "agent" ? form.get("ownerAgentKey") : null,
+      ...(ownerName === task.ownerName ? {} : { ownerName }),
       reviewerName: form.get("reviewerName"),
       nextAction: form.get("nextAction"),
       acceptanceCriteria: form.get("acceptanceCriteria"),
@@ -117,7 +110,7 @@ export function PropertiesPanel({
             </Field>
           )}
         </div>
-        <OwnerFields task={task} identities={identities} humanName={humanName} />
+        <Field label={t("owner")}><input name="ownerName" defaultValue={task.ownerName} maxLength={40} /></Field>
         <Field label={t("reviewer")}><input name="reviewerName" defaultValue={task.reviewerName} /></Field>
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
@@ -140,31 +133,6 @@ export function PropertiesPanel({
         /></fieldset>
       )}
     </section>
-  );
-}
-
-function OwnerFields({ task, identities, humanName }: { task: TaskDto; identities: AgentIdentityDto[]; humanName: string }) {
-  const t = useTranslator();
-  const [type, setType] = useState(task.ownerType);
-  const [agentKey, setAgentKey] = useState(task.ownerAgentKey ?? identities[0]?.agentKey ?? "");
-  return (
-    <div className="split">
-      <Field label={t("owner")}>
-        <select name="ownerType" value={type} onChange={(event) => setType(event.target.value as "human" | "agent")}>
-          <option value="human">{t("human")}</option>
-          <option value="agent">{t("agentIdentity")}</option>
-        </select>
-      </Field>
-      {type === "human" ? (
-        <Field label={t("personSName")}><input name="ownerName" defaultValue={task.ownerType === "human" ? task.ownerName : humanName} /></Field>
-      ) : (
-        <Field label={t("agentIdentity")}>
-          <select name="ownerAgentKey" value={agentKey} onChange={(event) => setAgentKey(event.target.value)}>
-            {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
-          </select>
-        </Field>
-      )}
-    </div>
   );
 }
 

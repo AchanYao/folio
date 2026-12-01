@@ -219,11 +219,9 @@ Connection failures on the page correspond to: refused address, authentication f
 
 ## How agents report
 
-A person creates an identity on 「宿主机」 and issues a token. The token is shown once. The prefix looks like `desk_`. It is bound to that identity. `role` or `status` in the request body is ignored.
+In **Hosts → Tokens**, enter a name to issue a client token (`desk_`). That name is used to sign the client's actions. The full token is shown only once; revoke it individually if it is lost or no longer trusted.
 
-`task_worker` can list tasks assigned to itself, record progress and artifacts, and submit for acceptance. It cannot mark a task complete, cannot accept, and cannot see anyone else's tasks.
-
-`admin` uses `/api/agent/v1/*` and `POST /api/agent/v1/mcp`. It can manage projects, templates, task workflows, links, connections, and event sources. By default it cannot approve a `human_only` stage. `canApproveHumanStages` at issue time is what allows approving a final human review. Secrets and the passphrase are still not returned to the token.
+**Issue client tokens only to clients you fully trust.** Every client token has global admin access through `/api/agent/v1/*` and `POST /api/agent/v1/mcp`, including passing `human_only` stages on your behalf. It cannot read secrets, change owner authentication, or accept or mark a task without a workflow as done. On upgrade, existing client tokens gain the same access without being reissued; revoked tokens stay revoked.
 
 Only `admin` can call `POST /api/agent/v1/tasks/:id/close` or the MCP tool `close_task`. Supply `reason` and, for workflow tasks, `expectedRunId` (explicit `null` when there is no current run).
 
@@ -237,7 +235,7 @@ npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://examp
 npm run desk -- tasks submit --id tsk_... --note "请验收"
 ```
 
-The MCP adapter for another local agent is JSON-RPC on stdin. It asks Folio for the tool list of the current token. A stage token (`folio_run_`) advertises only the tools that stage can call. `add_artifact` does not require `taskId`, and `submit_for_review` is not advertised when it would always fail. An older `task_worker` identity still appends `list_my_tasks`, `post_progress`, and `submit_for_review` after discovery succeeds. If discovery fails, it falls back to the original four tools.
+The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage token (`folio_run_`) advertises only the tools its stage can call, and `add_artifact` does not require `taskId`. If discovery fails, only external client tokens fall back to the four legacy REST tools.
 
 ```bash
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
@@ -277,7 +275,7 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 This is a single-person tool on the local machine, bound to loopback.
 
 - Whoever can read `owner-passphrase.txt` can act as the owner
-- Whoever can read an agent token can write that agent's own tasks
+- Anyone with a client token can manage all of Folio and pass human-only stages on your behalf
 - The browser keeps only an HttpOnly session cookie. The CSRF token stays in memory after login. Paseo passwords and agent tokens are not stored in `localStorage`
 - Mutations need `x-desk-csrf`, and `Origin` must be the same host as the page
 - The app refuses to listen on a non-loopback address by default. Container mode only additionally allows `0.0.0.0` inside the container. The request Host must still be loopback unless `DESK_ALLOWED_HOSTS` names a tunnel hostname. A daemon endpoint cannot point at the public internet either

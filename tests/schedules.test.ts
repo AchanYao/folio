@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import type { ScheduleRecordRaw } from "../server/paseo/schedule-session.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -156,10 +156,7 @@ describe("paseo schedules", () => {
     const password = "folio-host-pw-991";
     const live = await connect(desk, auth, "机密机", true, password);
     session.schedules.push(secretSchedule(password));
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin");
-    const workerKey = await issueIdentity(desk, auth, "工人");
-    const worker = await issueToken(desk, auth, workerKey, "工人", "task_worker");
+    const admin = await issueToken(desk, auth, "管家");
 
     const bodies = [
       await (await human(desk, auth, "GET", "/api/schedules")).json(),
@@ -183,11 +180,22 @@ describe("paseo schedules", () => {
     expect(JSON.stringify(session.schedules[0])).toContain("raw-super-secret");
     expect(JSON.stringify(session.schedules[0])).toContain(password);
 
-    expect((await agent(desk, worker, "GET", "/api/agent/v1/schedules")).status).toBe(403);
+    const project = await human(desk, auth, "POST", "/api/projects", { name: "阶段权限" });
+    expect(project.status).toBe(201);
+    const projectId = ((await project.json()) as { project: { id: string } }).project.id;
+    const template = await human(desk, auth, "POST", "/api/templates", { name: "权限夹具", stages: [{ name: "人工", kind: "human_only" }] });
+    expect(template.status).toBe(201);
+    const templateId = ((await template.json()) as { template: { id: string } }).template.id;
+    const task = await human(desk, auth, "POST", "/api/tasks", { projectId, templateId, title: "权限夹具" });
+    expect(task.status).toBe(201);
+    const taskId = ((await task.json()) as { task: { id: string } }).task.id;
+    expect((await human(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    expect((await agent(desk, runToken, "GET", "/api/agent/v1/schedules")).status).toBe(403);
     expect((await agent(desk, "folio_run_not-a-real-token", "GET", "/api/agent/v1/schedules")).status).toBe(401);
-    const workerTool = await rpc(desk, worker, "tools/call", { name: "list_schedules", arguments: {} });
-    expect(workerTool.result?.isError).toBe(true);
-    const hidden = await rpc(desk, worker, "tools/list", {});
+    const runTool = await rpc(desk, runToken, "tools/call", { name: "list_schedules", arguments: {} });
+    expect(runTool.result?.isError).toBe(true);
+    const hidden = await rpc(desk, runToken, "tools/list", {});
     expect(hidden.result?.tools?.some((tool) => tool.name === "list_schedules")).toBe(false);
     const adminTools = await rpc(desk, admin, "tools/list", {});
     expect(adminTools.result?.tools?.some((tool) => tool.name === "list_schedules")).toBe(true);
@@ -225,8 +233,7 @@ describe("paseo schedules", () => {
     const password = "folio-host-pw-991";
     const live = await connect(desk, auth, "嵌套机密", true, password);
     session.schedules.push(nestedSecretSchedule(password));
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin");
+    const admin = await issueToken(desk, auth, "管家");
     const bodies = [
       await (await human(desk, auth, "GET", "/api/schedules")).json(),
       await (await human(desk, auth, "GET", `/api/connections/${live}/schedules`)).json(),
@@ -366,8 +373,7 @@ describe("paseo schedules", () => {
     expect(cross.status).toBe(403);
     expect((await cross.json() as { error: { code: string } }).error.code).toBe("origin");
 
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin");
+    const admin = await issueToken(desk, auth, "管家");
     const bearer = await desk.app.request(`http://localhost/api/connections/${live}/schedules`, {
       method: "POST",
       headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
@@ -417,8 +423,7 @@ describe("paseo schedules", () => {
     const password = "folio-mode-pw-7741";
     const live = await connect(desk, auth, "数组机密", true, password);
     session.schedules.push(arraySecretSchedule(password), agentSecretSchedule(password));
-    const adminKey = await issueIdentity(desk, auth, "管家");
-    const admin = await issueToken(desk, auth, adminKey, "管家", "admin");
+    const admin = await issueToken(desk, auth, "管家");
     const bodies = [
       await (await human(desk, auth, "GET", "/api/schedules")).json(),
       await (await human(desk, auth, "GET", `/api/connections/${live}/schedules`)).json(),
@@ -609,14 +614,8 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   }));
 }
 
-async function issueIdentity(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
-  const response = await human(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(response.status).toBe(201);
-  return (await response.json() as { identity: { agentKey: string } }).identity.agentKey;
-}
-
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, agentKey: string, name: string, scope: "task_worker" | "admin"): Promise<string> {
-  const response = await human(desk, auth, "POST", "/api/tokens", { agentKey, name, scope, canApproveHumanStages: false });
+async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+  const response = await human(desk, auth, "POST", "/api/tokens", { name });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;
 }

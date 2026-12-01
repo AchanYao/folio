@@ -2,7 +2,7 @@ import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ExecutionKind } from "@shared/liveness";
-import { SUGGESTED_DAEMON_URL, type AgentIdentityDto, type AgentViewDto, type ConnectionDto, type ExplainedError, type TokenDto } from "@shared/types";
+import { SUGGESTED_DAEMON_URL, type AgentViewDto, type ConnectionDto, type ExplainedError, type TokenDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -39,12 +39,10 @@ function connectionErrorText(error: ExplainedError): DisplayText {
 
 export function Agents({
   connections,
-  identities,
   tokens,
   onChange,
 }: {
   connections: ConnectionDto[];
-  identities: AgentIdentityDto[];
   tokens: TokenDto[];
   onChange: () => void;
 }) {
@@ -58,36 +56,34 @@ export function Agents({
   const [secret, setSecret] = useState<string | null>(null);
   const op = usePending();
   const busy = op.pending;
-  const [creating, setCreating] = useState<"identity" | "token" | null>(null);
+  const [creating, setCreating] = useState(false);
   const mainAction = useRef<HTMLButtonElement>(null);
-  const identityAction = useRef<HTMLButtonElement>(null);
-  const identitySection = useRef<HTMLDetailsElement>(null);
-  const restoreFocus = useRef<"identity" | "token" | null>(null);
+  const restoreFocus = useRef(false);
   const current = connections.find((item) => item.id === selected) ?? connections[0];
   const liveTokens = tokens.filter((token) => !token.revokedAt);
 
   useLayoutEffect(() => {
     if (creating || !restoreFocus.current) return;
-    (restoreFocus.current === "identity" ? identityAction : mainAction).current?.focus();
-    restoreFocus.current = null;
+    mainAction.current?.focus();
+    restoreFocus.current = false;
   }, [creating]);
 
   function showTab(next: typeof tab) {
     if (next === tab) return;
     setTab(next);
     setAdding(false);
-    setCreating(null);
+    setCreating(false);
     setError(null);
   }
 
-  function beginForm(next: typeof creating) {
+  function beginForm(next: boolean) {
     setError(null);
     setCreating(next);
   }
 
   function closeForm() {
-    restoreFocus.current = creating;
-    beginForm(null);
+    restoreFocus.current = true;
+    beginForm(false);
   }
 
   function changeAdding(next: boolean) {
@@ -114,7 +110,7 @@ export function Agents({
       <header className="page-head">
         <h2>{t("hostsAndTokens")}</h2>
         {tab === "hosts" ? <Button ref={mainAction} type="button" onClick={() => changeAdding(true)}>+ {t("addHost")}</Button>
-          : !creating && <Button ref={mainAction} type="button" onClick={() => beginForm("token")}>{t("newToken")}</Button>}
+          : !creating && <Button ref={mainAction} type="button" disabled={busy} onClick={() => beginForm(true)}>{t("newToken")}</Button>}
       </header>
       <div className="tabs" role="tablist" aria-label={t("hostsSections")}>
         <button type="button" role="tab" id={`${id}-hosts`} aria-controls={`${id}-host-panel`} aria-selected={tab === "hosts"} onClick={() => showTab("hosts")}>{t("hostsTab", connections.length)}</button>
@@ -151,52 +147,22 @@ export function Agents({
       ) : (
         <div className="stack" role="tabpanel" id={`${id}-token-panel`} aria-labelledby={`${id}-tokens`}>
           <section className="panel stack">
-            <div className="tiny">
-              <p id={`${id}-scope`}>{t("tokenScopeHint")}</p>
-              <p id={`${id}-approval`}>{t("tokenApprovalDefault")}</p>
-            </div>
-            {creating === "token" && (identities.length ? <TokenForm identities={identities} busy={busy} scopeHint={`${id}-scope`} approvalHint={`${id}-approval`} onCancel={closeForm} onIssue={(body) => run(async () => {
-              const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify(body) });
-              setCreating(null);
+            {creating ? <TokenForm busy={busy} onCancel={closeForm} onIssue={(name) => run(async () => {
+              const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
+              setCreating(false);
               setSecret(issued.secret);
-            })} /> : <div className="stack">
-              <p>{t("tokenNeedsIdentity")}</p>
-              <div className="form-actions">
-                <Button type="button" autoFocus onClick={() => {
-                  if (identitySection.current) identitySection.current.open = true;
-                  beginForm("identity");
-                }}>{t("newIdentity")}</Button>
-                <Button type="button" variant="ghost" onClick={closeForm}>{t("cancel")}</Button>
-              </div>
-            </div>)}
+            })} /> : <p className="note form-narrow" id={`${id}-token-risk`}>{t("clientTokenRisk")}</p>}
             {liveTokens.length === 0 ? <p className="muted">{t("noTokens")}</p> : liveTokens.map((token) => (
               <div key={token.id} className="plain-row token-row">
                 <div className="chips">
                   <strong>{token.name}</strong>
-                  <span className="chip" data-kind={token.scope === "admin" ? "in_progress" : "live"}>{token.scope}</span>
-                  {token.canApproveHumanStages ? <span className="chip" data-kind="awaiting_review">{t("tokenCanApprove")}</span> : null}
                   <span className="mono">{token.tokenPrefix}…</span>
                   <span className="tiny">{formatWhen(token.createdAt, language)}</span>
                 </div>
-                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => run(async () => { await api.request(`/api/tokens/${token.id}`, { method: "DELETE" }); notify(message("tokenRevoked")); })}>{t("revokeToken")}</Button>
+                <Button type="button" size="sm" variant="ghost" aria-label={t("revokeNamedToken", token.name)} disabled={busy} onClick={() => run(async () => { await api.request(`/api/tokens/${token.id}`, { method: "DELETE" }); notify(message("tokenRevoked")); })}>{t("revokeToken")}</Button>
               </div>
             ))}
           </section>
-          <details className="panel identities-panel" ref={identitySection}>
-            <summary>{t("legacyIdentities")}</summary>
-            {!creating && <Button ref={identityAction} type="button" variant="outline" onClick={() => beginForm("identity")}>{t("newIdentity")}</Button>}
-            {creating === "identity" && <IdentityForm busy={busy} onCancel={closeForm} onCreate={(displayName) => run(async () => {
-              await api.request("/api/identities", { method: "POST", body: JSON.stringify({ displayName }) });
-              closeForm();
-              notify(message("identityCreated"));
-            })} />}
-            {identities.length === 0 ? <p className="muted">{t("noIdentities")}</p> : identities.map((identity) => (
-              <div key={identity.id} className="plain-row">
-                <strong>{identity.displayName}</strong>
-                <span className="mono">{identity.agentKey}</span>
-              </div>
-            ))}
-          </details>
         </div>
       )}
       <Dialog open={adding} onOpenChange={(next) => { if (!busy) changeAdding(next); }} title={t("addHost")} className="hosts-dialog" onCloseAutoFocus={(event) => {
@@ -232,56 +198,26 @@ export function Agents({
 }
 
 function TokenForm({
-  identities,
   busy,
-  scopeHint,
-  approvalHint,
   onCancel,
   onIssue,
 }: {
-  identities: AgentIdentityDto[];
   busy: boolean;
-  scopeHint: string;
-  approvalHint: string;
   onCancel: () => void;
-  onIssue: (body: { agentKey: string; name: string; scope: "task_worker" | "admin"; canApproveHumanStages: boolean }) => void;
+  onIssue: (name: string) => void;
 }) {
   const t = useTranslator();
   const id = useId();
-  const [holder, setHolder] = useState("");
-  const agentKey = identities.find((identity) => identity.agentKey === holder)?.agentKey ?? identities[0]?.agentKey ?? "";
   const [nameDraft, setNameDraft] = useState<string>();
   const name = nameDraft ?? t("tokenDefaultName");
-  const [scope, setScope] = useState<"task_worker" | "admin">("task_worker");
-  const [canApprove, setCanApprove] = useState(false);
   return (
     <form className="form-grid form-narrow" onSubmit={(event: FormEvent) => {
       event.preventDefault();
-      onIssue({ agentKey, name, scope, canApproveHumanStages: scope === "admin" && canApprove });
+      onIssue(name);
     }}>
-      <fieldset className="form-grid" disabled={busy}>
-        <div className="split">
-          <div className="field">
-            <label className="field-label" htmlFor={`${id}-holder`}>{t("tokenIdentity")}</label>
-            <select id={`${id}-holder`} autoFocus value={agentKey} onChange={(event) => setHolder(event.target.value)}>
-              {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
-            </select>
-          </div>
-          <ConstraintField label={t("tokenName")}><input required maxLength={40} value={name} onChange={(event) => setNameDraft(event.target.value)} /></ConstraintField>
-        </div>
-        <div className="field">
-          <label className="field-label" htmlFor={`${id}-scope`}>{t("tokenScope")}</label>
-          <select id={`${id}-scope`} aria-describedby={scopeHint} value={scope} onChange={(event) => setScope(event.target.value as "task_worker" | "admin")}>
-            <option value="task_worker">task_worker</option>
-            <option value="admin">admin</option>
-          </select>
-        </div>
-        {scope === "admin" ? (
-          <label className="choice">
-            <input type="checkbox" aria-describedby={approvalHint} checked={canApprove} onChange={(event) => setCanApprove(event.target.checked)} />
-            {t("tokenAllowApproval")}
-          </label>
-        ) : null}
+      <fieldset className="form-grid" disabled={busy} aria-describedby={`${id}-risk`}>
+        <p className="note" id={`${id}-risk`}>{t("clientTokenRisk")}</p>
+        <ConstraintField label={t("tokenName")}><input autoFocus required maxLength={40} value={name} onChange={(event) => setNameDraft(event.target.value)} /></ConstraintField>
         <FormActions submit={t("issueToken")} onCancel={onCancel} />
       </fieldset>
     </form>
@@ -294,19 +230,6 @@ function FormActions({ submit, onCancel }: { submit: string; onCancel: () => voi
     <Button type="submit">{submit}</Button>
     <Button type="button" variant="ghost" onClick={onCancel}>{t("cancel")}</Button>
   </div>;
-}
-
-function IdentityForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel: () => void; onCreate: (displayName: string) => void }) {
-  const t = useTranslator();
-  const [displayName, setDisplayName] = useState("");
-  return (
-    <form className="form-grid form-narrow" onSubmit={(event: FormEvent) => { event.preventDefault(); onCreate(displayName); }}>
-      <fieldset className="form-grid" disabled={busy}>
-        <Field label={t("identityName")}><input autoFocus value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></Field>
-        <FormActions submit={t("createIdentity")} onCancel={onCancel} />
-      </fieldset>
-    </form>
-  );
 }
 
 function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel: () => void; onCreate: (body: { name: string; url: string; password?: string; autoConnect: boolean }) => void }) {

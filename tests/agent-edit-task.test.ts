@@ -109,8 +109,8 @@ describe("agent edit task content", () => {
       body: JSON.stringify({ allowAgentEditTask: true }),
     });
     expect(missingCsrf.status).toBe(403);
-    const worker = await issueToken(desk, auth, "task_worker");
-    const agentPatch = await agent(desk, worker, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentEditTask: true });
+    const client = await issueToken(desk, auth, "外部客户端");
+    const agentPatch = await agent(desk, client, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentEditTask: true });
     expect(agentPatch.status).toBe(401);
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/tstg_missing`, { allowAgentEditTask: true })).status).toBe(404);
     expect(desk.store.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
@@ -142,14 +142,6 @@ describe("agent edit task content", () => {
     expect(snapshot(desk, taskId)).toEqual(before);
     const context = await agent(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/context`);
     expect(context.status).toBe(200);
-
-    const worker = await issueToken(desk, auth, "task_worker");
-    const workerList = await mcp(desk, worker, "tools/list", {});
-    expect(workerList.result?.tools?.map((item) => item.name)).not.toContain("update_task");
-    expect(toolError(await mcp(desk, worker, "tools/call", { name: "update_task", arguments: { taskId, title: "工人改" } })).status).toBe(403);
-    const workerPatch = await agent(desk, worker, "PATCH", `/api/agent/v1/tasks/${taskId}`, { title: "工人改" });
-    expect(workerPatch.status).toBe(403);
-    expect(((await workerPatch.json()) as { error: { code: string } }).error.code).toBe("admin_required");
 
     const admin = await issueToken(desk, auth, "admin");
     const adminList = await mcp(desk, admin, "tools/list", {});
@@ -432,11 +424,8 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, scope: "task_worker" | "admin"): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: scope });
-  expect(identity.status).toBe(201);
-  const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: scope, scope, canApproveHumanStages: false });
+async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+  const token = await json(desk, auth, "POST", "/api/tokens", { name });
   expect(token.status).toBe(201);
   return ((await token.json()) as { secret: string }).secret;
 }

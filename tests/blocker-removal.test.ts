@@ -280,12 +280,9 @@ describe("blocker record removal", () => {
     expect(denied.status).toBe(409);
     expect((await denied.json()).error.code).toBe("not_awaiting");
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "记录员" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "记录员", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "记录员" });
     const secret = ((await minted.json()) as { secret: string }).secret;
     const submitId = await makeTask(desk, auth, project, "代理提交", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${submitId}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
     const submitted = await desk.app.request(`http://localhost/api/agent/v1/tasks/${submitId}/submit`, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
@@ -308,9 +305,7 @@ describe("blocker record removal", () => {
       const response = await json(desk, auth, "POST", pathname, { body: "不该留下" });
       expect(response.status).toBe(404);
     }
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "admin" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
     const secret = ((await minted.json()) as { secret: string }).secret;
     for (const pathname of [
       `/api/agent/v1/tasks/${taskId}/blockers`,
