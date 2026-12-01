@@ -24,9 +24,11 @@ export function Pipeline({
   onSavePolicy,
   currentLabel,
   migrationAction,
+  readOnly = false,
 }: {
   currentLabel?: string;
   migrationAction?: ReactNode;
+  readOnly?: boolean;
   stages: TaskStageDto[];
   archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
@@ -62,7 +64,7 @@ export function Pipeline({
             {autoRejectCount >= maxRejects && <span className="block">{t("sendBackGuidanceActive")}</span>}
           </span>
           {reuseStageAgent ? <span className="tiny">{t("stageAgentReuseStatus", t("stageAgentReuseOn"))}</span> : null}
-          {autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
+          {!readOnly && autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
           {migrationAction}
         </div>
       </header>
@@ -90,7 +92,7 @@ export function Pipeline({
             {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
             {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
           </div>
-          {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} />}
+          {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
         </article>
       </div>
       {archivedStages.length > 0 && (
@@ -139,11 +141,11 @@ type PolicyProps = {
   stage: TaskStageDto;
   onSave: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
 };
-function PolicySection({target, ...props}: PolicyProps & {target?: string}) {
+function PolicySection({target, readOnly, ...props}: PolicyProps & {target?: string; readOnly: boolean}) {
   const t = useTranslator();
   const [editing, setEditing] = useState(false);
-  return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
-    {editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
+  return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!readOnly && !editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
+    {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
   </section>;
 }
 

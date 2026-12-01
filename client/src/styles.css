@@ -248,6 +248,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .chip[data-kind="execution_error"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
 .chip[data-kind="live"],
 .chip[data-kind="done"] { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
+.chip[data-kind="closed"] { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); border: 1px solid hsl(var(--border)); }
 .chip[data-kind="in_progress"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
 
 .project-table { width: 100%; border-collapse: collapse; }
@@ -321,6 +322,8 @@ select { width: auto; max-width: 100%; }
 .column header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 8px; }
 .column header strong { font-size: 12px; }
 .column header span { color: hsl(var(--muted-foreground)); font-size: 12px; }
+.column[data-status="done"] header strong { color: hsl(var(--success)); }
+.column[data-status="closed"] header strong { color: hsl(var(--muted-foreground)); }
 .column .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
 .task-card-top { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -622,6 +625,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 }
 .dialog-title { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
 .dialog-desc { margin: 0 0 12px; color: hsl(var(--muted-foreground)); font-size: 13px; }
+.closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.close-task-impacts { display: grid; gap: 6px; margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
 .migration-dialog { display: flex; flex-direction: column; overflow: hidden; }
 .migration-next { margin-bottom: 12px; }
 .migration-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }

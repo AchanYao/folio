@@ -46,6 +46,9 @@ export type TaskRow = {
   reuse_stage_agent: number;
   current_stage_id: string | null;
   workflow_state: WorkflowState;
+  closed_at: string | null;
+  closed_by: string | null;
+  close_reason: string | null;
   external_ref: string | null;
   external_url: string;
   external_source_id: string | null;
@@ -580,6 +583,9 @@ export class DeskStore {
         reuse_stage_agent INTEGER NOT NULL DEFAULT 0,
         current_stage_id TEXT,
         workflow_state TEXT NOT NULL DEFAULT 'idle',
+        closed_at TEXT,
+        closed_by TEXT,
+        close_reason TEXT,
         max_rejects INTEGER NOT NULL DEFAULT 3,
         reject_limit_prompt TEXT NOT NULL DEFAULT '',
         external_ref TEXT,
@@ -882,6 +888,9 @@ export class DeskStore {
     this.ensureColumn("tasks", "template_id", "template_id TEXT");
     this.ensureColumn("tasks", "current_stage_id", "current_stage_id TEXT");
     this.ensureColumn("tasks", "workflow_state", "workflow_state TEXT NOT NULL DEFAULT 'idle'");
+    this.ensureColumn("tasks", "closed_at", "closed_at TEXT");
+    this.ensureColumn("tasks", "closed_by", "closed_by TEXT");
+    this.ensureColumn("tasks", "close_reason", "close_reason TEXT");
     this.ensureColumn("tasks", "external_ref", "external_ref TEXT");
     this.ensureColumn("tasks", "external_url", "external_url TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("tasks", "external_source_id", "external_source_id TEXT");
@@ -1280,7 +1289,8 @@ export class DeskStore {
       .prepare(
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
          owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
-         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, updated_at = ? WHERE id = ?`,
+         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?,
+         closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -1298,6 +1308,9 @@ export class DeskStore {
         next.current_run_id ?? null,
         next.auto_reject_count ?? 0,
         next.auto_reject_source_stage_id ?? null,
+        next.closed_at,
+        next.closed_by,
+        next.close_reason,
         next.updated_at,
         id,
       );
@@ -2490,6 +2503,11 @@ export class DeskStore {
     this.db
       .prepare("UPDATE external_events SET start_status = ?, error = NULL WHERE task_id = ? AND start_status = 'launching'")
       .run(startStatus, taskId);
+  }
+
+  closePendingExternalStarts(taskId: string): void {
+    this.db.prepare(`UPDATE external_events SET start_status = 'failed', error = '任务已关闭。'
+      WHERE task_id = ? AND start_status IN ('pending', 'launching')`).run(taskId);
   }
 
   listPendingExternalStarts(): ExternalEventRow[] {

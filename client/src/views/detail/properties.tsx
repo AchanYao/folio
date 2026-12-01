@@ -47,6 +47,7 @@ export function PropertiesPanel({
   const op = usePending();
   const [editing, setEditing] = useState(false);
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
+  const closed = task.status === "closed" || task.workflowState === "closed";
   const locked = stages.length > 0 && (task.status === "done" || task.workflowState === "completed");
   const liveAgents = connections.flatMap((connection) =>
     connection.freshness === "live" ? connection.agents.map((agent) => ({ connection, agent })) : [],
@@ -95,7 +96,7 @@ export function PropertiesPanel({
   return (
     <section className="section">
       {error ? <p className="note bad">{display(error, language)}</p> : null}
-      {editing ? <form className="form-grid" onSubmit={save}>
+      {editing && !closed ? <form className="form-grid" onSubmit={save}>
         <Field label={t("title")}><input name="title" defaultValue={task.title} /></Field>
         <div className="split">
           <Field label={t("project")}>
@@ -107,7 +108,7 @@ export function PropertiesPanel({
             <Field label={t("status")}>
               <select name="status" value={statusEdit ?? task.status} onChange={(event) => setStatusEdit(event.target.value === task.status ? null : event.target.value)}>
                 {task.status === "done" ? <option value="done" disabled>{t("currentValue", taskStatusLabel("done", language))}</option> : null}
-                {TASK_STATUSES.filter((status) => status !== "done").map((status) => (
+                {TASK_STATUSES.filter((status) => status !== "done" && status !== "closed").map((status) => (
                   <option key={status} value={status} disabled={stages.length > 0 && status === "awaiting_review"}>
                     {taskStatusLabel(status, language)}{stages.length > 0 && status === "awaiting_review" ? t("managedByWorkflow") : ""}
                   </option>
@@ -122,17 +123,19 @@ export function PropertiesPanel({
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setError(null); }}>{t("cancel")}</Button></div>
-      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3><Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>{t("editProperties")}</Button></div>
+      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
         <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
+        {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
         {[[t("description"),task.description],[t("nextStep"),task.nextAction],[t("acceptanceCriteria"),task.acceptanceCriteria]].map(([label,value]) => <div key={label}><h3>{label}</h3><p className="break">{value || t("notProvided")}</p></div>)}
       </div>}
-      {stages.length > 0 ? <p className="tiny">{t("theWorkflowEngineDispatchesThis")}</p> : (
+      {stages.length > 0 ? (!closed && <p className="tiny">{t("theWorkflowEngineDispatchesThis")}</p>) : (
         <fieldset disabled={op.pending}><LegacyDispatch
           taskId={task.id}
           associations={associations}
           dispatches={dispatches}
           options={liveAgents}
           idempotencyKey={idempotencyKey}
+          readOnly={closed}
           onAct={act}
         /></fieldset>
       )}
@@ -172,6 +175,7 @@ function LegacyDispatch({
   options,
   idempotencyKey,
   onAct,
+  readOnly,
 }: {
   taskId: string;
   associations: AssociationDto[];
@@ -179,6 +183,7 @@ function LegacyDispatch({
   options: Array<{ connection: ConnectionDto; agent: ConnectionDto["agents"][number] }>;
   idempotencyKey: string;
   onAct: (path: string, body?: unknown, method?: string) => Promise<void>;
+  readOnly: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -188,15 +193,15 @@ function LegacyDispatch({
   return (
     <div className="section">
       <h3>{t("linkedSessions")}</h3>
-      <p className="tiny">{t("aLinkOnlyIdentifiesA")}</p>
+      {!readOnly && <p className="tiny">{t("aLinkOnlyIdentifiesA")}</p>}
       {associations.map((link) => (
         <div key={link.id} className="chips">
           <span>{link.agentTitle}</span>
           <span className="mono break">{link.agentId}</span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void onAct(`/api/tasks/${taskId}/associations/${link.id}`, undefined, "DELETE")}>{t("unlink")}</Button>
+          {!readOnly && <Button type="button" size="sm" variant="ghost" onClick={() => void onAct(`/api/tasks/${taskId}/associations/${link.id}`, undefined, "DELETE")}>{t("unlink")}</Button>}
         </div>
       ))}
-      <form className="form-grid" onSubmit={(event) => {
+      {!readOnly && <><form className="form-grid" onSubmit={(event) => {
         event.preventDefault();
         const [connectionId, agentId] = value.split("|");
         if (connectionId && agentId) void onAct(`/api/tasks/${taskId}/associations`, { connectionId, agentId });
@@ -227,7 +232,7 @@ function LegacyDispatch({
         </Field>
         <label className="tiny"><input type="checkbox" checked={allowInterrupt} onChange={(event) => setAllowInterrupt(event.target.checked)} />{t("explicitlyInterrupt")}</label>
         <Button type="submit" disabled={!target}>{t("dispatchTask")}</Button>
-      </form>
+      </form></>}
       <h3>{t("dispatchHistory")}</h3>
       {dispatches.length === 0 ? <p className="tiny">{t("noDispatchesYet")}</p> : dispatches.map((item) => (
         <article key={item.id}>

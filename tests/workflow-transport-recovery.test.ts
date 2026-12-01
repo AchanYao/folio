@@ -225,6 +225,91 @@ async function reconnect(desk: Desk, connectionId: string): Promise<void> {
   await tick();
 }
 
+it.each(["running", "paseo_unreachable", "awaiting_delivery"] as const)("direct close fences wait, directory and check receipts from %s", async (state) => {
+  const desk = await bootControlled(new ControlledSession());
+  const fixture = await startAgentTask(desk, ["omp/viate/grok-4.7", "omp/viate/gpt-5.3-codex"]);
+  const { taskId, runId, token, connectionId, auth } = fixture;
+  const remote = desk.session.agents[0]!;
+  if (state === "awaiting_delivery") {
+    desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+    await until(() => snapshot(fixture).run?.[0] === "awaiting_delivery");
+  } else {
+    desk.session.agents = [{ ...remote, status: "closed", resumable: true }];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() > 0);
+    if (state === "paseo_unreachable") {
+      await disconnect(desk, connectionId);
+      await until(() => snapshot(fixture).blocker !== null);
+    }
+  }
+  const old = desk.store.getStageRun(runId)!;
+  expect(old.status).toBe(state === "awaiting_delivery" ? "awaiting_delivery" : "running");
+  const response = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Vendor shipped it", expectedRunId: runId });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ canceledRunIds: [runId], remoteNotice: {
+    hadActiveAgent: true, agentId: remote.id, hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false,
+  } });
+  for (const [suffix, method] of [["/deliver", "POST"], ["/reject", "POST"], ["", "PATCH"]]) {
+    const res = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}${suffix}`, {
+      method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}",
+    });
+    expect(res.status, suffix).toBe(401);
+    expect(await res.json()).toMatchObject({ error: { code: "agent_auth" } });
+  }
+  while (desk.session.pendingWaitCount()) desk.session.resolveWait({ status: "error", error: "429 quota", lastMessage: null });
+  while (desk.session.pendingCheckCount()) desk.session.resolveCheck(null);
+  desk.session.agents = [{ ...remote, status: "idle" }];
+  desk.session.emitAgents();
+  if (state === "paseo_unreachable") await reconnect(desk, connectionId);
+  await flush();
+  expect(snapshot(fixture)).toMatchObject({ task: ["closed", "closed"], run: ["canceled", old.error], currentRunId: null,
+    blocker: null, tokens: 0, slots: 0, creates: 1 });
+  expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+  expect(desk.session.switches).toEqual([]);
+  expect(desk.session.archivedAgents).toEqual([]);
+  expect(desk.session.archivedWorkspaces).toEqual([]);
+  expect(buildInbox(desk.store)).toEqual([]);
+});
+
+it("direct close during create ACK releases the slot without waiting and survives restart", async () => {
+  const desk = await bootControlled(new ControlledSession());
+  const fixture = await prepareAgentTask(desk);
+  const { auth, taskId, projectId, connectionId } = fixture;
+  const ack = deferred<void>();
+  desk.session.createAck = ack;
+  const start = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+  await until(() => desk.session.creates.length === 1);
+  const runId = desk.store.getTask(taskId)!.current_run_id!;
+  const templateId = desk.store.getTask(taskId)!.template_id;
+  const nextId = await makeTask(desk, auth, projectId, templateId, "Queued work");
+  expect((await json(desk, auth, "POST", `/api/tasks/${nextId}/start`, {})).status).toBe(200);
+  expect(desk.store.getTask(nextId)?.workflow_state).toBe("waiting_slot");
+  const closed = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Not needed", expectedRunId: runId });
+  expect(closed.status).toBe(200);
+  expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
+    hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false } });
+  expect(desk.store.activeRunTokens(runId)).toEqual([]);
+  expect(desk.store.countRunningTasks(projectId, nextId)).toBe(0);
+  await until(() => desk.session.creates.length === 2);
+  ack.resolve();
+  expect((await start).status).toBe(200);
+  await flush();
+  expect(desk.store.getTask(taskId)).toMatchObject({ status: "closed", current_run_id: null });
+  expect(desk.store.getStageRun(runId)).toMatchObject({ status: "canceled", paseo_agent_id: null });
+  expect(desk.store.listActivity(taskId).map((row) => row.kind)).toContain("orphan_agent");
+  expect(desk.session.pendingWaitCount()).toBe(1); // only the queued task has a watcher
+  desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+  await flush();
+  await desk.close();
+  const reopened = await bootControlled(new ControlledSession(), path.join(desk.root, "desk"));
+  await reopened.engine.start();
+  expect(reopened.store.getTask(taskId)).toMatchObject({ status: "closed", workflow_state: "closed", close_reason: "Not needed" });
+  expect(reopened.store.listStageRuns(taskId)).toMatchObject([{ id: runId, status: "canceled" }]);
+  expect(reopened.store.activeRunTokens(runId)).toEqual([]);
+  expect(reopened.session.creates).toEqual([]);
+  expect(buildInbox(reopened.store).some((item) => item.taskId === taskId)).toBe(false);
+});
+
 async function detail(desk: Desk, auth: Auth, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);

@@ -4,6 +4,7 @@ import type { CommentRow, DeskStore, StageRunRow, TaskRow } from "./db.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { publishComment } from "./events/bus.js";
 import {
   presentArtifact,
@@ -183,6 +184,7 @@ export async function deliverForActor(
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  assertTaskNotClosed(task);
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw new HttpError(403, "forbidden", "阶段令牌只能交付自己的阶段运行。");

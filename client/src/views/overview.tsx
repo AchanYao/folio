@@ -4,6 +4,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import { TASK_STATUSES } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -23,6 +24,7 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   workflow_failed: "checkFailureThenSendBack",
   execution_error: "continueInPaseoOrApprove",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
+  upstream_closed: "resolveClosedDependency",
 };
 
 export function Overview({
@@ -399,9 +401,10 @@ function DeleteProjectDialog({
     setError(null);
     setBusy(false);
   }, [project?.id]);
-  const taskTotal = project
-    ? project.counts.backlog + project.counts.ready + project.counts.in_progress + project.counts.blocked + project.counts.awaiting_review + project.counts.done
-    : 0;
+  let taskTotal = 0;
+  if (project) {
+    for (const status of TASK_STATUSES) taskTotal += project.counts[status];
+  }
   async function confirmDelete() {
     if (!project) return;
     const targetId = project.id;

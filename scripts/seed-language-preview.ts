@@ -46,6 +46,20 @@ try {
   attachment.set("file", new Blob(["原文 Preview ファイル"], { type: "text/plain" }), "原文 Preview ファイル.txt");
   const upload = await desk.app.request(`http://localhost/api/tasks/${tasks.mixed.id}/attachments`, authed(auth, { method: "POST", body: attachment }));
   if (!upload.ok) throw new Error(`Preview attachment: ${upload.status} ${await upload.text()}`);
+  if (process.env.FOLIO_PREVIEW_CLOSE === "1") {
+    const source = `/api/tasks/${tasks.unreachable.id}`;
+    const fixtureFile = new FormData();
+    fixtureFile.set("file", new Blob(["Closure preview history"], { type: "text/plain" }), "closure-history.txt");
+    for (const [suffix, body] of [
+      ["comments", JSON.stringify({ body: "立项记录 · Original scoping note" })],
+      ["artifacts", JSON.stringify({ label: "需求记录 · Original brief", href: "https://example.com/brief" })],
+      ["attachments", fixtureFile],
+      ["links", JSON.stringify({ targetTaskId: tasks.waitingDependencies.id, relation: "blocks" })],
+    ] as const) {
+      const response = await desk.app.request(`http://localhost${source}/${suffix}`, authed(auth, { method: "POST", body }));
+      if (!response.ok) throw new Error(`Closure preview ${suffix}: ${response.status} ${await response.text()}`);
+    }
+  }
   const passphraseFile = path.join(dataDir, "owner-passphrase.txt");
   console.log(`[folio] 已写入预览数据目录：${dataDir}`);
   console.log(`[folio] 任务夹具：${Object.entries(tasks).map(([name, task]) => `${name}=${task.title}`).join("，")}`);

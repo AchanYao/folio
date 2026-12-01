@@ -656,6 +656,97 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual(["observed-owner"]);
   });
+
+  it("discards a delivery archive inspect that returns after direct close", async () => {
+    const f = await setup();
+    f.session.createdWorkspaceId = null;
+    const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true, autoAdvance: true }), humanStage], true, true);
+    const { id } = await f.task(templateId);
+    await f.engine.startWorkflow(id, human);
+    const first = f.run(id);
+    expect(first.paseo_workspace_id).toBeNull();
+
+    const requested = gate();
+    const receipt = gate();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    vi.spyOn(f.session, "refreshAgent").mockImplementation(async (agentId) => {
+      expect(agentId).toBe(first.paseo_agent_id);
+      requested.release();
+      await receipt.promise;
+      return refresh(agentId);
+    });
+    f.session.revealWorkspaceId = "late-archive-workspace";
+    const delivery = f.deliver(id);
+    try {
+      await requested.promise;
+      const current = f.run(id);
+      expect(current.status).toBe("waiting_human");
+      expect(f.session.archivedAgents).toEqual([]);
+      const response = await f.request("POST", `/api/tasks/${id}/close`, { reason: "No longer needed", expectedRunId: current.id });
+      expect(response.status).toBe(200);
+      const history = f.store.listStageRuns(id);
+      const activity = f.store.listActivity(id);
+      expect(history.find((run) => run.id === first.id)).toMatchObject({ status: "delivered", paseo_workspace_id: null });
+      expect(history.find((run) => run.id === current.id)?.status).toBe("canceled");
+
+      receipt.release();
+      await delivery;
+      await f.bridge.drain();
+      expect.soft(f.store.listStageRuns(id)).toEqual(history);
+      expect.soft(f.store.listActivity(id)).toEqual(activity);
+      expect.soft(f.session.archivedAgents).toEqual([]);
+      expect(f.session.archivedWorkspaces).toEqual([]);
+      expect(f.session.creates).toHaveLength(1);
+      expect(f.store.getTask(id)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
+    } finally {
+      receipt.release();
+      await delivery;
+      await f.bridge.drain();
+    }
+  });
+
+  it("discards a workspace reuse inspect that returns after direct close", async () => {
+    const f = await setup();
+    f.session.createdWorkspaceId = null;
+    const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true, autoAdvance: true }), agentStage()], false, false);
+    const { id } = await f.task(templateId);
+    await f.engine.startWorkflow(id, human);
+    const first = f.run(id);
+    expect(first.paseo_workspace_id).toBeNull();
+
+    const requested = gate();
+    const receipt = gate();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    vi.spyOn(f.session, "refreshAgent").mockImplementation(async (agentId) => {
+      expect(agentId).toBe(first.paseo_agent_id);
+      requested.release();
+      await receipt.promise;
+      return refresh(agentId);
+    });
+    f.session.revealWorkspaceId = "late-owner-workspace";
+    const delivery = f.deliver(id);
+    try {
+      await requested.promise;
+      const second = f.run(id);
+      expect(second).toMatchObject({ status: "starting", paseo_agent_id: null });
+      expect(second.id).not.toBe(first.id);
+      const response = await f.request("POST", `/api/tasks/${id}/close`, { reason: "No longer needed", expectedRunId: second.id });
+      expect(response.status).toBe(200);
+      const history = f.store.listStageRuns(id);
+      expect(history).toHaveLength(2);
+      expect(history.find((run) => run.id === first.id)).toMatchObject({ status: "delivered", paseo_workspace_id: null });
+      expect(history.find((run) => run.id === second.id)?.status).toBe("canceled");
+
+      receipt.release();
+      await delivery;
+      expect(f.store.listStageRuns(id)).toEqual(history);
+      expect(f.store.getTask(id)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
+      expect(f.session.creates).toHaveLength(1);
+    } finally {
+      receipt.release();
+      await delivery;
+    }
+  });
 });
 
 describe("workflow template archive settings", () => {

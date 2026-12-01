@@ -107,6 +107,7 @@ function body(): {
     currentStageId: "stg_1",
     currentRunId: "run_1",
     workflowState: "waiting_human",
+    closedAt: null, closedBy: null, closeReason: null,
     externalRef: null,
     externalUrl: "",
     externalSourceId: null,

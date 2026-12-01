@@ -35,8 +35,7 @@ for (const engine of ["chromium", "webkit"]) {
             await last.waitFor();
 
             const stacked = width <= 960;
-            const narrow = width > 960 && width <= 1440;
-            const geometry = await board.evaluate((element, { scrollRight, tolerance }) => {
+            const geometry = await board.evaluate((element, { stacked, tolerance }) => {
               const doc = element.ownerDocument;
               const style = (node) => doc.defaultView.getComputedStyle(node);
               const box = (node) => node.getBoundingClientRect();
@@ -44,13 +43,15 @@ for (const engine of ["chromium", "webkit"]) {
               const wrap = element.closest(".page-wrap");
               const main = content.closest(".main");
               const columns = [...element.querySelectorAll(".column")];
-              const finalCard = columns.at(-1).querySelector(".task-card:last-child");
+              const done = element.querySelector('.column[data-status="done"]');
+              const finalCard = done.querySelector(".task-card:last-child");
               const cards = [...element.querySelectorAll(".task-card")];
               const contentOverflow = content.scrollWidth - content.clientWidth;
               const bottom = content.scrollHeight - content.clientHeight;
               const lastInitiallyBelow = box(finalCard).top >= box(content).bottom;
-              content.scrollTop = bottom;
-              element.scrollLeft = scrollRight ? element.scrollWidth : 0;
+              const targetScroll = Math.min(bottom, content.scrollTop + box(finalCard).bottom - box(content).bottom + 4);
+              content.scrollTop = targetScroll;
+              if (!stacked) element.scrollLeft = element.scrollWidth;
 
               const horizontalEscapes = [];
               for (const card of cards) {
@@ -78,7 +79,7 @@ for (const engine of ["chromium", "webkit"]) {
 
               const next = element.querySelector('[data-task-id="tsk_board_next"] .task-next');
               const nextStyle = style(next);
-              const bottomCards = [...columns.at(-1).querySelectorAll(".task-card")].slice(-4);
+              const bottomCards = [...done.querySelectorAll(".task-card")].slice(-4);
               const visibleAtBottom = bottomCards.filter((card) => {
                 const rect = box(card);
                 return rect.left >= box(element).left - tolerance &&
@@ -95,7 +96,7 @@ for (const engine of ["chromium", "webkit"]) {
                 tailGap: box(element).left + element.clientWidth - box(columns.at(-1)).right,
                 wrapWidth: box(wrap).width,
                 marginDelta: (box(wrap).left - box(main).left) - (box(main).right - box(wrap).right),
-                contentOverflow, bottom, scrollTop: content.scrollTop, lastInitiallyBelow,
+                contentOverflow, bottom, targetScroll, scrollTop: content.scrollTop, lastInitiallyBelow,
                 visibleAtBottom,
                 horizontalEscapes,
                 nextHeight: box(next).height, nextLineHeight: parseFloat(nextStyle.lineHeight),
@@ -103,30 +104,30 @@ for (const engine of ["chromium", "webkit"]) {
                 metaSingleLine: [...element.querySelectorAll(".task-card-top .tiny")].every((span) =>
                   Math.abs(box(span).height - parseFloat(style(span).lineHeight)) <= tolerance),
               };
-            }, { scrollRight: narrow, tolerance });
+            }, { stacked, tolerance });
 
             const g = geometry;
             t.diagnostic(`board=${g.client}/${g.extent} x=${g.scrollLeft}; lanes=${g.columnWidths.join(",")} overflow=${g.columnOverflow.join(",")}; contentOverflow=${g.contentOverflow}; bottomCards=${g.visibleAtBottom.length}`);
-            assert.deepEqual(g.labels, ["待办", "可开始", "进行中", "受阻", "待验收", "已完成"]);
-            assert.deepEqual(g.counts, [1, 0, 1, 0, 0, 25]);
-            assert.equal(g.extent, narrow ? 1240 : g.client, "board width must come from lanes, not card text");
+            assert.deepEqual(g.labels, ["待办", "可开始", "进行中", "受阻", "待验收", "已完成", "已关闭"]);
+            assert.deepEqual(g.counts, [1, 0, 1, 0, 0, 25, 0]);
+            const gridMin = 7 * 200 + 6 * 8;
+            assert.equal(g.extent, stacked ? g.client : Math.max(gridMin, g.client), "board width must come from lanes, not card text");
             assert.ok(g.columnOverflow.every((value) => value <= 0), "no lane scrolls horizontally");
             assert.ok(g.contentOverflow <= 0, "main content does not scroll horizontally");
             assert.deepEqual(g.horizontalEscapes, [], "cards and text stay inside their horizontal padding");
             assert.ok(Math.abs(g.tailGap) <= tolerance, "no extra space past the last lane");
-            assert.equal(g.scrollLeft, narrow ? g.extent - g.client : 0);
-            if (narrow) assert.ok(g.scrollLeft > 0);
-            assert.ok(g.lastInitiallyBelow && g.bottom > 0 && Math.abs(g.scrollTop - g.bottom) <= tolerance,
-              "the original bottom card requires scrolling to the end");
+            assert.equal(g.scrollLeft, stacked ? 0 : g.extent - g.client);
+            assert.ok(g.lastInitiallyBelow && g.bottom > 0 && Math.abs(g.scrollTop - g.targetScroll) <= 1,
+              "the last Done card requires scrolling below the initial viewport");
             assert.deepEqual(g.visibleAtBottom, ["tsk_board_title", "tsk_board_next", "tsk_board_chip", "tsk_board_last"],
               "the long-text cards and the ordinary last card are fully visible together");
             if (stacked) {
               assert.ok(g.columnWidths.every((value) => Math.abs(value - g.client) <= tolerance));
               assert.ok(g.columnTops.every((top, index, tops) => index === 0 || top > tops[index - 1]));
             } else {
-              assert.ok(g.columnWidths.every((value) => value === (narrow ? 200 : 260)));
+              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - 48) / 7)) <= tolerance));
               assert.ok(g.columnTops.every((top) => top === g.columnTops[0]));
-              if (!narrow) {
+              if (width >= 1920) {
                 assert.equal(g.wrapWidth, 1600);
                 assert.ok(Math.abs(g.marginDelta) <= tolerance, "wide page margins stay centered");
               }

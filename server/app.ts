@@ -7,7 +7,8 @@ import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { dispatchTask } from "./domain/dispatch.js";
-import { canAcceptUnstagedTask, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
+import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
 import { englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
@@ -253,6 +254,9 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reuse_stage_agent: 0,
       current_stage_id: null,
       workflow_state: "idle",
+      closed_at: null,
+      closed_by: null,
+      close_reason: null,
       external_ref: null,
       external_url: "",
       external_source_id: null,
@@ -276,11 +280,15 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     return c.json(taskDetail(opts, c.req.param("id")));
   });
 
+  app.post("/api/tasks/:id/close", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    return c.json(await opts.engine.closeTask(c.req.param("id"), actor, await readBody(c)));
+  });
+
   app.patch("/api/tasks/:id", async (c) => {
     const actor = requireHuman(c, opts.store);
     const id = c.req.param("id");
     const body = await readBody(c);
-    if (body.status !== undefined) parseStatus(body.status, "patch");
     if (body.projectId !== undefined && !opts.store.getProject(text(body.projectId, "项目", 1, 80))) {
       throw new HttpError(400, "bad_project", "项目不存在。");
     }
@@ -288,6 +296,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const now = new Date().toISOString();
     opts.store.transaction(() => {
       const current = requireTask(opts.store, id);
+      assertTaskNotClosed(current);
+      if (body.status !== undefined) parseStatus(body.status, "patch");
       previousProject = current.project_id;
       if ((body.status === "done" || body.status === "awaiting_review") && opts.store.taskHasStages(current.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
@@ -336,6 +346,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/tasks/:id/accept", async (c) => {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     if (opts.store.taskHasStages(task.id)) {
       const body = await readBody(c);
       const expectedRunId = requiredRunId(body.expectedRunId);
@@ -361,6 +372,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const now = new Date().toISOString();
     opts.store.transaction(() => {
       const task = requireTask(opts.store, id);
+      assertTaskNotClosed(task);
       if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
       if (opts.store.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
       opts.store.updateTask(task.id, { status: "in_progress", updated_at: now });
@@ -377,9 +389,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const href = hrefOf(body.href);
     const row = opts.store.transaction(() => {
       const task = requireTask(opts.store, id);
-      return insertArtifact(opts.store, task.id, { label, href }, actor.name);
+      assertTaskNotClosed(task);
+      const row = insertArtifact(opts.store, task.id, { label, href }, actor.name);
+      record(opts.store, id, actor, "artifact", `加上产物：${row.label}`);
+      return row;
     });
-    record(opts.store, id, actor, "artifact", `加上产物：${row.label}`);
     return c.json({ artifact: presentArtifact(row) }, 201);
   });
 
@@ -428,6 +442,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/tasks/:id/dispatch", async (c) => {
     requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     if (opts.store.taskHasStages(task.id)) {
       throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
     }
@@ -720,6 +735,8 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
   return {
     task: presentTask(task),
+    closePreview: opts.engine.closePreview(task, runs),
+    closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
     artifacts: store.listArtifacts(id).map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
@@ -829,6 +846,7 @@ function currentToOwner(task: TaskRow): Record<string, unknown> {
 function parseStatus(value: unknown, via: "patch" | "accept"): TaskStatus {
   const status = text(value, "状态", 1, 40);
   if (!isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
+  if (status === "closed") throw new HttpError(400, "bad_status", "请使用专用关闭操作。");
   if (status === "done" && via !== "accept") {
     throw new HttpError(403, "human_accept_required", "完成只能由人在待验收时点验收通过。");
   }

@@ -18,12 +18,14 @@ export function LinksPanel({
   stages,
   onOpen,
   onChanged,
+  closedUpstreamIds = [],
 }: {
   taskId: string;
   links: TaskLinkDto[];
   stages: LinkStageDto[];
   onOpen: (id: string) => void;
   onChanged: () => Promise<void>;
+  closedUpstreamIds?: string[];
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -142,6 +144,8 @@ export function LinksPanel({
             </div>
             <button type="button" className="row-title linkish break" onClick={() => onOpen(link.peer.id)}>{link.peer.title || link.peer.id}</button>
             {unlockText ? <div className="tiny">{unlockText}</div> : null}
+            {!outgoing && link.relation === "blocks" && closedUpstreamIds.includes(link.peer.id)
+              && <p className="note">{t("upstreamClosedHelp", link.peer.title)}</p>}
             <div className="detail-actions">
               <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
                   <option value="relates_to">{t("related")}</option>

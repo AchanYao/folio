@@ -20,11 +20,13 @@ export function ActivityPanel({
   taskId,
   comments,
   activity,
+  readOnly = false,
   onChanged,
 }: {
   taskId: string;
   comments: CommentDto[];
   activity: ActivityDto[];
+  readOnly?: boolean;
   onChanged: () => void;
 }) {
   const language = useLanguage();
@@ -119,7 +121,7 @@ export function ActivityPanel({
             {row.kind === "comment" ? (
               <header className="comment-head">
                 <div className="tiny comment-meta">{row.actor} · {t("comment")} · {formatWhen(row.at, language)}</div>
-                {editing !== row.commentId ? (
+                {!readOnly && editing !== row.commentId ? (
                   <div className="comment-actions" role="group" aria-label={t("commentActions")}>
                     <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action" aria-label={t("editComment")}
                       onClick={() => { clearActionHint(); setEditing(row.commentId); setDraft(row.body); }}>
@@ -133,7 +135,7 @@ export function ActivityPanel({
                 ) : null}
               </header>
             ) : <div className="tiny">{row.actor} · {t("workflow")} · {formatWhen(row.at, language)}</div>}
-            {row.kind === "comment" && editing === row.commentId ? (
+            {!readOnly && row.kind === "comment" && editing === row.commentId ? (
               <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void save(row.commentId); }}>
                 <Field label={t("editComment")}><textarea value={draft} onChange={(event) => setDraft(event.target.value)} /></Field>
                 <div className="detail-actions">
@@ -149,11 +151,11 @@ export function ActivityPanel({
         <Field label={t("comment")}><textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("writeToPeopleInLater")} /></Field>
         <Button type="submit">{t("postComment")}</Button>
       </form>
-      {!op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
+      {!readOnly && !op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
         <CommentActionHint focused={focusedAction} hovered={hoveredAction} language={language} />
       ) : null}
       <Dialog
-        open={deleteTarget !== null}
+        open={!readOnly && deleteTarget !== null}
         onOpenChange={(open) => { if (!open && !op.pending) setDeleteTarget(null); }}
         title={t("deleteComment")}
         description={t("deleteCommentWarning")}

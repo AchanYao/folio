@@ -14,7 +14,7 @@ export function resolveCurrentWorkspace(input: {
   webBaseUrl: string;
 }): CurrentWorkspaceDto | null {
   const task = input.task;
-  if (task.status === "done" || task.workflow_state === "completed") return null;
+  if (task.status === "done" || task.workflow_state === "completed" || task.status === "closed" || task.workflow_state === "closed") return null;
   if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") return null;
   if (!task.current_run_id) return null;
   const run = input.store.getStageRun(task.current_run_id);

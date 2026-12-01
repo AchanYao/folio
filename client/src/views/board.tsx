@@ -177,7 +177,7 @@ export function Board({
           {TASK_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
             return (
-              <section key={column} className="column" aria-label={taskStatusLabel(column, language)}>
+              <section key={column} className="column" data-status={column} aria-label={taskStatusLabel(column, language)}>
                 <header>
                   <strong>{taskStatusLabel(column, language)}</strong>
                   <span>{items.length}</span>
@@ -192,7 +192,7 @@ export function Board({
                         <span className="tiny">{task.ownerName}</span>
                       </div>
                       <h3>{task.title}</h3>
-                      {task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
+                      {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
                       <TaskMarks task={task} />
                     </button>
                   ))}

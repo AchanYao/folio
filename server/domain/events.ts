@@ -87,6 +87,9 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
     reuse_stage_agent: 0,
     current_stage_id: null,
     workflow_state: "idle",
+    closed_at: null,
+    closed_by: null,
+    close_reason: null,
     external_ref: externalRef,
     external_url: href ?? "",
     external_source_id: input.sourceId,
@@ -263,6 +266,7 @@ function insertEvent(
 export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
   const task = store.getTask(taskId);
   if (!task) return { status: "failed", error: "任务没有写上。" };
+  if (task.status === "closed" || task.workflow_state === "closed") return { status: "failed", error: "任务已关闭。" };
   if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") {
     return { status: "queued", error: null };
   }

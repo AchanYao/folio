@@ -10,7 +10,7 @@ import { api } from "../client/src/lib/api.js";
 import type { AcceptanceAction } from "../shared/types.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
-import { boot, cleanup, FakeSession } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession } from "./helpers.js";
 import { seedTaskDetail } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
@@ -88,7 +88,10 @@ async function openDeskPage() {
     return new Response(data, { status });
   });
   await mount();
-  return { store: opened.store, tasks, requests, details };
+  return {
+    store: opened.store, tasks, requests, details,
+    request: (pathname: string, init?: RequestInit) => opened.app.request(`http://localhost${pathname}`, authed(auth, init)),
+  };
 }
 
 async function mount() {
@@ -225,6 +228,97 @@ function openDialog(): HTMLElement {
   return node;
 }
 
+it("closes a live task with an honest Paseo notice and retains its history on reload", async () => {
+  const { tasks, details, requests } = await openDeskPage();
+  await click(() => document.querySelector<HTMLElement>(`[data-task-id="${tasks.unreachable.id}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>(".row-link")].find((item) => item.querySelector(".row-title")?.textContent === tasks.unreachable.title));
+  await click(() => button("关闭任务"));
+  expect(openDialog().textContent).toContain("不会自动停止外部 Paseo Agent");
+  const reason = openDialog().querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "第三方更新已覆盖需求");
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求"));
+  expect(requests).toContainEqual({ method: "POST", pathname: `/api/tasks/${tasks.unreachable.id}/close`, body: { expectedRunId: tasks.unreachable.runId, reason: "第三方更新已覆盖需求" }, status: 200 });
+  await mount();
+  await until(() => expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("已关闭"));
+  expect(details.get(`/api/tasks/${tasks.unreachable.id}`)?.acceptanceAction).toBeNull();
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("外部 Paseo Agent 未自动停止");
+  expect(button("关闭任务")).toBeUndefined();
+  expect(button("打回")).toBeUndefined();
+  expect(document.querySelector(".history-run")?.textContent).toContain("取消");
+  await chooseLanguage("en", topbar());
+  expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("Closed");
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求");
+});
+
+it("keeps existing comments read-only after close while allowing follow-up notes", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  const commentsPath = `/api/tasks/${id}/comments`;
+  const original = "立项记录 · Original scoping note";
+  await openBoardTask(tasks.unreachable);
+  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, original));
+  await click(() => button("发送评论"));
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  const commentPath = `${commentsPath}/${store.listComments(id).find((row) => row.body === original)!.id}`;
+  const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
+  expect(document.querySelectorAll(actions)).toHaveLength(2);
+
+  await click(() => button("关闭任务"));
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "立项评估无需做"));
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("立项评估无需做"));
+  await mount();
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  expect.soft(document.querySelectorAll(actions)).toHaveLength(0);
+
+  await expect.soft(api.request(commentPath, { method: "PATCH", body: JSON.stringify({ body: "changed after close" }) }))
+    .rejects.toMatchObject({ status: 409, code: "task_closed" });
+  await expect.soft(api.request(commentPath, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
+
+  const followUp = "补记 · Follow-up after closure";
+  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, followUp));
+  await click(() => button("发送评论"));
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(followUp));
+  expect(requests).toContainEqual({ method: "POST", pathname: commentsPath, body: { body: followUp }, status: 201 });
+  expect(store.listComments(id).map((comment) => comment.body)).toEqual(expect.arrayContaining([original, followUp]));
+});
+
+it("keeps old attachments visible and downloadable when a client tries to delete them after close", async () => {
+  const { tasks, request } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  const attachmentsPath = `/api/tasks/${id}/attachments`;
+  const filename = "closure-history.txt";
+  const content = "Original attachment bytes\n";
+  const form = new FormData();
+  form.set("file", new File([content], filename, { type: "text/plain" }));
+  const uploaded = await request(attachmentsPath, { method: "POST", body: form });
+  expect(uploaded.status).toBe(201);
+  const { attachment } = await uploaded.json();
+  const path = `${attachmentsPath}/${attachment.id}`;
+
+  await openBoardTask(tasks.unreachable);
+  await click(() => button("关闭任务"));
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "保留原始附件"));
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("保留原始附件"));
+  await mount();
+  await click(() => button("附件与产物"));
+  await until(() => expect(document.querySelector(".file-row")?.textContent).toContain(filename));
+  const actions = [...document.querySelectorAll(".file-row button")].map((node) => node.textContent);
+  expect(actions).toContain("下载");
+  expect(actions).not.toContain("删除");
+
+  await expect.soft(api.request(path, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
+  const download = await request(path);
+  expect.soft(download.status).toBe(200);
+  expect.soft(await download.text()).toBe(content);
+  const reloaded = await (await request(`/api/tasks/${id}`)).json();
+  expect(reloaded.attachments).toContainEqual(attachment);
+});
+
 type DetailChrome = {
   tabs: string[];
   caption: string;
@@ -326,6 +420,45 @@ it("returns focus to the edit-project delete entry when confirmation is cancelle
   await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("编辑项目"));
   await until(() => expect(document.activeElement).toBe(button("删除项目")));
   expect(requests.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
+it.each([false, true])("counts closed tasks in project deletion confirmation (mixed statuses: %s)", async (mixed) => {
+  const { request, requests, store } = await openDeskPage();
+  async function post<T>(pathname: string, body: object, status = 201): Promise<T> {
+    const response = await request(pathname, { method: "POST", body: JSON.stringify(body) });
+    expect(response.status).toBe(status);
+    return await response.json() as T;
+  }
+  const name = "Project deletion count";
+  const { project } = await post<{ project: { id: string } }>("/api/projects", { name });
+  const { task: closed } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: "Kept as history" });
+  await post(`/api/tasks/${closed.id}/close`, { reason: "No longer needed", expectedRunId: null }, 200);
+  expect(store.getTask(closed.id)?.status).toBe("closed");
+  const otherIds: string[] = [];
+  if (mixed) {
+    for (const status of ["backlog", "ready"] as const) {
+      const { task } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: `Other ${status}`, status });
+      otherIds.push(task.id);
+    }
+  }
+
+  await mount();
+  await click(() => {
+    const row = [...document.querySelectorAll(".project-table tbody tr")].find((item) => item.querySelector("td button")?.textContent === name);
+    return row?.querySelector<HTMLButtonElement>(mixed ? ".row-actions button:first-child" : ".row-actions button:last-child");
+  });
+  if (mixed) await click(() => button("删除项目"));
+  await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目"));
+  expect(openDialog().textContent).toContain(mixed ? "共包含 3 个任务" : "共包含 1 个任务");
+  await chooseLanguage("en", openDialog());
+  expect(openDialog().textContent).toContain(mixed ? "and its 3 task" : "and its 1 task");
+
+  const path = `/api/projects/${project.id}`;
+  expect(requests.some(({ method, pathname }) => method === "DELETE" && pathname === path)).toBe(false);
+  await click(() => button("Confirm project deletion"));
+  await until(() => expect(requests).toContainEqual({ method: "DELETE", pathname: path, body: null, status: 200 }));
+  expect(store.getProject(project.id)).toBeNull();
+  for (const id of [closed.id, ...otherIds]) expect(store.getTask(id)).toBeNull();
 });
 
 it("accepts an unstaged task from the inbox and saves only its new title without reopening it", async () => {

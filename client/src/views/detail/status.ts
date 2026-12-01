@@ -58,6 +58,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   const sendBackLabel = stageCount ? "sendBack" : "returnForChanges";
   const available = primary && sendBack ? `${t(primary)} / ${t(sendBackLabel)}` : primary ? t(primary) : sendBack ? t(sendBackLabel) : null;
   const choose = available ? t("detailAvailableActions", available) : undefined;
+  if (state === "closed" || task.status === "closed") return action("closed", "closedHint");
   if (!stageCount) {
     if (task.status === "awaiting_review") {
       return {

@@ -42,6 +42,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     acceptanceCriteria: "",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-02T00:00:00.000Z",
+    closedAt: null, closedBy: null, closeReason: null,
     templateId: null,
     archiveAgentOnStageDeliver: false,
     reuseStageAgent: false,
@@ -76,7 +77,7 @@ function project(): ProjectDto {
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0 },
+    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
   };
 }
 

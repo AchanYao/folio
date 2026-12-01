@@ -6,6 +6,7 @@ import { STAGE_CONFIG_COLUMNS, type ConnectionRow, type DeskStore, type ProjectR
 import { HttpError } from "../errors.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
+import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 
 type Preview = TaskTemplateMigrationPreview;
 type Actor = { kind: "human" | "agent" | "system"; name: string };
@@ -25,6 +26,8 @@ export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken:
     throw new HttpError(400, "bad_field", "缺少或无效的迁移预览令牌（planToken）。", undefined, "The migration preview token (planToken) is missing or invalid.");
   }
   return store.transaction(() => {
+    const task = store.getTask(taskId);
+    if (task) assertTaskNotClosed(task);
     const plan = planMigration(store, taskId);
     if (PLAN_FORMAT.test(planToken) && plan.token !== planToken) throw stalePlan();
     const blocked = plan.blockingReasons[0];
@@ -80,7 +83,8 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
   const warnings: Copy[] = [];
   const lastDelivered = deliveredStages.at(-1);
 
-  if (completed) block("migration_task_completed", copy("已完成任务不能直接迁移。可先打回重开并等到安全切换点，或新建任务。",
+  if (isTaskClosed(task)) block("migration_task_closed", copy("任务已关闭，不能迁移流程模板。", "This task is closed and cannot migrate workflow templates."));
+  else if (completed) block("migration_task_completed", copy("已完成任务不能直接迁移。可先打回重开并等到安全切换点，或新建任务。",
     "Completed tasks cannot migrate directly. Send the task back and reach a safe stopping point, or create a new task."));
   else {
     const unsafe = unsafeState(task, runs, unstarted, queued, lastDelivered, previous.length);

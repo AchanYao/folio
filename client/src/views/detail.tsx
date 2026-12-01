@@ -3,13 +3,14 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
+import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen, newIdempotencyKey } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
+import { CloseTaskDialog, type ClosePreview } from "./detail/close-task";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
@@ -31,6 +32,8 @@ type DetailPayload = {
   attachments: AttachmentDto[];
   links: TaskLinkDto[];
   currentWorkspace: CurrentWorkspaceDto | null;
+  closePreview?: ClosePreview;
+  closedUpstreams?: { taskId: string; title: string }[];
 };
 
 type Tab = "activity" | "files" | "links" | "props";
@@ -100,6 +103,8 @@ export function TaskDetail({
   const suppressWorkspace = useRef(false);
   const [workspaceHold, setWorkspaceHold] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [closeDraft, setCloseDraft] = useState<{ task: TaskDto; preview?: ClosePreview } | null>(null);
   const focusedOnce = useRef(false);
   const outageDescription = useId();
   const diagnosticLabel = useId();
@@ -157,6 +162,32 @@ export function TaskDetail({
   }, [data]);
 
   const workflow = usePending();
+  const closeOperation = usePending();
+  async function submitClose(reason: string) {
+    if (!closeDraft || !closeOperation.begin()) return;
+    setError(null);
+    try {
+      const result = await api.request<CloseTaskResult>(`/api/tasks/${encodeURIComponent(closeDraft.task.id)}/close`, {
+        method: "POST", body: JSON.stringify({ reason, expectedRunId: closeDraft.task.currentRunId }),
+      });
+      fetchSeq.current += 1;
+      setData((payload) => payload?.task.id === result.task.id ? {
+        ...payload, task: result.task, acceptanceAction: null, currentWorkspace: null, closePreview: result,
+        runs: payload.runs.map((run) => result.canceledRunIds.includes(run.id) ? { ...run, status: "canceled", finishedAt: result.task.closedAt } : run),
+      } : payload);
+      setCloseDraft(null);
+      notify(message("taskClosedNotice"));
+      await refreshDetail(false);
+      onChanged();
+    } catch (err) {
+      setCloseDraft(null);
+      const previous = errorText(err);
+      if (err instanceof ApiError && err.status === 409) {
+        const next = message(await refreshDetail(false) ? "stateReloaded" : "stateReloadFailed");
+        setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
+      } else setError(previous);
+    } finally { closeOperation.end(); }
+  }
   async function resetRejectCount() {
     if (!data || !workflow.begin()) return;
     setError(null);
@@ -208,6 +239,9 @@ export function TaskDetail({
     <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
   </div>;
   const task = data.task;
+  const closed = task.status === "closed" || task.workflowState === "closed";
+  const canClose = !closed && task.status !== "done" && task.workflowState !== "completed";
+  const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
   const stages = data.stages;
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
   const last = stages[stages.length - 1] ?? null;
@@ -216,9 +250,9 @@ export function TaskDetail({
   const nextPending = current ? stages.find((stage) => stage.position > current.position && stage.status === "pending") : null;
   const advanceDelivered = Boolean(current?.status === "delivered" && nextPending && task.workflowState === "waiting_human");
   const prior = current ? stages.filter((stage) => stage.position <= current.position) : [];
-  const showReject = Boolean(current && REJECT_STATES[task.workflowState]);
+  const showReject = !closed && Boolean(current && REJECT_STATES[task.workflowState]);
   const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
-  const workspace = workspaceHold ? null : data.currentWorkspace;
+  const workspace = workspaceHold || closed ? null : data.currentWorkspace;
   const approval = data.acceptanceAction?.kind === "approve_final_stage" ? data.acceptanceAction : null;
   const acceptance = data.acceptanceAction?.kind === "accept_task" ? data.acceptanceAction : null;
   const rejectPlain = stages.length === 0 && task.status === "awaiting_review";
@@ -248,7 +282,11 @@ export function TaskDetail({
           {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
           <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
         </div>
-        <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>{action.detail}</p>
+        <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
+          {task.workflowState === "waiting_dependencies" && closedUpstreams.length
+            ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => language === "en" ? `“${title}”` : `「${title}」`).join(language === "en" ? ", " : "、"))
+            : action.detail}
+        </p>
         {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
           {waitingOn.map((link) => <li key={link.id}>
             <button type="button" className="linkish" onClick={() => onOpenTask(link.peer.id)}>{link.peer.title || link.peer.id}</button>
@@ -259,12 +297,20 @@ export function TaskDetail({
             ].filter(Boolean).join(" · ")}</span>
           </li>)}
         </ul>}
+        {closed && <>
+          <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
+          <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
+          {data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
+            <p>{t("closedRemoteWarning")}</p>
+            <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
+          </div>}
+        </>}
         {action.next && <p className="decision-next">{action.next}</p>}
-        {stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
+        {!closed && stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
         {posting && <p role="status">{t("submitting")}</p>}
         {error && <p className="note bad" role="alert">{display(error, language)}</p>}
         {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
-        <fieldset disabled={workflow.pending} aria-busy={workflow.pending} className="workflow-controls">
+        {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
           <WorkflowBar
             task={task}
             stageCount={stages.length}
@@ -291,12 +337,17 @@ export function TaskDetail({
             onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
             onAct={act}
           />
-        </fieldset>
+        </fieldset>}
+        {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
+          disabled={workflow.pending || closeOperation.pending} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
         {action.raw && <div className="raw-diagnostic">
           <span id={diagnosticLabel}>{t("detailRawError")}</span>
           <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
         </div>}
       </section>
+      {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
+        onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
+        onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
       {workspace ? (
         <div className="chips workspace-link">
           <Button variant="outline" size="sm" asChild>
@@ -323,7 +374,8 @@ export function TaskDetail({
       <Pipeline
         stages={stages}
         reuseStageAgent={task.reuseStageAgent}
-        migrationAction={task.templateId ? (
+        readOnly={closed}
+        migrationAction={!closed && task.templateId ? (
           <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
             onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
         ) : null}
@@ -348,9 +400,9 @@ export function TaskDetail({
         <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
         <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
       </div>
-      {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} onChanged={onChanged} /> : null}
-      {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} onChanged={onChanged} /> : null}
-      {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} onOpen={onOpenTask}
+      {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} readOnly={closed} onChanged={onChanged} /> : null}
+      {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
+      {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} closedUpstreamIds={closedUpstreams.map(({ taskId }) => taskId)} onOpen={onOpenTask}
         onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
       {tab === "props" ? (
         <PropertiesPanel

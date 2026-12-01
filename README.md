@@ -191,6 +191,8 @@ The older attach-and-dispatch path, for a task with no workflow:
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
 5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
+Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. You can still add a follow-up comment. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
+
 Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
 
 ## How agents report
@@ -200,6 +202,8 @@ A person creates an identity on 「宿主机」 and issues a token. The token is
 `task_worker` can list tasks assigned to itself, record progress and artifacts, and submit for acceptance. It cannot mark a task complete, cannot accept, and cannot see anyone else's tasks.
 
 `admin` uses `/api/agent/v1/*` and `POST /api/agent/v1/mcp`. It can manage projects, templates, task workflows, links, connections, and event sources. By default it cannot approve a `human_only` stage. `canApproveHumanStages` at issue time is what allows approving a final human review. Secrets and the passphrase are still not returned to the token.
+
+Only `admin` can call `POST /api/agent/v1/tasks/:id/close` or the MCP tool `close_task`. Supply `reason` and, for workflow tasks, `expectedRunId` (explicit `null` when there is no current run).
 
 ```bash
 export DESK_URL=http://127.0.0.1:47321

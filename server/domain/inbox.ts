@@ -2,9 +2,10 @@ import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { StageKind, WorkflowState } from "@shared/types.js";
 import type { DeskStore, TaskRow } from "../db.js";
-import { humanAcceptanceAction } from "./workflow.js";
+import { closedUpstreamTasks, humanAcceptanceAction } from "./workflow.js";
+import { isTaskClosed } from "./task-closure.js";
 
-export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
+export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
 
 type LocalizedDetail = { "zh-CN": string; en: string };
 
@@ -80,6 +81,7 @@ export type InboxItem = {
 const RANK: Record<InboxReason, number> = {
   permission: 0,
   paseo_unreachable: 0,
+  upstream_closed: 0,
   blocked: 1,
   workflow_failed: 1,
   execution_error: 1,
@@ -101,13 +103,20 @@ type InboxCore = {
 export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItem[] {
   const items: InboxItem[] = [];
   for (const task of store.listTasks({})) {
-    if (task.status === "done") continue;
+    if (task.status === "done" || isTaskClosed(task)) continue;
     const dispatches = store.listDispatches(task.id);
     const currentRun = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
     const unreachable = currentRun != null
       && currentRun.paseo_unreachable_at != null
       && (currentRun.status === "starting" || currentRun.status === "running");
     const candidates: InboxCore[] = [];
+    if (task.workflow_state === "waiting_dependencies") {
+      const upstreams = closedUpstreamTasks(store, task.id);
+      if (upstreams.length > 0) candidates.push(item(task, "upstream_closed", {
+        "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
+        en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
+      }));
+    }
     if (unreachable) {
       const reason = currentRun.paseo_unreachable_reason;
       // The history field keeps its original wrapper; only the inbox wrapper changes.

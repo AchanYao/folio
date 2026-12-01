@@ -12,15 +12,16 @@ const workflow: Record<WorkflowState, MessageKey> = {
   awaiting_delivery: "awaitingDelivery",
   blocked: "blocked",
   completed: "completed",
+  closed: "closed",
   failed: "failed",
 };
 
 const task: Record<TaskStatus, MessageKey> = {
-  backlog: "backlog", ready: "ready", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done",
+  backlog: "backlog", ready: "ready", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
 };
 const hints: Record<TaskStatus, MessageKey> = {
   backlog: "backlogHint", ready: "readyHint", in_progress: "inProgressHint", blocked: "blockedHint",
-  awaiting_review: "awaitingAcceptanceHint", done: "doneHint",
+  awaiting_review: "awaitingAcceptanceHint", done: "doneHint", closed: "closedHint",
 };
 const stageKind: Record<StageKind, MessageKey> = { agent: "agent", human_only: "humanOnly", delay: "timedWait" };
 const stageStatus: Record<TaskStageStatus, MessageKey> = {
@@ -38,6 +39,7 @@ const dispatch: Record<DispatchState, MessageKey> = {
 const inbox: Record<InboxItemDto["reason"], MessageKey> = {
   paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
   workflow_failed: "workflowFailed", awaiting_review: "awaitingAcceptance", blocked: "blocked", needs_check: "needsConfirmation",
+  upstream_closed: "upstreamClosed",
 };
 
 export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);

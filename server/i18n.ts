@@ -164,6 +164,10 @@ function templatedHint(zh: string): string | null {
  * changed, so legacy clients, stored errors and agent responses stay as-is.
  */
 const ERROR_MESSAGE_EN: Record<string, string> = {
+  "任务已关闭。": "The task is already closed.",
+  "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
+  "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",
+  "请使用专用关闭操作。": "Use the dedicated close action.",
   "Folio 只接受环回地址或已允许的主机名。": "Folio only accepts loopback addresses or allowed hostnames.",
   "不认识的状态。": "Unknown status.",
   "令牌范围只能是 task_worker 或 admin。": "Token scope can only be task_worker or admin.",

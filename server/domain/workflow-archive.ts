@@ -6,6 +6,7 @@ import type { PaseoBridge } from "../paseo/bridge.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { IncompleteArchiveDirectory } from "../paseo/official.js";
 import { redactSensitiveText } from "../redact.js";
+import { isTaskClosed } from "./task-closure.js";
 
 // Record the nonce before sending a create without workspaceId. Discovery of that
 // exact spawn (including after restart) can establish ownership; ordinary reuse cannot.
@@ -38,8 +39,7 @@ export class WorkflowArchive {
   }
 
   enqueue(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void {
-    if (this.closed) return;
-    const task = this.store.getTask(taskId);
+    const task = this.taskForArchive(taskId);
     if (!task) return;
     const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.getStageRun(deliveredRunId) : null;
     const agent = delivered?.kind === "agent" && delivered.status === "delivered" ? delivered : null;
@@ -125,16 +125,16 @@ export class WorkflowArchive {
   }
 
   private async archiveDeliveredAgent(delivered: StageRunRow, archiveWorkspaces: boolean): Promise<boolean> {
-    if (this.closed) return false;
     const { task_id: taskId, connection_id: connectionId, paseo_agent_id: agentId } = delivered;
+    const task = this.taskForArchive(taskId);
+    if (!task) return false;
     const stage = this.store.getTaskStage(delivered.task_stage_id);
     const name = `${stage?.name ?? "阶段"} Agent${agentId ? ` ${agentId}` : ""}`;
     try {
       if (!connectionId || !agentId) throw new ArchiveSkip("缺少运行关联的连接或 Agent");
       const generation = this.onlineGeneration(delivered);
       const fresh = this.store.getStageRun(delivered.id) ?? delivered;
-      const task = this.store.getTask(taskId);
-      const project = task ? this.store.getProject(task.project_id) : null;
+      const project = this.store.getProject(task.project_id);
       const group = stage && isolationGroupKey(stage.connection_id ?? project?.default_connection_id ?? null, stage.cwd || project?.default_cwd || null);
       const laterReuse = stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
         later.position > stage.position && later.kind === "agent" && group === isolationGroupKey(later.connection_id ?? project?.default_connection_id ?? null, later.cwd || project?.default_cwd || null));
@@ -155,7 +155,7 @@ export class WorkflowArchive {
 
   private async archiveCompletedWorkspaces(taskId: string, completionId: string, sources: StageRunRow[]): Promise<void> {
     const isCurrent = () => {
-      if (this.closed) return false;
+      if (!this.taskForArchive(taskId)) return false;
       if (this.store.isCurrentWorkflowCompletion(taskId, completionId)) return true;
       this.activity(taskId, "paseo_archive_skipped", "跳过旧一轮流程的 Workspace 归档：流程已重新打开或再次完成。");
       return false;
@@ -214,12 +214,12 @@ export class WorkflowArchive {
   }
 
   private async archiveOnce(taskId: string, target: string, send: () => Promise<void>): Promise<boolean> {
-    if (this.closed) return false;
+    if (!this.taskForArchive(taskId)) return false;
     const interrupt = () => this.skip(taskId, target, "Folio 停机，归档结果未确认");
     this.interruptWrites.add(interrupt);
     try {
       await send();
-      return !this.closed;
+      return Boolean(this.taskForArchive(taskId));
     } catch (error) {
       this.recordSkip(taskId, target, error);
       return false;
@@ -234,7 +234,7 @@ export class WorkflowArchive {
       this.onlineGeneration(run);
       const cached = this.bridge.cachedAgent(connectionId, run.paseo_agent_id)?.workspaceId?.trim();
       const workspaceId = cached || (await archiveRead(this.bridge.inspect(connectionId, run.paseo_agent_id)))?.workspaceId?.trim();
-      if (this.closed) return run;
+      if (!this.taskForArchive(run.task_id)) return run;
       const current = this.store.getStageRun(run.id);
       if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.spawn_nonce !== run.spawn_nonce
         || !sameEndpoint(current, this.store.getConnection(connectionId))) return run;
@@ -267,8 +267,15 @@ export class WorkflowArchive {
     this.activity(taskId, "paseo_archive_skipped", `跳过 ${target} 归档：${reason}，可在 Paseo 手动归档。`);
   }
 
+  private taskForArchive(taskId: string) {
+    // Archive work can resume after direct close; a prior delivery only authorizes it while the task is not closed.
+    if (this.closed) return null;
+    const task = this.store.getTask(taskId);
+    return task && !isTaskClosed(task) ? task : null;
+  }
+
   private activity(taskId: string, kind: string, body: string, id = newId("act")): void {
-    if (this.closed || !this.store.getTask(taskId)) return;
+    if (!this.taskForArchive(taskId)) return;
     this.store.insertActivity({ id, task_id: taskId, actor_type: "system", actor_name: "Folio", kind,
       body: redactSensitiveText(body, this.bridge.knownSecrets()), created_at: this.stamp() });
   }

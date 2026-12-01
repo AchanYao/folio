@@ -3,6 +3,7 @@ import type { DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { HttpError } from "./errors.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
@@ -151,6 +152,9 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     reuse_stage_agent: 0,
     current_stage_id: null,
     workflow_state: "idle",
+    closed_at: null,
+    closed_by: null,
+    close_reason: null,
     external_ref: null,
     external_url: "",
     external_source_id: null,
@@ -189,7 +193,6 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
 }
 
 export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, body: Record<string, unknown>) {
-  if (body.status !== undefined) parseStatus(body.status);
   if (body.projectId !== undefined && !store.getProject(text(body.projectId, "项目", 1, 80))) {
     throw new HttpError(400, "bad_project", "项目不存在。");
   }
@@ -197,6 +200,8 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
   let previousProjectId = "";
   const saved = store.transaction(() => {
     const current = requireTask(store, id);
+    assertTaskNotClosed(current);
+    if (body.status !== undefined) parseStatus(body.status);
     previousProjectId = current.project_id;
     if ((body.status === "done" || body.status === "awaiting_review") && store.taskHasStages(current.id)) {
       throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
@@ -253,6 +258,7 @@ export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskI
 
 export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor, taskId: string, stageId: string, body: Record<string, unknown>): Promise<TaskRow> {
   const task = requireTask(opts.store, taskId);
+  assertTaskNotClosed(task);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
   const expectedRunId = requiredRunId(body.expectedRunId);
   await opts.engine.approveStage(task.id, stageId, {
@@ -265,8 +271,9 @@ export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor
 }
 
 export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor, taskId: string, stageId: string, body: Record<string, unknown>): Promise<TaskRow> {
-  const expectedRunId = requiredRunId(body.expectedRunId);
   const task = requireTask(opts.store, taskId);
+  assertTaskNotClosed(task);
+  const expectedRunId = requiredRunId(body.expectedRunId);
   if (task.current_stage_id !== stageId) throw new HttpError(409, "not_current", "只能打回当前阶段。");
   const targetStageId = body.targetStageId === undefined || body.targetStageId === null || body.targetStageId === ""
     ? stageId
@@ -382,6 +389,7 @@ function parseOwner(store: DeskStore, body: Record<string, unknown>, fallbackNam
 function parseStatus(value: unknown): TaskStatus {
   const status = text(value, "状态", 1, 40);
   if (!isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
+  if (status === "closed") throw new HttpError(400, "bad_status", "请使用专用关闭操作。");
   if (status === "done") throw new HttpError(403, "human_accept_required", "完成只能由人在待验收时点验收通过。");
   return status;
 }

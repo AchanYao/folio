@@ -7,7 +7,7 @@ import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -41,6 +41,7 @@ const ADMIN_TOOLS = [
   "list_tasks",
   "create_task",
   "update_task",
+  "close_task",
   "start_workflow",
   "approve_stage",
   "reject_stage",
@@ -82,6 +83,103 @@ describe("agent mcp and admin", () => {
     expect(await save({ name: "不能写入", reuseStageAgent: null }, id)).toMatchObject({ status: 400 });
     expect(desk.store.getWorkflowTemplate(id)).toEqual(saved);
     expect((await save({ reuseStageAgent: false }, id)).data).toMatchObject({ template: { reuseStageAgent: false } });
+  });
+
+  it("reserves closing for admin, validates the requested run, and disallows reopening", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Closure contract", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("Scope", "human_only", 0)]);
+    const taskId = await makeTask(desk, auth, project, "Decided against", template);
+    const doneId = await makeTask(desk, auth, project, "Approved work", template);
+    const plainId = await makeTask(desk, auth, project, "Unstaged work", null);
+    const identity = await issueIdentity(desk, auth, "Closure admin");
+    const admin = await issueToken(desk, auth, identity, "Closure admin", "admin", false);
+    const worker = await issueToken(desk, auth, identity, "Worker", "task_worker", false);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/start`, {})).status).toBe(200);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/accept`, { expectedRunId: desk.store.getTask(doneId)!.current_run_id })).status).toBe(200);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const expectedRunId = desk.store.getTask(taskId)!.current_run_id!;
+    const run = bindRunToken(desk.store, expectedRunId);
+    const close = `/api/agent/v1/tasks/${taskId}/close`;
+    const args = { taskId, expectedRunId, reason: "Vendor shipped it" };
+    for (const token of [run, worker]) {
+      expect(toolNames((await rpc(desk, token, 1, "tools/list", {})).body)).not.toContain("close_task");
+      const rejected = await rpc(desk, token, 2, "tools/call", { name: "close_task", arguments: args });
+      expect(JSON.parse(rejected.body.result!.content![0]!.text!)).toMatchObject({ status: 403, code: "forbidden" });
+      const http = await agentJson(desk, token, "POST", close, args);
+      expect(http.status).toBe(403);
+      expect(await http.json()).toMatchObject({ error: { code: "forbidden" } });
+    }
+    const listed = (await rpc(desk, admin, 3, "tools/list", {})).body.result!.tools!.find((item) => item.name === "close_task")!;
+    expect(listed.inputSchema).toMatchObject({ type: "object", required: ["taskId", "reason"], properties: { expectedRunId: { type: ["string", "null"] } } });
+    for (const key of ["oneOf", "anyOf", "allOf", "not"]) expect(listed.inputSchema).not.toHaveProperty(key);
+    for (const [body, status, code] of [
+      [{}, 400, "bad_field"],
+      [{ ...args, reason: "    " }, 400, "bad_field"],
+      [{ ...args, reason: "x".repeat(4001) }, 400, "bad_field"],
+      [{ reason: args.reason }, 400, "expected_run_required"],
+      [{ ...args, expectedRunId: "previous" }, 409, "stale_run"],
+    ] as const) {
+      const invalid = await agentJson(desk, admin, "POST", close, body);
+      expect(invalid.status).toBe(status);
+      expect(await invalid.json()).toMatchObject({ error: { code } });
+    }
+    const done = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${doneId}/close`, args);
+    expect(done.status).toBe(409);
+    expect(await done.json()).toMatchObject({ error: { code: "already_done" } });
+    expect((await humanJson(desk, auth, "POST", "/api/tasks", { projectId: project, title: "Fake closed", status: "closed" })).status).toBe(400);
+    expect(toolStatus((await rpc(desk, admin, 4, "tools/call", { name: "create_task", arguments: { projectId: project, title: "Fake closed", status: "closed" } })).body)).toBe(400);
+    expect((await agentJson(desk, admin, "PATCH", `/api/agent/v1/tasks/${taskId}`, { status: "closed" })).status).toBe(400);
+    expect((await humanJson(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "closed" })).status).toBe(400);
+    expect(toolStatus((await rpc(desk, admin, 5, "tools/call", { name: "update_task", arguments: { taskId, status: "closed" } })).body)).toBe(400);
+    const response = await rpc(desk, admin, 6, "tools/call", { name: "close_task", arguments: args });
+    expect(toolStatus(response.body)).toBe(200);
+    expect(JSON.parse(response.body.result!.content![0]!.text!)).toMatchObject({ task: { status: "closed", closeReason: args.reason }, canceledRunIds: [expectedRunId] });
+    expect((await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${plainId}/close`, { reason: "Not needed" })).status).toBe(200);
+    const before = desk.store.getTask(taskId);
+    const repeated = await agentJson(desk, admin, "POST", close, { ...args, reason: "Replace original" });
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({ error: { code: "already_closed" } });
+    const reopened = await humanJson(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "backlog" });
+    expect(reopened.status).toBe(409);
+    expect(await reopened.json()).toMatchObject({ error: { code: "task_closed" } });
+    const reopenTool = await rpc(desk, admin, 7, "tools/call", { name: "update_task", arguments: { taskId, status: "backlog" } });
+    expect(JSON.parse(reopenTool.body.result!.content![0]!.text!)).toMatchObject({ status: 409, code: "task_closed" });
+    expect(desk.store.getTask(taskId)).toEqual(before);
+  });
+
+  it("keeps existing artifacts read-only through human and agent REST and MCP after closure", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Closure history", await connect(desk, auth));
+    const taskId = await makeTask(desk, auth, project, "Keep the original outcome", null);
+    const identity = await issueIdentity(desk, auth, "Closure admin");
+    const admin = await issueToken(desk, auth, identity, "Closure admin", "admin", false);
+    const humanPath = `/api/tasks/${taskId}`;
+    const agentPath = `/api/agent/v1/tasks/${taskId}`;
+    const original = { label: "Original result", href: "https://example.com/original" };
+    expect((await humanJson(desk, auth, "POST", `${humanPath}/artifacts`, original)).status).toBe(201);
+    expect((await humanJson(desk, auth, "POST", `${humanPath}/close`, { reason: "Vendor shipped it" })).status).toBe(200);
+    const history = desk.store.listActivity(taskId);
+    const late = { label: "Late result", href: "https://example.com/late" };
+    const file = new FormData();
+    file.append("file", new File(["late"], "late.txt", { type: "text/plain" }));
+    const upload = await desk.app.request(`http://localhost${agentPath}/attachments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${admin}` },
+      body: file,
+    });
+    for (const result of [upload, await humanJson(desk, auth, "POST", `${humanPath}/artifacts`, late),
+      await agentJson(desk, admin, "POST", `${agentPath}/artifacts`, late)]) {
+      expect.soft(result.status).toBe(409);
+      expect.soft(await result.json()).toMatchObject({ error: { code: "task_closed" } });
+    }
+    const mcp = await rpc(desk, admin, 1, "tools/call", { name: "add_artifact", arguments: { taskId, ...late } });
+    expect.soft(toolStatus(mcp.body)).toBe(409);
+    expect.soft(desk.store.listArtifacts(taskId)).toEqual([expect.objectContaining(original)]);
+    expect.soft(desk.store.listAttachments(taskId)).toEqual([]);
+    expect(desk.store.listActivity(taskId)).toEqual(history);
   });
 
   it.each(["human REST", "admin REST", "admin MCP"] as const)("does not redo a failed later stage via %s start", async (entry) => {

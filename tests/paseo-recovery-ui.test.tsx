@@ -71,7 +71,7 @@ describe("paseo recovery ui", () => {
     expect(panel.querySelector("p")?.textContent).toContain(explanation);
     expect(panel.querySelector(".raw-diagnostic pre")?.textContent ?? null).toBe(error);
     expect(panel.textContent).not.toContain("在 Paseo 继续");
-    expect([...panel.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["打回重做"]);
+    expect([...panel.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["打回重做", "关闭任务"]);
   });
 
   describe.each(["failed", "awaiting_delivery"] as const)("diagnostic evidence in %s", (state) => {
@@ -126,7 +126,7 @@ describe("paseo recovery ui", () => {
             : "可在 Paseo 原会话继续。 根据结果选择：打回重做。");
         }
         expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
-        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false]]);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Close task" : "关闭任务", false]]);
       }
       expect(writes).toEqual([]);
     });
@@ -326,7 +326,7 @@ describe("paseo recovery ui", () => {
         expect(next).toContain(en ? "If this Workspace was archived in Paseo, restore it there before sending back the current stage."
           : "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。");
         expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
-        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false]]);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Close task" : "关闭任务", false]]);
       }
       expect(writes).toEqual([]);
     });
@@ -584,6 +584,7 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     currentStageId: "stg_1",
     currentRunId: "run_1",
     workflowState: "running",
+    closedAt: null, closedBy: null, closeReason: null,
     externalRef: null,
     externalUrl: "",
     externalSourceId: null,

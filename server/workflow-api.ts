@@ -16,6 +16,7 @@ import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
 import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
 import {
@@ -28,6 +29,8 @@ import {
 import {
   attachmentContentHeaders,
   AttachmentStorageError,
+  drainPendingAttachmentDeletes,
+  schedulePendingAttachmentDeleteDrain,
   type AttachmentStorage,
 } from "./storage/attachments.js";
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
@@ -161,6 +164,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {
     human(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const comment = opts.store.getComment(c.req.param("commentId"));
     if (!comment || comment.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
     opts.store.deleteComment(comment.id);
@@ -172,6 +176,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const next = text(body.body, "评论", 1, 20000);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const updated = opts.store.updateTaskComment(task.id, c.req.param("commentId"), next, {
       id: newId("act"),
       task_id: task.id,
@@ -297,6 +302,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const actor = human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
     const expectedRunId = requiredRunId(body.expectedRunId);
     await opts.engine.approveStage(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, { summary, expectedRunId });
@@ -306,12 +312,13 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/tasks/:id/stages/:stageId/reject", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
+    const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const expectedRunId = requiredRunId(body.expectedRunId);
     const expectedUnreconciled = body.expectedUnreconciled;
     if (expectedUnreconciled !== undefined && typeof expectedUnreconciled !== "boolean") {
       throw new HttpError(400, "bad_field", "打回草稿的待对账状态需要是布尔值。");
     }
-    const task = requireTask(opts.store, c.req.param("id"));
     if (task.current_stage_id !== c.req.param("stageId")) {
       throw new HttpError(409, "not_current", "只能打回当前阶段。");
     }
@@ -333,6 +340,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const stage = opts.store.getActiveTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
     const patch = parseTaskStagePolicy(body);
@@ -358,6 +366,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/tasks/:id/attachments", async (c) => {
     const actor = human(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     let parsed;
     try {
       parsed = await parseStreamingUpload(c.req.raw);
@@ -390,11 +399,19 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 
   app.delete("/api/tasks/:id/attachments/:attId", async (c) => {
     human(c);
-    const task = requireTask(opts.store, c.req.param("id"));
-    const row = opts.store.getAttachment(c.req.param("attId"));
-    if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
-    if (row.storage_backend === opts.storage.backend) await opts.storage.delete(row.storage_key);
-    opts.store.deleteAttachment(row.id);
+    const cleanup = opts.store.transaction(() => {
+      const task = requireTask(opts.store, c.req.param("id"));
+      assertTaskNotClosed(task);
+      const row = opts.store.getAttachment(c.req.param("attId"));
+      if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
+      // Commit the visible deletion before touching storage: close must never observe a row
+      // whose bytes are already scheduled for irreversible deletion.
+      const activeBackend = row.storage_backend === opts.storage.backend;
+      if (activeBackend) opts.store.enqueuePendingAttachmentDelete(row.storage_backend, row.storage_key);
+      opts.store.deleteAttachment(row.id);
+      return activeBackend;
+    });
+    if (cleanup) await drainPendingAttachmentDeletes(opts.store, opts.storage);
     return c.json({ ok: true });
   });
 }
@@ -794,6 +811,7 @@ async function compensateStoredObject(
     await opts.storage.delete(key);
   } catch (error) {
     opts.store.enqueuePendingAttachmentDelete(opts.storage.backend, key);
+    schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
 }
@@ -831,7 +849,11 @@ export async function persistTaskAttachment(
 ): Promise<AttachmentRow> {
   const filename = downloadName(input.filename);
   const mime = normalizeMime(input.mime);
-  if (input.stageRunId) assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
+  const assertWritable = () => {
+    if (input.stageRunId) assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
+    assertTaskNotClosed(requireTask(opts.store, input.taskId));
+  };
+  assertWritable();
   const id = newId("att");
   const key = opts.storage.objectKey(input.taskId, id);
   let saved;
@@ -843,14 +865,6 @@ export async function persistTaskAttachment(
   if (saved.sha256 !== input.sha256 || saved.size !== input.size) {
     await compensateStoredObject(opts, key);
     throw new HttpError(500, "internal", "附件校验失败。");
-  }
-  if (input.stageRunId) {
-    try {
-      assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
-    } catch (error) {
-      await compensateStoredObject(opts, key);
-      throw error;
-    }
   }
   const row: AttachmentRow = {
     id,
@@ -867,7 +881,10 @@ export async function persistTaskAttachment(
     created_at: new Date().toISOString(),
   };
   try {
-    opts.store.insertAttachment(row);
+    opts.store.transaction(() => {
+      assertWritable();
+      opts.store.insertAttachment(row);
+    });
   } catch (error) {
     await compensateStoredObject(opts, key);
     throw error;

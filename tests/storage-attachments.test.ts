@@ -597,6 +597,68 @@ describe("attachment storage", () => {
     expect(Buffer.from(await downloaded.arrayBuffer())).toEqual(Buffer.from("s3-bytes"));
   });
 
+  it("commits an attachment deletion before S3 cleanup so closed history cannot shrink later", async () => {
+    const cleanupGate = deferred();
+    const remote = await openFakeS3("folio", { beforeDelete: cleanupGate.promise });
+    const desk = await bootStorage(remote.storage);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await (await postJson(desk, auth, "/api/projects", { name: "History" })).json();
+    const { task } = await (await postJson(desk, auth, "/api/tasks", { projectId: project.project.id, title: "Preserve history" })).json();
+    const content = Buffer.from("original bytes");
+    const put = (name: string) => upload(desk, auth, task.id, content, name, "text/plain");
+    const { attachment: removed } = await (await put("remove-before-close.txt")).json();
+    const { attachment: retained } = await (await put("keep-after-close.txt")).json();
+    const taskPath = `/api/tasks/${task.id}`;
+    const pathFor = (id: string) => `http://localhost${taskPath}/attachments/${id}`;
+    const detail = async () => (await desk.app.request(`http://localhost${taskPath}`, authed(auth))).json();
+    const deletion = desk.app.request(pathFor(removed.id), authed(auth, { method: "DELETE" }));
+    try {
+      await until(() => remote.calls.some((call) => call.method === "DELETE"));
+      expect(remote.keys()).toHaveLength(2); // S3 has not actually removed anything yet.
+      const closed = await postJson(desk, auth, `${taskPath}/close`, { reason: "Vendor shipped it" });
+      expect(closed.status).toBe(200);
+      expect.soft((await detail()).attachments).toEqual([retained]);
+      expect.soft((await desk.app.request(pathFor(removed.id), authed(auth))).status).toBe(404);
+      const refused = await desk.app.request(pathFor(retained.id), authed(auth, { method: "DELETE" }));
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: "task_closed" } });
+    } finally {
+      cleanupGate.resolve();
+    }
+    expect((await deletion).status).toBe(200);
+    await until(() => remote.keys().length === 1);
+    expect((await detail()).attachments).toEqual([retained]);
+    const download = await desk.app.request(pathFor(retained.id), authed(auth));
+    expect(download.status).toBe(200);
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(content);
+  });
+
+  it("rejects new uploads on closed tasks and compensates an upload whose S3 acknowledgement arrives after close", async () => {
+    const putGate = deferred();
+    const remote = await openFakeS3("folio", { beforePutResponse: putGate.promise });
+    const desk = await bootStorage(remote.storage);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await (await postJson(desk, auth, "/api/projects", { name: "History" })).json();
+    const { task } = await (await postJson(desk, auth, "/api/tasks", { projectId: project.project.id, title: "Closed during upload" })).json();
+    const put = (name: string) => upload(desk, auth, task.id, Buffer.from("not history yet"), name, "text/plain");
+    const uploadInFlight = put("before-close.txt");
+    try {
+      await until(() => remote.keys().length === 1);
+      expect(desk.store.listAttachments(task.id)).toEqual([]);
+      const closed = await postJson(desk, auth, `/api/tasks/${task.id}/close`, { reason: "Not needed" });
+      expect(closed.status).toBe(200);
+    } finally {
+      putGate.resolve();
+    }
+    for (const result of [await uploadInFlight, await put("after-close.txt")]) {
+      expect.soft(result.status).toBe(409);
+      expect.soft(await result.json()).toMatchObject({ error: { code: "task_closed" } });
+    }
+    expect.soft(desk.store.listAttachments(task.id)).toEqual([]);
+    expect.soft(remote.keys()).toEqual([]);
+    expect(remote.calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
+  });
+
   it("queues an object delete that failed and finishes it when drain runs again", async () => {
     const root = scratch();
     const inner = new LocalAttachmentStorage(root);
@@ -1006,14 +1068,22 @@ async function readAll(stream: NodeJS.ReadableStream): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-async function openFakeS3(prefix: string): Promise<{
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+type S3Gates = { beforeDelete?: Promise<void>; beforePutResponse?: Promise<void> };
+
+async function openFakeS3(prefix: string, gates: S3Gates = {}): Promise<{
   storage: S3AttachmentStorage;
   keys: () => string[];
   calls: S3Call[];
 }> {
   const objects = new Map<string, Buffer>();
   const calls: S3Call[] = [];
-  const server = createServer((req, res) => handleS3(req, res, objects, calls));
+  const server = createServer((req, res) => handleS3(req, res, objects, calls, gates));
   const port = await listen(server);
   closers.push(() => closeServer(server));
   const storage = new S3AttachmentStorage({
@@ -1028,7 +1098,7 @@ async function openFakeS3(prefix: string): Promise<{
   return { storage, keys: () => [...objects.keys()].sort(), calls };
 }
 
-function handleS3(req: IncomingMessage, res: ServerResponse, objects: Map<string, Buffer>, calls: S3Call[]): void {
+function handleS3(req: IncomingMessage, res: ServerResponse, objects: Map<string, Buffer>, calls: S3Call[], gates: S3Gates): void {
   if (req.headers.expect === "100-continue") res.writeContinue();
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const parts = decodeURIComponent(url.pathname).split("/").filter((part) => part.length > 0);
@@ -1040,7 +1110,9 @@ function handleS3(req: IncomingMessage, res: ServerResponse, objects: Map<string
       const body = Buffer.concat(chunks);
       calls.push({ method: "PUT", key, length: body.length, headers: req.headers });
       objects.set(key, body);
-      res.writeHead(200, { etag: '"test"' }).end();
+      const reply = () => { res.writeHead(200, { etag: '"test"' }).end(); };
+      if (gates.beforePutResponse) void gates.beforePutResponse.then(reply);
+      else reply();
     });
     return;
   }
@@ -1058,8 +1130,12 @@ function handleS3(req: IncomingMessage, res: ServerResponse, objects: Map<string
   }
   if (req.method === "DELETE") {
     calls.push({ method: "DELETE", key, length: 0, headers: req.headers });
-    objects.delete(key);
-    res.writeHead(204).end();
+    const remove = () => {
+      objects.delete(key);
+      res.writeHead(204).end();
+    };
+    if (gates.beforeDelete) void gates.beforeDelete.then(remove);
+    else remove();
     return;
   }
   res.writeHead(405).end();

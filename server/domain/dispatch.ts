@@ -5,6 +5,7 @@ import type { DeskStore, DispatchRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { isUnknownDelivery } from "../paseo/explain.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
+import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 
 const REJECTED: ReadonlySet<DispatchState> = new Set([
   "rejected_busy",
@@ -59,6 +60,7 @@ async function runDispatch(input: {
 }): Promise<DispatchRow> {
   const task = input.store.getTask(input.taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  assertTaskNotClosed(task);
   if (task.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
   if (input.store.taskHasStages(task.id)) {
     throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
@@ -76,6 +78,9 @@ async function runDispatch(input: {
   }
 
   const agent = await input.bridge.inspect(input.connectionId, input.agentId);
+  const afterInspect = input.store.getTask(task.id);
+  if (!afterInspect) throw new HttpError(404, "not_found", "任务不存在。");
+  assertTaskNotClosed(afterInspect);
   if (!agent) throw new HttpError(404, "agent_missing", "实时目录里没有这个会话。没有发送。");
 
   const gate = gateDispatch(agent, input.allowInterrupt);
@@ -145,6 +150,8 @@ async function runDispatch(input: {
       activeTurnBehavior: gate.behavior,
     });
   } catch (error) {
+    const closed = input.store.getTask(task.id);
+    if (closed) assertTaskNotClosed(closed);
     const unknown = isUnknownDelivery(error);
     const message = error instanceof Error ? error.message : "发送失败";
     input.store.updateDispatch(row.id, {
@@ -162,8 +169,9 @@ async function runDispatch(input: {
   }
 
   const acceptedAt = new Date().toISOString();
-  input.store.updateDispatch(row.id, { state: "running", error: null, updated_at: acceptedAt });
   const fresh = input.store.getTask(task.id);
+  if (fresh) assertTaskNotClosed(fresh);
+  input.store.updateDispatch(row.id, { state: "running", error: null, updated_at: acceptedAt });
   if (fresh && fresh.status !== "done" && fresh.workflow_state !== "completed" && !input.store.taskHasStages(fresh.id)) {
     input.store.updateTask(fresh.id, { status: "in_progress", updated_at: acceptedAt });
   }
@@ -233,6 +241,8 @@ async function followTurn(
     const result = await input.bridge.wait(input.connectionId, input.agentId, input.waitTimeoutMs);
     applyResult(input.store, row.id, result);
   } catch (error) {
+    const task = input.store.getTask(row.task_id);
+    if (!task || isTaskClosed(task)) return;
     if (isUnknownDelivery(error) && input.bridge.isLive(input.connectionId)) {
       try {
         const result = await input.bridge.wait(input.connectionId, input.agentId, input.waitTimeoutMs);
@@ -254,6 +264,8 @@ function applyResult(
 ): void {
   const row = store.getDispatch(dispatchId);
   if (!row || (alreadySent(row.state) && row.state !== "running")) return;
+  const task = store.getTask(row.task_id);
+  if (!task || isTaskClosed(task)) return;
   const mapped = mapRunResult(result);
   const now = new Date().toISOString();
   store.updateDispatch(row.id, {
@@ -263,8 +275,6 @@ function applyResult(
     error: result.error,
     updated_at: now,
   });
-  const task = store.getTask(row.task_id);
-  if (!task) return;
   if (task.status === "done") {
     addActivity(store, task.id, "回合结果晚到。任务已由人验收，状态没有被改回去。");
     return;
@@ -276,6 +286,8 @@ function applyResult(
 }
 
 function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
+  const task = store.getTask(row.task_id);
+  if (!task || isTaskClosed(task)) return;
   const message = error instanceof Error ? error.message : "连接中断，回合结果未知";
   const now = new Date().toISOString();
   store.updateDispatch(row.id, { state: "unknown", error: clip(message), updated_at: now });
@@ -305,6 +317,8 @@ export function reconcileUnfinishedDispatches(store: DeskStore): void {
   const rows = store.listDispatchesByStates(["reserved", "running"]);
   const now = new Date().toISOString();
   for (const row of rows) {
+    const task = store.getTask(row.task_id);
+    if (!task || isTaskClosed(task)) continue;
     store.updateDispatch(row.id, {
       state: "unknown",
       error: "应用重启时这次派发还没有确认结果。没有自动重发。",

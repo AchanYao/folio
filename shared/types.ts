@@ -5,6 +5,7 @@ export const TASK_STATUSES = [
   "blocked",
   "awaiting_review",
   "done",
+  "closed",
 ] as const;
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -22,7 +23,7 @@ export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTex
 
 export const WORKFLOW_STATES = [
   "idle", "waiting_dependencies", "waiting_slot", "waiting_timer", "running", "waiting_human",
-  "awaiting_delivery", "blocked", "completed", "failed",
+  "awaiting_delivery", "blocked", "completed", "closed", "failed",
 ] as const;
 
 export type WorkflowState = (typeof WORKFLOW_STATES)[number];
@@ -178,6 +179,9 @@ export type TaskDto = {
   currentStageId: string | null;
   currentRunId: string | null;
   workflowState: WorkflowState;
+  closedAt: string | null;
+  closedBy: string | null;
+  closeReason: string | null;
   externalRef: string | null;
   externalUrl: string;
   externalSourceId: string | null;
@@ -191,6 +195,28 @@ export type TaskDto = {
   stageCount?: number;
   linkCount?: number;
   waitingOn?: Array<{ taskId: string; title: string; unlockStageName: string | null }>;
+};
+
+export type CloseRemoteNotice = {
+  hadActiveAgent: boolean;
+  agentId: string | null;
+  hostName: string | null;
+  remoteStopped: false;
+};
+
+export type BlockedDependent = {
+  taskId: string;
+  title: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+  unlockStageName: string | null;
+};
+
+export type CloseTaskResult = {
+  task: TaskDto;
+  canceledRunIds: string[];
+  remoteNotice: CloseRemoteNotice;
+  blockedDependents: BlockedDependent[];
 };
 
 export type AcceptanceAction =
@@ -618,7 +644,7 @@ export type InboxItemDto = {
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
   detail: string;
   /** Present only for an explicit supported language header on `/api/inbox`. */
   detailByLanguage?: { "zh-CN": string; en: string };

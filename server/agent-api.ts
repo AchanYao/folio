@@ -42,6 +42,7 @@ import { readExplained } from "./paseo/explain.js";
 import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
 import { buildInbox } from "./domain/inbox.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import {
   presentActivity,
@@ -180,6 +181,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/attachments", async (c) => {
     const actor = actorOf(c);
     const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    if (actor.kind !== "run") assertTaskNotClosed(task);
     let parsed;
     try {
       parsed = await parseStreamingUpload(c.req.raw);
@@ -241,6 +243,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const taskId = c.req.param("id");
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
+      assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
       const nextStatus: TaskStatus = task.status === "backlog" || task.status === "ready" ? "in_progress" : task.status;
       opts.store.updateTask(task.id, {
@@ -255,30 +258,38 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.post("/api/agent/v1/tasks/:id/artifacts", async (c) => {
     const actor = actorOf(c);
-    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
+    const taskId = c.req.param("id");
+    requireTaskAccess(opts.store, taskId, actor);
     const body = await readLoose(c);
-    recheckRun(opts.store, actor);
-    const row = {
-      id: newId("art"),
-      task_id: task.id,
-      label: text(body.label, "产物名称", 1, 120),
-      href: hrefOf(body.href),
-      created_by: actor.name,
-      created_at: new Date().toISOString(),
-    };
-    opts.store.insertArtifact(row);
-    record(opts.store, task.id, actor, "artifact", `提交产物：${row.label}`);
+    const row = opts.store.transaction(() => {
+      recheckRun(opts.store, actor);
+      const task = requireTaskAccess(opts.store, taskId, actor);
+      assertTaskNotClosed(task);
+      const row = {
+        id: newId("art"),
+        task_id: task.id,
+        label: text(body.label, "产物名称", 1, 120),
+        href: hrefOf(body.href),
+        created_by: actor.name,
+        created_at: new Date().toISOString(),
+      };
+      opts.store.insertArtifact(row);
+      record(opts.store, task.id, actor, "artifact", `提交产物：${row.label}`);
+      return row;
+    });
     return c.json({ artifact: presentArtifact(row) }, 201);
   });
 
   app.post("/api/agent/v1/tasks/:id/submit", async (c) => {
     const actor = actorOf(c);
     const body = await readLoose(c);
+    recheckRun(opts.store, actor);
     const note = text(body.note ?? "提交验收。", "说明", 0, 2000);
     const now = new Date().toISOString();
     const taskId = c.req.param("id");
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
+      assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，不能再次提交成完成。");
       if (opts.store.taskHasStages(task.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务不能用旧提交入口改成待验收。");
@@ -400,6 +411,11 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/start", async (c) => {
     const actor = requireAdmin(c);
     return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"))) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/close", async (c) => {
+    const actor = requireAdmin(c, "forbidden");
+    return c.json(await opts.engine.closeTask(c.req.param("id"), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, await readJson(c)));
   });
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {

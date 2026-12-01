@@ -12,6 +12,7 @@ const ADMIN_DISCOVERY: Record<string, true> = {
   update_template: true,
   approve_stage: true,
   reject_stage: true,
+  close_task: true,
   list_connections: true,
 };
 
@@ -115,6 +116,7 @@ export const extendedTools = [
   { name: "list_tasks", description: "按条件列出任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, status: { type: "string" }, q: { type: "string" } } } },
   { name: "create_task", description: "创建任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, title: { type: "string" } }, required: ["projectId", "title"] } },
   { name: "update_task", description: "更新任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "close_task", description: "关闭任务但不标记完成。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, reason: { type: "string" }, expectedRunId: { type: ["string", "null"], description: "有流程任务必传，无运行时传 null" } }, required: ["taskId", "reason"] } },
   { name: "start_workflow", description: "启动任务流程。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
   { name: "approve_stage", description: "通过当前阶段。纯人工阶段需要令牌授权。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, summary: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "expectedRunId"] } },
   { name: "reject_stage", description: "打回阶段。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, reason: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "reason", "expectedRunId"] } },

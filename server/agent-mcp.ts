@@ -25,6 +25,7 @@ import {
 } from "./agent-ops.js";
 import { ingestFromBody } from "./domain/events.js";
 import { buildInbox } from "./domain/inbox.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
@@ -56,6 +57,7 @@ const ADMIN_TOOLS = [
   "list_tasks",
   "create_task",
   "update_task",
+  "close_task",
   "start_workflow",
   "approve_stage",
   "reject_stage",
@@ -232,6 +234,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "close_task") return opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args);
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args))) };
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
@@ -264,18 +267,21 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
 }
 
 function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
-  const task = requireTaskAccess(store, taskId, actor);
-  if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-  const row = {
-    id: newId("art"),
-    task_id: task.id,
-    label: text(body.label, "产物名称"),
-    href: hrefOf(body.href),
-    created_by: actor.name,
-    created_at: new Date().toISOString(),
-  };
-  store.insertArtifact(row);
-  return { artifact: presentArtifact(row) };
+  return store.transaction(() => {
+    const task = requireTaskAccess(store, taskId, actor);
+    if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    assertTaskNotClosed(task);
+    const row = {
+      id: newId("art"),
+      task_id: task.id,
+      label: text(body.label, "产物名称"),
+      href: hrefOf(body.href),
+      created_by: actor.name,
+      created_at: new Date().toISOString(),
+    };
+    store.insertArtifact(row);
+    return { artifact: presentArtifact(row) };
+  });
 }
 
 function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
@@ -425,6 +431,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     acceptanceCriteria: field("string", "验收标准"),
   }, ["taskId"]),
   start_workflow: schema("启动任务流程。仅 admin。", { taskId: field("string", "任务 id") }, ["taskId"]),
+  close_task: schema("关闭不再需要做的任务，保留历史而不标记完成。仅 admin。", {
+    taskId: field("string", "任务 id"), reason: field("string", "关闭原因，去首尾空白后 1–4000 字符"),
+    expectedRunId: field(["string", "null"], "有流程任务必传当前运行 id，无运行时传 null"),
+  }, ["taskId", "reason"]),
   approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
   reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
   reset_reject_count: schema("清零任务打回次数，不会恢复已挂起的流程。仅 admin。", { taskId: field("string", "任务 id"), reason: field("string", "重置原因（选填）") }, ["taskId"]),
