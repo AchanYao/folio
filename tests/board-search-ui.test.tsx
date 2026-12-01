@@ -81,6 +81,7 @@ function project(): ProjectDto {
 function board(extra: {
   tasks?: TaskDto[];
   mode?: "board" | "list";
+  activeId?: string;
   projectId?: string;
   query?: string;
   onClearFilters?: () => void;
@@ -242,6 +243,12 @@ describe("board search and filters", () => {
     expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
     expect(card?.textContent).toContain("修栏杆");
     expect(card?.textContent).toContain("先量尺寸");
+  });
+
+  it("marks only the selected board card as active", () => {
+    mount(board({ tasks: [task(), task({ id: "tsk_2", status: "done" })], activeId: "tsk_2" }));
+    const active = [...document.querySelectorAll(".task-card[data-active='true']")];
+    expect(active.map((card) => card.getAttribute("data-task-id"))).toEqual(["tsk_2"]);
   });
 
   it("shows the project name once in the list", () => {
