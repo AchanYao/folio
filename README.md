@@ -173,6 +173,8 @@ Agents started between the sharing check and the archive request can still be ar
 
 Folio does not retry failed or unconfirmed archive requests; you can archive the resource manually in Paseo. If both options are enabled and the final stage is an Agent stage, Folio only proceeds with Workspace archival after Paseo confirms that Agent's archival.
 
+If Paseo releases an idle Agent process but keeps its session, the stage waits for delivery. Resume the same Agent in Paseo to deliver the original stage run. If Folio loses contact with the host during a running or starting stage, it keeps the run and checks it automatically after reconnecting. An online execution error keeps the diagnostic available for review; a confirmed unavailable session instead tells you why the workflow stopped and how to send it back.
+
 The older attach-and-dispatch path, for a task with no workflow:
 
 1. Attach the task to a live session. Attaching does not send a prompt.

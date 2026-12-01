@@ -3,7 +3,7 @@ import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowState } from "@shared/types";
+import { type AcceptanceAction, type ActivityDto, type AgentIdentityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type PaseoSessionFailure, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowState } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
@@ -32,12 +32,22 @@ type DetailPayload = {
   currentWorkspace: CurrentWorkspaceDto | null;
 };
 
+const SESSION_FAILURE_MESSAGE: Record<PaseoSessionFailure, MessageKey> = {
+  archived: "paseoSessionArchived",
+  missing: "paseoSessionMissing",
+  not_resumable: "paseoSessionNotResumable",
+  invalid_workspace: "paseoSessionInvalidWorkspace",
+};
+
 function decision(task: TaskDto, stage: TaskStageDto | null, run: StageRunDto | null, last: StageRunDto | undefined, hasStages: boolean, language: Language, t: Translator) {
   const name = stage?.name ?? t("currentStage");
   if (!hasStages) return { title: task.status === "awaiting_review" ? t("awaitingReviewer", task.reviewerName) : t("taskWithStatus", taskStatusLabel(task.status, language)), detail: task.nextAction || t("thisTaskHasNoWorkflow"), label: t("noWorkflow") };
   if (run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running")) return { title: t("stageConnectionInterrupted", name), detail: t("paseoUnreachableDetail"), label: t("connectionInterrupted") };
   if (run?.unreconciled) return { title: t("stageNeedsVerification", name), detail: t("unreconciledRunHelp"), label: t("awaitingVerification") };
   if (task.workflowState === "failed") {
+    if (last?.paseoSessionFailure) return {
+      title: t("lastStageRunFailed", name), detail: t(SESSION_FAILURE_MESSAGE[last.paseoSessionFailure]), label: t("stopped"),
+    };
     const error = last?.error ?? "";
     const legacyRestore = task.archiveWorkspaceOnWorkflowComplete && last?.status === "error"
       && !last.workspaceRestoreSuggested && error.endsWith(LEGACY_WORKSPACE_RESTORE_SUFFIX);

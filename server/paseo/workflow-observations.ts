@@ -13,7 +13,7 @@ export type ObservationTarget = {
 };
 
 export type ObservationTicket = ObservationTarget & { generation: number; check: number };
-type Failure = { ok: false; reason: string };
+type Failure = { ok: false; reason: string; unreachable: boolean };
 type Answer<T> = { ok: true; value: T } | Failure;
 export type CommandOutcome<T> = { kind: "accepted"; value: T } | { kind: "rejected" | "not_sent" | "unknown"; reason: string };
 export type WorkflowObservation =
@@ -162,16 +162,18 @@ export class WorkflowObservations {
 
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<Answer<T>> {
     const { generation } = this.link(connectionId);
-    if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。" };
+    if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。", unreachable: true };
     const answer = await this.read(call);
-    return this.currentConnection(connectionId, generation) ? answer : { ok: false, reason: "查证期间连接已变化。" };
+    return this.currentConnection(connectionId, generation) ? answer
+      : { ok: false, reason: "查证期间连接已变化。", unreachable: !this.ready(connectionId) };
   }
 
   private async read<T>(call: () => Promise<T>): Promise<Answer<T>> {
     try {
       return { ok: true, value: await call() };
     } catch (error) {
-      return { ok: false, reason: this.safe(error instanceof Error ? error.message : "未收到 Paseo 答复。") };
+      return { ok: false, unreachable: commandFailureKind(error) !== "rejected",
+        reason: this.safe(error instanceof Error ? error.message : "未收到 Paseo 答复。") };
     }
   }
 

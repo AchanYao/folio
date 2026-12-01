@@ -1,4 +1,4 @@
-import type { FolioLanguage, TaskStatus } from "@shared/types.js";
+import type { FolioLanguage, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { StageKind, WorkflowState } from "@shared/types.js";
 import type { DeskStore, TaskRow } from "../db.js";
 import { humanAcceptanceAction } from "./workflow.js";
@@ -14,6 +14,24 @@ const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
 const EXECUTION_ERROR_HELP: LocalizedDetail = {
   "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过或打回。",
   en: "Continue in Paseo, or approve or send back in Folio.",
+};
+const SESSION_FAILURE_DETAILS: Record<PaseoSessionFailure, LocalizedDetail> = {
+  archived: {
+    "zh-CN": "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
+    en: "The remote Agent was archived. Send back to the current or an earlier stage to start again.",
+  },
+  missing: {
+    "zh-CN": "远端代理已不存在，原会话不可继续。请打回当前或更早阶段重做。",
+    en: "The remote Agent no longer exists. Send back to the current or an earlier stage to start again.",
+  },
+  not_resumable: {
+    "zh-CN": "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
+    en: "The remote Agent closed with no resumable session or its provider is unavailable. Send back to the current or an earlier stage to start again.",
+  },
+  invalid_workspace: {
+    "zh-CN": "原运行所在工作区已归档或不存在，或其目录不可用。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
+    en: "The Workspace was archived or is missing, or its directory is unavailable. Restore it in Paseo or check the configuration, then send back.",
+  },
 };
 const PASEO_UNREACHABLE_DETAIL: LocalizedDetail = {
   "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过或打回。",
@@ -117,7 +135,9 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       }));
     }
     if (task.workflow_state === "failed") {
-      candidates.push(item(task, "workflow_failed", {
+      const failure = currentRun?.paseo_session_failure;
+      const detail = failure ? SESSION_FAILURE_DETAILS[failure] : null;
+      candidates.push(item(task, "workflow_failed", detail ?? {
         "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
         en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
       }));
@@ -167,8 +187,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
       candidates.push(item(task, "needs_check", {
-        "zh-CN": "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
-        en: "After a restart, the original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
+        "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
+        en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
       }));
     }
     if (task.status === "awaiting_review") {

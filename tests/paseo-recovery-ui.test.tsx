@@ -22,6 +22,31 @@ afterEach(() => {
 });
 
 describe("paseo recovery ui", () => {
+  it("switches workflow chrome without replacing the stored idle collection activity", async () => {
+    const body = payload();
+    body.task.workflowState = "awaiting_delivery";
+    body.runs[0]!.status = "awaiting_delivery";
+    const raw = "远端代理进程已闲置回收，原会话保留。历史记录校验。";
+    body.activity.push({
+      id: "act_collection", taskId: body.task.id, actorType: "system", actorName: "Folio",
+      kind: "paseo_runtime_collected", body: raw, createdAt: body.task.createdAt,
+    });
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(LanguageProvider, {
+      children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+    })); });
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    for (const [language, help] of [["en", "Continue in Paseo"], ["zh-CN", "可在 Paseo 继续对话"]]) {
+      await act(async () => {
+        select.value = language!;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(document.querySelector(".decision-panel")?.textContent).toContain(help);
+      expect(document.querySelector(".activity article p")?.textContent).toBe(raw);
+    }
+  });
+
   it("keeps only the three remaining workflow controls disabled while communication is interrupted", async () => {
     const body = payload();
     body.task.status = "blocked";
@@ -72,6 +97,37 @@ describe("paseo recovery ui", () => {
     expect(document.body.textContent).not.toMatch(/重试当前阶段|重建当前阶段/);
     await act(async () => { button("通过并推进").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
+  });
+
+  it.each([
+    ["archived", "was archived", "已归档"],
+    ["missing", "no longer exists", "已不存在"],
+    ["not_resumable", "no resumable session", "无可用持久化会话"],
+    ["invalid_workspace", "Workspace was archived or is missing", "工作区已归档或不存在"],
+  ] as const)("shows a bilingual reason, not an outage, for %s", async (reason, en, zh) => {
+    const body = payload();
+    body.task.workflowState = "failed";
+    body.task.status = "blocked";
+    Object.assign(body.runs[0]!, { status: "error", error: "raw diagnostic", paseoSessionFailure: reason });
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    api.request = (async () => body) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => { view?.render(createElement(LanguageProvider, {
+      children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
+    })); });
+    const panel = document.querySelector(".decision-panel")!;
+    expect(panel.textContent).toContain(en);
+    expect(panel.textContent).toContain("Send back");
+    expect(button("Send back").disabled).toBe(false);
+    expect(document.querySelector(".unavailable-actions")).toBeNull();
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => {
+      select.value = "zh-CN";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(panel.textContent).toContain(zh);
+    expect(panel.textContent).not.toContain("通信中断");
+    expect(button("打回重做").disabled).toBe(false);
   });
 
   it.each(["structured", "legacy"])("localizes the %s Workspace restore instruction only in the current action", async (format) => {

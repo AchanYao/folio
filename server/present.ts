@@ -234,6 +234,7 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     deliveredBy: row.delivered_by,
     lastMessage: row.last_message,
     error: row.error,
+    ...(row.paseo_session_failure ? { paseoSessionFailure: row.paseo_session_failure } : {}),
     ...(row.workspace_restore_suggested === 1 ? { workspaceRestoreSuggested: true } : {}),
     startedAt: row.started_at,
     finishedAt: row.finished_at,

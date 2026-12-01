@@ -36,6 +36,33 @@ afterEach(async () => {
 });
 
 describe("locked Paseo SDK wire contract", () => {
+  it("keeps only resumability from live closed snapshots, even when project is null", async () => {
+    const daemon = await host(true, undefined, (id) => ({
+      agent: id === "missing" ? null : {
+        ...agentSnapshot(), id, status: "closed", workspaceId: "ws_contract",
+        persistence: id === "no-persistence" ? null : { provider: "omp", sessionId: "private-session-handle" },
+        providerUnavailable: id === "provider-unavailable",
+      },
+      project: null,
+      error: id === "rejected" ? "Agent metadata lookup timed out in daemon storage" : null,
+    }));
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const live = await session.refreshAgent("resumable");
+      expect(live).toMatchObject({ status: "closed", workspaceId: "ws_contract", resumable: true });
+      expect(JSON.stringify(live)).not.toContain("private-session-handle");
+      await expect(session.refreshAgent("no-persistence")).resolves.toMatchObject({ resumable: false });
+      await expect(session.refreshAgent("provider-unavailable")).resolves.toMatchObject({ resumable: false });
+      await expect(session.refreshAgent("missing")).resolves.toBeNull();
+      await expect(session.refreshAgent("rejected")).rejects.toThrow("timed out in daemon storage");
+      expect(session.getConnectionState().status).toBe("connected");
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
   it.each(["complete", "more pages", "unexpected next cursor", "unexpected previous cursor", "oversized reply"] as const)("checks a single directory reply for Workspace archival (%s)", async (shape) => {
     const project = { projectKey: "project", projectName: "Contract", checkout: {
       cwd: "/work/app", isGit: false, currentBranch: null, remoteUrl: null, isPaseoOwnedWorktree: false, mainRepoRoot: null,
@@ -317,7 +344,7 @@ function message(inbound: Array<Record<string, unknown>>, type: string): Record<
 async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   entries: unknown[];
   pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
-}): Promise<Host> {
+}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -374,6 +401,10 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
       if (inner.type === "fetch_agents_request" && directory) {
         const request = FetchAgentsRequestMessageSchema.parse(inner);
         reply({ type: "session", message: { type: "fetch_agents_response", payload: { requestId, ...directory(Boolean(request.page?.cursor)) } } });
+        return;
+      }
+      if (inner.type === "fetch_agent_request" && fetchOne) {
+        reply({ type: "session", message: { type: "fetch_agent_response", payload: { requestId, ...fetchOne(String(inner.agentId)) } } });
         return;
       }
       if (inner.type === "create_agent_request") {

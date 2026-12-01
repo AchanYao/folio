@@ -25,6 +25,8 @@ export type RawAgentSnapshot = {
   updatedAt?: string;
   background?: boolean;
   workspaceId?: string | null;
+  persistence?: { sessionId?: string } | null;
+  providerUnavailable?: boolean;
   labels?: Record<string, string> | null;
   runtimeInfo?: { model?: string | null } | null;
 };
@@ -34,6 +36,8 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     ? (raw.status as NormalizedAgent["status"])
     : "unknown";
   const permissions = Array.isArray(raw.pendingPermissions) ? raw.pendingPermissions : [];
+  const resumable = raw.providerUnavailable === true || raw.persistence === null ? false
+    : raw.persistence === undefined ? undefined : Boolean(raw.persistence.sessionId?.trim());
   return {
     id: raw.id,
     title: raw.title ?? null,
@@ -60,6 +64,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
     background: Boolean(raw.background),
     workspaceId: raw.workspaceId ?? null,
+    ...(resumable === undefined ? {} : { resumable }),
     ...(raw.labels && typeof raw.labels === "object" ? { labels: { ...raw.labels } } : {}),
   };
 }

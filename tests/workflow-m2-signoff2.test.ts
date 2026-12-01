@@ -837,7 +837,6 @@ describe("workflow M2 signoff probes", () => {
       error: null,
       created_at: "2001-01-01T00:00:00.000Z",
     });
-    await desk.engine.close();
     const create = session.createAgent.bind(session);
     let releaseFirst = () => {};
     const firstGate = new Promise<void>((resolve) => {
@@ -849,9 +848,9 @@ describe("workflow M2 signoff probes", () => {
       await firstGate;
       return agent;
     };
-    const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
-      await engine.start();
+      // The HTTP route and the event launcher must use the same live engine.
+      await desk.engine.reconcileAfterConnect();
       await until(() => session.creates.length === 1);
       expect(desk.store.getExternalEvent("evt_i6_phase")?.start_status).toBe("launching");
       const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
@@ -869,7 +868,6 @@ describe("workflow M2 signoff probes", () => {
       expect(event?.error ?? null).toBeNull();
     } finally {
       releaseFirst();
-      await engine.close();
     }
   });
 

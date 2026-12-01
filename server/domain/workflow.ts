@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
-import type { AcceptanceAction, ModelCandidate, ModelSwitchEvent } from "@shared/types.js";
+import type { AcceptanceAction, ModelCandidate, ModelSwitchEvent, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { hashToken, newId } from "../crypto.js";
@@ -43,13 +43,19 @@ const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
 const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
 const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
 const TITLE_UNITS = 180;
+const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
+  archived: "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
+  missing: "远端代理已不存在，原会话不可继续。请打回当前或更早阶段重做。",
+  not_resumable: "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
+  invalid_workspace: "原运行所在工作区无效。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
+};
 
 type WorkspacePlacement =
   | { mode: "local" }
   | { mode: "branch-off" }
   | { mode: "reuse"; workspaceId: string; connectionId: string; endpointGeneration: number }
-  | { mode: "unreachable"; error: string }
-  | { mode: "fail"; error: string };
+  | { mode: "unverified"; error: string; unreachable: boolean }
+  | { mode: "fail"; error: string; workspaceInvalid?: true };
 
 function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string) {
   if (placement.mode !== "reuse") return { workspace_creation_nonce: nonce, cwd };
@@ -1389,8 +1395,7 @@ export class WorkflowEngine {
         if (this.stopped) return;
         const fresh = this.observedRun(run.id);
         if (!fresh || !this.ownsObservation(fresh, ticket) || this.watches.get(run.id)?.serial !== serial) return;
-        this.markUnreachable(fresh, answer.reason);
-        this.observations.retry(run.id, this.directoryRetryMs);
+        this.holdForRecovery(fresh, answer.reason, answer.unreachable);
       });
     } else {
       await this.onTerminal(ticket, answer.value, serial);
@@ -1416,20 +1421,23 @@ export class WorkflowEngine {
         return;
       }
       if (!answer.ok) {
-        this.markUnreachable(run, answer.reason);
+        this.holdForRecovery(run, answer.reason, answer.unreachable);
+        return;
+      }
+      const agent = answer.value;
+      const directory = this.bridge.cachedAgent(ticket.connectionId, ticket.agentId);
+      if (agent && directory && agent.updatedAt < directory.updatedAt) {
+        // A current request can still return a snapshot older than one already received.
         this.observations.retry(run.id, this.directoryRetryMs);
         return;
       }
       this.observations.clearRetry(run.id);
-      const agent = answer.value;
-      const ended = !agent ? "远端代理已不存在。" : agent.archivedAt ? "远端代理已归档。" : agent.status === "closed" ? "远端代理已关闭。" : null;
-      if (ended || !agent) {
-        this.clearUnreachable(run, ended ?? "远端代理已不存在。");
-        this.failRun(run, ended ?? "远端代理已不存在。");
-        return;
-      }
+      if (!agent) return this.failSession(run, "missing");
+      if (agent.archivedAt) return this.failSession(run, "archived");
+      if (agent.status === "closed" && agent.resumable === false) return this.failSession(run, "not_resumable");
       settlesStart = run.status === "starting";
-      this.clearUnreachable(run, agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
+      this.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
+        : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
         : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
       this.observations.accept(ticket, agent);
       if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
@@ -1438,8 +1446,10 @@ export class WorkflowEngine {
         this.resumeRun(run, false);
         this.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
         this.follow(run.id);
+      } else if (agent.status === "closed") {
+        this.parkIdle(run, true);
       } else if (agent.status === "idle") {
-        if (run.status !== "awaiting_delivery" || run.error) this.parkIdle(run);
+        if (run.status !== "awaiting_delivery" || run.paseo_unreachable_at) this.parkIdle(run);
       } else if (agent.status === "error") {
         receipt = { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null };
       } else {
@@ -1479,8 +1489,7 @@ export class WorkflowEngine {
     const answer = await this.observations.directory(connectionId);
     if (this.stopped || !this.runIsCurrent(run.id, "starting", run.candidate_index)) return;
     if (!answer.ok) {
-      this.markUnreachable(this.store.getStageRun(run.id) ?? run, answer.reason);
-      this.observations.retry(run.id, this.directoryRetryMs);
+      this.holdForRecovery(this.store.getStageRun(run.id) ?? run, answer.reason, answer.unreachable);
       return;
     }
     const fresh = this.store.getStageRun(run.id) ?? run;
@@ -1637,7 +1646,13 @@ export class WorkflowEngine {
       return false;
     }
     if (outcome.kind !== "accepted") {
-      if (current) this.handleCreateFailure(run, outcome, token, placement);
+      if (current && !this.stopped) {
+        if (outcome.kind === "rejected" && !this.observations.currentConnection(connectionId, generation)) {
+          this.observations.retry(run.id, this.directoryRetryMs);
+        } else {
+          this.handleCreateFailure(run, outcome, token, placement);
+        }
+      }
       return false;
     }
     const created = outcome.value;
@@ -1697,12 +1712,12 @@ export class WorkflowEngine {
       const hinted = run.paseo_agent_id || !pending.oldAgentId ? run : { ...run, paseo_agent_id: pending.oldAgentId };
       const placement = await this.resolveSharedWorkspace(task, stage, hinted);
       if (!this.runIsCurrent(run.id, "starting", expectedIndex)) return;
-      if (placement.mode === "unreachable") {
-        this.holdForRecovery(this.store.getStageRun(run.id) ?? run, placement.error);
+      if (placement.mode === "unverified") {
+        this.holdForRecovery(this.store.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
         return;
       }
       if (placement.mode === "fail") {
-        this.failRun(this.store.getStageRun(run.id) ?? run, placement.error);
+        this.failWorkspacePlacement(this.store.getStageRun(run.id) ?? run, placement);
         return;
       }
       const connectionId = placement.mode === "reuse" ? placement.connectionId : run.connection_id;
@@ -1781,14 +1796,14 @@ export class WorkflowEngine {
       return;
     }
     const placement = await this.resolveSharedWorkspace(task, stage, fresh);
-    if (placement.mode === "unreachable") {
+    if (placement.mode === "unverified") {
       if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return;
       this.deferredTokens.set(fresh.id, token);
-      this.holdForRecovery(this.store.getStageRun(fresh.id) ?? fresh, placement.error);
+      this.holdForRecovery(this.store.getStageRun(fresh.id) ?? fresh, placement.error, placement.unreachable);
       return;
     }
     if (placement.mode === "fail") {
-      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(this.store.getStageRun(fresh.id) ?? fresh, placement.error);
+      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failWorkspacePlacement(this.store.getStageRun(fresh.id) ?? fresh, placement);
       return;
     }
     const connectionId = placement.mode === "reuse" ? placement.connectionId : fresh.connection_id;
@@ -1838,6 +1853,13 @@ export class WorkflowEngine {
 
   private handleCreateFailure(run: StageRunRow, outcome: { kind: "rejected" | "not_sent" | "unknown"; reason: string }, token: string, placement: WorkspacePlacement): void {
     if (outcome.kind === "rejected") {
+      // The pinned SDK also turns negative create replies into plain Errors.
+      // An arbitrary create rejection does not establish that the workspace is gone.
+      if ((placement.mode === "reuse" || placement.mode === "branch-off")
+        && /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(outcome.reason)) {
+        this.failSession(run, "invalid_workspace", outcome.reason);
+        return;
+      }
       const workspaceRestoreSuggested = placement.mode === "reuse"
         && this.store.getTask(run.task_id)?.archive_workspace_on_workflow_complete === 1;
       this.failRun(run, outcome.reason, workspaceRestoreSuggested);
@@ -1852,8 +1874,8 @@ export class WorkflowEngine {
     this.holdForRecovery(run, outcome.reason);
   }
 
-  private holdForRecovery(run: StageRunRow, reason: string): void {
-    this.markUnreachable(run, reason);
+  private holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {
+    if (unreachable) this.markUnreachable(run, reason);
     this.observations.retry(run.id, this.directoryRetryMs);
   }
 
@@ -1900,8 +1922,9 @@ export class WorkflowEngine {
       const target = this.observationTarget(run);
       if (!target) continue;
       const agent = byId.get(target.agentId);
-      const terminal = !agent ? "missing" : agent.archivedAt ? `archived:${agent.archivedAt}` : agent.status === "closed" ? "closed" : null;
-      const key = terminal ? `${generation}:${terminal}` : null;
+      const needsCheck = !agent ? "missing" : agent.archivedAt ? `archived:${agent.archivedAt}`
+        : agent.status === "closed" ? (agent.resumable === false ? "not_resumable" : "closed") : null;
+      const key = needsCheck ? `${generation}:${needsCheck}` : null;
       if (key && this.directoryTerminal.get(run.id) !== key) {
         this.directoryTerminal.set(run.id, key);
         void this.observations.verify(target, !first);
@@ -1945,7 +1968,7 @@ export class WorkflowEngine {
         if (isQuotaOrRateLimitError(agent.lastError) && !this.quotaFailureIsCurrent(run, agent)) continue;
         void this.onTerminal(
           ticket,
-          { status: "error", error: agent.lastError ?? "运行失败。", lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
+          { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
           null,
           true,
           note,
@@ -1971,7 +1994,7 @@ export class WorkflowEngine {
       if (isQuotaOrRateLimitError(agent.lastError) && !this.quotaFailureIsCurrent(run, agent)) return true;
       void this.onTerminal(
         ticket,
-        { status: "error", error: agent.lastError ?? "运行失败。", lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
+        { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
         null,
         true,
         note,
@@ -2040,15 +2063,15 @@ export class WorkflowEngine {
           this.consumeAgentError(run, errorText ?? "");
           this.rememberBaseline(run, errorText ?? "");
           if (run.status !== "running") this.resumeRun(run, false);
-          await this.switchModel(run, errorText ?? "429", safeLast);
+          await this.switchModel(run, ticket, errorText ?? "429", safeLast);
           return;
         }
-        this.parkExecutionError(run, errorText ?? "运行失败。");
+        this.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
       }
     });
   }
 
-  private async switchModel(run: StageRunRow, reason: string, lastMessage: string | null): Promise<void> {
+  private async switchModel(run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null): Promise<void> {
     const secrets = this.bridge.knownSecrets();
     reason = redactSensitiveText(reason, secrets);
     lastMessage = lastMessage ? redactSensitiveText(lastMessage, secrets) : null;
@@ -2077,7 +2100,7 @@ export class WorkflowEngine {
     );
     const stillOnEndpoint = (): boolean => {
       if (!still("running")) return false;
-      if (this.runOnCurrentEndpoint(run)) return true;
+      if (this.runOnCurrentEndpoint(run)) return this.ownsObservation(run, ticket);
       this.markUnreachable(this.store.getStageRun(run.id) ?? run, RETARGETED_RUN);
       return false;
     };
@@ -2113,12 +2136,12 @@ export class WorkflowEngine {
     if (mode === "respawn") {
       const placement = await this.resolveSharedWorkspace(task, stage, run);
       if (!stillOnEndpoint()) return;
-      if (placement.mode === "unreachable") {
-        this.holdForRecovery(this.store.getStageRun(run.id) ?? run, placement.error);
+      if (placement.mode === "unverified") {
+        this.holdForRecovery(this.store.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
         return;
       }
       if (placement.mode === "fail") {
-        this.failRun(run, placement.error);
+        this.failWorkspacePlacement(run, placement);
         return;
       }
       const connectionId = placement.mode === "reuse" ? placement.connectionId : run.connection_id;
@@ -2215,14 +2238,23 @@ export class WorkflowEngine {
     this.followCreated(run.id);
   }
 
-  private parkIdle(run: StageRunRow): void {
+  private parkIdle(run: StageRunRow, collected = false): void {
+    const alreadyParked = run.status === "awaiting_delivery" && !run.paseo_unreachable_at;
+    if (alreadyParked && (!collected || run.paseo_runtime_collected)) return;
     const now = this.stamp();
     const task = this.store.getTask(run.task_id);
     this.tracked.delete(run.id);
-    this.store.updateStageRun(run.id, { status: "awaiting_delivery", error: null, updated_at: now });
-    this.store.updateTask(run.task_id, { workflow_state: "awaiting_delivery", ...(task && !this.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
-    if (task) void this.drainWaitingSlots(task.project_id);
+    this.store.transaction(() => {
+      this.store.updateStageRun(run.id, { status: "awaiting_delivery", error: run.status === "awaiting_delivery" ? run.error : null,
+        ...(collected ? { paseo_runtime_collected: 1 } : {}), updated_at: now });
+      this.store.updateTask(run.task_id, { workflow_state: "awaiting_delivery", ...(task && !this.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
+      if (collected && !run.paseo_runtime_collected) {
+        this.activity(run.task_id, { kind: "system", name: "Folio" }, "paseo_runtime_collected", "远端代理进程已闲置回收，原会话保留。可在 Paseo 继续对话，或在 Folio 里通过或打回。");
+      } else if (!collected) {
+        this.activity(run.task_id, { kind: "system", name: "Folio" }, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
+      }
+    });
+    if (task && !alreadyParked) void this.drainWaitingSlots(task.project_id);
   }
 
   private parkExecutionError(run: StageRunRow, error: string): void {
@@ -2328,7 +2360,17 @@ export class WorkflowEngine {
     return label === nonce;
   }
 
-  private failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false): void {
+  private failSession(run: StageRunRow, reason: PaseoSessionFailure, error = SESSION_FAILURE[reason]): void {
+    this.clearUnreachable(run, "查证确认原运行不可继续。");
+    this.failRun(run, error, reason === "invalid_workspace", reason);
+  }
+
+  private failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void {
+    if (placement.workspaceInvalid) this.failSession(run, "invalid_workspace", placement.error);
+    else this.failRun(run, placement.error);
+  }
+
+  private failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false, sessionFailure?: PaseoSessionFailure): void {
     const safe = redactSensitiveText(error, this.bridge.knownSecrets());
     const now = this.stamp();
     const current = this.store.getStageRun(run.id);
@@ -2343,7 +2385,8 @@ export class WorkflowEngine {
     ) {
       this.store.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
     }
-    this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0, finished_at: now, updated_at: now });
+    this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
+      paseo_session_failure: sessionFailure ?? null, finished_at: now, updated_at: now });
     this.advanceTurnGeneration(current.id);
     this.store.revokeRunTokens(current.id, now);
     this.store.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
@@ -2373,12 +2416,12 @@ export class WorkflowEngine {
     const source = this.workspaceSourceRun(task.id, owner, run);
     if (!source) {
       if (role.role === "owner") return { mode: "branch-off" };
-      return { mode: "fail", error: `找不到前序 worktree：同项目阶段『${owner.name}』还没有建过代理` };
+      return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：同项目阶段『${owner.name}』还没有建过代理` };
     }
     const connectionId = source.connection_id;
     if (!connectionId) return { mode: "fail", error: "阶段缺少 Paseo 连接、工作目录或模型。" };
     const connection = this.store.getConnection(connectionId);
-    const retargeted = { mode: "fail", error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
+    const retargeted = { mode: "fail", workspaceInvalid: true, error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
     if (!sameEndpoint(source, connection)) return retargeted;
     const endpointGeneration = connection.endpoint_generation;
     if (source.paseo_workspace_id) return { mode: "reuse", workspaceId: source.paseo_workspace_id, connectionId, endpointGeneration };
@@ -2386,17 +2429,17 @@ export class WorkflowEngine {
     const agentId = source.paseo_agent_id;
     const answer = agentId ? await this.observations.inspect(connectionId, agentId) : null;
     if (!sameEndpoint(source, this.store.getConnection(connectionId))) return retargeted;
-    if (answer && !answer.ok) return { mode: "unreachable", error: answer.reason };
+    if (answer && !answer.ok) return { mode: "unverified", error: answer.reason, unreachable: answer.unreachable };
     const inspected = answer?.value ?? null;
     return this.store.transaction<WorkspacePlacement>(() => {
       const latest = this.store.getConnection(connectionId);
       if (!sameEndpoint(source, latest)) return retargeted;
       const workspaceId = inspected?.workspaceId?.trim();
-      if (!workspaceId) return { mode: "fail", error: `找不到前序 worktree：阶段『${owner.name}』的代理 ${agentId ?? ""} 没有 workspace` };
+      if (!workspaceId) return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：阶段『${owner.name}』的代理 ${agentId ?? ""} 没有 workspace` };
       const current = this.store.getStageRun(source.id);
       if (!current || !sameEndpoint(current, latest)
         || (current.paseo_agent_id ?? parsePendingSwitch(current.pending_switch_json)?.oldAgentId) !== agentId) {
-        return { mode: "fail", error: `阶段『${owner.name}』的 worktree 来源已变更。` };
+        return { mode: "fail", workspaceInvalid: true, error: `阶段『${owner.name}』的 worktree 来源已变更。` };
       }
       const boundId = current.paseo_workspace_id || workspaceId;
       if (!current.paseo_workspace_id) {
@@ -3001,7 +3044,7 @@ export class WorkflowEngine {
       if (!freshRun || !freshTask || freshTask.current_run_id !== freshRun.id || freshRun.auto_reject_parked === 1) return;
       // 人工在看板上标的受阻只写 status。目录重新 running，以及权限把 workflow_state 写成 blocked 后再恢复，都不能把这次受阻清掉。
       const humanHeld = this.humanBlockHeld(freshTask);
-      this.store.updateStageRun(freshRun.id, { status: "running", error: null, updated_at: now });
+      this.store.updateStageRun(freshRun.id, { status: "running", error: null, paseo_runtime_collected: 0, updated_at: now });
       this.store.updateTask(freshTask.id, {
         workflow_state: "running",
         ...(humanHeld ? {} : { status: "in_progress" as const }),

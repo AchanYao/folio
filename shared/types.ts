@@ -134,6 +134,8 @@ export type NormalizedAgent = {
   updatedAt: string;
   background: boolean;
   workspaceId: string | null;
+  /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
+  resumable?: boolean;
   labels?: Record<string, string>;
 };
 
@@ -314,6 +316,8 @@ export type TaskStageDto = {
   updatedAt: string;
 };
 
+export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
+
 export type StageRunDto = {
   id: string;
   taskId: string;
@@ -333,6 +337,7 @@ export type StageRunDto = {
   deliveredBy: string | null;
   lastMessage: string | null;
   error: string | null;
+  paseoSessionFailure?: PaseoSessionFailure;
   workspaceRestoreSuggested?: boolean;
   startedAt: string;
   finishedAt: string | null;
