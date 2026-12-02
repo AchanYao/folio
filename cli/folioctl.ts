@@ -1,14 +1,13 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
-import { closeSync, createReadStream, createWriteStream, fchmodSync, openSync, realpathSync, type WriteStream } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, fchmodSync, openSync, type WriteStream } from "node:fs";
 import { chmod, link, rename, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -64,8 +63,9 @@ export type CliDeps = {
 };
 
 type Config = { baseUrl: string; token: string };
+const COMMAND_NAME = "folio attachment";
 
-export async function runCli(argv: string[], deps: CliDeps, name = "folioctl"): Promise<number> {
+export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const secrets = new Set<string>();
   remember(secrets, deps.env.FOLIO_TOKEN);
   remember(secrets, deps.env.DESK_TOKEN);
@@ -73,16 +73,16 @@ export async function runCli(argv: string[], deps: CliDeps, name = "folioctl"): 
   const stdout = guardingSink(deps.stdout, secrets);
   const safe: CliDeps = { ...deps, stdout, stderr };
   try {
-    return await dispatch(argv, safe, secrets, name);
+    return await dispatch(argv, safe, secrets);
   } catch (error) {
     stderr.write(`${error instanceof Error ? error.message : "失败"}\n`);
     return 1;
   }
 }
 
-async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>, name: string): Promise<number> {
+async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>): Promise<number> {
   const [command, ...rest] = argv;
-  const help = `用法:\n  ${name} ${UPLOAD_ARGS}\n  ${name} ${DOWNLOAD_ARGS} [-o|--output <path>] [--force]\n  ${name} --help\n${HELP_DETAILS}`;
+  const help = `用法:\n  ${COMMAND_NAME} ${UPLOAD_ARGS}\n  ${COMMAND_NAME} ${DOWNLOAD_ARGS} [-o|--output <path>] [--force]\n  ${COMMAND_NAME} --help\n${HELP_DETAILS}`;
   if (!command || command === "--help" || command === "-h" || command === "help") {
     deps.stdout.write(help);
     return 0;
@@ -101,7 +101,7 @@ async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>, nam
     const taskId = parsed.positionals[0];
     const filePath = parsed.positionals[1];
     if (!taskId || !filePath || parsed.positionals.length !== 2) {
-      deps.stderr.write(`用法: ${name} ${UPLOAD_ARGS}\n`);
+      deps.stderr.write(`用法: ${COMMAND_NAME} ${UPLOAD_ARGS}\n`);
       return 1;
     }
     return upload(deps, config, taskId, filePath, {
@@ -112,7 +112,7 @@ async function dispatch(argv: string[], deps: CliDeps, secrets: Set<string>, nam
   const taskId = parsed.positionals[0];
   const attachmentId = parsed.positionals[1];
   if (!taskId || !attachmentId || parsed.positionals.length !== 2) {
-    deps.stderr.write(`用法: ${name} ${DOWNLOAD_ARGS} [-o <path>] [--force]\n`);
+    deps.stderr.write(`用法: ${COMMAND_NAME} ${DOWNLOAD_ARGS} [-o <path>] [--force]\n`);
     return 1;
   }
   return download(deps, config, taskId, attachmentId, {
@@ -745,25 +745,14 @@ function errorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
-export function runAttachmentCommand(argv: string[], name: "folioctl" | "folio attachment"): Promise<number> {
+export function runAttachmentCommand(argv: string[]): Promise<number> {
   return runCli(argv, {
     env: process.env,
     cwd: process.cwd(),
     homedir: homedir(),
     stdout: sink(process.stdout),
     stderr: sink(process.stderr),
-  }, name);
-}
-
-if (launchedDirectly()) {
-  runAttachmentCommand(process.argv.slice(2), "folioctl").then(
-    (code) => {
-      process.exitCode = code;
-    },
-    () => {
-      process.exitCode = 1;
-    },
-  );
+  });
 }
 
 function sink(stream: NodeJS.WriteStream): CliSink {
@@ -778,20 +767,6 @@ function sink(stream: NodeJS.WriteStream): CliSink {
       stream.off(event, listener as () => void);
     },
   };
-}
-
-function launchedDirectly(): boolean {
-  const argvPath = process.argv[1];
-  if (!argvPath) return false;
-  try {
-    return realpathSync(argvPath) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    try {
-      return pathToFileURL(argvPath).href === import.meta.url;
-    } catch {
-      return false;
-    }
-  }
 }
 
 function declaredBodyLength(rangeHeader: string | null, lengthHeader: string | null): number | null | "conflict" {

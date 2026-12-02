@@ -133,7 +133,10 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     historySummary: store.taskHistoryCounts(task.id),
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
-      attachments: "使用 folioctl download；完整附件列表可按需读取全量上下文。",
+      attachments: "从已配置的 Folio 服务直接下载原始字节，携带 Authorization: Bearer <token>，不需要 Folio CLI 或本机站点。"
+        + "本任务：GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}。"
+        + "用阶段令牌读取一跳关联任务：GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}（本阶段任务 ID 在前）。"
+        + "各 ID 按路径段编码；完整附件列表可按需读取全量上下文。",
     },
     attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
     artifacts: store.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),

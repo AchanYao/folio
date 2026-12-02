@@ -20,7 +20,7 @@ Directory map:
 - `server/storage/` — Attachment storage backends (`attachments.ts`) and streaming multipart parser (`multipart.ts`).
 - `server/events/` — Pluggable external event adapters (`adapters.ts`), routing rules (`rules.ts`), internal event bus (`bus.ts`).
 - `client/src/` — React SPA (`app.tsx`), views (`views/` and `views/detail/`), reusable primitives (`components/ui/`), API client & helpers (`lib/`), stylesheet (`styles.css`). Path aliases: `@/*` -> `client/src/*`, `@shared/*` -> `shared/*`.
-- `cli/` — `folioctl` (`folioctl.ts`, streaming attachment upload/download), legacy worker CLI (`desk.ts`), stdio MCP proxy (`mcp.ts`, `mcp-tools.ts`).
+- `cli/` — site control (`folio.ts`), legacy worker CLI (`desk.ts`), stdio MCP proxy (`mcp.ts`, `mcp-tools.ts`).
 - `tests/` — Vitest suites (`*.test.ts`, `*.test.tsx`) + `helpers.ts` (`FakeSession`, `boot`, `login`, `authed`).
 - `docs/` — Demo screenshots and shared design tokens.
 - `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md` — MIT license (Folio contributors), contribution, and private vulnerability reporting. No personal contact address.
@@ -37,7 +37,6 @@ npm run lint         # eslint .
 npm test             # vitest run (all tests, fileParallelism: false)
 npm run check        # typecheck && lint && test && build
 npx vitest run tests/<file>.test.ts  # Targeted test run
-npm run folioctl -- --help           # Attachment CLI
 npm run desk -- <args>               # Legacy task_worker CLI
 npm run mcp                          # Stdio MCP adapter
 ```
@@ -76,10 +75,10 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
    - In-task `blockers` records are removed; keep board `blocked` status, `workflow_state=blocked`, and cross-task `task_links(blocks)`.
    - Stage agent task-body editing (`title`, `description`, `acceptanceCriteria`) requires `allow_agent_edit_task` on the stage, an open `folio_run_`, and a non-empty `reason`, and appends a full un-truncated audit comment.
 
-4. **Attachments & `folioctl`**
-   - Attachment data plane is streaming multipart (`busboy`, 25 MiB cap, HTTP 413 `too_large`) over HTTP and `cli/folioctl` — do not reintroduce JSON/MCP base64 upload.
+4. **Attachment HTTP data plane**
+   - Use direct Agent HTTP for attachment uploads and downloads, without a Folio CLI or local site. See [task attachment routes](README.md#upload-and-download-task-attachments). Upload streams one nonempty `file` part (`busboy`, 25 MiB cap, HTTP 413 `too_large`); download streams raw bytes, including one-hop reads with a stage token. Do not reintroduce JSON/MCP base64 upload.
    - Storage backends: `local` (default) and `s3` (`FOLIO_ATTACHMENT_STORAGE`). Maintain 410 backend-switch protection and persistent pending-delete drain queue.
-   - `folioctl` inside a stage (`FOLIO_TASK_ID` / `FOLIO_STAGE_RUN_ID` present): if `FOLIO_TOKEN` is set, use only `FOLIO_BASE_URL` + `FOLIO_TOKEN`; if unset, fall back as a pair to personal config (`~/.config/folio/config.json` / `FOLIO_CONFIG_PATH`) and ignore `FOLIO_BASE_URL` / `DESK_*`.
+   - Inside a stage (`FOLIO_TASK_ID` / `FOLIO_STAGE_RUN_ID` present): if `FOLIO_TOKEN` is set, use only `FOLIO_BASE_URL` + `FOLIO_TOKEN`; otherwise use the personal config pair and ignore the stage address and `DESK_*`. Outside stages, prefer `FOLIO_*` to `DESK_*` and read personal config only to fill missing fields. Never read site credentials, guess a local site, retry with a different token, or log bearer credentials.
 
 5. **Database & Migrations**
    - `server/db.ts` owns all SQLite schema definitions and idempotent startup migrations. Keep migrations safe for existing databases (preserve/archive user data where specified, use transactions for multi-step mutations).

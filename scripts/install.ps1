@@ -25,14 +25,19 @@
       @(Get-FolioPathExtensions $pathExt) + @('.com', '.exe', '.bat', '.cmd', '.ps1', '') | Select-Object -Unique
     }
 
+    function Get-FolioLauncherDigest([string]$text) {
+      $sha = [Security.Cryptography.SHA256]::Create()
+      try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '') }
+      finally { $sha.Dispose() }
+    }
+
     function Assert-FolioCommandDirectory([string]$bin, [hashtable]$wrappers, [string]$binding, [string[]]$extensions) {
       $launcherName = 'folio-launch.mjs'
       $launcherPath = Join-Path $bin $launcherName
       $expected = @{}
-      foreach ($name in @('folio', 'folioctl')) {
-        foreach ($extension in $extensions) { $expected[$name + $extension] = $true }
-      }
+      foreach ($extension in $extensions) { $expected['folio' + $extension] = $true }
       $entries = @{}
+      $version = $null
       foreach ($item in (Get-ChildItem -LiteralPath $bin -Force)) { $entries[$item.Name] = $item }
       foreach ($name in $entries.Keys) {
         if ($name -ne $launcherName -and -not $expected.ContainsKey($name)) { continue }
@@ -44,25 +49,36 @@
           if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName)) -cne
               [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($wrappers[$name]))) { throw $conflict }
         } elseif ($name -eq $launcherName) {
-          # v1 is kept across upgrades. Check the full baseline body, not a
-          # marker an unrelated or modified launcher could carry. Read as
-          # Node's UTF-8, not ReadAllText's BOM-detected UTF-16/UTF-32.
+          # Verify the full bound body, not a marker. Decode as Node's UTF-8,
+          # not ReadAllText's BOM-detected UTF-16/UTF-32.
           $utf8 = [Text.UTF8Encoding]::new($false, $true)
           try { $text = $utf8.GetString([IO.File]::ReadAllBytes($launcherPath)) }
           catch { throw $conflict }
           if ($text.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { $text = $text.Substring(1) }
           $text = $text.Replace("`r`n", "`n")
-          $prefix = "// Folio-managed Windows launcher v1: $binding`n"
           $boundLine = 'const installDir = Buffer.from("' + $binding + '", "base64").toString("utf8");'
-          if (-not $text.StartsWith($prefix, [StringComparison]::Ordinal) -or -not $text.Contains($boundLine)) { throw $conflict }
-          $template = $text.Substring($prefix.Length).Replace($boundLine, $boundLine.Replace($binding, '__FOLIO_INSTALL_DIR_BASE64__'))
-          $sha = [Security.Cryptography.SHA256]::Create()
-          try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($template))).Replace('-', '') }
-          finally { $sha.Dispose() }
-          # SHA-256 of cli/windows-launch.mjs (v1), with LF newlines.
-          if ($digest -ne 'fb6e56fde7f9a4c4ed99294ae73de254c02e424d31b268fe2acaf45f3debee5e') { throw $conflict }
+          if (-not $text.Contains($boundLine)) { throw $conflict }
+          foreach ($candidate in @('v1', 'v2')) {
+            $prefix = "// Folio-managed Windows launcher ${candidate}: $binding`n"
+            if (-not $text.StartsWith($prefix, [StringComparison]::Ordinal)) { continue }
+            $template = $text.Substring($prefix.Length).Replace($boundLine, $boundLine.Replace($binding, '__FOLIO_INSTALL_DIR_BASE64__'))
+            if ((Get-FolioLauncherDigest $template) -eq $launcherDigests[$candidate]) { $version = $candidate }
+            break
+          }
+          if (-not $version) { throw $conflict }
         } else { throw $conflict }
       }
+      return $version
+    }
+
+    function Find-FolioLegacyWrapper([string]$bin, [string]$legacyBody) {
+      $item = Get-Item -LiteralPath (Join-Path $bin 'folioctl.cmd') -Force -ErrorAction SilentlyContinue
+      if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+      $expected = [Text.Encoding]::ASCII.GetBytes($legacyBody)
+      if ($item.Length -ne $expected.Length) { return $false }
+      try {
+        return [Convert]::ToBase64String([IO.File]::ReadAllBytes($item.FullName)) -ceq [Convert]::ToBase64String($expected)
+      } catch { return $false }
     }
 
     function Find-FolioPathCandidate([string]$bin, [string]$searchPath, [string[]]$extensions) {
@@ -106,11 +122,21 @@
     $release = Join-Path $releases $releaseName
     $current = Join-Path $installDir 'current'
     $next = Join-Path $installDir ('.current.' + $releaseName)
+    $currentBackup = $next + '.previous'
     $launcher = Join-Path $bin 'folio-launch.mjs'
+    $nextLauncher = Join-Path $bin ('.launcher.' + $releaseName)
+    $launcherBackup = $nextLauncher + '.previous'
+    # SHA-256 of the known cli/windows-launch.mjs bodies (LF newlines).
+    $launcherDigests = @{
+      v1 = 'fb6e56fde7f9a4c4ed99294ae73de254c02e424d31b268fe2acaf45f3debee5e'
+      v2 = '0d8bc8e9909d0762d8dfcb549e12891930ce0715dd03e89c1ccb4ff4757d2836'
+    }
     $archive = $null
     $binLock = $null
     $created = @()
     $active = $false
+    $launcherReplaced = $false
+    $retired = $false
     try {
       # Different release roots may share FOLIO_BIN_DIR. Hold the command
       # directory lock across the ownership check and pointer publication.
@@ -118,14 +144,14 @@
       catch { throw 'Cannot lock the Folio command directory. Wait for any other installer, check permissions, or choose another FOLIO_BIN_DIR.' }
       $wrapperMarker = '@rem Folio-managed Windows command v1'
       $binding = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($installDir))
-      $launcherMarker = '// Folio-managed Windows launcher v1: ' + $binding
+      $launcherMarker = '// Folio-managed Windows launcher v2: ' + $binding
       $extensions = @(Get-FolioCommandExtensions $env:PATHEXT)
-      $wrappers = @{}
-      foreach ($name in @('folio', 'folioctl')) {
-        $body = @($wrapperMarker, '@echo off', 'setlocal DisableDelayedExpansion', ('node.exe "%~dp0folio-launch.mjs" ' + $name + ' %*'), 'exit /b %errorlevel%', '') -join "`r`n"
-        $wrappers["$name.cmd"] = $body
-      }
-      Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
+      $wrappers = @{ 'folio.cmd' = @($wrapperMarker, '@echo off', 'setlocal DisableDelayedExpansion', 'node.exe "%~dp0folio-launch.mjs" folio %*', 'exit /b %errorlevel%', '') -join "`r`n" }
+      $legacyBody = $wrappers['folio.cmd'].Replace('folio %*', 'folioctl %*')
+      $before = Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
+      # v2 never wrote folioctl.cmd. Do not claim a previously unowned
+      # byte-identical wrapper on a later reinstall just because v2 is present.
+      $ownsLegacy = $before -eq 'v1' -and (Find-FolioLegacyWrapper $bin $legacyBody)
       if ((Test-Path -LiteralPath $current) -and [IO.File]::ReadAllText($current).Trim() -cnotmatch '^release\.[0-9a-f]{32}$') {
         throw 'The install directory has an unmanaged current pointer. Choose a different FOLIO_INSTALL_DIR.'
       }
@@ -181,11 +207,12 @@
       if ((Get-Item -LiteralPath (Join-Path $release 'dist\client\index.html')).Length -le 0) { throw 'Build did not produce dist/client/index.html.' }
       $launcherSource = Join-Path $release 'cli\windows-launch.mjs'
       if (-not (Test-Path -LiteralPath $launcherSource -PathType Leaf)) { throw 'This source revision does not support the Windows installer.' }
-      # Launcher v1 persists across upgrades: keep the `current` pointer format
-      # and release-relative cli/*.mjs entry points compatible with old launchers.
-      Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
-      if (-not (Test-Path -LiteralPath $launcher)) {
-        $body = $launcherMarker + "`r`n" + [IO.File]::ReadAllText($launcherSource).Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
+      $template = [IO.File]::ReadAllText($launcherSource).Replace("`r`n", "`n")
+      if ((Get-FolioLauncherDigest $template) -ne $launcherDigests['v2']) { throw 'The source does not contain the expected Windows launcher.' }
+      $launcherVersion = Assert-FolioCommandDirectory $bin $wrappers $binding $extensions
+      if ($launcherVersion -ne $before) { throw 'The Windows launcher changed during installation.' }
+      $body = $launcherMarker + "`n" + $template.Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
+      if (-not $launcherVersion) {
         $file = [IO.File]::Open($launcher, 'CreateNew', 'Write', 'None')
         $created += $launcher
         try {
@@ -205,24 +232,52 @@
       # Atomic same-volume commit, without an admin/developer-mode symlink or
       # deleting old releases that an already-running server still uses.
       [IO.File]::WriteAllText($next, $releaseName)
-      if ([IO.File]::Exists($current)) { [IO.File]::Replace($next, $current, [NullString]::Value) }
+      if ($launcherVersion -eq 'v1') {
+        # Both launchers understand the same current pointer and cli/folio.mjs.
+        # Retain v1 for rollback if publishing the release pointer fails.
+        [IO.File]::WriteAllText($nextLauncher, $body)
+        [IO.File]::Replace($nextLauncher, $launcher, $launcherBackup)
+        $launcherReplaced = $true
+      }
+      if ([IO.File]::Exists($current)) {
+        if ($ownsLegacy) { [IO.File]::Replace($next, $current, $currentBackup) }
+        else { [IO.File]::Replace($next, $current, [NullString]::Value) }
+      }
       else { [IO.File]::Move($next, $current) }
       $active = $true
-    } finally {
-      if ($archive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
-      Remove-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
-      if (-not $active) {
-        foreach ($file in $created) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
-        # Windows PowerShell 5.1's filesystem provider cannot recursively
-        # delete every path created by npm (deep dependencies exceed MAX_PATH).
-        & $node -e 'require(''node:fs'').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })' -- $release
+      if ($ownsLegacy -and (Find-FolioLegacyWrapper $bin $legacyBody)) {
+        [IO.File]::Delete((Join-Path $bin 'folioctl.cmd'))
       }
-      if ($binLock) { $binLock.Dispose() }
-      $installLock.Dispose()
+      $retired = $true
+    } finally {
+      try {
+        if ($launcherReplaced -and -not $retired) {
+          # A locked legacy wrapper can fail cleanup even after current was
+          # published. Restore the old pair, but keep the release if it was
+          # ever visible: a process may already be using its files.
+          try {
+            if ($active) {
+              if ([IO.File]::Exists($currentBackup)) { [IO.File]::Replace($currentBackup, $current, [NullString]::Value) }
+              else { [IO.File]::Delete($current) }
+            }
+          } finally { [IO.File]::Replace($launcherBackup, $launcher, [NullString]::Value) }
+        }
+        if ($archive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $next, $currentBackup, $nextLauncher, $launcherBackup -Force -ErrorAction SilentlyContinue
+        if (-not $active) {
+          foreach ($file in $created) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+          # Windows PowerShell 5.1's filesystem provider cannot recursively
+          # delete every path created by npm (deep dependencies exceed MAX_PATH).
+          & $node -e 'require(''node:fs'').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })' -- $release
+        }
+      } finally {
+        if ($binLock) { $binLock.Dispose() }
+        $installLock.Dispose()
+      }
     }
 
     $installedCommand = Join-Path $bin 'folio.cmd'
-    Write-Host "Folio is installed. Commands: $installedCommand, $(Join-Path $bin 'folioctl.cmd')"
+    Write-Host "Folio is installed. Commands: $installedCommand"
     Write-Host ('Next (PowerShell): & ''' + $installedCommand.Replace("'", "''") + ''' start')
     Write-Host 'Reinstalling preserves your data. To load the new version, stop and start it using the installed command above.'
     $processConflict = Find-FolioPathConflict $bin $env:Path $env:PATHEXT

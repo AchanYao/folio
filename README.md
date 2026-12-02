@@ -22,7 +22,7 @@ Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and its compatibility command `folioctl` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
+The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
 
 ### Native Windows (no WSL)
 
@@ -34,7 +34,7 @@ In PowerShell, run as your normal Windows user:
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` and `folioctl.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
+Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
 
 Folio keeps daily data in `%USERPROFILE%\.folio\data`, independently of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the site CLI refuses unsafe ACLs instead of changing existing permissions. Rerun the same installer to upgrade or reinstall. The old release remains available to a running site until `folio stop` and `folio start`. The database, passphrase, connections and attachments are preserved.
 
@@ -90,15 +90,19 @@ For automation, `FOLIO_PLUGIN_ROOT`, `FOLIO_PLUGIN_DATA_DIR`, `FOLIO_PLUGIN_PORT
 
 ### Upload and download task attachments
 
-```text
-folio attachment upload tsk_example ./report.pdf
-folio attachment download tsk_example att_example -o ./report.pdf
-folio attachment --help
-```
+Use a streaming HTTP client directly against the configured Folio service. No Folio CLI or local Folio site is needed. Append the route to the configured HTTP(S) base URL, URL-encode each ID as a path segment, and send `Authorization: Bearer <token>` on the request. Do not follow redirects or transfer file bytes via MCP or JSON/base64.
 
-Attachments use a separately configured HTTP(S) service and bearer token, not the local site's data directory or login passphrase. You do not need to run `folio start`. Outside a stage, set `FOLIO_BASE_URL` and `FOLIO_TOKEN` (preferred over `DESK_URL` and `DESK_TOKEN`); missing values come from `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`), or the file at `FOLIO_CONFIG_PATH`. In a stage, an injected `FOLIO_TOKEN` is used only with `FOLIO_BASE_URL`. If the stage has no injected token, both values come from the personal config; stage address and legacy variables are ignored. Neither command reads `mcp_servers.json`.
+| Operation | Agent HTTP route |
+| --- | --- |
+| Upload | `POST /api/agent/v1/tasks/{taskId}/attachments` |
+| Download from the task | `GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}` |
+| Download from a directly linked task with a stage token | `GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}` (the stage's own task ID comes first) |
 
-Uploads print the attachment JSON. Use `-o -` for raw download bytes on stdout. Without `-o`, downloads save to the current directory and refuse to replace an existing file unless you pass `--force`. `folioctl upload` and `folioctl download` remain supported compatibility commands; existing stages, Skills, and scripts need no changes.
+Stream `multipart/form-data` with exactly one nonempty file part named `file`, with its filename and MIME type. Let the client set the multipart boundary. The limit is 25 MiB: expect `201` JSON with `attachment.id` and `attachment.sha256`, `400 bad_file` for an empty file, and `413 too_large` over the limit. For example, Node's `openAsBlob` and `FormData` let `fetch` stream a file-backed part. For downloads, accept a complete `200` and stream raw bytes to a safe destination; discard partial files and verify length or SHA-256 when available.
+
+- **In a stage** (`FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` is nonempty): if `FOLIO_TOKEN` is set, require `FOLIO_BASE_URL` and use that pair only. Otherwise use both `baseUrl` and `token` from personal config, ignoring the stage address and `DESK_*`.
+- **Outside a stage**: choose the address from `FOLIO_BASE_URL` then `DESK_URL`, and token from `FOLIO_TOKEN` then `DESK_TOKEN`. Only read personal config to fill missing values. Use `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`).
+- If configuration is missing or a request fails, do not read site credentials, browser cookies, or `mcp_servers.json`, guess a local site address, or retry with another identity. Keep tokens out of command arguments and logs; report HTTP status and a redacted error only.
 
 ### Coexisting with another `folio`
 

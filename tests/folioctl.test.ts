@@ -17,7 +17,6 @@ const SECRET = "folio-token-should-not-leak";
 const ADMIN_SECRET = "admin-config-token-should-not-leak";
 const MCP_SECRET = "mcp-token-should-not-leak";
 const LIMIT = 25 * 1024 * 1024;
-const CLI = path.resolve("cli/folioctl");
 const FOLIO = path.resolve("cli/folio");
 
 const roots: string[] = [];
@@ -110,7 +109,7 @@ describe("folioctl config", () => {
     expect(partial.text().err).not.toContain(SECRET);
     const ftp = ioFor(home, cwd, { FOLIO_BASE_URL: "ftp://files.example/folio", FOLIO_TOKEN: SECRET });
     expect(await runCli(["--help"], ftp.deps)).toBe(0);
-    expect(ftp.text().out).toContain("folioctl upload");
+    expect(ftp.text().out).toContain("folio attachment upload");
     expect(ftp.text().out).toContain("未注入 FOLIO_TOKEN");
     expect(ftp.text().out).not.toContain("不会改用个人配置");
     expect(ftp.text().out).not.toContain(SECRET);
@@ -874,7 +873,7 @@ describe("folioctl real process", () => {
     await cleanup(desk.root);
   });
 
-  it("routes both entry points to the same explicitly configured server without a local site", async () => {
+  it("routes folio attachment to the explicitly configured server without a local site", async () => {
     const home = await temp("folio-entry-parity-");
     const cwd = path.join(home, "outside #1");
     mkdirSync(cwd);
@@ -883,45 +882,40 @@ describe("folioctl real process", () => {
     const bytes = Buffer.concat([Buffer.from([0, 0xff]), Buffer.from(token)]);
     await writeFile(path.join(cwd, "-h"), bytes);
     const config = { ...tokenEnv(base, token), HOME: home, FOLIO_HOME: unrelated, DESK_DATA_DIR: unrelated, FOLIO_CONFIG_PATH: unrelated };
-    const entrypoints = [FOLIO, CLI];
     const fallback = await uninjectedStageEnv(cwd, base, token, taskId);
     await writeFile(path.join(home, "mcp_servers.json"), JSON.stringify({ folio: { url: base, token } }));
-    const invoke = (file: string, args: string[], env: NodeJS.ProcessEnv = config) =>
-      runProcess(cwd, env, file === CLI ? args : ["attachment", ...args], file);
-    for (const file of entrypoints) {
-      const help = await invoke(file, ["download", "--help"], { HOME: home, FOLIO_CONFIG_PATH: unrelated });
-      expect(help.code, help.stderr).toBe(0);
-      expect(help.stdout.toString()).toContain(`${file === CLI ? "folioctl" : "folio attachment"} download`);
-      const uploaded = await invoke(file, ["upload", "--filename", "--help", "--mime", "application/octet-stream", "--", taskId, "-h"]);
-      expect(uploaded.code, uploaded.stderr).toBe(0);
-      const attachment = attachmentOf(uploaded.stdout.toString());
-      expect(attachment).toMatchObject({ filename: "--help", mimeType: "application/octet-stream", sizeBytes: bytes.length,
-        sha256: createHash("sha256").update(bytes).digest("hex") });
-      const download = await invoke(file, ["download", taskId, attachment.id, "--output", "-"]);
-      expect(download.code, download.stderr).toBe(0);
-      expect(download.stdout).toEqual(bytes);
-      const denied = await invoke(file, ["download", taskId, attachment.id, "-o", "-"], { ...config, FOLIO_TOKEN: SECRET });
-      expect(denied.code).toBe(1);
-      expect(denied.stdout).toEqual(Buffer.alloc(0));
-      expect(denied.stderr).toContain("401");
-      expect(denied.stderr).not.toContain(SECRET);
-      const noConfig = await invoke(file, ["download", taskId, attachment.id], { HOME: home });
-      expect(noConfig.code).toBe(1);
-      expect(noConfig.stderr).toContain("缺少 Folio 地址或令牌");
-      for (const [label, credentials] of [
-        ["legacy env", { DESK_URL: base, DESK_TOKEN: token }],
-        ["mixed non-stage", { FOLIO_BASE_URL: base, FOLIO_CONFIG_PATH: fallback.FOLIO_CONFIG_PATH }],
-        ["injected stage", { ...fallback, FOLIO_BASE_URL: base, FOLIO_TOKEN: token, FOLIO_CONFIG_PATH: unrelated }],
-        ["uninjected stage", fallback],
-      ] as const) {
-        const transferred = await invoke(file, ["download", taskId, attachment.id, "-o", "-"], { HOME: home, ...credentials });
-        expect(transferred.code, `${label}: ${transferred.stderr}`).toBe(0);
-        expect(transferred.stdout, label).toEqual(bytes);
-      }
-      const dataFlag = await invoke(file, ["upload", taskId, "source", "--data-dir", unrelated]);
-      expect(dataFlag.code).toBe(1);
-      expect(dataFlag.stderr).toContain("不认识的参数：--data-dir");
+    const help = await runProcess(cwd, { HOME: home, FOLIO_CONFIG_PATH: unrelated }, ["download", "--help"]);
+    expect(help.code, help.stderr).toBe(0);
+    expect(help.stdout.toString()).toContain("folio attachment download");
+    const uploaded = await runProcess(cwd, config, ["upload", "--filename", "--help", "--mime", "application/octet-stream", "--", taskId, "-h"]);
+    expect(uploaded.code, uploaded.stderr).toBe(0);
+    const attachment = attachmentOf(uploaded.stdout.toString());
+    expect(attachment).toMatchObject({ filename: "--help", mimeType: "application/octet-stream", sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex") });
+    const download = await runProcess(cwd, config, ["download", taskId, attachment.id, "--output", "-"]);
+    expect(download.code, download.stderr).toBe(0);
+    expect(download.stdout).toEqual(bytes);
+    const denied = await runProcess(cwd, { ...config, FOLIO_TOKEN: SECRET }, ["download", taskId, attachment.id, "-o", "-"]);
+    expect(denied.code).toBe(1);
+    expect(denied.stdout).toEqual(Buffer.alloc(0));
+    expect(denied.stderr).toContain("401");
+    expect(denied.stderr).not.toContain(SECRET);
+    const noConfig = await runProcess(cwd, { HOME: home }, ["download", taskId, attachment.id]);
+    expect(noConfig.code).toBe(1);
+    expect(noConfig.stderr).toContain("缺少 Folio 地址或令牌");
+    for (const [label, credentials] of [
+      ["legacy env", { DESK_URL: base, DESK_TOKEN: token }],
+      ["mixed non-stage", { FOLIO_BASE_URL: base, FOLIO_CONFIG_PATH: fallback.FOLIO_CONFIG_PATH }],
+      ["injected stage", { ...fallback, FOLIO_BASE_URL: base, FOLIO_TOKEN: token, FOLIO_CONFIG_PATH: unrelated }],
+      ["uninjected stage", fallback],
+    ] as const) {
+      const transferred = await runProcess(cwd, { HOME: home, ...credentials }, ["download", taskId, attachment.id, "-o", "-"]);
+      expect(transferred.code, `${label}: ${transferred.stderr}`).toBe(0);
+      expect(transferred.stdout, label).toEqual(bytes);
     }
+    const dataFlag = await runProcess(cwd, config, ["upload", taskId, "source", "--data-dir", unrelated]);
+    expect(dataFlag.code).toBe(1);
+    expect(dataFlag.stderr).toContain("不认识的参数：--data-dir");
     expect(await readdir(home)).toEqual(expect.arrayContaining(["outside #1", "not-a-directory"]));
     expect(await readdir(home)).not.toContain(".folio");
   }, 15_000);
@@ -980,16 +974,16 @@ describe("folioctl real process", () => {
     expect(downloaded.stderr).not.toContain("Invalid JSON");
   });
 
-  it.each([[CLI, []], [FOLIO, ["attachment"]]] as const)("keeps every byte through %s when stdout is a slow pipe", async (file, prefix) => {
+  it("keeps every byte through folio attachment when stdout is a slow pipe", async () => {
     const cwd = await temp("folioctl-live-slow-");
     const payload = Buffer.alloc(2 * 1024 * 1024);
     for (let index = 0; index < payload.length; index += 1) payload[index] = index % 251;
     const source = path.join(cwd, "slow.bin");
     await writeFile(source, payload);
-    const uploaded = await runProcess(cwd, tokenEnv(base, token), [...prefix, "upload", taskId, source], file);
+    const uploaded = await runProcess(cwd, tokenEnv(base, token), ["upload", taskId, source]);
     expect(uploaded.code).toBe(0);
     const attachment = attachmentOf(uploaded.stdout.toString("utf8"));
-    const child = spawnCli([...prefix, "download", taskId, attachment.id, "-o", "-"], cwd, tokenEnv(base, token), undefined, file);
+    const child = spawnCli(["download", taskId, attachment.id, "-o", "-"], cwd, tokenEnv(base, token));
     const stderr = collect(child.stderr!).then((buf) => buf.toString("utf8"));
     const stdout = readSlow(child.stdout!, 8);
     const [bytes, err, code] = await Promise.all([stdout, stderr, exitCode(child)]);
@@ -1076,7 +1070,7 @@ describe("folioctl real process", () => {
     }
   });
 
-  it.each([[CLI, []], [FOLIO, ["attachment"]]] as const)("accepts exactly 25MiB through %s and reports too_large for one extra byte", async (file, prefix) => {
+  it("accepts exactly 25MiB through folio attachment and reports too_large for one extra byte", async () => {
     const cwd = await temp("folioctl-live-limit-");
     const exact = path.join(cwd, "exact.bin");
     const over = path.join(cwd, "over.bin");
@@ -1087,12 +1081,12 @@ describe("folioctl real process", () => {
     await overHandle.truncate(LIMIT + 1);
     await overHandle.close();
     const before = desk.store.listAttachments(taskId).length;
-    const uploaded = await runProcess(cwd, tokenEnv(base, token), [...prefix, "upload", taskId, exact], file);
+    const uploaded = await runProcess(cwd, tokenEnv(base, token), ["upload", taskId, exact]);
     expect(uploaded.code).toBe(0);
     const attachment = attachmentOf(uploaded.stdout.toString("utf8"));
     expect(attachment.sizeBytes).toBe(LIMIT);
     expect(attachment.sha256).toBe(createHash("sha256").update(Buffer.alloc(LIMIT)).digest("hex"));
-    const rejected = await runProcess(cwd, tokenEnv(base, token), [...prefix, "upload", taskId, over], file);
+    const rejected = await runProcess(cwd, tokenEnv(base, token), ["upload", taskId, over]);
     expect(rejected.code).not.toBe(0);
     expect(rejected.stderr).toContain("413");
     expect(rejected.stderr).toContain("too_large");
@@ -1508,13 +1502,13 @@ describe("folioctl review regressions", () => {
     mkdirSync(bin);
     const alias = path.join(tmpdir(), `folioctl-repo-alias-${process.pid}-${Date.now()}`);
     await symlink(path.resolve("."), alias);
-    const logicalScript = path.join(alias, "cli", "folioctl.ts");
+    const logicalScript = path.join(alias, "cli", "folio");
     expect(await realpath(logicalScript)).not.toBe(logicalScript);
-    await symlink(path.join(alias, "cli", "folioctl"), path.join(bin, "folioctl"));
+    await symlink(path.join(alias, "cli", "folio"), path.join(bin, "folio"));
     try {
-      const help = await runOnPath(bin, outside, {}, ["--help"]);
+      const help = await runOnPath(bin, outside, {}, ["attachment", "--help"]);
       expect(help.code).toBe(0);
-      expect(help.stdout.toString("utf8")).toContain("folioctl upload");
+      expect(help.stdout.toString("utf8")).toContain("folio attachment upload");
       expect(help.stdout.toString("utf8")).toContain("FOLIO_BASE_URL");
       expect(help.stdout.toString("utf8")).toContain("未注入 FOLIO_TOKEN");
       expect(help.stdout.toString("utf8")).not.toContain("不会改用个人配置");
@@ -1540,7 +1534,7 @@ describe("folioctl review regressions", () => {
         });
       });
       try {
-        const uploaded = await runOnPath(bin, outside, tokenEnv(server.url, SECRET), ["upload", "tsk", source]);
+        const uploaded = await runOnPath(bin, outside, tokenEnv(server.url, SECRET), ["attachment", "upload", "tsk", source]);
         expect(hits).toBe(1);
         expect(uploaded.code).toBe(0);
         expect(uploaded.stdout.toString("utf8")).toContain("att_alias");
@@ -1697,10 +1691,11 @@ async function uninjectedStageEnv(dir: string, realBase: string, realToken: stri
   };
 }
 
-function spawnCli(args: string[], cwd: string, env: NodeJS.ProcessEnv, umask?: number, file = CLI): ChildProcess {
+function spawnCli(args: string[], cwd: string, env: NodeJS.ProcessEnv, umask?: number): ChildProcess {
+  const argv = ["attachment", ...args];
   const command = umask === undefined
-    ? [file, ...args]
-    : ["-c", `umask ${(umask & 0o777).toString(8).padStart(3, "0")} && exec bash "$0" "$@"`, file, ...args];
+    ? [FOLIO, ...argv]
+    : ["-c", `umask ${(umask & 0o777).toString(8).padStart(3, "0")} && exec bash "$0" "$@"`, FOLIO, ...argv];
   const child = spawn("bash", command, {
     cwd,
     env: {
@@ -1716,8 +1711,8 @@ function spawnCli(args: string[], cwd: string, env: NodeJS.ProcessEnv, umask?: n
   return child;
 }
 
-function runProcess(cwd: string, env: NodeJS.ProcessEnv, args: string[], file = CLI): Promise<{ code: number; stdout: Buffer; stderr: string }> {
-  const child = spawnCli(args, cwd, env, undefined, file);
+function runProcess(cwd: string, env: NodeJS.ProcessEnv, args: string[]): Promise<{ code: number; stdout: Buffer; stderr: string }> {
+  const child = spawnCli(args, cwd, env);
   const stdout = collect(child.stdout!);
   const stderr = collect(child.stderr!);
   return Promise.all([stdout, stderr, exitCode(child)]).then(([out, err, code]) => ({
@@ -1728,7 +1723,7 @@ function runProcess(cwd: string, env: NodeJS.ProcessEnv, args: string[], file = 
 }
 
 function runOnPath(bin: string, cwd: string, env: NodeJS.ProcessEnv, args: string[]): Promise<{ code: number; stdout: Buffer; stderr: string }> {
-  const child = spawn("folioctl", args, {
+  const child = spawn("folio", args, {
     cwd,
     env: {
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,

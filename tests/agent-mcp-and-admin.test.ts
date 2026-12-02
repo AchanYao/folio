@@ -1,6 +1,12 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream, createWriteStream, openAsBlob } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools, tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
@@ -56,6 +62,134 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it("streams attachments directly over HTTP without a Folio CLI or consumer site", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "HTTP attachment migration", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("等待", "human_only", 0)]);
+    const own = await makeTask(desk, auth, project, "本任务", template);
+    const linked = await makeTask(desk, auth, project, "一跳", null);
+    const secondHop = await makeTask(desk, auth, project, "两跳", null);
+    for (const [from, to] of [[own, linked], [linked, secondHop]]) {
+      expect((await humanJson(desk, auth, "POST", `/api/tasks/${from}/links`, { targetTaskId: to, relation: "relates_to" })).status).toBe(201);
+    }
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${own}/start`, {})).status).toBe(200);
+    const run = desk.store.getTask(own)!.current_run_id!;
+    const token = bindRunToken(desk.store, run);
+    const admin = await issueToken(desk, auth, "HTTP fixture admin");
+    const home = path.join(desk.root, "consumer #1");
+    await mkdir(home);
+    let hits = 0;
+    const listen = getRequestListener(desk.app.fetch);
+    const service = createServer((req, res) => { hits++; void listen(req, res); }).listen(0, "127.0.0.1");
+    try {
+      await once(service, "listening");
+      const address = service.address();
+      if (!address || typeof address === "string") throw new Error("attachment fixture did not bind");
+      const base = `http://127.0.0.1:${address.port}`;
+      const config = path.join(home, "personal.json");
+      const missing = path.join(home, "missing.json");
+      const filePair = { FOLIO_CONFIG_PATH: config };
+      const stageEnv = { FOLIO_STAGE_RUN_ID: run, FOLIO_TOKEN: token, FOLIO_BASE_URL: base,
+        DESK_URL: "https://legacy.invalid", DESK_TOKEN: "legacy-decoy", FOLIO_CONFIG_PATH: missing };
+      const text = path.join(home, "note #1.txt");
+      const png = path.resolve("docs/screenshots/demo-task.png");
+      const exact = path.join(home, "exact.bin");
+      const empty = path.join(home, "empty.bin");
+      const over = path.join(home, "over.bin");
+      const cap = 25 * 1024 * 1024;
+      await writeFile(text, "Folio agent HTTP 中文\n");
+      for (const [file, size] of [[exact, cap], [empty, 0], [over, cap + 1]] as const) {
+        await writeFile(file, "");
+        await truncate(file, size);
+      }
+
+      const upload = async (target: string, file: string, mime: string, env: NodeJS.ProcessEnv) => {
+        const body = new FormData();
+        body.set("file", await openAsBlob(file, { type: mime }), path.basename(file));
+        return directAttachment(env, home, [target, "attachments"], { method: "POST", body }, 201);
+      };
+      const saved = async (target: string, file: string, mime: string, env: NodeJS.ProcessEnv) => {
+        const raw = await (await upload(target, file, mime, env)).text();
+        expect([token, admin].some((secret) => raw.includes(secret))).toBe(false);
+        const { attachment } = JSON.parse(raw) as { attachment: { id: string; sha256: string; sizeBytes: number } };
+        expect(attachment.id).toMatch(/^att_/);
+        expect(attachment.sha256).toBe(await hashFile(file));
+        return attachment;
+      };
+      const download = async (segments: string[], env: NodeJS.ProcessEnv, sha: string, name: string) => {
+        const response = await directAttachment(env, home, segments);
+        if (!response.body) throw new Error("missing download stream");
+        const file = path.join(home, name);
+        await pipeline(response.body, createWriteStream(file, { flags: "wx" }));
+        expect(await hashFile(file)).toBe(sha);
+        expect(Number(response.headers.get("content-length"))).toBe((await stat(file)).size);
+      };
+
+      const note = await saved(own, text, "text/plain", stageEnv);
+      const downloadNote = [own, "attachments", note.id];
+      await download(downloadNote, stageEnv, note.sha256, "note.out");
+      await writeFile(config, JSON.stringify({ baseUrl: base, token: admin }), { mode: 0o600 });
+      const image = await saved(linked, png, "image/png", {
+        ...filePair, FOLIO_TASK_ID: linked, FOLIO_TOKEN: " ", FOLIO_BASE_URL: "https://stage.invalid",
+        DESK_URL: "https://legacy.invalid", DESK_TOKEN: "legacy-decoy",
+      });
+      const readUrl = `${base}/api/agent/v1/tasks/${own}/context?mode=stage`;
+      const firstRead = await fetch(readUrl, { headers: { authorization: `Bearer ${token}` } });
+      expect(firstRead.status).toBe(200);
+      const view = await firstRead.json() as { readMore: { attachments: string } };
+      expect(view).toMatchObject({ attachments: [{ id: note.id }], links: [{ peer: { id: linked }, peerAttachmentsCount: 1 }] });
+      expect(view.readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
+      expect(view.readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}");
+      expect(view.readMore.attachments).not.toMatch(/folioctl|folio attachment/);
+      expect(view.readMore.attachments).not.toContain(token);
+      const reread = await rpc(desk, token, 1, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+      expect(toolJson(reread.body)).toMatchObject({ readMore: { attachments: view.readMore.attachments } });
+      await download([own, "linked", linked, "attachments", image.id], stageEnv, image.sha256, "linked.png");
+      const other = await saved(secondHop, text, "text/plain", { FOLIO_BASE_URL: base, FOLIO_TOKEN: admin });
+      const large = await saved(own, exact, "application/octet-stream", stageEnv);
+      expect(large.sizeBytes).toBe(cap);
+      await download([own, "attachments", large.id], stageEnv, large.sha256, "exact.out");
+      const beforeRejected = desk.store.listAttachments(own).length;
+      await expect(upload(own, empty, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 400 bad_file$/);
+      await expect(upload(own, over, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 413 too_large$/);
+      expect(desk.store.listAttachments(own)).toHaveLength(beforeRejected);
+
+      // Outside stages, choose address and identity separately; an invalid config
+      // file must not affect a complete environment pair.
+      await writeFile(missing, "not JSON");
+      for (const [index, env] of [
+        { FOLIO_BASE_URL: base, FOLIO_TOKEN: admin, DESK_URL: "https://legacy.invalid", DESK_TOKEN: "wrong", FOLIO_CONFIG_PATH: missing },
+        { DESK_URL: base, DESK_TOKEN: admin, FOLIO_CONFIG_PATH: missing },
+        { ...filePair, FOLIO_BASE_URL: base },
+        { ...filePair, FOLIO_TOKEN: admin },
+      ].entries()) await download(downloadNote, env, note.sha256, `credential-${index}.out`);
+
+      const start = hits;
+      await writeFile(path.join(home, "mcp_servers.json"), JSON.stringify({ mcpServers: { folio: { url: base, token: admin } } }));
+      await writeFile(path.join(home, "owner-passphrase.txt"), admin, { mode: 0o600 });
+      await writeFile(path.join(home, "folio-server.json"), JSON.stringify({ url: base }));
+      for (const env of [
+        { FOLIO_HOME: home, DESK_DATA_DIR: home },
+        { ...stageEnv, ...filePair, FOLIO_BASE_URL: "", DESK_URL: base, DESK_TOKEN: admin },
+        { ...stageEnv, ...filePair, FOLIO_BASE_URL: `file:///${token}` },
+      ]) await expect(directAttachment(env, home, downloadNote)).rejects.toThrow(/^Invalid Folio attachment configuration$/);
+      expect(hits).toBe(start);
+      await expect(directAttachment(stageEnv, home, [linked, "attachments", image.id])).rejects.toThrow(/^HTTP 403/);
+      await expect(directAttachment(stageEnv, home, [own, "linked", secondHop, "attachments", other.id])).rejects.toThrow(/^HTTP 403/);
+      for (const identity of ["invalid-fixture-token", token]) {
+        if (identity === token) desk.store.revokeRunTokens(run, new Date().toISOString());
+        await expect(directAttachment({ ...stageEnv, ...filePair, FOLIO_TOKEN: identity }, home, downloadNote)).rejects.toThrow(/^HTTP 401(?: [a-z_]+)?$/);
+      }
+      expect(hits - start).toBe(4);
+      expect(await readdir(home)).not.toContain(".folio");
+    } finally {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      service.close((error) => error ? reject(error) : resolve());
+      await promise;
+    }
+  }, 30_000);
+
   it.each(["REST", "MCP"] as const)("validates and persists the template reuse preference through Admin %s", async (surface) => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
@@ -939,6 +1073,53 @@ describe("agent mcp and admin", () => {
     expect(packed.task?.workflowState).toBe("waiting_slot");
   });
 });
+
+// Test-only consumer for the attachment workflow described in the README. It
+// uses the standard Node HTTP and file APIs, not any Folio CLI implementation.
+async function directAttachment(env: NodeJS.ProcessEnv, home: string, segments: string[], init: RequestInit = {}, expected = 200) {
+  const stage = Boolean(env.FOLIO_TASK_ID?.trim() || env.FOLIO_STAGE_RUN_ID?.trim());
+  let base = env.FOLIO_BASE_URL?.trim();
+  let token = env.FOLIO_TOKEN?.trim();
+  let url: URL;
+  try {
+    if (!stage) {
+      base ||= env.DESK_URL?.trim();
+      token ||= env.DESK_TOKEN?.trim();
+    } else if (!token) {
+      base = undefined;
+    }
+    if (!(stage && token) && (!base || !token)) {
+      const config = env.FOLIO_CONFIG_PATH?.trim() || path.join(home, ".config", "folio", "config.json");
+      const values = JSON.parse(await readFile(config, "utf8")) as { baseUrl?: string; token?: string };
+      base ||= values.baseUrl?.trim();
+      token ||= values.token?.trim();
+    }
+    if (!base || !token) throw new Error();
+    url = new URL(base);
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error();
+  } catch {
+    throw new Error("Invalid Folio attachment configuration");
+  }
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/agent/v1/tasks/${segments.map(encodeURIComponent).join("/")}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers: { authorization: `Bearer ${token}` }, redirect: "error" });
+  } catch {
+    throw new Error("Folio attachment request failed");
+  }
+  if (response.status !== expected) {
+    const body = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
+    const code = body?.error?.code;
+    throw new Error(`HTTP ${response.status}${code === "bad_file" || code === "too_large" ? ` ${code}` : ""}`);
+  }
+  return response;
+}
+
+async function hashFile(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
 
 async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-m2b-"));

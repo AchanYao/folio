@@ -22,7 +22,7 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和兼容命令 `folioctl` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，安装器会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据。停止并重新启动运行中的站点即可切换版本。
+安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，安装器会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据。停止并重新启动运行中的站点即可切换版本。
 
 ### 原生 Windows（无需 WSL）
 
@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只在当前**用户**的 PATH 末尾追加目录，不改机器 PATH 或 shell 配置。从「开始」菜单新开终端；没有同名冲突时，也可按安装提示将目录追加到当前 PowerShell 或 cmd 的 PATH。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。
+发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只在当前**用户**的 PATH 末尾追加目录，不改机器 PATH 或 shell 配置。从「开始」菜单新开终端；没有同名冲突时，也可按安装提示将目录追加到当前 PowerShell 或 cmd 的 PATH。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。
 
 日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义数据目录请使用当前用户专用的本地 NTFS 目录；站点 CLI 会拒绝不安全的 ACL，不会修改既有权限。重复运行安装命令即可升级或重装。正在运行的站点继续使用旧版本，执行 `folio stop`、`folio start` 后切换。数据库、登录口令、连接和附件均保留。
 
@@ -90,15 +90,19 @@ paseo plugin install /path/to/folio
 
 ### 上传和下载任务附件
 
-```text
-folio attachment upload tsk_example ./report.pdf
-folio attachment download tsk_example att_example -o ./report.pdf
-folio attachment --help
-```
+使用支持流式传输的 HTTP 客户端直连已配置的 Folio 服务，不需要安装 Folio CLI 或启动本机 Folio 站点。把路由附加到配置的 HTTP(S) 服务地址；每个 ID 按独立路径段做 URL 编码，请求携带 `Authorization: Bearer <token>`。不要跟随重定向，不通过 MCP 或 JSON/base64 传文件字节。
 
-附件命令使用独立配置的 HTTP(S) 服务地址和令牌，不使用本机站点的数据目录或登录口令，无需运行 `folio start`。非阶段环境优先使用 `FOLIO_BASE_URL`、`FOLIO_TOKEN`，其次是 `DESK_URL`、`DESK_TOKEN`；缺失的字段从个人配置 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）读取，可用 `FOLIO_CONFIG_PATH` 指定文件。阶段已注入 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`；阶段没有注入令牌时，地址和令牌成对取自个人配置，忽略阶段地址和兼容环境变量。两套入口都不读 `mcp_servers.json`。
+| 操作 | Agent HTTP 路由 |
+| --- | --- |
+| 上传 | `POST /api/agent/v1/tasks/{taskId}/attachments` |
+| 下载本任务附件 | `GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}` |
+| 用阶段令牌下载一跳关联任务附件 | `GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}`（本阶段任务 ID 在前） |
 
-上传成功后输出附件 JSON。`-o -` 将原始下载字节写到 stdout。省略 `-o` 时保存到当前目录，默认不覆盖同名文件，除非传入 `--force`。`folioctl upload` 和 `folioctl download` 仍是受支持的兼容入口；已有阶段、Skill 和脚本无需迁移。
+上传用流式 `multipart/form-data`：只发送一个名为 `file` 的非空文件字段，带文件名和 MIME 类型，multipart 边界由客户端生成。上限 25 MiB；成功返回 `201` JSON，含 `attachment.id` 和 `attachment.sha256`；空文件返回 `400 bad_file`，超限返回 `413 too_large`。例如，Node 的 `fetch` 可用 `openAsBlob` 和 `FormData` 流式上传磁盘文件。下载只接受完整的 `200`，将原始字节流写入安全目标；失败时丢弃残留的部分文件，有长度或 SHA-256 时按其校验。
+
+- **阶段环境**（`FOLIO_TASK_ID` 或 `FOLIO_STAGE_RUN_ID` 非空）：有 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`，缺地址即报错；没有令牌时从个人配置成对读取 `baseUrl` 和 `token`，忽略阶段地址和 `DESK_*`。
+- **非阶段环境**：地址依次取 `FOLIO_BASE_URL`、`DESK_URL`，令牌依次取 `FOLIO_TOKEN`、`DESK_TOKEN`。仅有缺项时读个人配置补齐。个人配置为 `FOLIO_CONFIG_PATH` 指定文件或 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）。
+- 配置缺失或请求失败时，不读取本机站点凭证、浏览器 Cookie 或 `mcp_servers.json`，不猜测本机站点地址，不换身份重试。不要在命令参数和日志中放令牌；只报告 HTTP 状态及脱敏错误。
 
 ### 与另一套 `folio` 共存
 
