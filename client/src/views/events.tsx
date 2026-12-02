@@ -130,7 +130,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
 
   async function remove() {
     if (!draft.id) { setDraft(blankSource()); return; }
-    if (!window.confirm(`删除事件源「${draft.name}」？`) || !op.begin()) return;
+    if (!window.confirm(`确定删除事件源「${draft.name}」吗？删除后该 Webhook 地址将失效，无法撤销。`) || !op.begin()) return;
     setError(null);
     try {
       await api.request(`/api/event-sources/${draft.id}`, { method: "DELETE" });
@@ -199,7 +199,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                   <input type="checkbox" checked={rule.catchAll} onChange={(event) => updateRule(setDraft, rule.key, { catchAll: event.target.checked })} />
                   无条件兜底匹配（Catch-all）
                 </label>
-                {rule.catchAll ? <p className="tiny">这条规则不看下面的条件。空着条件但没勾选时不会被存成兜底。</p> : <p className="tiny">每个值单独添加。含逗号的一项不会被拆开。</p>}
+                {rule.catchAll ? <p className="tiny">匹配所有入站事件，忽略下方条件。</p> : <p className="tiny">需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。</p>}
                 <TokenList label="事件类型" values={rule.eventTypes} onChange={(eventTypes) => updateRule(setDraft, rule.key, { eventTypes })} />
                 <TokenList label="标签任一命中" values={rule.labelsAny} onChange={(labelsAny) => updateRule(setDraft, rule.key, { labelsAny })} />
                 <Field label="标题包含"><input value={rule.titleContains} onChange={(event) => updateRule(setDraft, rule.key, { titleContains: event.target.value })} /></Field>
@@ -245,7 +245,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                 <p className="tiny break min-w-0">Webhook {hookUrl(draft.id)}</p>
                 <Button type="button" variant="quiet" size="sm" onClick={() => void regenerate()}>重新生成密钥</Button>
               </div>
-            ) : <p className="tiny">创建时如果不填密钥，服务器会生成一把，并只在弹窗里显示一次。</p>}
+            ) : <p className="tiny">创建事件源时会自动生成 Webhook 密钥，并仅在创建后的弹窗中显示一次。</p>}
           </form></fieldset> : selected ? <div className="section">
             <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => { setDraft(fromSource(selected)); setEditing(true); }}>编辑事件源</Button></div>
             <dl className="read-values"><div><dt>来源类型</dt><dd>{selected.sourceType}</dd></div><div><dt>接收状态</dt><dd>{selected.enabled ? "启用" : "停用"}</dd></div><div><dt>路由规则</dt><dd>{selected.routingRules.length} 条</dd></div><div><dt>自动启动</dt><dd>{selected.autoStart ? "开启" : "关闭"}</dd></div></dl>
@@ -303,11 +303,11 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
           </div>
         )}
       </section>
-      <Dialog open={reveal !== null} onOpenChange={(open) => { if (!open) setReveal(null); }} title="Webhook 只显示这一次" description="把地址和密钥交给外部系统。关掉之后密钥不再回显。">
+      <Dialog open={reveal !== null} onOpenChange={(open) => { if (!open) setReveal(null); }} title="Webhook 密钥只显示这一次" description="请现在复制密钥并配置到外部系统。关闭后密钥不再回显，Webhook 地址可随时在事件源详情查看。">
         {reveal ? (
           <>
-            <p className="break">{reveal.url}</p>
-            {reveal.secret ? <p className="secret">{reveal.secret}</p> : <p className="tiny">这次没有新密钥。</p>}
+            <p className="break"><strong>Webhook 地址：</strong>{reveal.url}</p>
+            {reveal.secret ? <p className="secret"><strong>Webhook 密钥：</strong>{reveal.secret}</p> : <p className="tiny">本次未生成新密钥。</p>}
           </>
         ) : null}
       </Dialog>
@@ -419,16 +419,16 @@ function IngestForm({
               <option value="custom">自定义</option>
             </select>
           </Field>
-          <Field label="自定义类型，仅自定义时填写"><input name="customType" /></Field>
+          <Field label="自定义类型（仅选自定义时填写）"><input name="customType" /></Field>
           <Field label="外部键"><input name="externalKey" required placeholder="jira:PROJ-1" /></Field>
-          <Field label="投递号，可空"><input name="deliveryId" placeholder="用来验证重放去重" /></Field>
+          <Field label="投递号（选填）"><input name="deliveryId" placeholder="用来验证重放去重" /></Field>
           <Field label="事件类型"><input name="eventType" required defaultValue="issue" /></Field>
           <Field label="标题"><input name="title" required /></Field>
           <Field label="正文"><textarea name="body" /></Field>
           <Field label="外部链接"><input name="externalUrl" /></Field>
           <Field label="标签"><input name="labels" placeholder="folio, bug" /></Field>
-          <Field label="优先级，可空"><input name="priority" /></Field>
-          <Field label="附加 payload JSON 对象，可空"><textarea name="payload" placeholder='{"department":"Alpha"}' /></Field>
+          <Field label="优先级（选填）"><input name="priority" /></Field>
+          <Field label="附加 payload（JSON 对象，选填）"><textarea name="payload" placeholder='{"department":"Alpha"}' /></Field>
           <Field label="项目">
             <select name="projectId" defaultValue="">
               <option value="">按规则或事件源</option>
@@ -527,7 +527,7 @@ function rulePayload(rule: RuleDraft): { rule: RoutingRule } | { error: string }
     if (priorities.length) match.priorities = priorities;
     if (payload) match.payloadEquals = payload;
     if (Object.keys(match).length === 0) {
-      return { error: "空条件不会存成无条件兜底。请勾选「无条件兜底匹配（Catch-all）」，或添加至少一条条件。" };
+      return { error: "未填写匹配条件。请至少添加一条条件，或勾选「无条件兜底匹配（Catch-all）」。" };
     }
     next.match = match;
   }

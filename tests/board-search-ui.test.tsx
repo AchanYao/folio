@@ -3,6 +3,7 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
+import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";
 import type { MetaDto, ProjectDto, TaskDto } from "../shared/types.js";
 
@@ -12,6 +13,7 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -87,6 +89,8 @@ function board(extra: {
   activeId?: string;
   projectId?: string;
   query?: string;
+  phase?: "error";
+  error?: string;
   onClearFilters?: () => void;
 } = {}) {
   return createElement(Board, {
@@ -260,6 +264,51 @@ function resourceResponse(path: string) {
   const field = path.split("/").at(-1) ?? "";
   return Response.json({ [field]: [] });
 }
+
+it("updates the overview empty states when the interface language changes", async () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+  mount(<App />);
+  await tick();
+  expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("当前没有待处理事项");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("请先点击顶部「新建项目」创建项目，再在项目下创建任务。");
+  act(() => {
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("Nothing needs your attention right now");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("Create a project from the top bar first, then add tasks to it.");
+});
+
+it("distinguishes board failures, empty boards and no filter matches in both languages", () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  const raw = "读取接口原文 · Raw server error";
+  mount(<LanguageProvider>
+    <LanguageSelect />
+    <div id="board-error">{board({ tasks: [], phase: "error", error: raw })}</div>
+    <div id="board-empty">{board({ tasks: [] })}</div>
+    <div id="board-filtered">{board({ tasks: [], query: "原文" })}</div>
+    <div id="board-lanes">{board()}</div>
+  </LanguageProvider>);
+  const expected = [
+    ["#board-error .empty h2", "任务列表读取失败", "Could not load tasks"],
+    ["#board-error .empty p", raw, raw],
+    ["#board-empty .empty p", "当前还没有任务。有项目后，可点击顶部「新建任务」创建。", "There are no tasks yet. Once you have a project, use New task in the top bar."],
+    ["#board-filtered .empty p", "没有符合当前筛选条件的任务。可清除筛选查看全部，或新建任务。", "No tasks match the current filters. Clear filters to view all tasks, or create a new one."],
+    ["#board-lanes .page-head p", "查看各状态下的任务进度。配置流程的任务按模板阶段推进和结束。", "Track tasks across statuses. Tasks with workflows advance and finish by template stage."],
+    ['#board-lanes [data-status="backlog"] > p', "尚未排入当前工作", "Not yet scheduled for current work"],
+    ['#board-lanes [data-status="blocked"] > p', "需要人工处理才能继续", "Needs human action to unblock"],
+    ['#board-lanes [data-status="awaiting_review"] > p', "等待人工验收后才算完成", "Waiting for human acceptance before completion"],
+  ];
+  for (const [selector, zh] of expected) expect(document.querySelector(selector)?.textContent).toBe(zh);
+  act(() => {
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  for (const [selector, , en] of expected) expect(document.querySelector(selector)?.textContent).toBe(en);
+});
 
 describe("board search and filters", () => {
   it("shows the project name once on a card", () => {
