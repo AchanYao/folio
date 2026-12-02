@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
-import { LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 
 type Catalog = {
@@ -169,7 +169,6 @@ export function Agents({
         event.preventDefault();
         mainAction.current?.focus();
       }}>
-        <div className="dialog-language"><LanguageSelect /></div>
         {error && <p className="note bad" role="alert">{display(error, language)}</p>}
         <ConnectionForm busy={busy} onCancel={() => changeAdding(false)} onCreate={(body) => run(async () => {
           const { autoConnect, ...payload } = body;
@@ -186,7 +185,6 @@ export function Agents({
         event.preventDefault();
         mainAction.current?.focus();
       }}>
-        <div className="dialog-language"><LanguageSelect /></div>
         <p className="secret">{secret}</p>
         <div className="form-actions">
           <Button type="button" onClick={() => { if (secret) void copyText(secret); }}>{t("copy")}</Button>

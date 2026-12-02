@@ -28,7 +28,6 @@ for (const engine of ["chromium", "webkit"]) {
         try {
           page.setDefaultTimeout(5000);
           await page.goto(new URL("/tasks", base).href);
-          await page.getByLabel("界面语言").selectOption("zh-CN");
           await page.getByLabel("本机口令").fill("demo-owner");
           await page.getByRole("button", { name: "进入 Folio" }).click();
           await page.getByLabel("界面语言").selectOption(lang);

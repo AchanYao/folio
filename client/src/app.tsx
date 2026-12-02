@@ -795,7 +795,6 @@ function CreateDialog({
   const chosen = projects.find((item) => item.id === projectChoice);
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
-      <div className="dialog-language"><LanguageSelect /></div>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />

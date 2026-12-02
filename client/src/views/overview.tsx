@@ -1,5 +1,5 @@
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
-import { LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -334,7 +334,6 @@ function ProjectEditor({
         onFocusedDelete();
       }}
     >
-      <div className="dialog-language"><LanguageSelect /></div>
       {project ? (
         <form className="form-grid" onSubmit={submit}>
           <ConstraintField label={t("name")}><input name="name" required defaultValue={project.name} /></ConstraintField>
@@ -454,7 +453,6 @@ function DeleteProjectDialog({
         else focusProjectSection();
       }}
     >
-      <div className="dialog-language"><LanguageSelect /></div>
       {project ? (
         <div className="stack">
           <p className="note bad">{t("deleteProjectPrompt", project.name, project.id, taskTotal)}</p>

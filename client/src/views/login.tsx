@@ -1,5 +1,5 @@
 import { display, message, type DisplayText } from "@/lib/messages";
-import { LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { MetaDto } from "@shared/types";
@@ -37,7 +37,7 @@ export function Login({ meta, onIn }: { meta: MetaDto; onIn: (csrf: string, name
       {meta.demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
       <main className="login">
         <form className="login-card" onSubmit={submit}>
-          <div className="login-heading"><p className="tiny">{t("taskDesk")}</p><LanguageSelect /></div>
+          <p className="tiny">{t("taskDesk")}</p>
           <h1>Folio</h1>
           <p className="muted">{t("loginDescription")}</p>
           <Field label={t("localPassphrase")}>

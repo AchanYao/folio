@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
+import { api } from "../client/src/lib/api.js";
 import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { FilesPanel } from "../client/src/views/detail/files.js";
@@ -11,12 +12,23 @@ import { TASK_STATUSES, type AttachmentDto } from "../shared/types.js";
 
 let root: Root | undefined;
 
-async function mount(languages: string[]) {
+async function mount(languages: string[], signedIn = false) {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  api.csrf = null;
   vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn(async (url: string, _init?: RequestInit) => url === "/api/meta"
-    ? Response.json({ demo: true, dataDirName: "demo" })
-    : Response.json({}, { status: 401 })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === "/api/meta") return Response.json({ demo: true, dataDirName: "demo" });
+    if (url === "/api/auth/logout") {
+      signedIn = false;
+      return Response.json({ ok: true });
+    }
+    if (!signedIn) return Response.json({}, { status: 401 });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    return Response.json({ [url.slice(5)]: [] });
+  }));
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -25,7 +37,7 @@ async function mount(languages: string[]) {
 }
 
 async function choose(host: HTMLElement, language: string) {
-  const selector = host.querySelector("select")!;
+  const selector = host.querySelector<HTMLSelectElement>(".language-select")!;
   expect([...selector.options].map((option) => option.text)).toEqual(["简体中文", "English"]);
   await act(async () => {
     selector.value = language;
@@ -39,38 +51,50 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
+  api.csrf = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-it("matches browser preferences in order; switching and returning preserve the login draft and make no writes", async () => {
-  const host = await mount(["fr-FR", "zh-TW", "en-US"]);
-  expect(host.textContent).toContain("进入 Folio");
-  const input = host.querySelector("input")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "草稿 Draft 下書き");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await choose(host, "en");
-  expect(host.textContent).toContain("Local passphrase");
-  expect(host.textContent).toContain("Enter Folio");
-  expect(input.value).toBe("草稿 Draft 下書き");
-  await choose(host, "zh-CN");
-  expect(host.textContent).toContain("本机口令");
-  expect(host.textContent).not.toContain("Enter Folio");
-  expect(input.value).toBe("草稿 Draft 下書き");
-  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
-  await act(async () => root!.unmount());
-  expect((await mount(["en-US"])).textContent).toContain("进入 Folio");
+it.each([
+  [["fr-FR", "zh-TW", "en-US"], null, "zh-CN", "进入 Folio", "本机口令"],
+  [["de", "ja"], null, "en", "Enter Folio", "Local passphrase"],
+  [["en-US"], "zh-CN", "zh-CN", "进入 Folio", "本机口令"],
+  [["zh-CN"], "en", "en", "Enter Folio", "Local passphrase"],
+] as const)("renders sign-in without a picker (browser %j, saved %s)", async (languages, saved, lang, submit, label) => {
+  if (saved) localStorage.setItem("folio.interface-language", saved);
+  const host = await mount([...languages]);
+  expect(host.textContent).toContain(submit);
+  expect(host.textContent).toContain(label);
+  expect(document.documentElement.lang).toBe(lang);
+  expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+  expect(localStorage.getItem("folio.interface-language")).toBe(saved);
 });
 
-it("defaults unsupported browsers to English and can switch when storage throws", async () => {
+it("keeps the top-bar choice on a fresh render and after sign-out", async () => {
+  const host = await mount(["zh-CN"], true);
+  await choose(host, "en");
+  await choose(host, "zh-CN");
+  await choose(host, "en");
+  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  const reloaded = await mount(["zh-CN"], true);
+  expect(reloaded.querySelector<HTMLSelectElement>(".topbar .language-select")?.value).toBe("en");
+  const signOut = [...reloaded.querySelectorAll("button")].find((button) => button.textContent === "Sign out");
+  expect(signOut).toBeDefined();
+  await act(async () => signOut!.click());
+  expect(reloaded.textContent).toContain("Enter Folio");
+  expect(reloaded.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+  expect(localStorage.getItem("folio.interface-language")).toBe("en");
+});
+
+it("can switch in the top bar when storage throws", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); });
-  const host = await mount(["de", "ja"]);
-  expect(host.textContent).toContain("Enter Folio");
+  const host = await mount(["de", "ja"], true);
+  expect(document.documentElement.lang).toBe("en");
   await choose(host, "zh-CN");
-  expect(host.textContent).toContain("进入 Folio");
+  expect(host.textContent).toContain("退出");
+  expect(document.documentElement.lang).toBe("zh-CN");
 });
 
 it("ignores an unsupported saved value and uses navigator.language if languages is empty", async () => {
@@ -79,6 +103,7 @@ it("ignores an unsupported saved value and uses navigator.language if languages 
   const host = await mount([]);
   expect(host.textContent).toContain("Enter Folio");
   expect(localStorage.getItem("folio.interface-language")).toBe("zh-TW");
+  expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
 });
 
 it.each([

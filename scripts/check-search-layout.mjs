@@ -54,9 +54,9 @@ await test("the topbar search reserves space for both languages, the icon and th
             const page = await context.newPage();
             page.setDefaultTimeout(5000);
             await page.goto(url);
-            await page.getByLabel(language).selectOption(start);
             await page.getByLabel(/^(Local passphrase|本机口令)$/).fill(passphrase);
             await page.getByRole("button", { name: /^(Enter Folio|进入 Folio)$/ }).click();
+            await page.getByLabel(language).selectOption(start);
             const search = (lang) => page.getByRole("combobox", { name: copy[lang].label, exact: true });
             const writes = [];
             await search(start).waitFor();

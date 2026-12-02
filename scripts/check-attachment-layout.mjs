@@ -33,9 +33,9 @@ await test("the attachments tab fits both languages and keeps the native chooser
           const page = await context.newPage();
           page.setDefaultTimeout(5000);
           await page.goto(url);
-          await page.getByLabel(language).selectOption(start);
           await page.getByLabel(/^(Local passphrase|本机口令)$/).fill(passphrase);
           await page.getByRole("button", { name: /^(Enter Folio|进入 Folio)$/ }).click();
+          await page.getByLabel(language).selectOption(start);
           await page.getByRole("button", { name: copy[start].tasks, exact: true }).click();
           await page.getByText(taskTitle, { exact: true }).click();
           await page.getByRole("tab", { name: copy[start].tab }).click();

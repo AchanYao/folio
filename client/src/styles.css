@@ -168,8 +168,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .search-foot { border-top: 1px solid hsl(var(--border)); color: hsl(var(--primary)); font-weight: 650; min-height: 40px; }
 .topbar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .language-select { width: auto; flex: 0 0 auto; min-width: 92px; }
-.login-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dialog-language { display: flex; justify-content: flex-end; margin: 0 0 8px; }
 .project-cell-label { display: none; }
 .search::placeholder { color: hsl(220 10% 28%); opacity: 1; }
 .content { min-height: 0; overflow: auto; padding: 16px; }

@@ -21,7 +21,6 @@ const tablet = [[768, 1024], [820, 1180], [1024, 768], [1180, 820]];
 
 async function setup(page, name) {
   await page.goto(new URL("/templates", base).href);
-  await page.getByLabel(/^(Language|界面语言)$/).selectOption("zh-CN");
   await page.getByLabel("本机口令").fill(passphrase);
   const [login] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/api/auth/login")),
