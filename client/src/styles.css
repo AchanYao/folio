@@ -372,6 +372,7 @@ select { width: auto; max-width: 100%; }
 .list tr { cursor: default; }
 .list tbody tr { cursor: pointer; }
 .list tbody tr:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.task-list td:first-child .chip { white-space: nowrap; }
 
 .detail {
   background: hsl(var(--background));
@@ -861,7 +862,6 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .list th:nth-child(5), .list td:nth-child(5) { display: none; }
   .table-wrap .task-list { min-width: 0; }
   .task-list td { overflow-wrap: anywhere; }
-  .task-list td:first-child .chip { white-space: nowrap; }
   .task-list th:nth-child(3) { min-width: 5em; }
   .list.event-log th, .list.event-log td { display: table-cell; }
   .table-wrap .list.event-log { min-width: 880px; }
