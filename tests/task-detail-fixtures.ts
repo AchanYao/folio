@@ -5,6 +5,36 @@ import { authed, catalogConnectionFor, sampleAgent } from "./helpers.js";
 export type TaskDetailFixture = { id: string; title: string };
 export type StartedTaskDetailFixture = TaskDetailFixture & { runId: string; stageId: string };
 
+export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp = true) {
+  async function post<T>(pathname: string, body: object): Promise<T> {
+    const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
+    if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
+    return await response.json() as T;
+  }
+  const connectionId = catalogConnectionFor(desk.store);
+  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  await post(`/api/connections/${connectionId}/watch`, {});
+  const { project } = await post<{ project: { id: string } }>("/api/projects", {
+    name: "末段接手验证", defaultConnectionId: connectionId, defaultCwd: "/work/app",
+  });
+  const { template } = await post<{ template: { id: string } }>("/api/templates", {
+    name: "人工验收后自动收尾", catalogConnectionId: connectionId,
+    stages: [
+      { position: 0, kind: "human_only", name: "人工试用验收", autoAdvance: false },
+      { position: 1, kind: "agent", name: "内容归档与复盘", autoAdvance: true,
+        modelCandidates: [{ provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null }] },
+    ],
+  });
+  const { task } = await post<{ task: TaskDetailFixture }>("/api/tasks", {
+    title: "人工试用后归档", projectId: project.id, templateId: template.id,
+  });
+  await post(`/api/tasks/${task.id}/start`, {});
+  const row = desk.store.getTask(task.id);
+  const finalStageId = desk.store.listTaskStages(task.id)[1]?.id;
+  if (!row?.current_run_id || !row.current_stage_id || !finalStageId) throw new Error("Missing handoff stages");
+  return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, finalStageId, connectionId };
+}
+
 export type TaskDetailFixtures = {
   plain: TaskDetailFixture;
   plainBacklog: TaskDetailFixture;

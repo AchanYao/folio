@@ -369,11 +369,13 @@ describe("paseo recovery ui", () => {
     expect(button("打回重做").disabled).toBe(false);
   });
 
-  it("keeps final acceptance available after an execution error", async () => {
+  it("keeps explicit final human acceptance directly available", async () => {
     const body = payload();
-    body.task.workflowState = "awaiting_delivery";
-    body.runs[0]!.status = "awaiting_delivery";
-    body.runs[0]!.error = "disk full";
+    body.task.workflowState = "waiting_human";
+    body.task.status = "awaiting_review";
+    body.stages[0]!.kind = "human_only";
+    body.runs[0]!.kind = "human_only";
+    body.runs[0]!.status = "waiting_human";
     body.acceptanceAction = { kind: "approve_final_stage", stageId: "stg_1", expectedRunId: "run_1" };
     const writes: Array<{ path: string; body: unknown }> = [];
     api.request = (async (path: string, init?: RequestInit) => {
@@ -384,6 +386,7 @@ describe("paseo recovery ui", () => {
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
 
     expect(button("验收完成").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("流程干预");
     await act(async () => { button("验收完成").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
   });
@@ -611,7 +614,7 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     thinkingOptionId: null,
     modelCandidates: [],
     isolateWorkspace: false,
-    autoAdvance: true,
+    autoAdvance: false,
     delaySeconds: null,
     waitUntil: null,
     waitUntilTime: null,
