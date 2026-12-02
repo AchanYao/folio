@@ -207,11 +207,14 @@ describe("dashboard resources", () => {
   });
 
   it("clears session data and ignores an old 401 after signing in again", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const oldInbox = defer();
     const newProjects = defer();
     let nextSession = false;
-    vi.stubGlobal("fetch", async (path: string) => {
+    let taskBody: Record<string, unknown> | undefined;
+    let createdTask: TaskDto | undefined;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       if (path === "/api/inbox" && !nextSession) {
         await oldInbox.promise;
         return Response.json({}, { status: 401 });
@@ -225,6 +228,16 @@ describe("dashboard resources", () => {
       if (path === "/api/auth/login") {
         nextSession = true;
         return Response.json({ humanName: "Next Session", csrf: "new" });
+      }
+      if (path === "/api/tasks" && init?.method === "POST") {
+        taskBody = JSON.parse(String(init.body));
+        const actorName = nextSession ? "Next Session" : "阿婵";
+        createdTask = task({ ownerName: actorName, reviewerName: actorName, ...taskBody,
+          title: String(taskBody?.title), projectName: "新会话项目", workflowState: "idle", stageCount: 0 });
+        return Response.json({ task: createdTask }, { status: 201 });
+      }
+      if (path === "/api/tasks/tsk_1") {
+        return Response.json({ task: createdTask, runs: [], stages: [], activity: [], comments: [], attachments: [], artifacts: [], links: [], associations: [], dispatches: [] });
       }
       return resourceResponse(path);
     });
@@ -253,8 +266,18 @@ describe("dashboard resources", () => {
     await act(async () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
     });
-    expect(document.querySelector<HTMLInputElement>('input[name="ownerName"]')?.value).toBe("Next Session");
-    expect(document.querySelector<HTMLInputElement>('input[name="reviewerName"]')?.value).toBe("Next Session");
+    const form = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+    form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "新会话任务";
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(taskBody).toMatchObject({ title: "新会话任务", projectId: project().id });
+    expect(taskBody).not.toHaveProperty("ownerName");
+    expect(taskBody).not.toHaveProperty("reviewerName");
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "属性")?.click();
+    });
+    const properties = Object.fromEntries([...document.querySelectorAll(".detail-page .read-values dt")]
+      .map((label) => [label.textContent, label.nextElementSibling?.textContent]));
+    expect(properties).toMatchObject({ 项目: "新会话项目", 负责人: "Next Session", 验收人: "Next Session" });
   });
 });
 

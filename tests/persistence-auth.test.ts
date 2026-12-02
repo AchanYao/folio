@@ -37,6 +37,38 @@ describe("persistence and human-only acceptance", () => {
     expect(body.projects.map((project) => project.name)).toEqual(["本地笔记"]);
   });
 
+  it("uses the current profile for omitted task names without rewriting earlier tasks", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    let auth = await login(desk.app, desk.passphrase);
+    const request = (route: string, method: string, body?: object) => desk.app.request(`http://localhost/api${route}`, authed(auth, {
+      method, body: body === undefined ? undefined : JSON.stringify(body),
+    }));
+    const { project } = await json<{ project: { id: string } }>(request("/projects", "POST", { name: "Task names" }));
+    const { template } = await json<{ template: { id: string } }>(request("/templates", "POST", {
+      name: "Review gate", stages: [{ name: "Review", kind: "human_only", position: 0 }],
+    }));
+    expect((await request("/profile", "PATCH", { name: "Earlier Human" })).status).toBe(200);
+    const { task: earlier } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title: "Earlier task" }));
+    expect(earlier).toMatchObject({ ownerName: "Earlier Human", reviewerName: "Earlier Human" });
+    expect((await request("/profile", "PATCH", { name: "Current Human" })).status).toBe(200);
+    expect((await request("/auth/logout", "POST")).status).toBe(200);
+    expect((await request("/auth/me", "GET")).status).toBe(401);
+    auth = await login(desk.app, desk.passphrase);
+    expect(await json(request("/auth/me", "GET"))).toMatchObject({ humanName: "Current Human" });
+
+    for (const [title, templateId, start] of [
+      ["No template", null, false], ["Save template", template.id, false], ["Start template", template.id, true],
+    ] as const) {
+      const { task } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title, templateId }));
+      if (start) expect((await request(`/tasks/${task.id}/start`, "POST", {})).ok).toBe(true);
+      expect(await json(request(`/tasks/${task.id}`, "GET"))).toMatchObject({ task: {
+        title, templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Current Human", reviewerName: "Current Human",
+      } });
+    }
+    expect(await json(request(`/tasks/${earlier.id}`, "GET"))).toMatchObject({ task: { ownerName: "Earlier Human", reviewerName: "Earlier Human" } });
+  });
+
   it("rejects agent self-approval and status spoofing", async () => {
     const desk = await boot();
     opened.push(desk);

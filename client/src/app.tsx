@@ -605,7 +605,6 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
         templates={templates}
         templateResource={templateResource}
         connections={connections}
-        humanName={humanName}
         onClose={() => setCreating(null)}
         onCloseAutoFocus={(event) => {
           const trigger = onboardingTrigger.current;
@@ -655,7 +654,6 @@ function CreateDialog({
   templates,
   templateResource,
   connections,
-  humanName,
   onClose,
   onCloseAutoFocus,
   onRefresh,
@@ -667,7 +665,6 @@ function CreateDialog({
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
-  humanName: string;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onRefresh: () => void;
@@ -771,8 +768,6 @@ function CreateDialog({
           description: form.get("description"),
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
-          reviewerName: form.get("reviewerName") || humanName,
-          ownerName: form.get("ownerName") || humanName,
         }),
       });
       if (created.task.id) onTaskSaved();
@@ -863,8 +858,6 @@ function CreateDialog({
             <Field label={t("description")}><textarea name="description" /></Field>
             <Field label={t("nextStep")}><input name="nextAction" /></Field>
             <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
-            <Field label={t("reviewer")}><input name="reviewerName" defaultValue={humanName} /></Field>
-            <Field label={t("owner")}><input name="ownerName" defaultValue={humanName} maxLength={40} /></Field>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
