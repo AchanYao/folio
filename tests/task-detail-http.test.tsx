@@ -7,11 +7,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
-import type { AcceptanceAction } from "../shared/types.js";
+import type { AcceptanceAction, StageRunDto, TaskDto } from "../shared/types.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, FakeSession } from "./helpers.js";
-import { seedTaskDetail } from "./task-detail-fixtures.js";
+import { seedFinalAgentHandoff, seedTaskDetail, type TaskDetailFixtures } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
 let desk: (OpenedDesk & { root: string }) | undefined;
@@ -40,7 +40,7 @@ afterEach(async () => {
   }
 });
 
-async function openDeskPage() {
+async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedDesk, auth: { cookie: string; csrf: string }) => Promise<T>) {
   // happy-dom strips browser-forbidden headers when constructing a Request.
   const BrowserRequest = globalThis.Request;
   vi.stubGlobal("Request", class ServerRequest extends BrowserRequest {
@@ -55,7 +55,7 @@ async function openDeskPage() {
   const session = { id: newId("ses"), csrf: newId("csrf"), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
   opened.store.insertSession(session);
   const auth = { cookie: `folio_session=${session.id}`, csrf: session.csrf };
-  const tasks = await seedTaskDetail(opened, auth);
+  const tasks = await (seed ?? seedTaskDetail)(opened, auth) as T;
   // Materialize the adapter's lazy headers/body as a happy-dom Request before Hono routes it.
   const listener = server = createServer(getRequestListener(async (request) => opened.app.fetch(new Request(request.url, {
     method: request.method,
@@ -67,7 +67,7 @@ async function openDeskPage() {
   if (!address || typeof address === "string") throw new Error("Expected a loopback HTTP port");
   const origin = `http://127.0.0.1:${address.port}`;
   const requests: { method: string; pathname: string; body: unknown; status: number }[] = [];
-  const details = new Map<string, { acceptanceAction: AcceptanceAction | null }>();
+  const details = new Map<string, { task: TaskDto; runs: StageRunDto[]; acceptanceAction: AcceptanceAction | null }>();
   // Give the DOM client a same-origin base and session cookie; no API responses are stubbed.
   vi.stubGlobal("fetch", async (pathname: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
@@ -89,7 +89,7 @@ async function openDeskPage() {
   });
   await mount();
   return {
-    store: opened.store, tasks, requests, details,
+    store: opened.store, engine: opened.engine, tasks, requests, details,
     request: (pathname: string, init?: RequestInit) => opened.app.request(`http://localhost${pathname}`, authed(auth, init)),
   };
 }
@@ -123,6 +123,239 @@ async function selectOption(selector: string, value: string) {
     field()!.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+
+it("confirms the human handoff once, keeps intervention secondary after reopening, and lets the final Agent close", async () => {
+  const { tasks: task, requests, details, store, engine } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  expect(details.get(path)?.task.workflowState).toBe("waiting_human");
+  await click(() => button("通过并推进"));
+  await until(() => expect(details.get(path)?.task.currentStageId).toBe(task.finalStageId));
+  const final = details.get(path)!;
+  const run = final.runs.find((run) => run.id === final.task.currentRunId)!;
+  expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.stageId}/approve`, status: 200,
+    body: { expectedRunId: task.runId, summary: "" } });
+  expect(final.task).toMatchObject({ workflowState: "running", status: "in_progress" });
+  expect(run.status).toBe("running");
+  expect(final.acceptanceAction).toEqual({ kind: "approve_final_stage", stageId: task.finalStageId, expectedRunId: run.id });
+  const panel = () => document.querySelector(".decision-panel")?.textContent;
+  await until(() => expect(panel(), `Toast: ${document.querySelector(".feedback")?.textContent}`).toContain("已通过人工验收，已交给「内容归档与复盘」"));
+  expect(panel()).toContain("无需再次验收");
+  expect(panel()).not.toContain("验收完成");
+  expect(document.querySelector(".workflow-controls textarea")).toBeNull();
+  expect(document.body.textContent).not.toContain("已提交阶段通过");
+
+  await mount(); // Refresh the detail URL, not component-local state.
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  expect(panel()).not.toContain("已通过人工验收");
+  expect(panel()).toContain("无需再次验收");
+  const fetch = vi.spyOn(globalThis, "fetch");
+  await click(() => button("流程干预"));
+  expect(button("人工完成当前阶段")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  expect(button("确认打回")).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+  fetch.mockRestore();
+  expect(store.getTask(task.id)?.current_run_id).toBe(run.id);
+  await engine.deliverStage(task.id, run.id, { kind: "agent", name: "归档代理", stageRunId: run.id }, { summary: "归档已交付" });
+  await mount();
+  await until(() => expect(panel()).toContain("流程已结束，无需处理"));
+  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+  expect(button("流程干预")).toBeUndefined();
+  expect(button("验收通过")).toBeUndefined();
+});
+
+it.each(["409", "500", "network", "refresh failed", "unchanged", "already delivered"] as const)("does not announce a final Agent handoff for %s", async (scenario) => {
+  const { tasks: task, engine, store, request } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const fetch = globalThis.fetch;
+  const oldDetail = await fetch(path);
+  if (scenario === "409") {
+    const rerun = await request(`${path}/stages/${task.stageId}/reject`, { method: "POST",
+      body: JSON.stringify({ expectedRunId: task.runId, expectedUnreconciled: false, targetStageId: task.stageId, reason: "调整验收范围" }) });
+    expect(rerun.status).toBe(200);
+  }
+  let submitted = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === `${path}/stages/${task.stageId}/approve`) {
+      submitted = true;
+      if (scenario === "500") return new Response(JSON.stringify({ error: { message: "暂不能推进" } }), { status: 500 });
+      if (scenario === "network") throw new Error("connection lost");
+      if (scenario === "unchanged") return new Response("{}", { status: 200 });
+      const response = await fetch(url, init);
+      if (scenario === "already delivered") {
+        const runId = store.getTask(task.id)!.current_run_id!;
+        await engine.deliverStage(task.id, runId, { kind: "agent", name: "Agent", stageRunId: runId }, { summary: "归档完成" });
+      }
+      return response;
+    }
+    if (submitted && url === path && scenario === "refresh failed") return new Response("{}", { status: 503 });
+    if (submitted && url === path && scenario === "unchanged") return oldDetail.clone();
+    return fetch(url, init);
+  });
+  await click(() => button("通过并推进"));
+  await until(() => {
+    expect(submitted).toBe(true);
+    expect(document.querySelector(".workflow-controls")?.getAttribute("aria-busy")).toBe("false");
+  });
+  expect(document.querySelector(".feedback")?.textContent).toBe("");
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已通过人工验收");
+  if (scenario === "already delivered") expect(document.querySelector(".task-detail-heading [data-kind=done]")).not.toBeNull();
+  else expect(document.querySelector(".decision-panel [role=alert]")?.textContent).toBeTruthy();
+});
+
+it("confirms a handoff when the revision reload succeeds after the first detail request fails", async () => {
+  const { tasks: task, requests } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const fetch = globalThis.fetch;
+  let approved = false;
+  let failedReloads = 0;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === path && approved && failedReloads === 0) {
+      failedReloads += 1;
+      return new Response("{}", { status: 503 });
+    }
+    const response = await fetch(url, init);
+    if (url === `${path}/stages/${task.stageId}/approve` && response.ok) approved = true;
+    return response;
+  });
+  await click(() => button("通过并推进"));
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  expect(failedReloads).toBe(1);
+  expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+  const panel = document.querySelector(".decision-panel")!;
+  expect(panel.textContent).toContain("已通过人工验收，已交给「内容归档与复盘」");
+  expect(panel.querySelector("[role=alert]")).toBeNull();
+});
+
+it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports manual close and send-back for %s (without implying automatic completion)", async (scenario) => {
+  const { tasks: task, store, requests, details } = await openDeskPage((desk, auth) => seedFinalAgentHandoff(desk, auth, scenario !== "no MCP"));
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const finalApprove = `${path}/stages/${task.finalStageId}/approve`;
+  async function enterFinalStage() {
+    await click(() => button("通过并推进"));
+    await until(() => expect(details.get(path)?.task.currentStageId).toBe(task.finalStageId));
+    const runId = details.get(path)!.task.currentRunId!;
+    if (scenario !== "no MCP") {
+      const updated_at = new Date().toISOString();
+      store.updateStageRun(runId, { status: "awaiting_delivery", error: scenario === "execution error" ? "disk full" : null, updated_at });
+      store.updateTask(task.id, { workflow_state: "awaiting_delivery", updated_at });
+      await mount();
+    }
+    await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain(
+      scenario === "no MCP" ? "未注入 Folio MCP" : "流程不会自动推进"));
+    expect(document.querySelector(".decision-panel")?.textContent).not.toMatch(/无需人工介入|无需再次验收|将自动完成/);
+    if (scenario === "execution error") expect(document.querySelector(".raw-diagnostic pre")?.textContent).toBe("disk full");
+    await click(() => button("流程干预"));
+    return runId;
+  }
+  const rejected = await enterFinalStage();
+  await click(() => button("打回重做"));
+  expect(button("确认人工完成")).toBeUndefined();
+  await selectOption(".reject-form select", task.finalStageId);
+  await selectOption(".reject-form select", task.stageId);
+  const reason = document.querySelector<HTMLTextAreaElement>(".reject-form textarea")!;
+  expect(reason.required).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "复核后重做");
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认打回"));
+  await until(() => expect(button("通过并推进")).toBeTruthy());
+  expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.finalStageId}/reject`, status: 200,
+    body: { expectedRunId: rejected, expectedUnreconciled: false, reason: "复核后重做", targetStageId: task.stageId } });
+  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: 1, current_stage_id: task.stageId });
+  expect(store.listComments(task.id).some((comment) => comment.body === "复核后重做")).toBe(true);
+
+  const finished = await enterFinalStage();
+  expect(finished).not.toBe(rejected);
+  await click(() => button("人工完成当前阶段"));
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("直接结单");
+  expect(button("确认打回")).toBeUndefined();
+  expect(requests.some((entry) => entry.pathname === finalApprove && entry.method === "POST")).toBe(false);
+  const summary = document.querySelector<HTMLTextAreaElement>(".workflow-controls .workflow-summary")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(summary, "人工交付归档");
+    summary.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认人工完成"));
+  await until(() => expect(document.querySelector(".task-detail-heading [data-kind=done]")).not.toBeNull());
+  expect(requests).toContainEqual({ method: "POST", pathname: finalApprove, status: 200,
+    body: { expectedRunId: finished, summary: "人工交付归档" } });
+  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+});
+
+it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale reject", "stale approval"] as const)("honors final Agent recovery and conflict guards: %s", async (scenario) => {
+  const { tasks: task, store, requests, details, request } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  await click(() => button("通过并推进"));
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  const runId = details.get(path)!.task.currentRunId!;
+  const updated_at = new Date().toISOString();
+  if (scenario === "failed") {
+    store.updateStageRun(runId, { status: "error", error: "disk full", finished_at: updated_at, updated_at });
+    store.updateTask(task.id, { status: "blocked", workflow_state: "failed", updated_at });
+  }
+  if (scenario === "blocked" || scenario === "disconnected") store.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at });
+  if (scenario === "disconnected") store.updateStageRun(runId, { paseo_unreachable_at: updated_at, updated_at });
+  if (scenario === "unreconciled") {
+    store.updateStageRun(runId, { status: "starting", spawn_nonce: "preview_nonce", unreconciled_nonce: "preview_nonce", updated_at });
+  }
+  if (scenario === "parked") {
+    store.updateStageRun(runId, { status: "waiting_human", auto_reject_parked: 1, updated_at });
+    store.updateTask(task.id, { workflow_state: "waiting_human", updated_at });
+  }
+  await mount();
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  if (scenario === "disconnected") {
+    expect(button("流程干预")?.disabled).toBe(true);
+    await click(() => button("流程干预"));
+    expect(button("打回重做")).toBeUndefined();
+    expect(button("验收完成")).toBeUndefined();
+  } else {
+    await click(() => button("流程干预"));
+    expect(button("打回重做")).toBeTruthy();
+  }
+  if (scenario === "disconnected" || scenario === "blocked" || scenario === "failed") {
+    expect(details.get(path)?.acceptanceAction).toBeNull();
+    expect(button("人工完成当前阶段")).toBeUndefined();
+  } else expect(button("人工完成当前阶段")).toBeTruthy();
+  const panel = document.querySelector(".decision-panel")!;
+  if (scenario === "unreconciled") expect(panel.textContent).toContain("请先在 Paseo 核实远端是否已启动");
+  if (scenario === "parked") expect(panel.textContent).toContain("仍需人工介入");
+  if (!scenario.startsWith("stale")) {
+    expect(panel.textContent).not.toContain("无需再次验收");
+    expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+    return;
+  }
+  const approve = scenario === "stale approval";
+  await click(() => button(approve ? "人工完成当前阶段" : "打回重做"));
+  if (approve) {
+    const rerun = await request(`${path}/stages/${task.finalStageId}/reject`, { method: "POST",
+      body: JSON.stringify({ expectedRunId: runId, expectedUnreconciled: false, targetStageId: task.stageId, reason: "另一处已打回" }) });
+    expect(rerun.status).toBe(200);
+  } else {
+    const reason = document.querySelector<HTMLTextAreaElement>(".reject-form textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "旧对账状态下的打回理由");
+      reason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    store.updateStageRun(runId, { status: "starting", spawn_nonce: "new_nonce", unreconciled_nonce: "new_nonce", updated_at });
+  }
+  await click(() => button(approve ? "确认人工完成" : "确认打回"));
+  await until(() => expect(panel.querySelector("[role=alert]")?.textContent).toContain("已重新读取当前状态"));
+  const pathname = `${path}/stages/${task.finalStageId}/${approve ? "approve" : "reject"}`;
+  expect(requests).toContainEqual(expect.objectContaining({ method: "POST", pathname, status: 409, body: expect.objectContaining({ expectedRunId: runId }) }));
+  expect(panel.querySelector("[role=alert]")?.textContent).toContain(approve ? "不是当前阶段" : "对账状态已变化");
+  if (!approve) expect(panel.textContent).toContain("原打回草稿已清除");
+  expect(button(approve ? "确认人工完成" : "确认打回")).toBeUndefined();
+  expect(document.querySelector(".feedback")?.textContent).toBe("");
+  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: approve ? 1 : 0, current_stage_id: approve ? task.stageId : task.finalStageId });
+});
 
 it("creates an incoming link, loads only the selected upstream stages, and edits the unlock point from both ends", async () => {
   window.history.replaceState(null, "", "/tasks");
