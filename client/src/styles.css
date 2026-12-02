@@ -104,7 +104,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   line-height: 1.4;
   padding: 0 6px;
 }
-.rail-foot { margin-top: auto; padding: 8px; color: hsl(var(--muted-foreground)); font-size: 12px; display: grid; gap: 4px; }
 .main { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: hsl(var(--background)); }
 .topbar {
   display: flex;
@@ -722,7 +721,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: hsl(var(--background));
   }
-  .brand, .rail-foot { display: none; }
+  .brand { display: none; }
   .nav { flex-direction: row; width: 100%; flex-wrap: nowrap; overflow: hidden; }
   .nav .rail-heading, .nav .manage-links { display: none; }
   .nav .manage-toggle { display: flex; }

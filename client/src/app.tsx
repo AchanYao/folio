@@ -391,9 +391,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
             <div className="manage-links"><p className="rail-heading">{t("manage")}</p>{managementLinks}</div>
             <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>{t("manage")}</span></button>
           </nav>
-          <div className="rail-foot">
-            <div>{humanName}</div>
-          </div>
         </aside>
         <section className="main">
           <header className="topbar">

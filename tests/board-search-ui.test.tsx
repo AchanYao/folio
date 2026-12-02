@@ -140,6 +140,19 @@ async function tick(ms = 0) {
 }
 
 describe("dashboard resources", () => {
+  it("keeps the signed-in name out of the shared sidebar without leaving a footer", async () => {
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    mount(createElement(App));
+    await tick();
+
+    const rail = document.querySelector("aside.rail");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).not.toContain("阿婵");
+    expect(rail?.children).toHaveLength(2);
+    expect(rail?.firstElementChild?.matches(".brand")).toBe(true);
+    expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
+  });
+
   it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const delayed = defer();
@@ -205,7 +218,7 @@ describe("dashboard resources", () => {
       if (path === "/api/auth/logout") return Response.json({ ok: true });
       if (path === "/api/auth/login") {
         nextSession = true;
-        return Response.json({ humanName: "下一位", csrf: "new" });
+        return Response.json({ humanName: "Next Session", csrf: "new" });
       }
       return resourceResponse(path);
     });
@@ -219,13 +232,23 @@ describe("dashboard resources", () => {
     await act(async () => {
       document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(document.body.textContent).toContain("下一位");
+    expect(document.querySelector("input[type=password]")).toBeNull();
+    const rail = document.querySelector("aside.rail");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).not.toContain("Next Session");
     expect(document.body.textContent).not.toContain("旧会话项目");
     oldInbox.resolve();
+    await tick();
+    expect(document.querySelector("input[type=password]")).toBeNull();
     newProjects.resolve();
     await tick();
     expect(document.body.textContent).toContain("新会话项目");
     expect(document.querySelector("input[type=password]")).toBeNull();
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
+    });
+    expect(document.querySelector<HTMLInputElement>('input[name="ownerName"]')?.value).toBe("Next Session");
+    expect(document.querySelector<HTMLInputElement>('input[name="reviewerName"]')?.value).toBe("Next Session");
   });
 });
 
