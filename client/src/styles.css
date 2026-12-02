@@ -501,16 +501,33 @@ select { width: auto; max-width: 100%; }
 .task-detail-heading { display: grid; gap: 6px; min-width: 0; }
 .detail .task-detail-heading h2 { font-size: clamp(20px, 2.4vw, 26px); font-weight: 680; line-height: 1.25; }
 .task-detail-meta { overflow-wrap: anywhere; }
+.task-detail-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.task-detail-actions { display: grid; gap: 8px; max-width: 44rem; min-width: 0; }
 .task-detail-body {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
-  padding: 8px 0 12px;
-  border-bottom: 1px solid hsl(var(--border));
+  padding-bottom: 8px;
 }
-.task-detail-body > div { min-width: 0; max-width: 76ch; }
+.task-detail-body > div { min-width: 0; max-width: 44rem; }
+.task-detail-body > div + div { border-top: 1px solid hsl(var(--border)); padding-top: 12px; }
 .task-detail-body h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
-.task-detail-body p { line-height: 1.55; }
+.task-detail-body p { font-size: 14px; line-height: 1.65; }
+@media (min-width: 1080px) {
+  .task-detail-overview:has(.task-detail-body) {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 400px);
+    grid-template-areas: "body actions";
+    gap: 24px;
+  }
+  /* The prose has no controls; keyboard order still starts with the actions. */
+  .task-detail-overview:has(.task-detail-body) > .task-detail-actions { grid-area: actions; }
+  .task-detail-body { grid-area: body; }
+}
 details.panel summary { cursor: pointer; font-weight: 650; }
 progress { width: 100%; }
 .chip[data-kind="failed"],
@@ -816,6 +833,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .search-clear { width: 44px; height: 44px; }
   .toolbar select { flex: 1 1 100%; width: 100%; }
   .waiting-filter, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
+  .task-detail-tabs { flex-wrap: wrap; }
   .detail-page .tabs button { min-height: 44px; }
   .hosts-page :is(.page-head, button, summary, .choice), .hosts-dialog .choice { min-height: 44px; }
   .hosts-page .split { grid-template-columns: minmax(0, 1fr); }
@@ -859,7 +877,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .console-frame { border:1px solid hsl(var(--border)); border-radius:10px; overflow:hidden; }
 .console-top,.console-block header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .console-top { padding:14px 22px; border-bottom:1px solid hsl(var(--border)); font-size:16px; }
-.pipeline-top { flex-wrap:wrap; }
+.pipeline-top { flex-wrap:wrap; justify-content:flex-start; gap:4px 16px; }
 .console-grid { display:grid; grid-template-columns:220px minmax(0,1fr); }
 .console-index { background:hsl(var(--muted) / .55); padding:20px 10px; border-right:1px solid hsl(var(--border)); }
 .console-label { color:hsl(var(--muted-foreground)); font-weight:600; font-size:12px; margin:0 0 12px; }

@@ -102,7 +102,7 @@ export function TemplateMigration({
 
   return (
     <>
-      <Button ref={trigger} type="button" size="sm" variant="outline" disabled={disabled} onClick={start}>{t("migrateTemplateVersion")}</Button>
+      <Button ref={trigger} type="button" size="sm" variant="quiet" disabled={disabled} onClick={start}>{t("migrateTemplateVersion")}</Button>
       <Dialog
         open={open}
         className="migration-dialog"

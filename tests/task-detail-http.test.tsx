@@ -379,7 +379,7 @@ const bodyDescription = "说明 Original brief\n\n  第二段 <plain text>\n" + 
 const bodyCriteria = "验收 Original criteria\n1. 第一项\n2. 第二项";
 
 function detailBodySections() {
-  return [...document.querySelectorAll(".detail > section > div > h3")]
+  return [...document.querySelectorAll(".task-detail-body h3")]
     .filter((heading) => ["说明", "验收标准", "Description", "Acceptance criteria"].includes(heading.textContent ?? ""))
     .map((heading) => [heading.textContent, heading.nextElementSibling?.textContent]);
 }

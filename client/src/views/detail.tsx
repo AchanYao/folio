@@ -278,97 +278,101 @@ export function TaskDetail({
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
         </div>
       </header>
-      <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
-        <div className="decision-status">
-          {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
-          <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
+      <div className="task-detail-overview">
+        <div className="task-detail-actions">
+          <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
+            <div className="decision-status">
+              {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
+              <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
+            </div>
+            <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
+              {task.workflowState === "waiting_dependencies" && closedUpstreams.length
+                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => language === "en" ? `“${title}”` : `「${title}」`).join(language === "en" ? ", " : "、"))
+                : action.detail}
+            </p>
+            {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
+              {waitingOn.map((link) => <li key={link.id}>
+                <button type="button" className="linkish" onClick={() => onOpenTask(link.peer.id)}>{link.peer.title || link.peer.id}</button>
+                <span className="tiny">{[
+                  link.peer.workflowState === "idle" ? taskStatusLabel(link.peer.status, language) : workflowLabel(link.peer.workflowState, language),
+                  link.peer.currentStageName,
+                  link.unlockStageName ? t("unlockAtStageDelivery", link.unlockStageName) : t("unlockedWhenTheTaskCompletes"),
+                ].filter(Boolean).join(" · ")}</span>
+              </li>)}
+            </ul>}
+            {closed && <>
+              <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
+              <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
+              {data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
+                <p>{t("closedRemoteWarning")}</p>
+                <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
+              </div>}
+            </>}
+            {action.next && <p className="decision-next">{action.next}</p>}
+            {!closed && stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
+            {posting && <p role="status">{t("submitting")}</p>}
+            {error && <p className="note bad" role="alert">{display(error, language)}</p>}
+            {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
+            {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
+              <WorkflowBar
+                task={task}
+                stageCount={stages.length}
+                primary={primary}
+                stageId={stageId}
+                approval={approval}
+                acceptance={acceptance}
+                showReject={showReject}
+                rejectPlain={rejectPlain}
+                paseoUnreachable={paseoUnreachable}
+                outageDescription={outageDescription}
+                summary={summary}
+                onSummary={setSummary}
+                rejectDraft={rejectDraft === "stale" ? null : rejectDraft}
+                onRejectOpen={() => {
+                  if (!current) return;
+                  if (rejectDraft === "stale") setTargetStageId(prior[0]?.id ?? "");
+                  setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
+                }}
+                onRejectClose={() => setRejectDraft(null)}
+                prior={prior}
+                targetStageId={targetStageId || current?.id || ""}
+                onTarget={setTargetStageId}
+                onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
+                onAct={act}
+              />
+            </fieldset>}
+            {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
+              disabled={workflow.pending || closeOperation.pending} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
+            {action.raw && <div className="raw-diagnostic">
+              <span id={diagnosticLabel}>{t("detailRawError")}</span>
+              <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
+            </div>}
+          </section>
+          {workspace ? (
+            <div className="chips workspace-link">
+              <Button variant="outline" size="sm" asChild>
+                <a
+                  href={workspace.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={t("openWorkspaceForHost", workspace.connectionName)}
+                >
+                  <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
+              </Button>
+              <span className="tiny workspace-host">{workspace.connectionName}</span>
+            </div>
+          ) : null}
         </div>
-        <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
-          {task.workflowState === "waiting_dependencies" && closedUpstreams.length
-            ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => language === "en" ? `“${title}”` : `「${title}」`).join(language === "en" ? ", " : "、"))
-            : action.detail}
-        </p>
-        {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
-          {waitingOn.map((link) => <li key={link.id}>
-            <button type="button" className="linkish" onClick={() => onOpenTask(link.peer.id)}>{link.peer.title || link.peer.id}</button>
-            <span className="tiny">{[
-              link.peer.workflowState === "idle" ? taskStatusLabel(link.peer.status, language) : workflowLabel(link.peer.workflowState, language),
-              link.peer.currentStageName,
-              link.unlockStageName ? t("unlockAtStageDelivery", link.unlockStageName) : t("unlockedWhenTheTaskCompletes"),
-            ].filter(Boolean).join(" · ")}</span>
-          </li>)}
-        </ul>}
-        {closed && <>
-          <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
-          <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
-          {data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
-            <p>{t("closedRemoteWarning")}</p>
-            <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
-          </div>}
-        </>}
-        {action.next && <p className="decision-next">{action.next}</p>}
-        {!closed && stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
-        {posting && <p role="status">{t("submitting")}</p>}
-        {error && <p className="note bad" role="alert">{display(error, language)}</p>}
-        {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
-        {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
-          <WorkflowBar
-            task={task}
-            stageCount={stages.length}
-            primary={primary}
-            stageId={stageId}
-            approval={approval}
-            acceptance={acceptance}
-            showReject={showReject}
-            rejectPlain={rejectPlain}
-            paseoUnreachable={paseoUnreachable}
-            outageDescription={outageDescription}
-            summary={summary}
-            onSummary={setSummary}
-            rejectDraft={rejectDraft === "stale" ? null : rejectDraft}
-            onRejectOpen={() => {
-              if (!current) return;
-              if (rejectDraft === "stale") setTargetStageId(prior[0]?.id ?? "");
-              setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
-            }}
-            onRejectClose={() => setRejectDraft(null)}
-            prior={prior}
-            targetStageId={targetStageId || current?.id || ""}
-            onTarget={setTargetStageId}
-            onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
-            onAct={act}
-          />
-        </fieldset>}
-        {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
-          disabled={workflow.pending || closeOperation.pending} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
-        {action.raw && <div className="raw-diagnostic">
-          <span id={diagnosticLabel}>{t("detailRawError")}</span>
-          <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
-        </div>}
-      </section>
+        {visibleBodyFields.length > 0 && <section className="task-detail-body">
+          {visibleBodyFields.map(([label, text]) => <div key={label}>
+            <h3>{t(label)}</h3>
+            <p className="break">{text}</p>
+          </div>)}
+        </section>}
+      </div>
       {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
         onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
         onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
-      {workspace ? (
-        <div className="chips workspace-link">
-          <Button variant="outline" size="sm" asChild>
-            <a
-              href={workspace.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={t("openWorkspaceForHost", workspace.connectionName)}
-            >
-              <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
-          </Button>
-          <span className="tiny workspace-host">{workspace.connectionName}</span>
-        </div>
-      ) : null}
-      {visibleBodyFields.length > 0 && <section className="task-detail-body">
-        {visibleBodyFields.map(([label, text]) => <div key={label}>
-          <h3>{t(label)}</h3>
-          <p className="break">{text}</p>
-        </div>)}
-      </section>}
       {task.externalRef || task.externalUrl ? (
         <section className="panel flat">
           <h3>{t("externalSource")}</h3>
@@ -401,7 +405,7 @@ export function TaskDetail({
         }}
         currentLabel={action.label}
       />
-      <div className="tabs" role="tablist" aria-label={t("taskSections")}>
+      <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
         <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>{t("activityComments")}</button>
         <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => setTab("files")}>{t("attachmentsArtifacts")}</button>
         <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
