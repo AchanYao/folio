@@ -121,7 +121,7 @@ export function PropertiesPanel({
         {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
         <div><h3>{t("nextStep")}</h3><p className="break">{task.nextAction || t("notProvided")}</p></div>
       </div>}
-      {stages.length > 0 ? (!closed && <p className="tiny">{t("theWorkflowEngineDispatchesThis")}</p>) : (
+      {stages.length === 0 && (
         <fieldset disabled={op.pending}><LegacyDispatch
           taskId={task.id}
           associations={associations}

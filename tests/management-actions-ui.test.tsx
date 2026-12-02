@@ -64,8 +64,10 @@ it("creates the Webhook secret automatically, reveals only the secret once and k
     throw new Error(`Unexpected request: ${path}`);
   });
   await mount(createElement(Events, { projects: [], onOpenTask: () => {} }));
+  expect(document.querySelector(".page-head p")).toBeNull();
+  expect(document.body.textContent).not.toContain("密钥只在生成时完整显示一次");
   await click(button("新建事件源"));
-  expect(document.body.textContent).toContain("创建事件源时会自动生成 Webhook 密钥，并仅在创建后的弹窗中显示一次。");
+  expect(document.querySelector("form")?.textContent).not.toMatch(/Webhook 密钥|显示一次/);
   await act(async () => setInput(document.querySelector("form input[required]")!, source.name));
   await click(button("新增规则"));
   expect(document.body.textContent).toContain("需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。");
@@ -152,7 +154,7 @@ it.each([
   vi.stubGlobal("fetch", async () => Response.json({ hosts }));
   await mount(createElement(Schedules, { connections: [] }));
   const text = document.body.textContent;
-  expect(text).toContain("定时任务保存在各台 Paseo 宿主机上。Folio 不另存调度状态，也不会注入 Folio MCP。");
+  expect(text).not.toMatch(/定时任务保存在各台|不会注入 Folio MCP/);
   expect(text).toContain("选择列表中的定时任务查看配置和运行日志。");
   const problem = hosts.find((host) => !host.online);
   if (problem) {
@@ -250,6 +252,7 @@ it.each([1, null])("explains the effect of running a schedule now (maxRuns=%s)",
   });
   await mount(createElement(Schedules, { connections: [] }));
   await click(scheduleRow());
+  expect(document.body.textContent).not.toMatch(/不会注入 Folio MCP|用完后不再定时触发/);
   await click(button("立即运行"));
   expect(dialog().textContent).toContain(schedule.connectionName);
   expect(dialog().textContent).toContain(schedule.name);
@@ -261,6 +264,24 @@ it.each([1, null])("explains the effect of running a schedule now (maxRuns=%s)",
   await click(button("立即运行"));
   await click(button("确认运行", dialog()));
   expect(write).toHaveBeenCalledExactlyOnceWith("{}");
+});
+
+it("keeps host and MCP guidance inside the schedule forms", async () => {
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/schedules") return Response.json(scheduleHosts);
+    if (url === path) return Response.json({ schedule });
+    if (url === `${path}/logs`) return Response.json({ runs: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  await mount(createElement(Schedules, { connections: [] }));
+  await click(button("+ 新建定时任务"));
+  expect(dialog().textContent).toMatch(/写入.*宿主机.*不会注入 Folio MCP/);
+  await click(button("取消", dialog()));
+  await click(scheduleRow());
+  await click(button("编辑"));
+  expect(dialog().textContent).toMatch(/写入.*宿主机.*不会注入 Folio MCP/);
+  await click(button("取消", dialog()));
+  expect(document.body.textContent).not.toContain("不会注入 Folio MCP");
 });
 
 it("keeps schedule deletion behind confirmation and disables it during a write", async () => {

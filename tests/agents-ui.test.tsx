@@ -25,6 +25,11 @@ async function mount({ connections = [], tokens = [] }: {
     if (url === "/api/tokens") return init?.method === "POST"
       ? Response.json({ secret: "fixture-one-time-secret" }, { status: 201 }) : Response.json({ tokens });
     if (url === "/api/tokens/old") return Response.json({ ok: true });
+    if (url === "/api/connections/host" && init?.method === "PATCH") {
+      const { injectFolioMcp } = JSON.parse(String(init.body));
+      connections = connections.map((connection) => connection.id === "host" ? { ...connection, injectFolioMcp } : connection);
+      return Response.json({ connection: connections[0] });
+    }
     if (url === "/api/connections/relay/test" || (url === "/api/connections/relay" && init?.method === "PATCH")) {
       return Response.json({ ok: false, error: {
         code: "connect_failed", message: "连接失败。", translations: {
@@ -45,6 +50,9 @@ async function mount({ connections = [], tokens = [] }: {
 
 const page = () => document.querySelector<HTMLElement>('.page-wrap:has([role="tablist"])')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+const englishRisk = /manage all of Folio.*pass human-only stages.*only to clients you fully trust/i;
+const chineseRisk = /管理 Folio 全局.*代过纯人工阶段.*仅签发给完全信任的客户端/;
+const linkedDescription = (element: Element) => document.getElementById(element.getAttribute("aria-describedby") ?? "");
 const button = (label: string, within: ParentNode = page()) => [...within.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 async function click(label: string, within: ParentNode = page()) {
   const item = button(label, within);
@@ -106,12 +114,15 @@ it("keeps one primary action for the current tab and tells an empty account how 
   expect(button("+ Add host")).toBeUndefined();
   expect(button("New token")?.classList.contains(primary)).toBe(true);
   expect(page().textContent).toContain("No tokens yet.");
-  expect(page().textContent).toMatch(/manage all of Folio.*pass human-only stages/i);
+  expect(page().textContent).not.toMatch(englishRisk);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(chineseRisk);
+  await choose("en");
   expect(page().textContent).not.toMatch(/legacy identities|task_worker/i);
   await click("New token");
   const form = page().querySelector("form")!;
   actions(form, "Issue token");
-  expect(form.textContent).toMatch(/manage all of Folio.*pass human-only stages/i);
+  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(englishRisk);
   expect(form.querySelectorAll("input, select")).toHaveLength(1);
   await enter(form.querySelector("input")!, "Cursor 本机");
   await submit(form);
@@ -123,7 +134,10 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
   const fetch = await mount({ tokens: [{ id: "old", createdAt: timestamp, name: oldName, tokenPrefix: "desk_fixture", scope: "admin", canApproveHumanStages: true, revokedAt: null }] });
   await click("Tokens (1)");
   expect(page().textContent).toContain(oldName);
-  expect(page().textContent).toMatch(/manage all of Folio.*pass human-only stages.*only to clients you fully trust/i);
+  expect(page().textContent).not.toMatch(englishRisk);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(chineseRisk);
+  await choose("en");
   expect(page().textContent).not.toMatch(/REST|HTTP MCP/);
   expect(button("Revoke")?.closest(".token-row")).not.toBeNull();
   expect(page().textContent).toContain("3 min ago");
@@ -134,7 +148,7 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
   expect(button("New token")).toBeUndefined();
   const name = form.querySelector("input")!;
   await choose("zh-CN");
-  expect(form.textContent).toMatch(/管理 Folio 全局.*代过纯人工阶段.*仅签发给完全信任的客户端/);
+  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(chineseRisk);
   expect(name.value).toBe("工作令牌");
   expect(page().textContent).toContain("3 分钟前");
   await enter(name, "我的 MCP 客户端");
@@ -149,9 +163,37 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
   expect(dialog().textContent).toContain("令牌只显示这一次");
   await click("关闭", dialog());
   expect(document.body.textContent).not.toContain("fixture-one-time-secret");
+  expect(page().textContent).not.toMatch(chineseRisk);
   expect(Object.values({ ...localStorage })).not.toContain("fixture-one-time-secret");
   await click("吊销");
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url)).toEqual(["/api/tokens/old"]);
+});
+
+it("discloses the MCP injection consequence next to the switch only while it is off", async () => {
+  const fetch = await mount({ connections: [{
+    id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
+    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
+    connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [],
+  }] });
+  const injection = page().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const en = /newly created stage agents.*cannot deliver.*approve or send back.*in Folio/i;
+  const zh = /之后新建的阶段 Agent.*不能自行交付.*在 Folio 中通过或打回/;
+  expect(injection.checked).toBe(true);
+  expect(page().textContent).not.toMatch(en);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(zh);
+  await act(async () => injection.click());
+  expect(injection.checked).toBe(false);
+  expect(injection.closest("label")?.nextElementSibling?.textContent).toMatch(zh);
+  await choose("en");
+  expect(injection.closest("label")?.nextElementSibling?.textContent).toMatch(en);
+  await act(async () => injection.click());
+  expect(injection.checked).toBe(true);
+  expect(page().textContent).not.toMatch(en);
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/connections/host")
+    .map(([, init]) => [init?.method, JSON.parse(String(init?.body))]))
+    .toEqual([["PATCH", { injectFolioMcp: false }], ["PATCH", { injectFolioMcp: true }]]);
 });
 
 it("re-renders stored host statuses and errors without a language-triggered API write", async () => {

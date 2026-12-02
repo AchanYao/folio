@@ -163,7 +163,6 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
       <header className="page-head">
         <div>
           <h2>流程模板</h2>
-          {!editor ? <p>阶段按顺序执行。Agent 阶段可以排一组模型，429 时按这个顺序切换。</p> : null}
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
@@ -255,7 +254,6 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
           </div> : (
             <div className="empty">
               <h2>选择或新建一个模板</h2>
-              <p>标准研发流程是需求澄清、方案设计、开发实现、独立审查、人工验收。</p>
             </div>
           )}
         </section>

@@ -634,6 +634,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.body.textContent).toContain(description);
   const chinese = detailChrome();
   expect(chinese.tabs).toEqual(["活动与评论", "附件与产物", "关联", "属性"]);
+  expect(document.body.textContent).not.toContain("流程任务由工作流引擎派发");
   const requestMark = requests.length;
 
   await chooseLanguage("en", topbar());
@@ -641,6 +642,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expectEnglishChrome();
   expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
+  expect(document.body.textContent).not.toContain("Manual dispatch to old sessions is unavailable");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);

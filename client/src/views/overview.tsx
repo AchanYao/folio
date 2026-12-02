@@ -12,7 +12,7 @@ import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
-import { errorText, inboxBadge, taskStatusLabel } from "@/lib/labels";
+import { errorText, inboxBadge } from "@/lib/labels";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 
 const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
@@ -92,7 +92,6 @@ export function Overview({
         {inbox.length === 0 ? (
           <div className="empty">
             <h2>{t("nothingNeedsYourDecisionRight")}</h2>
-            <p>{t("humanStagesBlockedTasksPermission")}</p>
           </div>
         ) : (
           inbox.map((item) => (
@@ -193,7 +192,6 @@ export function Overview({
             </div>
           ))
         )}
-        <p className="tiny">{t("statusIsNotHeartbeat", taskStatusLabel("in_progress", language))}</p>
       </section>
       <ProjectEditor
         project={editing}
@@ -329,7 +327,6 @@ function ProjectEditor({
       open={project !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
       title={t("editProject")}
-      description={t("newTasksInheritTheDefault")}
       onOpenAutoFocus={(event) => {
         if (!focusDeleteButton) return;
         event.preventDefault();
@@ -379,7 +376,7 @@ function ProjectEditor({
             worktreeBaseTouched.current = true;
             setWorktreeBase(value);
           }} />
-          <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
+          <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>

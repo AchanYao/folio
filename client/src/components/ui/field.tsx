@@ -37,9 +37,10 @@ function constraintIssue(control: Control): ConstraintIssue {
   return ["invalidFieldValue"];
 }
 
-export function ConstraintField({ label, prefix, children }: {
+export function ConstraintField({ label, prefix, hint, children }: {
   label: string;
   prefix?: ReactNode;
+  hint?: string;
   children: ReactElement<{
     id?: string;
     "aria-invalid"?: boolean;
@@ -50,6 +51,7 @@ export function ConstraintField({ label, prefix, children }: {
 }) {
   const t = useTranslator();
   const id = useId();
+  const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const [issue, setIssue] = useState<ConstraintIssue | null>(null);
   const error = issue && (issue[0] === "wholeNumberInRange" ? t(issue[0], issue[1], issue[2]) : t(issue[0]));
@@ -60,7 +62,7 @@ export function ConstraintField({ label, prefix, children }: {
       {cloneElement(children, {
         id,
         "aria-invalid": issue ? true : undefined,
-        "aria-describedby": issue ? errorId : undefined,
+        "aria-describedby": hint ? (issue ? `${hintId} ${errorId}` : hintId) : (issue ? errorId : undefined),
         onInvalid(event) {
           // Only replace browser feedback; native constraints still block submission.
           event.preventDefault();
@@ -73,6 +75,7 @@ export function ConstraintField({ label, prefix, children }: {
           if (issue) setIssue(event.currentTarget.validity.valid ? null : constraintIssue(event.currentTarget));
         },
       })}
+      {hint ? <span id={hintId} className="field-hint">{hint}</span> : null}
       {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
     </div>
   );

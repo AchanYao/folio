@@ -59,6 +59,9 @@ describe("template create draft", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     try {
+      expect(button("一键生成标准研发 5 阶段")).toBeDefined();
+      expect(host.textContent).toContain("选择或新建一个模板");
+      expect(host.textContent).not.toMatch(/阶段按顺序执行|429 时|标准研发流程是需求澄清/);
       await act(async () => button("新建模板").click());
       expect(host.textContent).not.toContain("删除模板");
       await act(async () => button("放弃草稿").click());
@@ -75,6 +78,7 @@ describe("template create draft", () => {
       await act(async () => button("创建模板").click());
       const template = desk.store.listWorkflowTemplates().find(({ name }) => name === "待删除模板");
       expect(template).toBeDefined();
+      expect(host.querySelector(".page-head p")).toBeNull();
       await act(async () => button("编辑模板").click());
       expect(host.textContent).not.toContain("放弃草稿");
       await act(async () => button("删除模板").click());

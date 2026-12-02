@@ -7,7 +7,7 @@ import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js"
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { FilesPanel } from "../client/src/views/detail/files.js";
 import { LinksPanel } from "../client/src/views/detail/links.js";
-import type { AttachmentDto } from "../shared/types.js";
+import { TASK_STATUSES, type AttachmentDto } from "../shared/types.js";
 
 let root: Root | undefined;
 
@@ -79,6 +79,67 @@ it("ignores an unsupported saved value and uses navigator.language if languages 
   const host = await mount([]);
   expect(host.textContent).toContain("Enter Folio");
   expect(localStorage.getItem("folio.interface-language")).toBe("zh-TW");
+});
+
+it.each([
+  ["zh-CN", "新建项目", "编辑", "新建任务", "0 表示不限制", "请输入 0 到 100 之间的整数。", "没有人工门禁时，最后一段交付后直接完成。"],
+  ["en", "New project", "Edit", "New task", "0 means unlimited", "Enter a whole number from 0 to 100.", "Without a human gate, final delivery completes the task."],
+])("keeps project and task instructions next to the relevant controls (%s)", async (language, newProject, edit, newTask, concurrencyHint, numberError, taskHint) => {
+  localStorage.setItem("folio.interface-language", language);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const project = { id: "pro_a", name: "Project A", summary: "", defaultTemplateId: null, maxConcurrency: 0,
+    counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === "/api/meta") return Response.json({ demo: false });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    if (url === "/api/projects") return Response.json({ projects: [project] });
+    if (url === "/api/templates") return Response.json({ templates: [{ id: "tpl_a", name: "Template A", stages: [] }] });
+    return Response.json({ [url.split(/[/?]/)[2]]: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<App />));
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+  async function open(label: string, area: string) {
+    const button = [...host.querySelectorAll<HTMLButtonElement>(`${area} button`)].find((item) => item.textContent?.trim() === label);
+    expect(button, label).toBeDefined();
+    await act(async () => button!.click());
+    expect(dialog()).not.toBeNull();
+  }
+  for (const [label, area] of [[newProject, ".topbar"], [edit, "#overview-projects"]]) {
+    await open(label, area);
+    expect(dialog().hasAttribute("aria-describedby")).toBe(false);
+    const concurrency = dialog().querySelector<HTMLInputElement>('input[name="maxConcurrency"]')!;
+    expect(concurrency.nextElementSibling?.textContent).toBe(concurrencyHint);
+    expect(document.getElementById(concurrency.getAttribute("aria-describedby") ?? "")?.textContent).toBe(concurrencyHint);
+    await act(async () => {
+      concurrency.value = "101";
+      expect(concurrency.checkValidity()).toBe(false);
+    });
+    const descriptions = concurrency.getAttribute("aria-describedby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent);
+    expect(descriptions).toEqual(expect.arrayContaining([concurrencyHint, numberError]));
+    expect(concurrency.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dialog()).toBeNull();
+  }
+
+  await open(newTask, ".topbar");
+  const start = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const template = [...dialog().querySelectorAll<HTMLSelectElement>("form select")].find((item) => [...item.options].some((option) => option.value === "tpl_a"))!;
+  for (const value of ["", "tpl_a", ""]) {
+    await act(async () => {
+      template.value = value;
+      template.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(dialog().hasAttribute("aria-describedby")).toBe(false);
+    expect(start.disabled).toBe(!value);
+    if (value) expect(start.closest("label")?.nextElementSibling?.textContent).toBe(taskHint);
+    else expect(dialog().textContent).not.toContain(taskHint);
+  }
+  expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
 
 it("localizes task comments, links and attachment errors without changing draft or file names", async () => {

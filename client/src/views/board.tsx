@@ -67,7 +67,6 @@ export function Board({
       <header className="page-head">
         <div>
           <h2>{t("tasks")}</h2>
-          <p>{t("taskBoardHelp")}</p>
         </div>
         <div className="seg" role="group" aria-label={t("taskView")}>
           <button type="button" aria-pressed={mode === "board"} onClick={() => onMode("board")}>{t("board")}</button>

@@ -147,7 +147,6 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
       <header className="page-head">
         <div>
           <h2>外部事件</h2>
-          <p>Webhook 和手动投递都会按规则归并到任务。密钥只在生成时完整显示一次。</p>
         </div>
       </header>
       {error ? <p className="note bad">{error}</p> : null}
@@ -240,12 +239,12 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
               <Button type="submit">{op.pending ? "处理中…" : draft.id ? "保存事件源" : "创建事件源"}</Button>
               <Button type="button" variant="ghost" onClick={() => void remove()}>{draft.id ? "删除" : "清空"}</Button>
             </div>
-            {draft.id ? (
+            {draft.id && (
               <div className="flex flex-wrap items-center gap-x-2 border-t border-[hsl(var(--border))] pt-2">
                 <p className="tiny break min-w-0">Webhook {hookUrl(draft.id)}</p>
                 <Button type="button" variant="quiet" size="sm" onClick={() => void regenerate()}>重新生成密钥</Button>
               </div>
-            ) : <p className="tiny">创建事件源时会自动生成 Webhook 密钥，并仅在创建后的弹窗中显示一次。</p>}
+            )}
           </form></fieldset> : selected ? <div className="section">
             <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => { setDraft(fromSource(selected)); setEditing(true); }}>编辑事件源</Button></div>
             <dl className="read-values"><div><dt>来源类型</dt><dd>{selected.sourceType}</dd></div><div><dt>接收状态</dt><dd>{selected.enabled ? "启用" : "停用"}</dd></div><div><dt>路由规则</dt><dd>{selected.routingRules.length} 条</dd></div><div><dt>自动启动</dt><dd>{selected.autoStart ? "开启" : "关闭"}</dd></div></dl>

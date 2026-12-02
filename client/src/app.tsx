@@ -1,7 +1,7 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, notify } from "@/components/ui/feedback";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Server, X } from "lucide-react";
@@ -678,6 +678,7 @@ function CreateDialog({
   const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
   const [templateId, setTemplateId] = useState("");
   const [startNow, setStartNow] = useState(false);
+  const startHintId = useId();
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [projectConnection, setProjectConnection] = useState("");
@@ -793,7 +794,7 @@ function CreateDialog({
 
   const chosen = projects.find((item) => item.id === projectChoice);
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} description={kind === "task" ? t("createTaskHelp") : t("createProjectHelp")} onCloseAutoFocus={onCloseAutoFocus}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <div className="dialog-language"><LanguageSelect /></div>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
@@ -833,7 +834,7 @@ function CreateDialog({
             </Field>
             {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
-            <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
+            <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
           </>
         ) : (
           <>
@@ -855,7 +856,8 @@ function CreateDialog({
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
             <Field label={t("nextStep")}><input name="nextAction" /></Field>

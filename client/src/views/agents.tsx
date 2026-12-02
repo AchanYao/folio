@@ -151,7 +151,7 @@ export function Agents({
               const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
               setCreating(false);
               setSecret(issued.secret);
-            })} /> : <p className="note form-narrow" id={`${id}-token-risk`}>{t("clientTokenRisk")}</p>}
+            })} /> : null}
             {liveTokens.length === 0 ? <p className="muted">{t("noTokens")}</p> : liveTokens.map((token) => (
               <div key={token.id} className="plain-row token-row">
                 <div className="chips">
@@ -280,6 +280,7 @@ function ConnectionDetail({
   const [inject, setInject] = useState(connection.injectFolioMcp);
   const [pending, setPending] = useState(false);
   const [toggleError, setToggleError] = useState<DisplayText | null>(null);
+  const injectHintId = useId();
   const catalogTicket = useRef(0);
   useEffect(() => {
     setInject(connection.injectFolioMcp);
@@ -346,12 +347,13 @@ function ConnectionDetail({
         <input
           type="checkbox"
           checked={inject}
+          aria-describedby={!inject ? injectHintId : undefined}
           disabled={pending || busy}
           onChange={(event) => { void toggleInject(event.target.checked); }}
         />
         {t("hostInject")}
       </label>
-      <p className="tiny">{t("hostInjectHint")}</p>
+      {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
       {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
       {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}
       {connection.retrying && connection.nextRetryAt ? (

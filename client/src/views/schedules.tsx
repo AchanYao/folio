@@ -216,7 +216,6 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
       <div className="page-head">
         <div>
           <h2>定时任务</h2>
-          <p className="muted">定时任务保存在各台 Paseo 宿主机上。Folio 不另存调度状态，也不会注入 Folio MCP。</p>
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" onClick={() => void load().catch((err: unknown) => { setListPhase("error"); setError(explainError(err)); })}>刷新</Button>
@@ -503,7 +502,7 @@ function ScheduleForm({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={mode === "edit" ? "编辑定时任务" : "新建定时任务"} description={mode === "edit"
       ? "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。"
-      : "定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。"}>
+      : "任务会写入所选 Paseo 宿主机。定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。"}>
       <form className="form-grid" onSubmit={(event) => void save(event)}>
         <Field label="宿主机" required>
           <select aria-label="目标宿主机" value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
