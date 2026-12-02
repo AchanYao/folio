@@ -375,6 +375,52 @@ async function openBoardTask(task: { id: string; title: string }) {
   await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(task.title));
 }
 
+const bodyDescription = "说明 Original brief\n\n  第二段 <plain text>\n" + "Identifier".repeat(240);
+const bodyCriteria = "验收 Original criteria\n1. 第一项\n2. 第二项";
+
+function detailBodySections() {
+  return [...document.querySelectorAll(".detail > section > div > h3")]
+    .filter((heading) => ["说明", "验收标准", "Description", "Acceptance criteria"].includes(heading.textContent ?? ""))
+    .map((heading) => [heading.textContent, heading.nextElementSibling?.textContent]);
+}
+
+it("shows the original task body by default and omits blank fields", async () => {
+  const { store, tasks: { mixed, plainBacklog, idle, auto }, requests } = await openDeskPage();
+  const cases = [
+    [mixed, bodyDescription, bodyCriteria, [["说明", bodyDescription], ["验收标准", bodyCriteria]]],
+    [plainBacklog, bodyDescription, " \n ", [["说明", bodyDescription]]],
+    [idle, "", bodyCriteria, [["验收标准", bodyCriteria]]],
+    [auto, "\n\t", "", []],
+  ] as const;
+  for (const [task, description, acceptance_criteria, expected] of cases) {
+    store.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
+    await openBoardTask(task);
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("活动与评论");
+    expect(detailBodySections()).toEqual(expected);
+    expect(document.querySelector(".detail form [name='description']")).toBeNull();
+  }
+  expect(requests.every(({ method }) => method === "GET")).toBe(true);
+});
+
+it("updates the visible task body as soon as the properties edit is saved", async () => {
+  const { tasks: { mixed }, requests } = await openDeskPage();
+  await openBoardTask(mixed);
+  await click(() => button("属性"));
+  await click(() => button("编辑属性"));
+  await act(async () => {
+    setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='description']")!, bodyDescription);
+    setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='acceptanceCriteria']")!, bodyCriteria);
+  });
+  await click(() => button("保存修改"));
+  await until(() => expect(detailBodySections()).toEqual([["说明", bodyDescription], ["验收标准", bodyCriteria]]));
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("属性");
+  expect(requests.filter(({ method }) => method === "PATCH")).toEqual([
+    expect.objectContaining({ pathname: `/api/tasks/${mixed.id}`, status: 200, body: expect.objectContaining({
+      description: bodyDescription, acceptanceCriteria: bodyCriteria,
+    }) }),
+  ]);
+});
+
 it("keeps send-back count on failure, then refreshes and records a successful reset", async () => {
   const { store, tasks: { human }, requests } = await openDeskPage();
   const path = `/api/tasks/${human.id}/reject-count/reset`;
@@ -571,6 +617,7 @@ it("does not offer acceptance when the server supplies no action, including auto
 it("switches the interface in place from the top bar without losing detail tabs or user text", async () => {
   const { store, tasks, requests } = await openDeskPage();
   const task = tasks.executionError;
+  store.updateTask(task.id, { acceptance_criteria: bodyCriteria, updated_at: new Date().toISOString() });
   await openBoardTask(task);
   await until(() => expect(document.querySelector(".decision-panel")).not.toBeNull());
   const runError = store.getStageRun(task.runId)?.error ?? "";
@@ -580,6 +627,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(comment);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][3]);
   await until(() => expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true"));
@@ -596,6 +644,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  expect(detailBodySections()).toEqual([["Description", description], ["Acceptance criteria", bodyCriteria]]);
 
   await chooseLanguage("zh-CN", topbar());
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
@@ -603,6 +652,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
+  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][0]);
   expect(document.body.textContent).toContain(comment);

@@ -119,7 +119,7 @@ export function PropertiesPanel({
       </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
         <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
         {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
-        {[[t("description"),task.description],[t("nextStep"),task.nextAction],[t("acceptanceCriteria"),task.acceptanceCriteria]].map(([label,value]) => <div key={label}><h3>{label}</h3><p className="break">{value || t("notProvided")}</p></div>)}
+        <div><h3>{t("nextStep")}</h3><p className="break">{task.nextAction || t("notProvided")}</p></div>
       </div>}
       {stages.length > 0 ? (!closed && <p className="tiny">{t("theWorkflowEngineDispatchesThis")}</p>) : (
         <fieldset disabled={op.pending}><LegacyDispatch

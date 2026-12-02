@@ -262,6 +262,11 @@ export function TaskDetail({
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t });
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
+  const bodyFields = [
+    ["description", task.description],
+    ["acceptanceCriteria", task.acceptanceCriteria],
+  ] as const;
+  const visibleBodyFields = bodyFields.filter(([, text]) => text.trim());
   return (
     <div className="detail detail-page page-wrap">
       <header className="task-detail-heading">
@@ -358,6 +363,12 @@ export function TaskDetail({
           <span className="tiny workspace-host">{workspace.connectionName}</span>
         </div>
       ) : null}
+      {visibleBodyFields.length > 0 && <section className="task-detail-body">
+        {visibleBodyFields.map(([label, text]) => <div key={label}>
+          <h3>{t(label)}</h3>
+          <p className="break">{text}</p>
+        </div>)}
+      </section>}
       {task.externalRef || task.externalUrl ? (
         <section className="panel flat">
           <h3>{t("externalSource")}</h3>

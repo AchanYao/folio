@@ -501,6 +501,16 @@ select { width: auto; max-width: 100%; }
 .task-detail-heading { display: grid; gap: 6px; min-width: 0; }
 .detail .task-detail-heading h2 { font-size: clamp(20px, 2.4vw, 26px); font-weight: 680; line-height: 1.25; }
 .task-detail-meta { overflow-wrap: anywhere; }
+.task-detail-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.task-detail-body > div { min-width: 0; max-width: 76ch; }
+.task-detail-body h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
+.task-detail-body p { line-height: 1.55; }
 details.panel summary { cursor: pointer; font-weight: 650; }
 progress { width: 100%; }
 .chip[data-kind="failed"],
