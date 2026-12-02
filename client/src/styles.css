@@ -575,15 +575,24 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .pool-host-hint { flex: 1 0 100%; min-width: 0; }
 .candidate-head, .candidate-row {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   align-items: end;
 }
-.candidate-head { font-size: 12px; color: hsl(var(--muted-foreground)); align-items: center; }
-.candidate-ops { display: flex; gap: 2px; align-items: center; }
-.candidate-row .field { position: relative; }
-@media (min-width: 961px) {
-  .candidate-row .field-label {
+.candidate-head { display: none; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.candidate-ops { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+.candidate-row > :first-child, .candidate-ops { grid-column: 1 / -1; }
+.template-candidate-pool {
+  --candidate-actions-width: 90px;
+  container: template-candidates / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container template-candidates (min-width: 45rem) {
+  .candidate-head, .candidate-row { grid-template-columns: minmax(0, 1fr) minmax(100px, 0.3fr) minmax(105px, 0.3fr) var(--candidate-actions-width); }
+  .candidate-head { display: grid; align-items: center; }
+  .candidate-row > :first-child, .candidate-ops { grid-column: auto; }
+  .candidate-head ~ .candidate-row .field { position: relative; }
+  .candidate-head ~ .candidate-row .field-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -792,10 +801,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .page-wrap:has(.chip-remove) .column:not(:has(.task-card)) { display: none; }
   .split { grid-template-columns: 1fr; }
   .stage-pair { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
-  .candidate-head { display: none; }
-  .candidate-row { grid-template-columns: minmax(0, 1fr); }
   .inline-add > button { min-height: 44px; }
-  .stage-head .detail-actions button { min-height: 32px; }
   .content { padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px)); }
   .page-head { align-items: start; }
   .topbar { flex-wrap: wrap; }
@@ -896,7 +902,6 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .inbox-next { margin-top:4px; }
 /* Keep native details expansion out of fieldset grid row sizing in WebKit. */
 .console-grid > .stage-box { display:flex; flex-direction:column; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }
-.template-stage-index button { overflow-wrap:anywhere; }
 .console-block { margin-top:22px; }
 .console-block header { margin-bottom:8px; }
 .history-run,.read-values { border-top:1px solid hsl(var(--border)); }
@@ -914,11 +919,42 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .console-index { display:flex; gap:3px; overflow:auto; padding:8px; border:0; border-bottom:1px solid hsl(var(--border)); }
   .console-index button { width:auto; flex:none; display:flex; align-items:center; padding:8px; min-height:44px; }
   .console-index .console-label,.console-index small,.console-index button:not([aria-pressed=true]) strong { display:none; }
-  .template-stage-index button:not([aria-pressed=true]) strong,.template-stage-index small { display:block; }
-  .template-stage-index button { max-width:180px; }
   .detail-page .console-index button { max-width:100%; }
   .detail-page .console-index button > span:last-child { min-width:0; }
   .detail-page .console-index .stage-index { flex:none; }
   .console-body,.console-top { padding:16px; }
   .feedback { inset:auto 12px calc(60px + env(safe-area-inset-bottom)) 12px; }
+}
+
+.template-editor { container: template-editor / inline-size; grid-template-columns: minmax(0, 1fr); }
+.template-editor :is(.field, .template-archive .split, .template-head) { min-width: 0; }
+.template-editor .stage-head { flex-wrap: wrap; }
+.template-editor .stage-advanced { overflow-wrap: anywhere; }
+.template-editor .template-stage-index button { grid-template-columns: 24px minmax(0, 1fr); overflow-wrap: anywhere; }
+/* Measure the editor after both outer sidebars, not the viewport. */
+@container template-editor (max-width: 53rem) {
+  .template-editor .console-grid { display: block; }
+  .template-editor .template-stage-index {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: 4px;
+    padding: 8px;
+    border: 0;
+    border-bottom: 1px solid hsl(var(--border));
+  }
+  .template-editor .template-stage-index button { display: grid; width: 100%; padding: 8px; }
+  .template-editor .template-stage-index button :is(strong, small) { display: block; }
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .template-editor :is(button, summary, select, textarea, .template-archive-option, input:not([type=checkbox], [type=radio])) { min-height: 44px; }
+  .template-candidate-pool { --candidate-actions-width: 148px; }
+  .template-editor .candidate-ops button { min-width: 44px; }
+  .template-editor .candidate-ops { gap: 8px; }
+  /* WebKit can ignore min-height alone for native selects. Keep the native picker. */
+  .template-editor select { height: 44px; }
+  .template-editor .stage-advanced summary { padding-block: 12px; }
+  .template-editor .template-archive-option { padding-block: 6px; }
+}
+@media (max-width: 420px) {
+  .template-editor .candidate-row > :first-child select { font-size: 12px; }
 }

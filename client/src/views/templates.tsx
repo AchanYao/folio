@@ -342,7 +342,7 @@ function TemplateForm({
     onSave(serialize(editor, connectionIds, stages));
   }
   return (
-    <form className="form-grid" noValidate onSubmit={submit}>
+    <form className="form-grid template-editor" noValidate onSubmit={submit}>
       <div className="split template-head">
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
         <Field label="说明" hint="选填"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
@@ -504,7 +504,7 @@ function StageEditor({
       ) : null}
       {agent ? (
         <>
-          <div className="section">
+          <div className="section template-candidate-pool">
             <div className="pool-head">
               <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
               <div className="pool-tools">
