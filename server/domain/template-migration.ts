@@ -137,7 +137,7 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
           block("migration_delivered_stage_changed", copy(`已交付的阶段「${old.name}」改变了类型，不能沿用旧交付。`,
             `The delivered stage “${old.name}” changed type, so its original delivery cannot carry over.`));
         } else {
-          if (configChanged(old, stage)) warnings.push(copy(`已交付阶段「${old.name}」的配置有更新，不会重跑；原交付保留在历史中。`,
+          if (stageConfigDiff(old, stage).configurationChanged) warnings.push(copy(`已交付阶段「${old.name}」的配置有更新，不会重跑；原交付保留在历史中。`,
             `The delivered stage “${old.name}” has updated settings. It will not run again, and the original delivery stays in history.`));
           delivered.set(stage.id, null);
           if (stage.kind !== "agent" || stage.isolate_workspace !== 1) continue;
@@ -272,8 +272,12 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
   return { mapping, ambiguous };
 }
 
-function configChanged(previous: TaskStageRow, next: WorkflowStageRow): boolean {
-  return STAGE_CONFIG_COLUMNS.some((column) => previous[column] !== next[column]);
+function stageConfigDiff(previous: TaskStageRow, next?: WorkflowStageRow) {
+  const promptDiff = next && previous.prompt_template !== next.prompt_template
+    ? { before: previous.prompt_template, after: next.prompt_template } : null;
+  const otherConfigurationChanged = Boolean(next && STAGE_CONFIG_COLUMNS.some((column) =>
+    column !== "prompt_template" && previous[column] !== next[column]));
+  return { configurationChanged: promptDiff !== null || otherConfigurationChanged, otherConfigurationChanged, promptDiff };
 }
 
 function displayStage({ id, position, name, kind }: MigrationStage): MigrationStage {
@@ -287,16 +291,17 @@ function describeStages(previous: TaskStageRow[], next: WorkflowStageRow[], mapp
   for (const old of previous) {
     const stage = mapping.get(old.id);
     if (stage) used.add(stage.id);
-    const configurationChanged = Boolean(stage && configChanged(old, stage));
+    const configDiff = stageConfigDiff(old, stage);
     diff.push({
-      previous: { ...displayStage(old), status: old.status }, next: stage ? displayStage(stage) : null, configurationChanged,
+      previous: { ...displayStage(old), status: old.status }, next: stage ? displayStage(stage) : null, ...configDiff,
       action: ambiguous.has(old.id) ? "ambiguous" : !stage ? "removed" : stage.position !== old.position ? "reordered"
-        : configurationChanged || old.source_stage_id !== stage.id ? "updated" : "unchanged",
+        : configDiff.configurationChanged || old.source_stage_id !== stage.id ? "updated" : "unchanged",
       resultStatus: stage ? delivered.has(stage.id) ? "delivered" : "pending" : withHistory.has(old.id) ? "archived_history" : null,
     });
   }
   for (const stage of next) if (!used.has(stage.id)) {
-    diff.push({ previous: null, next: displayStage(stage), action: "added", configurationChanged: false, resultStatus: "pending" });
+    diff.push({ previous: null, next: displayStage(stage), action: "added", configurationChanged: false,
+      otherConfigurationChanged: false, promptDiff: null, resultStatus: "pending" });
   }
   return diff;
 }

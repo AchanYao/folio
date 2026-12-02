@@ -703,13 +703,31 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .dialog-desc { margin: 0 0 12px; color: hsl(var(--muted-foreground)); font-size: 13px; }
 .closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
 .close-task-impacts { display: grid; gap: 6px; margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
-.migration-dialog { display: flex; flex-direction: column; overflow: hidden; }
+.migration-dialog { display: flex; flex-direction: column; width: min(600px, calc(100vw - 24px)); overflow: hidden; }
 .migration-next { margin-bottom: 12px; }
 .migration-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .migration-stages { display: grid; list-style: none; margin: 0; padding: 0; }
 .migration-stages li { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid hsl(var(--border)); }
 .migration-stage-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .migration-stage-pair small { display: block; color: hsl(var(--muted-foreground)); }
+.migration-prompt { min-width: 0; }
+.migration-prompt summary { width: fit-content; max-width: 100%; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 600; }
+.migration-prompt-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 0; }
+.migration-prompt-values dd { margin: 4px 0 0; }
+.migration-prompt-values pre {
+  margin: 0;
+  max-height: 10rem;
+  overflow: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 8px;
+  font-size: 12px;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .migration-prompt-values { grid-template-columns: minmax(0, 1fr); }
+}
 .migration-actions { justify-content: flex-end; flex-shrink: 0; border-top: 1px solid hsl(var(--border)); margin-top: 12px; padding-top: 10px; }
 .agent-grid { display: grid; gap: 8px; }
 .agent-card {

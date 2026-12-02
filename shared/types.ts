@@ -396,6 +396,8 @@ export type TaskTemplateMigrationPreview = {
     previous: (MigrationStage & { status: TaskStageStatus }) | null;
     next: MigrationStage | null;
     configurationChanged: boolean;
+    otherConfigurationChanged: boolean;
+    promptDiff: { before: string; after: string } | null;
     resultStatus: "delivered" | "pending" | "archived_history" | null;
   }[];
   nextStage: MigrationStage | null;

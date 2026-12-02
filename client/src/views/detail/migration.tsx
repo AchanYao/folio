@@ -143,9 +143,10 @@ export function TemplateMigration({
                           <span className="break"><small>{t("migrationNewStage")}</small>{row.next ? `${row.next.position + 1}. ${row.next.name} · ${stageKindLabel(row.next.kind, language)}` : "—"}</span>
                         </div>
                         <div className="chips"><span className="chip">{t(ACTION_LABEL[row.action])}</span>
-                          {row.configurationChanged ? <span className="tiny">{t("migrationConfigUpdated")}</span> : null}
+                          {row.otherConfigurationChanged ? <span className="tiny">{t("migrationConfigUpdated")}</span> : null}
                           {row.resultStatus && preview.canMigrate ? <span className="tiny">{t(RESULT_LABEL[row.resultStatus])}</span> : null}
                         </div>
+                        {row.promptDiff ? <StagePromptDiff {...row.promptDiff} /> : null}
                       </li>
                     ))}
                   </ul>
@@ -196,5 +197,25 @@ export function TemplateMigration({
         </div>
       </Dialog>
     </>
+  );
+}
+
+function StagePromptDiff({ before, after }: { before: string; after: string }) {
+  const t = useTranslator();
+  const prompts = [["migrationPreviousStagePrompt", before], ["migrationUpdatedStagePrompt", after]] as const;
+  return (
+    <details className="migration-prompt">
+      <summary>{t("migrationStagePromptChanged")}</summary>
+      <dl className="migration-prompt-values">
+        {prompts.map(([key, value]) => {
+          const label = t(key);
+          return <div key={key}>
+            <dt className="tiny">{label}</dt>
+            <dd>{value === "" ? <span className="tiny">{t("migrationEmptyStagePrompt")}</span>
+              : <pre tabIndex={0} role="region" aria-label={label}>{value}</pre>}</dd>
+          </div>;
+        })}
+      </dl>
+    </details>
   );
 }
