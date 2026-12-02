@@ -18,8 +18,8 @@ function project(id: string, name: string) {
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
 }
 
-function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reloadAfterCreate, failStart = false }: {
-  count?: number; demo?: boolean; signedIn?: boolean; firstLoad?: Promise<Response>; failStart?: boolean;
+function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reloadAfterCreate, startFailures = 0 }: {
+  count?: number; demo?: boolean; signedIn?: boolean; firstLoad?: Promise<Response>; startFailures?: number;
   reloadAfterCreate?: Promise<void>;
 } = {}) {
   const projects = [project("pro_a", "Project A"), project("pro_b", "Project B")].slice(0, count);
@@ -52,13 +52,20 @@ function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reload
     }
     if (url === "/api/tasks" && init?.method === "POST") {
       if (!body.title.trim()) return Response.json({ error: { message: "Title rejected" } }, { status: 400 });
-      const task = { ...body, id: "tsk_new", projectName: projects.find((item) => item.id === body.projectId)?.name,
+      const task = { ownerName: "Owner", reviewerName: "Owner", ...body, id: "tsk_new", projectName: projects.find((item) => item.id === body.projectId)?.name,
         workflowState: "idle", status: "backlog", ownerType: "human", createdAt: date, updatedAt: date };
       tasks.push(task);
       return Response.json({ task }, { status: 201 });
     }
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks });
-    if (url.endsWith("/start") && failStart) return Response.json({ error: { message: "Start rejected" } }, { status: 409 });
+    if (url === "/api/tasks/tsk_new/start" && init?.method === "POST") {
+      if (startFailures > 0) {
+        startFailures -= 1;
+        return Response.json({ error: { message: "Start rejected" } }, { status: 409 });
+      }
+      tasks[0].workflowState = "waiting_human";
+      return Response.json({ task: tasks[0] });
+    }
     if (url.startsWith("/api/tasks/")) {
       const task = tasks.find((item) => url === `/api/tasks/${item.id}`);
       return task ? Response.json({ task, runs: [], stages: [], activity: [], comments: [], attachments: [], artifacts: [], links: [] })
@@ -73,7 +80,9 @@ function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reload
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", requests);
-  return { tasks, writes: () => requests.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url) };
+  const posts = () => requests.mock.calls.filter(([, init]) => init?.method === "POST");
+  return { tasks, writes: () => posts().map(([url]) => url),
+    taskBody: () => JSON.parse(String(posts().find(([url]) => url === "/api/tasks")?.[1]?.body)) };
 }
 
 async function mount(path = "/") {
@@ -193,8 +202,38 @@ it("starts at task creation in a multi-project demo and lets the user choose a d
   expect(localStorage.getItem(storageKey)).toBe("completed");
 });
 
-it("finishes at task creation even if the explicitly requested start fails", async () => {
-  const desk = workspace({ count: 1, failStart: true });
+it.each([
+  { language: "zh-CN", entry: "创建第一张任务", button: "保存", removed: ["负责人", "验收人"], templateId: null, start: false },
+  { language: "en", entry: "New task", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: false },
+  { language: "en", entry: "Create your first task", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: true },
+])("creates from $entry (template $templateId, start $start) without asking for names", async ({ language, entry, button, removed, templateId, start }) => {
+  localStorage.setItem("folio.interface-language", language);
+  const desk = workspace({ count: 1 });
+  await mount();
+  await click(entry);
+  const form = dialog().querySelector<HTMLFormElement>("form")!;
+  expect(form.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+  const labels = [...form.querySelectorAll("label")].map((label) => label.textContent?.trim());
+  for (const label of removed) expect(labels).not.toContain(label);
+  if (templateId) await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', templateId);
+  const checkbox = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(checkbox.disabled).toBe(!templateId);
+  expect(checkbox.checked).toBe(false);
+  if (start) await act(async () => checkbox.click());
+  const criteria = "Scan both pages; verify the second stamp.";
+  form.querySelector<HTMLInputElement>('input[name="title"]')!.value = title;
+  form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = criteria;
+  await click(button, form);
+  expect(desk.taskBody()).toEqual({ projectId: "pro_a", title, description: "", nextAction: "", acceptanceCriteria: criteria, templateId });
+  expect(desk.writes()).toEqual(start ? ["/api/tasks", "/api/tasks/tsk_new/start"] : ["/api/tasks"]);
+  expect(desk.tasks[0]).toMatchObject({ templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Owner", reviewerName: "Owner" });
+  expect(location.pathname).toBe("/tasks/tsk_new");
+  expect(document.querySelector(".detail-page")?.textContent).toContain(criteria);
+  expect(localStorage.getItem(storageKey)).toBe("completed");
+});
+
+it.each(["打开任务", "重试启动流程"])("finishes onboarding on save after a start failure, then handles %s", async (recovery) => {
+  const desk = workspace({ count: 1, startFailures: 1 });
   await mount();
   await click("新建任务", document.querySelector(".topbar"));
   await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', "tpl_a");
@@ -205,7 +244,10 @@ it("finishes at task creation even if the explicitly requested start fails", asy
   expect(location.pathname).toBe("/");
   expect(localStorage.getItem(storageKey)).toBe("completed");
   expect(guide()).toBeNull();
-  await click("打开任务", dialog());
+  await click(recovery, dialog());
+  expect(desk.writes()).toEqual(recovery === "打开任务"
+    ? ["/api/tasks", "/api/tasks/tsk_new/start"]
+    : ["/api/tasks", "/api/tasks/tsk_new/start", "/api/tasks/tsk_new/start"]);
   expect(location.pathname).toBe("/tasks/tsk_new");
   expect(desk.tasks).toHaveLength(1);
 });
