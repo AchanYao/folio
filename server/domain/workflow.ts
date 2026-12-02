@@ -5,7 +5,7 @@ import type { AcceptanceAction, BlockedDependent, CloseRemoteNotice, CloseTaskRe
 import type { TaskDto } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { hashToken, newId } from "../crypto.js";
-import type { DeskStore, ProjectRow, StageRunRow, TaskLinkRow, TaskRow, TaskStageRow } from "../db.js";
+import type { CommentRow, DeskStore, ModelRespawnHandoff, ProjectRow, StageRejection, StageRunRow, TaskLinkRow, TaskRow, TaskStageRow } from "../db.js";
 import { isUnreconciledRun } from "../db.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
@@ -17,6 +17,7 @@ import type { CreateAgentOptions, CreatedAgent, WaitReceipt } from "../paseo/off
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
 import { classifyStart } from "./events.js";
+import { rejectLimitGuidance } from "./reject-guidance.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 import { buildTaskHistoryXml, PROMPT_HISTORY_LIMIT, truncateUtf16, type HistoryComment, type HistoryRun } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
@@ -86,7 +87,7 @@ export type WorkflowActor = {
 };
 
 type RunResult = WaitReceipt;
-type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean };
+type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string };
 type AgentNote = {
   turnId: string | null;
   updatedAt: string;
@@ -655,7 +656,7 @@ export class WorkflowEngine {
         ...(reopening ? { status: "in_progress" as const } : {}),
         updated_at: now,
       });
-      return this.prepareStageInTx(taskId, target.id, actor);
+      return this.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current) });
     });
     publishComment(comment);
     if (run) this.forgetRun(run.id);
@@ -757,7 +758,9 @@ export class WorkflowEngine {
         updated_at: now,
       });
       this.store.resetTaskStagesFrom(task.id, target.position, now);
-      const prepared = this.prepareStageInTx(task.id, target.id, { kind: "agent", name: actor.name, stageRunId: freshRun.id, tokenId: actor.tokenId });
+      const prepared = this.prepareStageInTx(task.id, target.id, { kind: "agent", name: actor.name, stageRunId: freshRun.id, tokenId: actor.tokenId }, {
+        rejectionJson: stageRejectionJson(comment, freshStage),
+      });
       return { kind: "rejected" as const, comment, prepared };
     });
     publishComment(outcome.comment);
@@ -862,7 +865,7 @@ export class WorkflowEngine {
             this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now });
             this.advanceTurnGeneration(run.id);
             this.forgetRun(run.id);
-            this.markWaiting(task, unmet, stage.id);
+            this.markWaiting(task, unmet, stage.id, run.rejection_json ?? null);
             return null;
           }
           const humanHeld = this.humanBlockHeld(task);
@@ -1140,13 +1143,14 @@ export class WorkflowEngine {
       if (!project) return null;
       const now = this.stamp();
       if (options?.fromQueue && task.workflow_state !== "waiting_slot") return null;
+      const rejectionJson = options?.rejectionJson ?? (task.current_stage_id === stage.id ? task.pending_stage_rejection_json ?? null : null);
       const unmet = this.unmetBlocks(taskId);
       if (unmet.length > 0) {
-        this.markWaiting(task, unmet, taskStageId);
+        this.markWaiting(task, unmet, taskStageId, rejectionJson);
         return null;
       }
       if (this.openRuns(taskId).length > 0) return null;
-      const materialized = this.materializeStage(task, stage, project, actor, now, true);
+      const materialized = this.materializeStage(task, stage, project, actor, now, true, undefined, rejectionJson);
       if (!materialized || materialized.kind === "queued") return null;
       return materialized;
     }
@@ -1160,6 +1164,7 @@ export class WorkflowEngine {
     now: string,
     queueWithoutRun: boolean,
     pinnedConnectionId?: string,
+    rejectionJson: string | null = null,
   ): StageMaterial | null {
     const human = stage.kind === "human_only";
     const delay = stage.kind === "delay";
@@ -1172,6 +1177,7 @@ export class WorkflowEngine {
         status: queued,
         current_stage_id: stage.id,
         current_run_id: null,
+        pending_stage_rejection_json: rejectionJson,
         updated_at: now,
       });
       if (task.workflow_state !== "waiting_slot") {
@@ -1203,6 +1209,7 @@ export class WorkflowEngine {
       spawn_nonce: null,
       unreconciled_nonce: null,
       pending_switch_json: null,
+      rejection_json: rejectionJson,
       cwd: delay ? null : (stage.cwd || project.default_cwd || null),
       wake_at: wakeAt,
       delivery_summary: null,
@@ -1697,6 +1704,7 @@ export class WorkflowEngine {
         now,
         false,
         fresh.connection_id || connectionId,
+        fresh.rejection_json ?? null,
       );
     });
     if (!prepared || prepared.kind === "queued" || prepared.kind === "human") return;
@@ -1737,12 +1745,13 @@ export class WorkflowEngine {
       const tokens = this.store.activeRunTokens(current.id);
       const tokenOk = switchPlan ? tokens.some((row) => row.id === switchPlan.newTokenId) : tokens.length > 0;
       if (!tokenOk) return false;
+      const recoveredHandoff = switchPlan && !current.handoff_json ? this.handoffFromPendingSwitch(current, switchPlan, now) : null;
       const history = parseHistory(current.fallback_history_json);
       if (switchPlan) {
         history.push({
           fromProvider: current.provider ?? "",
           toProvider: switchPlan.targetProvider,
-          reason: switchPlan.reason,
+          reason: recoveredHandoff?.reason ?? switchPlan.reason,
           switchedAt: now,
           mode: "respawn",
         });
@@ -1761,6 +1770,7 @@ export class WorkflowEngine {
         candidate_index: switchPlan?.targetCandidateIndex ?? current.candidate_index,
         fallback_history_json: JSON.stringify(history),
         pending_switch_json: null,
+        ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
         updated_at: now,
       });
       if (!current.paseo_unreachable_at) {
@@ -1846,6 +1856,22 @@ export class WorkflowEngine {
     this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
   }
 
+  private handoffFromPendingSwitch(run: StageRunRow, pending: PendingSwitch, switchedAt: string): ModelRespawnHandoff {
+    const secrets = this.bridge.knownSecrets();
+    return {
+      kind: "model_switch_respawn",
+      fromProvider: run.provider ?? "",
+      toProvider: pending.targetProvider,
+      fromCandidateIndex: run.candidate_index,
+      toCandidateIndex: pending.targetCandidateIndex,
+      reason: redactSensitiveText(pending.reason, secrets, "model_handoff"),
+      // The generic last_message may belong to a different turn, not this switch.
+      lastMessage: pending.lastMessage === null ? null : redactSensitiveText(pending.lastMessage, secrets, "model_handoff"),
+      previousAgentId: pending.oldAgentId,
+      switchedAt,
+    };
+  }
+
   private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch): Promise<void> {
     if (this.stopped || this.launching.has(run.id) || !run.connection_id) return;
     const selected: ModelCandidate = {
@@ -1894,6 +1920,7 @@ export class WorkflowEngine {
         }
         const tokenRow = this.store.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
+        const recoveredHandoff = current.handoff_json ? null : this.handoffFromPendingSwitch(current, plan, now);
         this.store.updateStageRun(current.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
@@ -1908,9 +1935,11 @@ export class WorkflowEngine {
             targetThinkingOptionId: plan.targetThinkingOptionId,
             newTokenId: tokenRow.id,
             newTokenHash: tokenRow.token_hash,
-            reason: plan.reason,
+            reason: recoveredHandoff?.reason ?? plan.reason,
+            lastMessage: recoveredHandoff?.lastMessage ?? plan.lastMessage,
             oldAgentId: connectionId === current.connection_id ? plan.oldAgentId : null,
           }),
+          ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
           updated_at: now,
         });
         return true;
@@ -1919,7 +1948,7 @@ export class WorkflowEngine {
       const generation = this.observations.connectionGeneration(connectionId);
       const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, pending.reason, null, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, nonce, connectionId, placement, cwd),
           endpointGeneration,
       ));
       this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome);
@@ -2002,7 +2031,7 @@ export class WorkflowEngine {
     const generation = this.observations.connectionGeneration(connectionId);
     const outcome = await this.observations.command(() => this.bridge.createAgent(
         connectionId,
-        this.agentOptions(stage, fresh, token, selected, false, null, null, nonce, connectionId, placement, cwd),
+        this.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd),
         endpointGeneration,
     ));
     if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
@@ -2447,22 +2476,27 @@ export class WorkflowEngine {
         const stage = this.store.getTaskStage(run.task_stage_id);
         const candidates = stage ? this.candidates(stage) : [];
         const needsSnapshot = !confirmedSnapshot && (result.turnId || candidateIndex + 1 < candidates.length);
-        const errorText = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
+        const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
         if (!this.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !this.ownsObservation(run, ticket)) return;
         if (this.receiptRejected(run, result, watchSerial)) {
           this.rewatchLiveTurn(run, watchSerial);
           return;
         }
-        if (safeLast) {
-          this.store.updateStageRun(run.id, { last_message: safeLast, updated_at: this.stamp() });
-        }
+        const errorText = needsSnapshot && observedError !== null
+          ? redactSensitiveText(observedError, this.bridge.knownSecrets()) : observedError;
         const quota = isQuotaOrRateLimitError(errorText);
+        const switching = quota && run.candidate_index + 1 < candidates.length;
+        const storedLast = switching && result.lastMessage
+          ? redactSensitiveText(result.lastMessage, this.bridge.knownSecrets(), "model_handoff") : safeLast;
+        if (storedLast) this.store.updateStageRun(run.id, { last_message: storedLast, updated_at: this.stamp() });
         if (quota && result.turnId && !this.claimQuotaSwitch(run, result.turnId)) return;
-        if (quota && run.candidate_index + 1 < candidates.length) {
+        if (switching) {
           this.consumeAgentError(run, errorText ?? "");
           this.rememberBaseline(run, errorText ?? "");
           if (run.status !== "running") this.resumeRun(run, false);
-          await this.switchModel(run, ticket, errorText ?? "429", safeLast, result.turnId ?? null);
+          await this.switchModel(run, ticket, errorText ?? "429", safeLast, {
+            reason: observedError ?? "429", lastMessage: result.lastMessage || null,
+          }, result.turnId ?? null);
           return;
         }
         this.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
@@ -2470,7 +2504,10 @@ export class WorkflowEngine {
     });
   }
 
-  private async switchModel(run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null, failedTurnId: string | null): Promise<void> {
+  private async switchModel(
+    run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null,
+    interruption: Pick<ModelRespawnHandoff, "reason" | "lastMessage">, failedTurnId: string | null,
+  ): Promise<void> {
     const secrets = this.bridge.knownSecrets();
     reason = redactSensitiveText(reason, secrets);
     lastMessage = lastMessage ? redactSensitiveText(lastMessage, secrets) : null;
@@ -2561,6 +2598,17 @@ export class WorkflowEngine {
       const oldAgentId = run.paseo_agent_id;
       const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
       const nonce = randomBytes(16).toString("base64url");
+      const handoff: ModelRespawnHandoff = {
+        kind: "model_switch_respawn",
+        fromProvider: currentProvider,
+        toProvider: next.provider,
+        fromCandidateIndex: expectedIndex,
+        toCandidateIndex: nextIndex,
+        reason: redactSensitiveText(interruption.reason, secrets, "model_handoff"),
+        lastMessage: interruption.lastMessage === null ? null : redactSensitiveText(interruption.lastMessage, secrets, "model_handoff"),
+        previousAgentId: oldAgentId,
+        switchedAt: now,
+      };
       let token = "";
       const armed = this.store.transaction(() => {
         if (!still("running")) return false;
@@ -2586,9 +2634,11 @@ export class WorkflowEngine {
             targetThinkingOptionId: next.thinkingOptionId ?? null,
             newTokenId: tokenRow.id,
             newTokenHash: tokenRow.token_hash,
-            reason,
+            reason: handoff.reason,
+            lastMessage: handoff.lastMessage,
             oldAgentId: connectionId === run.connection_id ? oldAgentId : null,
           }),
+          handoff_json: JSON.stringify(handoff),
           updated_at: now,
         });
         return true;
@@ -2599,7 +2649,7 @@ export class WorkflowEngine {
         const generation = this.observations.connectionGeneration(connectionId);
         const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(stage, { ...run, attempt: run.attempt, spawn_nonce: nonce }, token, next, true, reason, lastMessage, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, run, token, next, true, nonce, connectionId, placement, cwd),
           endpointGeneration,
         ));
         if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
@@ -2896,31 +2946,19 @@ export class WorkflowEngine {
     token: string,
     selected: ModelCandidate,
     respawn: boolean,
-    reason: string | null,
-    lastMessage: string | null,
     nonce: string,
     connectionId: string,
     placement: WorkspacePlacement,
     cwd: string,
   ): CreateAgentOptions {
-    // Workspace lookup can yield to a reject-count reset. Read at dispatch so both prompt sections agree.
     const task = this.requireTask(run.task_id);
     const project = this.store.getProject(task.project_id);
     const inject = this.injectsFolioMcp(connectionId);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
-    const safeReason = reason ? redactSensitiveText(reason, this.bridge.knownSecrets()) : "";
-    const safeLast = lastMessage ? redactSensitiveText(lastMessage, this.bridge.knownSecrets()) : "";
     // An unattended mode already runs every tool without prompts. Some providers (omp) reject
     // toolPolicy outright, so only send preapprovals when the mode would otherwise ask.
     const unattended = selected.modeId != null && selected.modeId === getUnattendedModeId(selected.provider.split("/")[0] ?? "");
     const tools = this.stageTools(task, stage);
-    const prompt = [
-      this.buildPrompt(task, stage, project?.name ?? "", run.id, inject),
-      safeReason ? `上一个模型因配额或限流中断：${safeReason}` : "",
-      safeLast ? `中断前的输出：\n${safeLast}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
     const env: Record<string, string> = {
       FOLIO_BASE_URL: this.agentBaseUrl,
       FOLIO_TASK_ID: task.id,
@@ -2931,7 +2969,7 @@ export class WorkflowEngine {
       provider: selected.provider,
       cwd,
       title: truncateUtf16(`[${shortTaskId(task.id)}] ${stage.name} - ${task.title}`, TITLE_UNITS),
-      prompt,
+      prompt: `任务 ${task.id}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`,
       modeId: selected.modeId ?? null,
       thinkingOptionId: selected.thinkingOptionId ?? null,
       idempotencyKey: `${run.id}:${nonce}`,
@@ -3002,7 +3040,7 @@ export class WorkflowEngine {
       `当前阶段：${stage.name}（${stage.kind}）`,
       mode,
       stage.prompt_template ? `角色说明：${stage.prompt_template}` : "",
-      this.rejectLimitGuidance(task, inject, tools.includes("reject_stage")),
+      rejectLimitGuidance(task, inject, tools.includes("reject_stage")),
       history,
       attachments ? `附件：\n${attachments}` : "附件：无",
       inject
@@ -3070,23 +3108,6 @@ export class WorkflowEngine {
       : "必须填写 targetStageId。";
     const hardLimit = rejectHardLimit(task.max_rejects);
     return `可以调用 reject_stage 打回更早阶段。${aim}本任务已打回 ${task.auto_reject_count} 次，提示阈值 ${task.max_rejects} 次，硬上限 ${hardLimit} 次。达到硬上限后再自动打回会被拦截并交给人工。`;
-  }
-
-  private rejectLimitGuidance(task: TaskRow, inject: boolean, canReject: boolean): string {
-    const { auto_reject_count: count, max_rejects: softLimit } = task;
-    if (count < softLimit) return "";
-    const hardLimit = rejectHardLimit(softLimit);
-    const state = `[IMPORTANT — REJECT THRESHOLD REACHED]\nThis task has been sent back ${count} times (guidance threshold: ${softLimit}; hard limit: ${hardLimit}). Once the count reaches ${hardLimit}, the next valid automatic send-back is blocked and handed to a human.`;
-    if (task.reject_limit_prompt.trim()) return `${state}\n${task.reject_limit_prompt}`;
-
-    const review = "Change your approach now. Before doing more rework, read the previous send-back comments and deliveries. Determine whether the implementation fell short or whether the requirements, design, or acceptance criteria conflict or lack information. Do not repeat the same local fixes.";
-    const handoff = inject
-      ? "record the points of agreement, the evidence for each disagreement, and the open questions in a task comment"
-      : "report the points of agreement, the evidence for each disagreement, and the open questions in your reply if you cannot comment on the task";
-    const reviseUpstream = inject && canReject
-      ? "Prefer using reject_stage to send the task back to the upstream stage that owns the decision. If it cannot be resolved there or the send-back is unavailable, stop and ask for human review."
-      : "Ask a human to confirm the upstream decision rather than guessing.";
-    return `${state}\n${review}\nIf the scope is unclear or upstream definitions conflict: ${reviseUpstream} When handing off to a human, ${handoff}. Then stop without calling deliver_stage.`;
   }
 
   private linkLine(taskId: string, link: TaskLinkRow, inject: boolean): string {
@@ -3200,7 +3221,7 @@ export class WorkflowEngine {
     return this.store.listBlockLinks().filter((link) => link.target_task_id === taskId && !isBlockSatisfied(this.store, link));
   }
 
-  private markWaiting(task: TaskRow, links: TaskLinkRow[], stageId?: string): void {
+  private markWaiting(task: TaskRow, links: TaskLinkRow[], stageId?: string, rejectionJson?: string | null): void {
     const now = this.stamp();
     const detail = links
       .map((link) => {
@@ -3215,6 +3236,7 @@ export class WorkflowEngine {
       workflow_state: "waiting_dependencies",
       status: waitingStatus,
       ...(stageId ? { current_stage_id: stageId, current_run_id: null } : {}),
+      ...(rejectionJson !== undefined ? { pending_stage_rejection_json: rejectionJson } : {}),
       updated_at: now,
     });
     this.activity(task.id, { kind: "system", name: "Folio" }, "waiting_dependencies", `等待上游：${detail}`);
@@ -3461,12 +3483,11 @@ export class WorkflowEngine {
     if (!this.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
     const snapshot = agent?.lastError ?? null;
     const current = agent ? this.quotaFailureIsCurrent(run, agent) : false;
-    const picked = current && isQuotaOrRateLimitError(snapshot)
+    return current && isQuotaOrRateLimitError(snapshot)
       ? snapshot
       : isQuotaOrRateLimitError(reported)
         ? reported
         : reported ?? (current ? snapshot : null);
-    return picked == null ? null : redactSensitiveText(picked, this.bridge.knownSecrets());
   }
 
   private resumeRun(run: StageRunRow, follow = true): void {
@@ -3512,6 +3533,19 @@ function resolveAgentRejectTarget(stage: TaskStageRow, stages: TaskStageRow[], r
   return target;
 }
 
+function stageRejectionJson(comment: CommentRow & { actor_type: StageRejection["actorType"] }, sourceStage: TaskStageRow): string {
+  return JSON.stringify({
+    commentId: comment.id,
+    sourceRunId: comment.stage_run_id,
+    sourceStageId: sourceStage.id,
+    sourceStageName: sourceStage.name,
+    actorType: comment.actor_type,
+    actorName: comment.actor_name,
+    reason: comment.body,
+    at: comment.created_at,
+  } satisfies StageRejection);
+}
+
 function uniqueCandidates(list: ModelCandidate[]): ModelCandidate[] {
   const seen: Record<string, true> = {};
   const unique: ModelCandidate[] = [];
@@ -3552,6 +3586,7 @@ type PendingSwitch = {
   newTokenId: string;
   newTokenHash: string;
   reason: string;
+  lastMessage: string | null;
   oldAgentId: string | null;
 };
 
@@ -3577,6 +3612,7 @@ function parsePendingSwitch(raw: string | null): PendingSwitch | null {
       newTokenId: value.newTokenId,
       newTokenHash: typeof value.newTokenHash === "string" ? value.newTokenHash : "",
       reason: typeof value.reason === "string" ? value.reason : "",
+      lastMessage: typeof value.lastMessage === "string" ? value.lastMessage : null,
       oldAgentId: typeof value.oldAgentId === "string" ? value.oldAgentId : null,
     };
   } catch {

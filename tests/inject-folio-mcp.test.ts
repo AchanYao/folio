@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -36,6 +36,421 @@ afterEach(async () => {
 });
 
 describe("inject folio mcp", () => {
+  it.each([[false, "MCP"], [false, "REST"], [true, "MCP"], [true, "REST"]] as const)("first-reads and delivers a normal run, two rejections, and two provider respawns (injection: %s, %s)", async (inject, transport) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    expect((await json(desk, auth, "PATCH", `/api/connections/${connection}`, { injectFolioMcp: inject })).status).toBe(200);
+    const project = await makeProject(desk, auth, "首读验证", connection);
+    const template = await makeTemplate(desk, auth, [
+      { ...stage("重做目标", "agent", 0, ["omp/viate/grok-4.7"]), isolateWorkspace: true },
+      stage("来源阶段", "agent", 1, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol", "claude/sonnet"]),
+      stage("交接后下一阶段", "agent", 2, ["omp/viate/grok-4.7"]),
+    ]);
+    const taskId = await makeTask(desk, auth, project, "隐藏的标题", template);
+    const admin = await issue(desk, auth, "预配管理员");
+    const [target, source] = desk.store.listTaskStages(taskId);
+    const prompt = `任务 ${taskId}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`;
+    const current = () => desk.store.getTask(taskId)!.current_run_id!;
+    const contextPath = `/api/agent/v1/tasks/${taskId}/context?mode=stage`;
+    const args = { taskId, mode: "stage" };
+    const tool = async (token: string, name: string, arguments_: object) => {
+      const { status, body } = await rpc(desk, token, "tools/call", { name, arguments: arguments_ });
+      expect(status).toBe(200);
+      expect(body.result?.isError).not.toBe(true);
+      return toolJson(body);
+    };
+    const rest = async (token = admin, url = contextPath, summary?: string) => {
+      const response = await desk.app.request(`http://localhost${url}`, {
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        ...(summary ? { method: "POST", body: JSON.stringify({ summary }) } : {}),
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const deliverPath = `/api/agent/v1/tasks/${taskId}/deliver`;
+    const deliver = (summary: string, runToken?: string) => transport === "MCP"
+      ? tool(runToken ?? admin, "deliver_stage", { ...(runToken ? {} : { taskId }), summary })
+      : rest(runToken ?? admin, deliverPath, summary);
+    const assertCreate = (stageId: string, worktree: boolean) => {
+      const run = desk.store.getStageRun(current())!;
+      const options = session.creates.at(-1)!.options;
+      expect(options.prompt).toBe(prompt);
+      expect(options).toMatchObject({
+        cwd: "/work/app", provider: run.provider, modeId: null, thinkingOptionId: null,
+        idempotencyKey: `${run.id}:${options.labels?.["folio.spawn_nonce"]}`,
+        labels: { "folio.run_id": run.id, "folio.task_id": taskId, "folio.stage_id": stageId },
+        env: { FOLIO_BASE_URL: "http://folio.test", FOLIO_TASK_ID: taskId, FOLIO_STAGE_RUN_ID: run.id },
+      });
+      if (worktree) expect(options.worktree).toMatchObject({ mode: "branch-off", newBranch: expect.stringMatching(/^folio\//) });
+      else expect(options.workspaceId).toBe(run.paseo_workspace_id);
+      if (inject) {
+        expect(options.labels?.["folio.mcp"]).toBe("1");
+        expect(options.env?.FOLIO_TOKEN).toMatch(/^folio_run_/);
+        expect(options.mcpServers?.folio).toMatchObject({ url: "http://folio.test/api/agent/v1/mcp", headers: { Authorization: `Bearer ${options.env?.FOLIO_TOKEN}` } });
+        expect(preapprovedTools(options.toolPolicy)).toEqual(stageId === source!.id ? [...STAGE_TOOLS, "reject_stage"] : STAGE_TOOLS);
+      } else {
+        expect(options.env).not.toHaveProperty("FOLIO_TOKEN");
+        expect(options.labels).not.toHaveProperty("folio.mcp");
+        expect(options).not.toHaveProperty("mcpServers");
+        expect(options).not.toHaveProperty("toolPolicy");
+      }
+      return options.env?.FOLIO_TOKEN;
+    };
+
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const normalToken = assertCreate(target!.id, true);
+    const normal = await rest();
+    expect(normal).toMatchObject({
+      task: { id: taskId, projectName: "首读验证", description: "把功能做完", acceptanceCriteria: "人能验收" },
+      currentRun: { id: current(), attempt: 1, stageName: target!.name },
+      currentStage: { promptTemplate: "重做目标角色" },
+      rules: { canReject: false, canEditTask: false, modeGuidance: MODE_LINE },
+      rejection: null, handoff: null,
+    });
+    expect(await tool(normalToken ?? admin, "get_task_context", normalToken ? { mode: "stage" } : args)).toEqual(normal);
+    await deliver("正常交付", normalToken);
+
+    for (let round = 1; round <= 2; round++) {
+      const sourceToken = assertCreate(source!.id, false);
+      const sourceRunId = current();
+      const reason = `第 ${round} 轮原文：${"完整打回意见。".repeat(85)}`;
+      if (round === 2 && sourceToken) {
+        await tool(sourceToken, "reject_stage", { targetStageId: target!.id, reason });
+      } else {
+        await tool(admin, "reject_stage", { taskId, stageId: source!.id, targetStageId: target!.id, expectedRunId: sourceRunId, reason });
+      }
+      const newRunToken = assertCreate(target!.id, false);
+      await tool(admin, "add_comment", { taskId, body: `无关评论 ${round}` });
+      const rejection = desk.store.listComments(taskId).find((row) => row.body === reason)!;
+      const redone = await tool(admin, "get_task_context", args);
+      expect(redone).toMatchObject({
+        currentRun: { id: current(), attempt: round + 1 }, handoff: null,
+        rejection: { commentId: rejection.id, sourceRunId, sourceStageId: source!.id, sourceStageName: source!.name, actorName: rejection.actor_name, reason },
+      });
+      if (newRunToken) expect(await tool(newRunToken, "get_task_context", { mode: "stage" })).toEqual(redone);
+      expect(await rest(newRunToken ?? admin)).toEqual(redone);
+      await deliver(`重做交付 ${round}`, newRunToken);
+      expect(await rest()).toMatchObject({ rejection: null, handoff: null });
+    }
+
+    const finalRun = current();
+    // Earlier runs are already delivered/rejected; drain their fake waits before simulating a quota failure.
+    for (let i = 1; i < session.creates.length; i++) session.releaseWait({ status: "idle", error: null, lastMessage: null });
+    let replaceToken: string | undefined;
+    for (let candidate = 1; candidate <= 2; candidate++) {
+      const previousAgentId = desk.store.getStageRun(finalRun)!.paseo_agent_id;
+      const reason = `429 rate limit ${candidate} ${"中断原因。".repeat(120)}`;
+      const lastMessage = `第 ${candidate} 个输出 ${"上一模型内容。".repeat(480)}`;
+      session.releaseWait({ status: "error", error: `${reason} Bearer desk_fixture_secret`, lastMessage: `${lastMessage} Bearer folio_run_fixture_secret` });
+      await until(() => desk.store.getStageRun(finalRun)?.candidate_index === candidate);
+      replaceToken = assertCreate(source!.id, false);
+      const result = await tool(admin, "get_task_context", args);
+      expect(result).toMatchObject({
+        currentRun: { id: finalRun, candidateIndex: candidate }, rejection: null,
+        handoff: { kind: "model_switch_respawn", fromCandidateIndex: candidate - 1, toCandidateIndex: candidate, reason: `${reason} Bearer [REDACTED]`, lastMessage: `${lastMessage} Bearer [REDACTED]`, previousAgentId },
+      });
+      expect(await rest(replaceToken ?? admin)).toEqual(result);
+    }
+    await deliver("换模型交付", replaceToken);
+    expect(desk.store.getStageRun(finalRun)?.delivery_summary).toBe("换模型交付");
+    expect(await tool(admin, "get_task_context", args)).toMatchObject({ currentStage: { name: "交接后下一阶段" }, handoff: null });
+  });
+
+  it("keeps the rejection while waiting for a slot and consumes it on dequeue", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "排队", connection);
+    expect((await json(desk, auth, "PATCH", `/api/projects/${project}`, { maxConcurrency: 1 })).status).toBe(200);
+    const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, ["omp/viate/grok-4.7"]), stage("审查", "human_only", 1, [])]);
+    const taskId = await makeTask(desk, auth, project, "排队重做", template);
+    const occupying = await makeTask(desk, auth, project, "占用槽位", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const [target, source] = desk.store.listTaskStages(taskId);
+    const original = desk.store.getTask(taskId)!.current_run_id!;
+    await desk.engine.deliverStage(taskId, original, { kind: "human", name: "验收人" }, { summary: "交审查" });
+    const sourceRunId = desk.store.getTask(taskId)!.current_run_id!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${occupying}/start`, {})).status).toBe(200);
+    const reason = "槽位满了仍需保留的完整打回意见。".repeat(55);
+    const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${source!.id}/reject`, { targetStageId: target!.id, expectedRunId: sourceRunId, reason });
+    expect(rejected.status).toBe(200);
+    expect(desk.store.getTask(taskId)).toMatchObject({ workflow_state: "waiting_slot", current_run_id: null });
+    expect(session.creates).toHaveLength(2);
+    const rejectionComment = desk.store.listComments(taskId).find((row) => row.body === reason)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/comments`, { body: "排队中的普通留言" })).status).toBe(201);
+    const occupiedRun = desk.store.getTask(occupying)!.current_run_id!;
+    await desk.engine.deliverStage(occupying, occupiedRun, { kind: "human", name: "验收人" }, { summary: "释放槽位" });
+    expect(session.creates).toHaveLength(3);
+    const next = session.creates[2]!.options;
+    const read = await rpc(desk, next.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(read.body)).toMatchObject({
+      currentRun: { attempt: 2, taskStageId: target!.id },
+      rejection: { reason, sourceRunId, commentId: rejectionComment.id, sourceStageName: source!.name, actorType: "human" },
+    });
+    expect(desk.store.getTask(taskId)?.pending_stage_rejection_json).toBeNull();
+  });
+
+  it("keeps a redacted handoff through an unsent respawn and restart", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const knownSecret = "fixture-connection-credential";
+    const connectionResponse = await json(desk, auth, "POST", "/api/connections", { name: "恢复", url: "ws://127.0.0.1:6767/ws", password: knownSecret });
+    expect(connectionResponse.status).toBe(201);
+    const connection = (await connectionResponse.json()).connection.id as string;
+    expect((await json(desk, auth, "POST", `/api/connections/${connection}/watch`, {})).status).toBe(200);
+    const project = await makeProject(desk, auth, "续跑", connection);
+    const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"])]);
+    const taskId = await makeTask(desk, auth, project, "已排队重建", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    const previousAgentId = desk.store.getStageRun(runId)!.paseo_agent_id;
+    const lastMessage = "切换前已经完成的工作。".repeat(300);
+    session.failCreate = new Error("Transport not connected");
+    session.releaseWait({ status: "error", error: `429 rate limit ${knownSecret}`, lastMessage: `${lastMessage} ${knownSecret} https://user:example@host.test` });
+    await until(() => {
+      const run = desk.store.getStageRun(runId);
+      return Boolean(run?.pending_switch_json && !run.spawn_nonce && run.paseo_unreachable_at);
+    });
+    const expected = { previousAgentId, fromCandidateIndex: 0, toCandidateIndex: 1, reason: "429 rate limit [REDACTED]", lastMessage: `${lastMessage} [REDACTED] https://[REDACTED]@host.test` };
+    const armed = desk.store.getStageRun(runId)!;
+    expect(JSON.parse(armed.pending_switch_json!)).toMatchObject({ reason: expected.reason, lastMessage: expected.lastMessage });
+    expect(JSON.parse(armed.handoff_json!)).toMatchObject(expected);
+    await desk.engine.close();
+
+    session.failCreate = null;
+    const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+    try {
+      await engine.start();
+      await until(() => desk.store.getStageRun(runId)?.status === "running" && desk.store.getStageRun(runId)?.candidate_index === 1);
+      expect(desk.store.getStageRun(runId)?.pending_switch_json).toBeNull();
+      expect(session.creates).toHaveLength(2);
+      const next = session.creates[1]!.options;
+      expect(next.prompt).not.toMatch(/429|切换前已经完成的工作|fixture-connection-credential/);
+      const read = await rpc(desk, next.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+      expect(toolJson(read.body)).toMatchObject({ currentRun: { id: runId, candidateIndex: 1 }, handoff: expected });
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it.each([
+    ["JSON password", JSON.stringify({ password: 'fixture "quoted" \\ password', step: "keep working" }), '{"password":"[REDACTED]","step":"keep working"}'],
+    ["URL password with an empty username", "https://:fixture-url-password@host.test/report?ref=build@main", "https://[REDACTED]@host.test/report?ref=build@main"],
+    ["OAuth JSON", '{"access_token":"fixture-access","token_type":"Bearer","refresh_token":"fixture-refresh","expires_in":3600}', '{"access_token":"[REDACTED]","token_type":"Bearer","refresh_token":"[REDACTED]","expires_in":3600}'],
+    ["escaped and camel-case JSON credential keys", String.raw`{"access\u005ftoken":"fixture-access","clientSecret":"fixture-client","step":"keep working"}`, String.raw`{"access\u005ftoken":"[REDACTED]","clientSecret":"[REDACTED]","step":"keep working"}`],
+    ["plain credential assignments", 'access_token=fixture-access; client_secret="fixture client"; token_count=12', 'access_token=[REDACTED]; client_secret=[REDACTED]; token_count=12'],
+    ["credential environment variables", 'DB_PASSWORD=fixture-db; OPENAI_API_KEY=fixture-key; TOKEN_COUNT=12', 'DB_PASSWORD=[REDACTED]; OPENAI_API_KEY=[REDACTED]; TOKEN_COUNT=12'],
+    ["Bearer text in a JSON message", '{"message":"Bearer fixture-bearer","step":"keep working"}', '{"message":"Bearer [REDACTED]","step":"keep working"}'],
+    ["Authorization headers with credential schemes", 'Authorization: token fixture-installation\nProxy-Authorization: Basic Zml4dHVyZQ==', 'Authorization: token [REDACTED]\nProxy-Authorization: Basic [REDACTED]'],
+    ["Authorization diagnostics alongside a header", 'Authorization: passed; permission checks complete.\nAuthorization: token fixture-installation', 'Authorization: passed; permission checks complete.\nAuthorization: token [REDACTED]'],
+    [
+      "a standalone private-key envelope without discarding public work material",
+      "Inspect the key:\n-----BEGIN PRIVATE KEY-----\r\nZml4dHVyZS1vbmx5\r\n-----END PRIVATE KEY-----\n-----BEGIN PUBLIC KEY-----\nZml4dHVyZS1wdWJsaWM=\n-----END PUBLIC KEY-----\nPublic key comparison complete.",
+      "Inspect the key:\n[REDACTED]\n-----BEGIN PUBLIC KEY-----\nZml4dHVyZS1wdWJsaWM=\n-----END PUBLIC KEY-----\nPublic key comparison complete.",
+    ],
+    [
+      "an embedded private-key envelope in a JSON message",
+      String.raw`{"message":"Inspected \u002d----BEGIN OPENSSH PRIVATE KEY-----\nZml4dHVyZS1vbmx5\n-----END OPENSSH PRIVATE KEY-----\nWork retained.","step":"verify"}`,
+      String.raw`{"message":"Inspected [REDACTED]\nWork retained.","step":"verify"}`,
+    ],
+    [
+      "JSON authorization credentials without masking diagnostic values",
+      String.raw`{"check":{"Authorization":"passed; permission checks complete.","next":"verify"},"headers":{"Authorization":"tok\u0065n fixture-installation","Proxy-Authorization":"Basic Zml4dHVyZQ=="}}`,
+      '{"check":{"Authorization":"passed; permission checks complete.","next":"verify"},"headers":{"Authorization":"token [REDACTED]","Proxy-Authorization":"Basic [REDACTED]"}}',
+    ],
+    [
+      "complete bearer values with and without an authorization label",
+      'Authorization: Bearer fixture:credential\nBearer "fixture credential"\n{"Authorization":"Bearer fixture:json-credential"}',
+      'Authorization: Bearer [REDACTED]\nBearer [REDACTED]\n{"Authorization":"Bearer [REDACTED]"}',
+    ],
+    [
+      "URL passwords without changing username-only work references",
+      'Clone ssh://git@host.test/project and compare https://user:fixture-password@host.test/report.',
+      'Clone ssh://git@host.test/project and compare https://[REDACTED]@host.test/report.',
+    ],
+    [
+      "a private-key block without conflating separate JSON delimiter labels with a block",
+      '{"start":"-----BEGIN PRIVATE KEY-----","step":"compare fingerprints","end":"-----END PRIVATE KEY-----"}\n-----BEGIN PRIVATE KEY-----\nZml4dHVyZQ==\n-----END PRIVATE KEY-----',
+      '{"start":"-----BEGIN PRIVATE KEY-----","step":"compare fingerprints","end":"-----END PRIVATE KEY-----"}\n[REDACTED]',
+    ],
+    [
+      "a known connection password overlapping a plaintext assignment",
+      "PASEO_PASSWORD=p,fixture-plaintext-tail\nAuthorization: passed; permission checks complete.",
+      "PASEO_PASSWORD=[REDACTED]\nAuthorization: passed; permission checks complete.",
+      "p,fixture-plaintext-tail",
+    ],
+    [
+      "a known connection password overlapping carriers inside escaped JSON strings",
+      String.raw`{"message":"PASEO_PASSWORD=p,fixture \"quoted\" \\ tail\nNext: verify.","Authorization":"Bearer p,fixture \"quoted\" \\ tail","step":"keep working"}`,
+      String.raw`{"message":"PASEO_PASSWORD=[REDACTED]\nNext: verify.","Authorization":"Bearer [REDACTED]","step":"keep working"}`,
+      'p,fixture "quoted" \\ tail',
+    ],
+    [
+      "a known connection password starting with a complete JSON token",
+      String.raw`Connection refused for "fixture-prefix"fixture-tail
+{"message":"\"fixture-prefix\"fixture-tail","step":"keep working"}`,
+      `Connection refused for [REDACTED]
+{"message":"[REDACTED]","step":"keep working"}`,
+      '"fixture-prefix"fixture-tail',
+    ],
+    [
+      "a known connection password starting inside an earlier JSON-shaped token",
+      String.raw`Output: "before fixture-prefix"fixture-tail
+{"message":"fixture-prefix\"fixture-tail","step":"keep working"}`,
+      `Output: "before [REDACTED]
+{"message":"[REDACTED]","step":"keep working"}`,
+      'fixture-prefix"fixture-tail',
+    ],
+    [
+      "a known connection password that also coincides with unrelated JSON syntax",
+      String.raw`Connection refused for fixture-alpha","fixture-beta
+{"steps":["fixture-alpha","fixture-beta"],"message":"fixture-alpha\",\"fixture-beta"}`,
+      `Connection refused for [REDACTED]
+{"steps":["fixture-alpha","fixture-beta"],"message":"[REDACTED]"}`,
+      'fixture-alpha","fixture-beta',
+    ],
+  ] as const)("redacts %s before persisting a respawn handoff and serving both first reads", async (_kind, input, redacted, knownSecret?) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth, undefined, undefined, knownSecret);
+    if (knownSecret) expect(desk.bridge.knownSecrets()).toContain(knownSecret);
+    const project = await makeProject(desk, auth, "交接脱敏", connection);
+    const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"])]);
+    const taskId = await makeTask(desk, auth, project, "安全交接", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    const output = "上一模型已完成的工作。".repeat(300);
+    const expected = { reason: `429 rate limit (${redacted}) retry later`, lastMessage: `${output}\n${redacted}\nNext: verify the changes.` };
+
+    let beforeCreate: { handoff: unknown; pending: unknown } | undefined;
+    const create = session.createAgent.bind(session);
+    session.createAgent = (options) => {
+      const run = desk.store.getStageRun(runId)!;
+      beforeCreate = { handoff: JSON.parse(run.handoff_json!), pending: JSON.parse(run.pending_switch_json!) };
+      return create(options);
+    };
+    session.releaseWait({ status: "error", error: `429 rate limit (${input}) retry later`, lastMessage: `${output}\n${input}\nNext: verify the changes.` });
+    await until(() => desk.store.getStageRun(runId)?.status === "running" && desk.store.getStageRun(runId)?.candidate_index === 1);
+
+    const token = session.creates[1]!.options.env!.FOLIO_TOKEN!;
+    const rest = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, { headers: { authorization: `Bearer ${token}` } });
+    const mcp = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(rest.status).toBe(200);
+    expect(mcp.status).toBe(200);
+    expect({
+      atCreate: beforeCreate,
+      persisted: JSON.parse(desk.store.getStageRun(runId)!.handoff_json!),
+      rest: await rest.json(),
+      mcp: toolJson(mcp.body),
+    }).toMatchObject({ atCreate: { handoff: expected, pending: expected }, persisted: expected, rest: { handoff: expected }, mcp: { handoff: expected } });
+  });
+
+  it.each(["unsent", "in flight"] as const)("recovers attributable handoff from an old SQLite pending switch (%s)", async (dispatch) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const knownSecret = "fixture-upgrade-credential";
+    const response = await json(desk, auth, "POST", "/api/connections", { name: "升级", url: "ws://127.0.0.1:6767/ws", password: knownSecret });
+    expect(response.status).toBe(201);
+    const connection = (await response.json()).connection.id as string;
+    expect((await json(desk, auth, "POST", `/api/connections/${connection}/watch`, {})).status).toBe(200);
+    const project = await makeProject(desk, auth, "升级续建", connection);
+    const fromProvider = "omp/viate/grok-4.7";
+    const toProvider = "codex/gpt-6.1-sol";
+    const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, [fromProvider, toProvider])]);
+    const taskId = await makeTask(desk, auth, project, "旧版已写入切换计划", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    const previousAgentId = desk.store.getStageRun(runId)!.paseo_agent_id;
+
+    const create = session.createAgent.bind(session);
+    const attempts: Parameters<FakeSession["createAgent"]>[0][] = [];
+    session.createAgent = async (options) => {
+      attempts.push(options);
+      if (dispatch === "unsent") throw new Error("Transport not connected");
+      throw Object.assign(new Error("request timed out"), { outcome: "unknown" });
+    };
+    const reason = `429 rate limit ${"限流中断详情。".repeat(120)}`;
+    const ambiguousLastMessage = "旧版通用列：可能是本次输出，也可能是上次普通停顿。".repeat(120);
+    session.releaseWait({ status: "error", error: reason, lastMessage: dispatch === "unsent" ? ambiguousLastMessage : null });
+    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    await desk.engine.close();
+    expect(attempts).toHaveLength(1);
+    const armed = desk.store.getStageRun(runId)!;
+    expect(armed.status).toBe("starting");
+    expect(armed.spawn_nonce).toBe(dispatch === "unsent" ? null : attempts[0]!.labels?.["folio.spawn_nonce"]);
+
+    // Both a 429 output and an earlier idle output can leave the same legacy
+    // last_message. Only pending has provenance for this switch.
+    const dataDir = path.join(desk.root, "upgrade");
+    await mkdir(dataDir);
+    await copyFile(path.join(desk.dataDir, "secrets.json"), path.join(dataDir, "secrets.json"));
+    const file = path.join(dataDir, "desk.sqlite");
+    await desk.store.db.backup(file);
+    const old = new Database(file);
+    try {
+      const pending = JSON.parse(armed.pending_switch_json!);
+      delete pending.lastMessage;
+      pending.reason = `${reason} ${knownSecret} Bearer desk_fixture_upgrade https://user:example@host.test`;
+      old.prepare("UPDATE stage_runs SET pending_switch_json = ?, last_message = ? WHERE id = ?")
+        .run(JSON.stringify(pending), ambiguousLastMessage, runId);
+      old.exec(`ALTER TABLE stage_runs DROP COLUMN handoff_json;
+        ALTER TABLE stage_runs DROP COLUMN rejection_json;
+        ALTER TABLE tasks DROP COLUMN pending_stage_rejection_json;`);
+    } finally {
+      old.close();
+    }
+
+    // An in-flight create became visible on the host without an acknowledgement.
+    const remote = dispatch === "in flight" ? await create(attempts[0]!) : null;
+    const upgraded = openDesk(
+      { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+      { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+    );
+    const expected = {
+      kind: "model_switch_respawn", fromProvider, toProvider, fromCandidateIndex: 0, toCandidateIndex: 1,
+      previousAgentId, reason: `${reason} [REDACTED] Bearer [REDACTED] https://[REDACTED]@host.test`, lastMessage: null,
+      switchedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    };
+    let beforeCreate: unknown;
+    session.createAgent = async (options) => {
+      const run = upgraded.store.getStageRun(runId)!;
+      beforeCreate = run.handoff_json && JSON.parse(run.handoff_json);
+      return create(options);
+    };
+    try {
+      expect(upgraded.store.getStageRun(runId)?.handoff_json).toBeNull();
+      await upgraded.start();
+      await until(() => upgraded.store.getStageRun(runId)?.status === "running" && upgraded.store.getStageRun(runId)?.candidate_index === 1);
+      const bound = upgraded.store.getStageRun(runId)!;
+      expect(bound).toMatchObject({ pending_switch_json: null, last_message: ambiguousLastMessage });
+      expect(session.creates).toHaveLength(2);
+      const replacement = session.creates[1]!;
+      expect(bound.paseo_agent_id).toBe(remote?.agentId ?? replacement.agentId);
+      const read = await rpc(upgraded, replacement.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+      expect(toolJson(read.body)).toMatchObject({ currentRun: { id: runId, provider: toProvider, candidateIndex: 1 }, handoff: expected });
+      expect(JSON.parse(bound.handoff_json!)).toEqual(expect.objectContaining(expected));
+      if (dispatch === "unsent") {
+        expect(beforeCreate).toEqual(JSON.parse(bound.handoff_json!));
+        expect(replacement.options.prompt).toBe(`任务 ${taskId}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`);
+      } else {
+        expect(beforeCreate).toBeUndefined();
+      }
+    } finally {
+      await upgraded.close();
+    }
+  });
+
   it("turns the column on for an old host and defaults a new host to injected", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-mcp-old-"));
     const file = path.join(root, "desk.sqlite");
@@ -232,16 +647,14 @@ describe("inject folio mcp", () => {
 
     expect(session.creates).toHaveLength(1);
     assertNotInjected(session.creates[0]?.options);
-    expect(session.creates[0]?.options.prompt).toContain("口径写在评论里");
-    expect(session.creates[0]?.options.prompt).toContain("notes.txt");
-    expect(session.creates[0]?.options.prompt).toContain("关联文档");
+    expect(session.creates[0]?.options.prompt).not.toMatch(/口径写在评论里|notes\.txt|关联文档/);
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM run_tokens WHERE revoked_at IS NULL").get()).toMatchObject({ n: 1 });
 
     let detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
     expect(session.creates).toHaveLength(2);
     assertNotInjected(session.creates[1]?.options);
-    expect(session.creates[1]?.options.prompt).toContain("<summary>澄清完成</summary>");
+    expect(session.creates[1]?.options.prompt).not.toContain("澄清完成");
 
     session.releaseWait({ status: "idle", error: null, lastMessage: "澄清回合结束" });
     session.releaseWait({ status: "idle", error: null, lastMessage: "做完了但没交付" });
@@ -275,16 +688,16 @@ describe("inject folio mcp", () => {
     expect((await upload(desk, auth, taskId)).status).toBe(201);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     assertInjected(session.creates[0]?.options, STAGE_TOOLS);
-    expect(session.creates[0]?.options.prompt).toContain("MCP folio");
-    expect(session.creates[0]?.options.prompt).toContain("/api/agent/v1/");
     expect(session.creates[0]?.options.prompt).not.toContain("reject_stage");
 
     const detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
     assertInjected(session.creates[1]?.options, [...STAGE_TOOLS, "reject_stage"]);
-    expect(session.creates[1]?.options.prompt).toContain("reject_stage");
-    expect(session.creates[1]?.options.prompt).toContain("必须填写 targetStageId");
-    expect(session.creates[1]?.options.prompt).toContain("本任务已打回 0 次，提示阈值 3 次，硬上限 6 次");
+    const read = await rpc(desk, session.creates[1]!.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(read.body)).toMatchObject({ rules: {
+      canReject: true, defaultRejectStage: null, autoRejectCount: 0, maxRejects: 3, hardRejectLimit: 6,
+      rejectLimitGuidance: null, rejectGuidance: expect.stringContaining("必须填写 targetStageId"),
+    } });
 
     const yolo = new FakeSession();
     yolo.holdWaits = true;
@@ -367,7 +780,8 @@ describe("inject folio mcp", () => {
     });
     expect(rejected.body.result?.isError).not.toBe(true);
     expect(session.creates).toHaveLength(3);
-    expect(session.creates[2]?.options.prompt).toContain("口径不对");
+    const redo = await rpc(desk, session.creates[2]!.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(redo.body)).toMatchObject({ rejection: { reason: "口径不对" } });
     expect(session.creates[2]?.options.prompt).not.toContain("reject_stage");
     expect(preapprovedTools(session.creates[2]?.options.toolPolicy)).toEqual(STAGE_TOOLS);
     const after = await load(desk, auth, taskId);
@@ -411,7 +825,9 @@ describe("inject folio mcp", () => {
     session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "写到一半" });
     await until(() => session.creates.length === 2);
     assertNotInjected(session.creates[1]?.options);
-    expect(session.creates[1]?.options.prompt).toContain("429");
+    const admin = await issue(desk, auth, "未注入交接检验");
+    const read = await rpc(desk, admin, "tools/call", { name: "get_task_context", arguments: { taskId, mode: "stage" } });
+    expect(toolJson(read.body)).toMatchObject({ handoff: { reason: expect.stringContaining("429") } });
 
     const same = new FakeSession();
     same.holdWaits = true;
@@ -450,7 +866,10 @@ describe("inject folio mcp", () => {
     expect(hostA.creates).toHaveLength(1);
     expect(hostB.creates).toHaveLength(0);
     assertNotInjected(hostA.creates[0]?.options);
-    const original = desk.store.listStageRuns(taskId)[0];
+    const first = desk.store.listStageRuns(taskId)[0]!;
+    const reason = "恢复后的替代运行仍绑定原打回。".repeat(50);
+    await desk.engine.rejectStage(taskId, first.task_stage_id, { kind: "human", name: "验收" }, { reason, expectedRunId: first.id });
+    const original = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!);
     expect(original?.connection_id).toBe(connectionA);
     await desk.engine.close();
     desk.store.revokeRunTokens(original?.id ?? "", new Date().toISOString());
@@ -476,6 +895,9 @@ describe("inject folio mcp", () => {
       const revived = runs.find((run) => run.status === "running");
       expect(revived?.connection_id).toBe(connectionA);
       expect(revived?.id).not.toBe(original?.id);
+      const admin = await issue(desk, auth, "重建首读");
+      const read = await rpc(desk, admin, "tools/call", { name: "get_task_context", arguments: { mode: "stage", taskId } });
+      expect(toolJson(read.body)).toMatchObject({ currentRun: { id: revived?.id }, rejection: { reason, sourceRunId: first.id } });
     } finally {
       await engine.close();
       await bridge.shutdown();
@@ -593,8 +1015,8 @@ function assertNotInjected(
   expect(options?.prompt).not.toContain("MCP folio");
   expect(options?.prompt).not.toContain("/api/agent/v1/");
   expect(options?.prompt).not.toContain("reject_stage");
-  expect(options?.prompt).toContain("（agent）");
-  expectModeLine(options?.prompt);
+  expect(options?.prompt).not.toMatch(/get_task_comments|get_stage_runs|<task-history/);
+  expect(options?.prompt).toContain('get_task_context，mode: "stage"');
 }
 
 function assertInjected(
@@ -618,15 +1040,8 @@ function assertInjected(
     headers: { Authorization: `Bearer ${options?.env?.FOLIO_TOKEN}` },
   });
   expect(preapprovedTools(options?.toolPolicy)).toEqual(tools);
-  expect(options?.prompt).toContain("deliver_stage");
-  expectModeLine(options?.prompt);
-}
-
-function expectModeLine(prompt: string | undefined): void {
-  expect(prompt).toContain(MODE_LINE);
-  expect(prompt).not.toContain("本宿主机未注入 Folio MCP");
-  expect(prompt).not.toContain("由人在 Folio 里通过或打回");
-  expect(prompt).not.toContain("请在 Paseo 里和人确认口径或方案");
+  expect(options?.prompt).not.toMatch(/deliver_stage|<task-history/);
+  expect(options?.prompt).toContain('get_task_context，mode: "stage"');
 }
 
 function preapprovedTools(policy: unknown): string[] {
@@ -667,8 +1082,9 @@ async function connect(
   auth: { cookie: string; csrf: string },
   url = "ws://127.0.0.1:6767/ws",
   name = "本机",
+  password?: string,
 ): Promise<string> {
-  const created = await json(desk, auth, "POST", "/api/connections", { name, url });
+  const created = await json(desk, auth, "POST", "/api/connections", { name, url, password });
   expect(created.status).toBe(201);
   const body = await created.json() as { connection: { id: string; injectFolioMcp?: boolean } };
   const watched = await json(desk, auth, "POST", `/api/connections/${body.connection.id}/watch`, {});

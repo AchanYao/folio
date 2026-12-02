@@ -932,10 +932,11 @@ describe("unified agent stage", () => {
     const onDesk = await boot(on);
     const onAuth = await login(onDesk.app, onDesk.passphrase);
     await startAgent(onDesk, onAuth, on, ["omp/viate/grok-4.7"]);
-    const onPrompt = on.creates[0]?.options.prompt ?? "";
-    expect(onPrompt).toContain(MODE_LINE);
-    expect(onPrompt).toContain("（agent）");
-    expect(onPrompt).toContain("deliver_stage");
+    const onOptions = on.creates[0]!.options;
+    const onPrompt = onOptions.prompt;
+    expect(onPrompt).not.toContain(MODE_LINE);
+    const onRead = await onDesk.app.request(`http://localhost/api/agent/v1/tasks/${onOptions.env!.FOLIO_TASK_ID}/context?mode=stage`, { headers: { authorization: `Bearer ${onOptions.env!.FOLIO_TOKEN}` } });
+    expect(await onRead.json()).toMatchObject({ currentStage: { kind: "agent" }, rules: { modeGuidance: MODE_LINE, deliveryGuidance: expect.stringContaining("deliver_stage") } });
     expect(onPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(onPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
 
@@ -950,8 +951,7 @@ describe("unified agent stage", () => {
     const taskId = await makeTask(offDesk, offAuth, project, "不注入", templateId);
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
-    expect(offPrompt).toContain(MODE_LINE);
-    expect(offPrompt).toContain("（agent）");
+    expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
     expect(offPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(offPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
     expect(offPrompt).not.toContain("deliver_stage");

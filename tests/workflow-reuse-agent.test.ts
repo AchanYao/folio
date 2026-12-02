@@ -96,6 +96,7 @@ it.each(["idle", "closed", "error", "running", "initializing"] as const)("refres
   expect(f.session.sends).toEqual([expect.objectContaining({ id: f.agentId, behavior: "interrupt", text: expect.stringContaining("请补最新回归") })]);
   expect(f.session.sends[0]!.text).toContain("更新后的任务");
   expect(f.session.sends[0]!.text).toContain(second.id);
+  expect(f.session.sends[0]!.text).toMatch(/<task-history[\s\S]*<summary>首轮完成<\/summary>[\s\S]*<reason>请补最新回归<\/reason>[\s\S]*<\/task-history>/);
   expect(second).toMatchObject({ paseo_agent_id: f.agentId, status: "running", attempt: 2 });
   expect(await f.call("add_comment", { body: "续跑记录" })).toMatchObject({ comment: { stageRunId: second.id } });
   await f.call("deliver_stage", { summary: "续跑完成" });

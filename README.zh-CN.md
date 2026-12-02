@@ -301,6 +301,8 @@ DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 
 阶段执行用一次性的 `folio_run_` 令牌打 HTTP MCP。管理用 `desk_` 的 admin 令牌打同一条 `POST /api/agent/v1/mcp`。这不表示某个外部产品已经接上。
 
+新建阶段 Agent 从任务 ID 开始，用 `get_task_context` 的 `mode: "stage"`（或 `GET /api/agent/v1/tasks/:id/context?mode=stage`）首读完整任务要求、阶段说明、交付规则和本轮打回或换模型交接，不带历史预览。MCP 中阶段令牌可省略 `taskId`，只能指定自己的 `runId`；即使宿主机未注入 Folio MCP，预配的 admin 令牌也能按任务 ID 首读并交付。省略 `mode` 保留原有响应。评论及运行原文仍用 `get_task_comments` 和 `get_stage_runs` 按需查询。
+
 ## 外部事件
 
 在「外部事件」页建事件源。页面上的 Webhook 地址取浏览器当前源（`window.location.origin`），不是 `FOLIO_AGENT_BASE_URL`。密钥只显示一次：

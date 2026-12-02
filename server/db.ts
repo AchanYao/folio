@@ -61,6 +61,7 @@ export type TaskRow = {
   reject_limit_prompt: string;
   auto_reject_count: number;
   auto_reject_source_stage_id: string | null;
+  pending_stage_rejection_json?: string | null;
   project_name?: string;
 };
 
@@ -252,6 +253,8 @@ export type StageRunRow = {
   spawn_nonce: string | null;
   unreconciled_nonce: string | null;
   pending_switch_json: string | null;
+  rejection_json?: string | null;
+  handoff_json?: string | null;
   reuse_dispatch_json?: string | null;
   reuse_baseline_json?: string | null;
   agent_token_id?: string | null;
@@ -270,6 +273,29 @@ export type StageRunRow = {
   finished_at: string | null;
   updated_at: string;
   auto_reject_parked: number;
+};
+
+export type StageRejection = {
+  commentId: string;
+  sourceRunId: string | null;
+  sourceStageId: string;
+  sourceStageName: string;
+  actorType: "human" | "agent";
+  actorName: string;
+  reason: string;
+  at: string;
+};
+
+export type ModelRespawnHandoff = {
+  kind: "model_switch_respawn";
+  fromProvider: string;
+  toProvider: string;
+  fromCandidateIndex: number;
+  toCandidateIndex: number;
+  reason: string;
+  lastMessage: string | null;
+  previousAgentId: string | null;
+  switchedAt: string;
 };
 
 export function isUnreconciledRun(run: StageRunRow | null): boolean {
@@ -501,6 +527,8 @@ const STAGE_COLUMNS = {
         spawn_nonce TEXT,
         unreconciled_nonce TEXT,
         pending_switch_json TEXT,
+        rejection_json TEXT,
+        handoff_json TEXT,
         reuse_dispatch_json TEXT,
         reuse_baseline_json TEXT,
         agent_token_id TEXT,
@@ -586,6 +614,7 @@ export class DeskStore {
         closed_at TEXT,
         closed_by TEXT,
         close_reason TEXT,
+        pending_stage_rejection_json TEXT,
         max_rejects INTEGER NOT NULL DEFAULT 3,
         reject_limit_prompt TEXT NOT NULL DEFAULT '',
         external_ref TEXT,
@@ -924,6 +953,7 @@ export class DeskStore {
     this.ensureColumn("tasks", "external_url", "external_url TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("tasks", "external_source_id", "external_source_id TEXT");
     this.ensureColumn("tasks", "current_run_id", "current_run_id TEXT");
+    this.ensureColumn("tasks", "pending_stage_rejection_json", "pending_stage_rejection_json TEXT");
     this.ensureColumn("tasks", "external_namespace", "external_namespace TEXT");
     this.ensureColumn("external_events", "source_namespace", "source_namespace TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("external_events", "start_status", "start_status TEXT");
@@ -968,6 +998,8 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "paseo_unreachable_at", "paseo_unreachable_at TEXT");
     this.ensureColumn("stage_runs", "paseo_unreachable_reason", "paseo_unreachable_reason TEXT");
     this.ensureColumn("stage_runs", "pending_switch_json", "pending_switch_json TEXT");
+    this.ensureColumn("stage_runs", "rejection_json", "rejection_json TEXT");
+    this.ensureColumn("stage_runs", "handoff_json", "handoff_json TEXT");
     this.ensureColumn("workflow_stages", "delay_seconds", "delay_seconds INTEGER");
     this.ensureColumn("workflow_stages", "wait_until", "wait_until TEXT");
     this.ensureColumn("workflow_stages", "wait_until_time", "wait_until_time TEXT");
@@ -1303,12 +1335,18 @@ export class DeskStore {
     const current = this.getTask(id);
     if (!current) return;
     const next = { ...current, ...patch };
+    // A pending rejection belongs only to the queued entry into this stage.
+    const waitingToEnter = next.current_run_id === null && next.current_stage_id !== null
+      && (next.workflow_state === "waiting_slot" || next.workflow_state === "waiting_dependencies");
+    const pendingRejection = patch.pending_stage_rejection_json !== undefined
+      ? patch.pending_stage_rejection_json
+      : current.current_stage_id === next.current_stage_id ? current.pending_stage_rejection_json : null;
     this.db
       .prepare(
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
          owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?,
-         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ? WHERE id = ?`,
+         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -1330,6 +1368,7 @@ export class DeskStore {
         next.closed_at,
         next.closed_by,
         next.close_reason,
+        waitingToEnter ? pendingRejection ?? null : null,
         next.updated_at,
         id,
       );
@@ -1896,7 +1935,7 @@ export class DeskStore {
     const ids = this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp, delivered, input.previousAgentStages);
     const updateLink = this.db.prepare("UPDATE task_links SET unlock_stage_id = ? WHERE id = ? AND source_task_id = ?");
     for (const { linkId, templateStageId } of input.unlockStages) updateLink.run(ids.get(templateStageId), linkId, taskId);
-    this.db.prepare(`UPDATE tasks SET current_stage_id = ?, current_run_id = NULL, max_rejects = ?, reject_limit_prompt = ?,
+    this.db.prepare(`UPDATE tasks SET current_stage_id = ?, current_run_id = NULL, pending_stage_rejection_json = NULL, max_rejects = ?, reject_limit_prompt = ?,
       archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?, updated_at = ? WHERE id = ?`)
       .run(input.currentTemplateStageId === null ? null : ids.get(input.currentTemplateStageId), template.max_rejects, template.reject_limit_prompt,
         template.archive_agent_on_stage_deliver, template.archive_workspace_on_workflow_complete, template.reuse_stage_agent, timestamp, taskId);
@@ -1938,9 +1977,9 @@ export class DeskStore {
       .prepare(
         `INSERT INTO stage_runs(
           id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
-          paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, cwd, wake_at,
+          paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, rejection_json, cwd, wake_at,
           delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1960,6 +1999,7 @@ export class DeskStore {
         row.spawn_nonce,
         row.unreconciled_nonce,
         row.pending_switch_json,
+        row.rejection_json ?? null,
         row.cwd,
         row.wake_at,
         row.delivery_summary,
@@ -2021,6 +2061,12 @@ export class DeskStore {
     return this.db.prepare("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC").all(taskId) as CommentRow[];
   }
 
+  taskHistoryCounts(taskId: string): { commentsTotal: number; runsTotal: number } {
+    return this.db.prepare(`SELECT
+      (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
+      (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
+  }
+
   getComment(id: string): CommentRow | null {
     return (this.db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
   }
@@ -2049,8 +2095,13 @@ export class DeskStore {
     return saved;
   }
 
-  listAttachments(taskId: string): AttachmentRow[] {
-    return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC").all(taskId) as AttachmentRow[];
+  listAttachments(taskId: string, limit = -1): AttachmentRow[] {
+    return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC LIMIT ?").all(taskId, limit) as AttachmentRow[];
+  }
+
+  countAttachments(taskId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS count FROM attachments WHERE task_id = ?").get(taskId) as { count: number };
+    return row.count;
   }
 
   getAttachment(id: string): AttachmentRow | null {
@@ -2235,6 +2286,7 @@ export class DeskStore {
         | "spawn_nonce"
         | "unreconciled_nonce"
         | "pending_switch_json"
+        | "handoff_json"
         | "reuse_dispatch_json"
         | "reuse_baseline_json"
         | "agent_token_id"
@@ -2266,7 +2318,7 @@ export class DeskStore {
     this.db
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
-         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
+         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ? WHERE id = ?`,
       )
@@ -2280,6 +2332,7 @@ export class DeskStore {
         next.spawn_nonce,
         next.unreconciled_nonce,
         next.pending_switch_json,
+        next.handoff_json ?? null,
         next.reuse_dispatch_json ?? null,
         next.reuse_baseline_json ?? null,
         next.agent_token_id ?? null,

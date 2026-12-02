@@ -1,6 +1,8 @@
+import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { CommentRow, DeskStore, StageRunRow, TaskRow } from "./db.js";
+import type { CommentRow, DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
+import { rejectLimitGuidance } from "./domain/reject-guidance.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
@@ -44,7 +46,110 @@ export function listVisibleTasks(
   return store.listTasks(query);
 }
 
-export function buildTaskContext(store: DeskStore, taskId: string) {
+export function readTaskContext(
+  store: DeskStore,
+  actor: FolioActor,
+  taskId: string,
+  query: { mode?: unknown; runId?: unknown },
+) {
+  const task = requireTaskAccess(store, taskId, actor);
+  if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  const { mode } = query;
+  if (mode !== undefined && mode !== "stage" && mode !== "full") {
+    throw new HttpError(400, "bad_field", "mode 必须是 stage 或 full。");
+  }
+  let runId: string | undefined;
+  if (query.runId !== undefined) {
+    if (typeof query.runId !== "string" || !query.runId.trim()) throw new HttpError(400, "bad_field", "runId 必须是非空字符串。");
+    runId = query.runId.trim();
+    if (actor.kind === "run" && runId !== actor.stageRunId) {
+      throw new HttpError(403, "forbidden", "阶段令牌只能按自己的运行读取首读上下文。");
+    }
+  }
+  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task.id);
+  const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
+  const found = selectedRunId ? store.getStageRun(selectedRunId) : null;
+  const run = found?.task_id === task.id ? found : null;
+  if (runId !== undefined && !run) throw new HttpError(404, "not_found", "阶段运行不存在。");
+  return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task.id);
+}
+
+function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | null) {
+  const stageId = run?.task_stage_id ?? task.current_stage_id;
+  const stage = stageId ? store.getTaskStage(stageId) : null;
+  const stages = store.listTaskStages(task.id);
+  const canReject = stage != null && stages.some(({ position }) => position < stage.position);
+  const defaultReject = stage?.default_reject_position != null
+    ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
+    : undefined;
+  const canEditTask = stage?.allow_agent_edit_task === 1;
+  const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
+  // createAgent can start executing before its ACK binds the replacement to the run.
+  const startingReplacement = run?.pending_switch_json ? handoff : null;
+  const attachments = store.listAttachments(task.id, 50).map(({ id, filename, mime_type, size_bytes, created_at }) => ({
+    id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
+  }));
+  const attachmentsTotal = store.countAttachments(task.id);
+  return {
+    task: {
+      id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
+      description: task.description, acceptanceCriteria: task.acceptance_criteria,
+      status: task.status, workflowState: task.workflow_state,
+      currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
+      maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: task.next_action,
+      external: { ref: task.external_ref, url: task.external_url, sourceId: task.external_source_id },
+    },
+    currentRun: run ? {
+      id: run.id, taskStageId: run.task_stage_id, stageName: stage?.name ?? run.task_stage_id,
+      attempt: run.attempt, kind: run.kind, status: run.status, startedAt: run.started_at,
+      provider: startingReplacement?.toProvider ?? run.provider,
+      candidateIndex: startingReplacement?.toCandidateIndex ?? run.candidate_index,
+    } : null,
+    currentStage: stage ? {
+      id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
+      promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
+      allowAgentEditTask: canEditTask, defaultRejectPosition: stage.default_reject_position,
+    } : null,
+    stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
+    rules: {
+      modeGuidance: "请独立完成本阶段，结束时在回复末尾写清交付摘要。",
+      deliverableStatuses: Object.keys(OPEN_RUN),
+      deliveryGuidance: "工作完成后调用 deliver_stage，附交付摘要。stageRunId 可省略，也可填本次运行 ID，不要使用旧运行 ID。仅当前开放运行可交付；纯人工阶段需要授权。",
+      canReject,
+      defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultReject.name, position: defaultReject.position } : null,
+      autoRejectCount: task.auto_reject_count,
+      maxRejects: task.max_rejects,
+      hardRejectLimit: rejectHardLimit(task.max_rejects),
+      rejectLimitGuidance: rejectLimitGuidance(task, true, canReject) || null,
+      rejectGuidance: canReject
+        ? `阶段令牌可调用 reject_stage 并填写 reason，只能打回更早阶段。${defaultReject ? `省略 targetStageId 会打到「${defaultReject.name}」。` : "必须填写 targetStageId。"}达到硬上限后再自动打回会被拒绝并交给人。管理员打回需带当前 stageId 和 expectedRunId。`
+        : "阶段令牌不能打回，因为没有更早的阶段。",
+      canEditTask,
+      editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
+      editGuidance: canEditTask ? "本阶段允许持当前阶段令牌调用 update_task 编辑需求正文，必须填写 reason，变更将自动留痕。" : null,
+    },
+    rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
+    handoff,
+    historySummary: store.taskHistoryCounts(task.id),
+    readMore: {
+      comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
+      attachments: "使用 folioctl download；完整附件列表可按需读取全量上下文。",
+    },
+    attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
+    artifacts: store.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
+    links: store.listTaskLinks(task.id).map((row) => {
+      const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
+      const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
+      return {
+        id, relation, unlockStageId, unlockStageName,
+        peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
+        peerAttachmentsCount: store.countAttachments(peerId),
+      };
+    }),
+  };
+}
+
+function buildTaskContext(store: DeskStore, taskId: string) {
   const task = store.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;

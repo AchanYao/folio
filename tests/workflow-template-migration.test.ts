@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
-import { readStageRuns } from "../server/agent-ops.js";
+import { readStageRuns, readTaskContext } from "../server/agent-ops.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
@@ -99,14 +99,14 @@ const arrange = (stages: object[]) => stages.map((stage, position) => ({ ...stag
 async function currentContext(f: Pick<OpenedDesk, "app">, taskId: string, token: string) {
   const response = await f.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task_context", arguments: { taskId } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task_context", arguments: { taskId, mode: "stage" } } }),
   });
   expect(response.status).toBe(200);
   const { result } = await response.json();
   expect(result.isError).not.toBe(true);
-  const context = JSON.parse(result.content[0].text) as { task: { id: string; currentStageId: string }; stages: TaskStageDto[] };
+  const context = JSON.parse(result.content[0].text) as { task: { id: string }; currentStage: { promptTemplate: string } | null };
   expect(context.task.id).toBe(taskId);
-  return context.stages.find(({ id }) => id === context.task.currentStageId);
+  return context.currentStage;
 }
 
 describe("task template migration", () => {
@@ -194,6 +194,41 @@ describe("task template migration", () => {
     const token = reuseStageAgent ? firstToken : f.session.creates[2]!.options.env!.FOLIO_TOKEN!;
     expect(await currentContext(f, f.id, token)).toMatchObject({ promptTemplate: "NEW-DELIVERY-role" });
     expect(f.runs()[0]).toEqual(originalRuns[0]);
+  });
+
+  it.each(["waiting_human", "delivered"] as const)("adds nullable first-read metadata to a populated old database on repeated startup (%s)", async (status) => {
+    const f = await setup(["旧阶段"]);
+    expect((await f.start()).status).toBe(200);
+    if (status === "delivered") {
+      await f.engine.approveStage(f.id, f.stages()[0]!.id, { kind: "human", name: "负责人" }, {
+        summary: "升级前的已结束运行", expectedRunId: f.runs()[0]!.id,
+      });
+    }
+    const run = f.runs()[0]!;
+    expect(run.status).toBe(status);
+    const currentRunId = f.task().current_run_id;
+    const file = path.join(f.root, "old-stage-context.sqlite");
+    await f.store.db.backup(file);
+    const old = new DeskStore(file);
+    try {
+      old.db.exec(`ALTER TABLE stage_runs DROP COLUMN rejection_json;
+        ALTER TABLE stage_runs DROP COLUMN handoff_json;
+        ALTER TABLE tasks DROP COLUMN pending_stage_rejection_json;`);
+    } finally {
+      old.close();
+    }
+    for (let boot = 0; boot < 2; boot++) {
+      const migrated = new DeskStore(file);
+      try {
+        expect(migrated.getTask(f.id)).toMatchObject({ current_run_id: currentRunId, pending_stage_rejection_json: null });
+        expect(migrated.listStageRuns(f.id)).toEqual([{ ...run, rejection_json: null, handoff_json: null }]);
+        expect(readTaskContext(migrated, {
+          kind: "agent", scope: "admin", name: "迁移验证", tokenId: "fixture", canApproveHumanStages: true,
+        }, f.id, { mode: "stage", runId: run.id })).toMatchObject({ currentRun: { id: run.id, status }, currentStage: { name: "旧阶段" }, rejection: null, handoff: null });
+      } finally {
+        migrated.close();
+      }
+    }
   });
 
   it("backfills reuse as disabled for existing rows and preserves updates on the next boot", async () => {
@@ -497,7 +532,7 @@ describe("task template migration", () => {
     expect(await f.preview()).toMatchObject({ canMigrate: false, blockingReasons: [{ code: "migration_workspace_broken", message: expect.stringContaining("A") }] });
   });
 
-  it("reuses a delivered owner's worktree and passes the original stage name into the next agent's prompt", async () => {
+  it("reuses a delivered owner's worktree and preserves the original stage name in run history", async () => {
     const f = await setup(["A 旧名", "B"], true, true);
     f.session.createdWorkspaceId = "ws_original";
     expect((await f.start()).status).toBe(200);
@@ -514,7 +549,13 @@ describe("task template migration", () => {
     expect(f.session.creates).toHaveLength(2);
     expect(f.session.creates[1]?.options.workspaceId).toBe("ws_original");
     expect(f.session.creates[1]?.options.worktree).toBeUndefined();
-    expect(f.session.creates[1]?.options.prompt).toMatch(/<task-history[\s\S]*A 旧名[\s\S]*A 的交付/);
+    const started = f.session.creates[1]!.options;
+    expect(started.prompt).not.toMatch(/<task-history|A 旧名|A 的交付/);
+    const history = await f.app.request(`http://localhost/api/agent/v1/tasks/${f.id}/runs/${runId}`, {
+      headers: { authorization: `Bearer ${started.env!.FOLIO_TOKEN}` },
+    });
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ run: { stageName: "A 旧名", deliverySummary: "A 的交付" } });
   });
 
   it.each([
