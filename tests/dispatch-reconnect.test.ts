@@ -28,6 +28,12 @@ describe("dispatch and reconnect", () => {
     expect(desk.session.sends).toHaveLength(1);
     expect(desk.session.sends[0]?.behavior).toBe("steer");
     expect(desk.session.sends[0]?.messageId).toBe("idem_once_01");
+    const sent = desk.session.sends[0]!.text;
+    expect(sent).toContain(`[Folio] 修一个边界\nProject: 派发\nTask ID: ${ready.taskId}`);
+    expect(sent).toMatch(/Description\n看幂等[\s\S]*Acceptance criteria[^\n]*\n人验收/);
+    expect(sent).toMatch(/permission requests.*Paseo.*human/i);
+    expect(sent).not.toMatch(/folio_run_|desk_/);
+    expect(desk.store.getDispatchByKey("idem_once_01")?.prompt).toBe(sent);
     expect(desk.session.permissionCalls).toBe(0);
     const task = await taskOf(desk, ready);
     expect(task.status).toBe("awaiting_review");

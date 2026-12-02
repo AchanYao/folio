@@ -180,7 +180,7 @@ describe("agent edit task content", () => {
     const view = toolPayload(await mcp(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
     expect(view).toMatchObject({ rules: {
       canEditTask: true, editableFields: ["title", "description", "acceptanceCriteria"],
-      editGuidance: expect.stringContaining("必须填写 reason"),
+      editGuidance: expect.stringMatching(/update_task.*reason is required.*recorded automatically/),
     } });
     expect(preapproved(first)).toContain("update_task");
     const listed = await mcp(desk, token, "tools/list", {});

@@ -200,10 +200,14 @@ describe("workflow engine", () => {
     const desk = await bootFlow(session);
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7", "omp/cursor/grok-4.7"]);
-    session.releaseWait({ status: "error", error: "HTTP 429 rate limit", lastMessage });
+    session.releaseWait({ status: "error", error: "HTTP 429 rate limit 配额 Bearer desk_fixture_quota", lastMessage: `${lastMessage}\nfolio_run_fixture_output` });
     await until(() => session.switches.length === 1);
     expect(session.switches[0]?.options.provider).toBe("omp/cursor/grok-4.7");
-    expect(session.sends).toMatchObject([{ text: `上一个模型因配额或限流中断：HTTP 429 rate limit\n\n中断前的输出：\n${lastMessage}\n\n请从中断处继续完成本阶段，并调用 deliver_stage 交付。` }]);
+    const text = session.sends[0]?.text;
+    expect(text).toContain("quota or rate limits: HTTP 429 rate limit 配额 Bearer [REDACTED]");
+    expect(text).toContain(`Output before the interruption:\n${lastMessage}\n[REDACTED]`);
+    expect(text).toMatch(/Resume from where you left off.*complete this stage and call deliver_stage/);
+    expect(text).not.toMatch(/fixture_quota|fixture_output/);
     expect(session.creates).toHaveLength(1);
     const detail = await load(desk, auth, taskId);
     expect(detail.runs[0]?.fallbackHistory[0]?.mode).toBe("in_place");

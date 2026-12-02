@@ -15,5 +15,6 @@ export function rejectLimitGuidance(task: TaskRow, canUseFolio: boolean, canReje
   const reviseUpstream = canUseFolio && canReject
     ? "Prefer using reject_stage to send the task back to the upstream stage that owns the decision. If it cannot be resolved there or the send-back is unavailable, stop and ask for human review."
     : "Ask a human to confirm the upstream decision rather than guessing.";
-  return `${state}\n${review}\nIf the scope is unclear or upstream definitions conflict: ${reviseUpstream} When handing off to a human, ${handoff}. Then stop without calling deliver_stage.`;
+  const stop = canUseFolio ? "Then stop without calling deliver_stage." : "Then stop without delivering this stage.";
+  return `${state}\n${review}\nIf the scope is unclear or upstream definitions conflict: ${reviseUpstream} When handing off to a human, ${handoff}. ${stop}`;
 }

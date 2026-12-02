@@ -11,7 +11,7 @@ afterEach(async () => {
   }
 });
 
-async function setup(reuseStageAgent = true, stages?: object[], policy = {}) {
+async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inject = true) {
   const desk = await boot();
   opened.push(desk);
   const { app, store, session, engine, bridge } = desk;
@@ -21,6 +21,7 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}) {
   await bridge.watch(connectionId);
   const request = (path: string, method: string, body?: unknown) => app.request(`http://localhost/api${path}`,
     authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  if (!inject) expect((await request(`/connections/${connectionId}`, "PATCH", { injectFolioMcp: false })).status).toBe(200);
   const { project } = await (await request("/projects", "POST", { name: "复用", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
   const { template } = await (await request("/templates", "POST", { name: "复用", catalogConnectionId: connectionId, reuseStageAgent, ...policy,
     stages: stages ?? [{ name: "执行", kind: "agent", provider: "codex/gpt" }, { name: "检查", kind: "human_only" }] })).json();
@@ -50,6 +51,90 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}) {
   const remote = (patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === agentId ? { ...agent, ...patch } : agent); };
   return { ...desk, request, connectionId, id, first, agentId, token, mcp, call, current, reject, remote, template, project };
 }
+
+it.each([true, false])("sends English reuse instructions around original task and history content (injection: %s)", async (inject) => {
+  const role = "角色 Brief：按原文执行。";
+  const custom = "先读定稿。\nKeep this wording,  including spaces.";
+  const f = await setup(true, [
+    { name: "定稿", kind: "agent", provider: "codex/gpt" },
+    { name: "实现 Stage", kind: "agent", provider: "codex/gpt", promptTemplate: role, allowAgentEditTask: true, defaultRejectPosition: 0 },
+    { name: "检查", kind: "human_only" },
+  ], { maxRejects: 1, rejectLimitPrompt: custom }, inject);
+  const human = { kind: "human", name: "Reviewer" } as const;
+  const id = f.id;
+  const earlier = f.current();
+  await f.engine.deliverStage(id, earlier.id, human, { summary: "定稿通过" });
+  const original = f.current();
+  const token = f.session.creates.at(-1)?.options.env?.FOLIO_TOKEN;
+  await f.engine.deliverStage(id, original.id, human, { summary: "首轮 Done" });
+  const description = "说明 line 1\n第二行 & 原文";
+  expect((await f.request(`/tasks/${id}`, "PATCH", { description, acceptanceCriteria: "可验收 Criteria" })).status).toBe(200);
+  const { task: peer } = await (await f.request("/tasks", "POST", { projectId: f.project.id, title: "参考 Peer" })).json();
+  expect((await f.request(`/tasks/${id}/links`, "POST", { targetTaskId: peer.id, relation: "relates_to" })).status).toBe(201);
+  const at = "2025-01-01T00:00:00.000Z";
+  f.store.insertArtifact({ id: "art_fixture", task_id: id, label: "产物 Build", href: "https://example.test/work", created_by: "Reviewer", created_at: at });
+  for (const [taskId, filename] of [[id, "附件 Data.txt"], [peer.id, "关联 Notes.txt"]] as const) {
+    f.store.insertAttachment({
+      id: `att_${taskId}`, task_id: taskId, stage_run_id: null, filename, mime_type: "text/plain",
+      size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: `file_${taskId}`,
+      uploaded_by_type: "human", uploaded_by_name: "Reviewer", created_at: at,
+    });
+  }
+  const longComment = `混合 & ${"字".repeat(194)}😀结尾`;
+  for (let i = 0; i < 21; i++) {
+    const stamp = `2025-01-01T00:${String(i).padStart(2, "0")}:00.000Z`;
+    f.store.insertStageRun({ ...earlier, id: `run_fixture_${i}`, attempt: i + 10, status: "delivered", delivery_summary: `历史 Run ${i}`,
+      started_at: stamp, finished_at: stamp, updated_at: stamp });
+    f.store.insertComment({ id: `cmt_fixture_${i}`, task_id: id, stage_run_id: null, actor_type: "human", actor_name: "Reviewer",
+      body: i === 20 ? longComment : `historical comment ${i}`, created_at: stamp });
+  }
+  const reason = "补测 <最新> & Verify";
+  await f.engine.rejectStage(id, original.task_stage_id, human, { reason, expectedRunId: f.current().id });
+  const resumed = f.current();
+  expect(resumed).toMatchObject({ attempt: 2, status: "running", paseo_agent_id: original.paseo_agent_id });
+  expect(f.session.creates).toHaveLength(2);
+  expect(f.session.sends).toHaveLength(1);
+  const text = f.session.sends[0]!.text;
+  expect(text).toContain(`The task has re-entered "实现 Stage" (attempt 2).`);
+  expect(text).toContain(`Current run ID: ${resumed.id}.`);
+  expect(text).toContain(`Task ${id} 原任务\nProject: 复用\nDescription: ${description}\nAcceptance criteria: 可验收 Criteria`);
+  expect(text).toContain(`Current stage: 实现 Stage (agent)`);
+  expect(text).toContain(`Role instructions: ${role}`);
+  expect(text).toContain(`\n${custom}\n<task-history`);
+  expect(text).toContain("<summary>首轮 Done</summary>");
+  expect(text).toContain("<reason>补测 &lt;最新&gt; &amp; Verify</reason>");
+  expect(text).toContain(`length="${longComment.length}">混合 &amp; ${"字".repeat(194)}…`);
+  expect(text).not.toContain("😀结尾");
+  expect(text).toMatch(/<runs total="\d+" shown="20" omitted="[1-9]\d*">\n<omitted count="\d+">\d+ earlier runs omitted/);
+  expect(text).toMatch(/<comments total="\d+" shown="20" omitted="[1-9]\d*">\n<omitted count="\d+">\d+ earlier comments omitted/);
+  expect(text).not.toContain("historical comment 0");
+  expect(text).toContain("Attachments:\n- Attachment: 附件 Data.txt");
+  expect(text).toContain("External artifacts:\n- Link: 产物 Build https://example.test/work");
+  expect(text).toContain("Linked tasks:\n- relates_to 参考 Peer Project: 复用 Status: backlog Stage: None Attachments: 关联 Notes.txt");
+  if (inject) {
+    expect(text).toMatch(/omit stageRunId.*FOLIO_STAGE_RUN_ID/);
+    expect(text).toContain("Attachment downloads:");
+    expect(text).toContain("MCP folio");
+    expect(text).toMatch(/Omitting targetStageId.*定稿/);
+    expect(text).toMatch(/update_task.*reason is required/);
+    expect(text).not.toContain(token!);
+    await f.call("deliver_stage", { summary: "复用后交付" }, token);
+  } else {
+    expect(text.split("\n\n", 1)[0]).not.toMatch(/stageRunId|FOLIO_STAGE_RUN_ID/);
+    expect(text).not.toMatch(/MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs|folio_run_|desk_/);
+    await f.engine.deliverStage(id, resumed.id, human, { summary: "复用后交付" });
+  }
+  expect(f.store.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");
+});
+
+it("keeps tool names out of the uninjected default send-back threshold guidance", async () => {
+  const f = await setup(true, undefined, { maxRejects: 1 }, false);
+  await f.reject();
+  const text = f.session.sends[0]?.text;
+  expect(text).toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
+  expect(text).toMatch(/stop without delivering this stage/i);
+  expect(text).not.toMatch(/deliver_stage|reject_stage/);
+});
 
 it.each([false, true])("uses the dispatch-time count for a reused Agent (reset during lookup: %s)", async (reset) => {
   const f = await setup(true, undefined, { maxRejects: 1 });
