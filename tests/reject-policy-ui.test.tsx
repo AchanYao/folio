@@ -72,11 +72,32 @@ describe("reject policy ui", () => {
     expect(document.querySelector('[aria-label="模板阶段"] input[type="number"]')).toBeNull();
     expect(control("打回提示阈值").value).toBe("3");
     expect(document.body.textContent).toContain("硬上限 6 次");
-    expect(control("超限引导提示词（可选）")).toBeInstanceOf(HTMLTextAreaElement);
+    expect(document.body.textContent).toMatch(/硬上限 6 次.*暂停.*人工/);
+    expect(document.body.textContent).not.toContain("每个新启动的 Agent 阶段都会收到引导");
+    expect(control("超限引导提示词")).toBeInstanceOf(HTMLTextAreaElement);
+    expect(document.body.textContent).not.toContain("留空时使用内置");
     await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
     expect(control("Send-back guidance threshold").value).toBe("3");
-    expect(control("Send-back guidance (optional)").getAttribute("placeholder")).toContain("built-in English guidance");
-    expect(document.body.textContent).toContain("hard limit of 6");
+    expect(control("Send-back guidance").getAttribute("placeholder")).toContain("built-in English guidance");
+    expect(document.body.textContent).not.toMatch(/optional|Leave blank/);
+    expect(document.body.textContent).toMatch(/hard limit of 6.*pauses.*human/);
+    const reuse = host.querySelector<HTMLInputElement>('input[aria-labelledby="reuse-stage-agent-label"]')!;
+    const archiveAgent = host.querySelector<HTMLInputElement>('input[aria-labelledby="archiveAgentOnStageDeliver-label"]')!;
+    expect(reuse.hasAttribute("aria-describedby")).toBe(false);
+    expect(host.textContent).not.toContain("pending permissions");
+    await act(async () => reuse.click());
+    expect(host.textContent).toMatch(/same stage of the same task.*pending permissions.*offline.*unverified/);
+    expect(host.textContent).not.toContain("ineligible for reuse");
+    await act(async () => archiveAgent.click());
+    expect(host.textContent).toContain("ineligible for reuse");
+    await act(async () => { reuse.click(); archiveAgent.click(); });
+    expect(host.textContent).not.toContain("ineligible for reuse");
+    expect(reuse.hasAttribute("aria-describedby")).toBe(false);
+    await act(async () => setControl("Send-back guidance threshold", "21"));
+    expect(document.body.textContent).toContain("integer from 1 to 20");
+    expect(document.body.textContent).not.toContain("hard limit of 42");
+    await act(async () => setControl("Send-back guidance threshold", "3"));
+    expect(document.body.textContent).not.toContain("integer from 1 to 20");
     await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "zh-CN" })); });
 
     await act(async () => {
@@ -89,8 +110,19 @@ describe("reject policy ui", () => {
       setControl("阶段类型", "human_only");
       setControl("模板名称", "无开关");
       setControl("阶段名称", "验收");
+      setControl("打回提示阈值", "21");
+    });
+    await act(async () => button("创建模板").click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("1 到 20 的整数");
+    await act(async () => {
       setControl("打回提示阈值", "5");
-      setControl("超限引导提示词（可选）", "先确认要验收的字段。");
+      setControl("超限引导提示词", "返".repeat(4001));
+    });
+    await act(async () => button("创建模板").click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("不能超过 4000 个字符");
+    expect(calls.some(({ method }) => method === "POST")).toBe(false);
+    await act(async () => {
+      setControl("超限引导提示词", "先确认要验收的字段。");
     });
     expect(document.body.textContent).toContain("硬上限 10 次");
     expect(document.body.textContent ?? "").not.toContain("保存打回策略");
@@ -111,11 +143,12 @@ describe("reject policy ui", () => {
     expect(JSON.stringify(created?.body)).not.toContain("allowAgentReject");
     expect(document.body.textContent).toContain("先确认要验收的字段。");
     expect(document.body.textContent).toContain("硬上限 10 次");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     await act(async () => { button("编辑模板").click(); });
     await act(async () => { button("复制").click(); });
     expect(control("模板名称").value).toBe("无开关 副本");
     expect(control("打回提示阈值").value).toBe("5");
-    expect(control("超限引导提示词（可选）").value).toBe("先确认要验收的字段。");
+    expect(control("超限引导提示词").value).toBe("先确认要验收的字段。");
   });
 
   it("saves a task stage policy without a reject switch", async () => {
@@ -253,7 +286,7 @@ function buttonContaining(label: string): HTMLButtonElement {
 
 function control(label: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
   const fields = [...document.querySelectorAll("label.field")];
-  const field = fields.find((item) => item.querySelector(".field-label")?.textContent?.includes(label));
+  const field = fields.find((item) => item.querySelector(".field-label")?.textContent?.replace(/\*$/, "").trim() === label);
   const found = field?.querySelector("input, select, textarea");
   if (!found) throw new Error(`missing field ${label}`);
   return found as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;

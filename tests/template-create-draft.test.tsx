@@ -109,15 +109,45 @@ describe("template create draft", () => {
     const agent = () => checkbox("阶段交付后自动归档 Agent");
     const workspace = () => checkbox("流程完成后自动归档 Workspace");
     const reuse = () => checkbox("优先复用同阶段 Agent");
-    expect(reuse().checked).toBe(false);
-    expect([agent().checked, workspace().checked]).toEqual([false, false]);
-    const hint = document.getElementById(workspace().getAttribute("aria-describedby") ?? "")?.textContent;
-    expect(hint).toMatch(/worktree 目录由 Paseo 移除/);
-    expect(hint).toMatch(/发现他人的 Agent 或无法确认时跳过/);
-    expect(hint).toMatch(/Paseo 列表中看不到的 Agent.*无法核对.*一并收起/);
-    expect(hint).toMatch(/打回.*已归档.*先在 Paseo 恢复/);
-    expect(hint).toMatch(/未确认.*不重试.*手动归档/);
-    expect(document.getElementById(agent().getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/未确认.*不重试.*手动归档/);
+    const hint = (input: HTMLInputElement) => (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean).map((id) => {
+      const description = document.getElementById(id);
+      expect(description).not.toBeNull();
+      return description?.textContent;
+    }).join(" ");
+    const noArchiveRetry = /未确认.*不重试.*手动归档/;
+    const expectQuietEditor = () => {
+      for (const input of [agent(), workspace(), reuse()]) {
+        expect(input.checked).toBe(false);
+        expect(input.hasAttribute("aria-describedby")).toBe(false);
+      }
+      expect(host.textContent).not.toMatch(/阶段按顺序执行|选填|默认勾选|不重试|核对共用|状态未知时不新建/);
+    };
+    expectQuietEditor();
+    await act(async () => { reuse().click(); });
+    expect(hint(reuse())).toMatch(/同一任务.*再次进入同一阶段.*续用/);
+    expect(hint(reuse())).toMatch(/首次.*已归档.*不存在.*不可续.*待批权限/);
+    expect(hint(reuse())).toMatch(/断联或状态未知时不新建/);
+    expect(hint(reuse())).not.toContain("不会复用");
+    await act(async () => { agent().click(); });
+    expect(hint(agent())).toMatch(/成功交付后归档.*本次运行的 Paseo Agent.*不影响.*后续阶段.*Workspace 复用/);
+    expect(hint(agent())).toMatch(noArchiveRetry);
+    expect(hint(reuse())).toMatch(/交付后.*归档的 Agent 不会复用/);
+    await act(async () => { workspace().click(); });
+    expect(hint(workspace())).toMatch(/流程完成后.*本任务新建的 Paseo Workspace.*Agent.*终端.*worktree 目录由 Paseo 移除/);
+    expect(hint(workspace())).toMatch(/发现他人的 Agent 或无法确认时跳过/);
+    expect(hint(workspace())).toMatch(/Paseo 列表中看不到的 Agent.*无法核对.*一并收起/);
+    expect(hint(workspace())).toMatch(/打回.*已归档.*先在 Paseo 恢复/);
+    expect(hint(workspace())).toMatch(noArchiveRetry);
+    expect(hint(workspace())).toMatch(/末段 Agent 归档.*未确认.*跳过.*Workspace/);
+    expect(host.textContent?.match(/不重试/g)).toHaveLength(1);
+    await act(async () => { agent().click(); });
+    expect(agent().hasAttribute("aria-describedby")).toBe(false);
+    expect(host.textContent).not.toContain("本次运行的 Paseo Agent");
+    expect(hint(workspace())).toMatch(noArchiveRetry);
+    expect(hint(workspace())).not.toContain("末段 Agent 归档");
+    expect(hint(reuse())).not.toContain("不会复用");
+    await act(async () => { workspace().click(); reuse().click(); });
+    expectQuietEditor();
     await act(async () => {
       setControl("模板名称", "归档设置");
       setControl("阶段名称", "人工处理");
@@ -129,16 +159,81 @@ describe("template create draft", () => {
     expect(host.textContent).toContain("阶段交付后自动归档 Agent");
     expect(host.textContent).toContain("优先复用同阶段 Agent");
     expect(host.textContent).not.toContain("流程完成后自动归档 Workspace");
+    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+      { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 1 },
+    ]);
     await act(async () => { button("编辑模板").click(); });
     expect([agent().checked, workspace().checked]).toEqual([true, false]);
-    await act(async () => { workspace().click(); });
+    await act(async () => { agent().click(); workspace().click(); });
     await act(async () => { button("保存模板").click(); });
     expect(host.textContent).toContain("流程完成后自动归档 Workspace");
+    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+      { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
+    ]);
+    await act(async () => { button("编辑模板").click(); });
+    await act(async () => { agent().click(); });
+    await act(async () => { button("保存模板").click(); });
+    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+      { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
+    ]);
     await act(async () => { button("编辑模板").click(); });
     await act(async () => { button("复制").click(); });
     expect([agent().checked, workspace().checked]).toEqual([true, true]);
     expect(reuse().checked).toBe(true);
     expect(control("模板名称").value).toBe("归档设置 副本");
+  });
+
+  it("rejects an invalid delay in a hidden stage, then saves the corrected template with its stage ids", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    api.csrf = auth.csrf;
+    const seed = await forward(desk, auth, "/api/templates", "POST", {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "双阶段模板", stages: [
+        { position: 0, name: "核对", kind: "human_only" },
+        { position: 1, name: "等一会", kind: "delay", delaySeconds: 30 },
+      ] }),
+    });
+    expect(seed.status).toBe(201);
+    const [before] = desk.store.listWorkflowTemplates();
+    if (!before) throw new Error("missing seeded template");
+    const [first, second] = desk.store.listWorkflowStages(before.id);
+    if (!first || !second) throw new Error("missing seeded stages");
+    const methods: string[] = [];
+    globalThis.fetch = window.fetch = (input, init) => {
+      const method = init?.method ?? "GET";
+      methods.push(method);
+      return forward(desk, auth, String(input), method, init);
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => view?.render(createElement(Templates, { connections: [] })));
+    await act(async () => button("编辑模板").click());
+    expect(host.textContent).not.toMatch(/选填|不重试|状态未知时不新建/);
+    await act(async () => buttonContaining("等一会").click());
+    await act(async () => setControl("数值", "0"));
+    await act(async () => buttonContaining("核对").click());
+    await act(async () => button("保存模板").click());
+    expect(methods).not.toContain("PATCH");
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/阶段 2.*等一会.*相对延时必须是正整数/);
+    expect(buttonContaining("等一会").getAttribute("aria-pressed")).toBe("true");
+    expect(buttonContaining("等一会").textContent).toContain("需修正");
+    expect(control("数值").value).toBe("0");
+    await act(async () => {
+      setControl("模板名称", "双阶段模板（已修改）");
+      setControl("数值", "1");
+    });
+    await act(async () => button("保存模板").click());
+    expect(methods.filter((method) => method === "PATCH")).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain("需修正");
+    const saved = desk.store.listWorkflowTemplates().find((template) => template.id === before.id);
+    expect(saved).toMatchObject({ name: "双阶段模板（已修改）" });
+    expect(desk.store.listWorkflowStages(before.id)).toMatchObject([
+      { id: first.id, name: "核对" }, { id: second.id, name: "等一会", delay_seconds: 1 },
+    ]);
   });
 
   it("retains stage drafts across selection and opens a hidden stage with an error", async () => {

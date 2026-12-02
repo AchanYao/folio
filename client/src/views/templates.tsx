@@ -56,8 +56,8 @@ type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "a
 type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string; catalogConnectionId: string; stages: StageDraft[] };
 
 const ARCHIVE_OPTIONS = [
-  { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档该次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
-  { key: "archiveWorkspaceOnWorkflowComplete", label: "流程完成后自动归档 Workspace", hint: "整条流程完成后，归档本任务新建的 Paseo Workspace，一并收起其中的 Agent 和终端，worktree 目录由 Paseo 移除。归档前按 Paseo 列表核对共用情况，发现他人的 Agent 或无法确认时跳过。Paseo 列表中看不到的 Agent（如其 provider 已卸载或被隐藏）无法核对，会被一并收起。打回时如需复用已归档的 Workspace，请先在 Paseo 恢复。归档失败或结果未确认时不重试，可在 Paseo 手动归档。" },
+  { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档本次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。" },
+  { key: "archiveWorkspaceOnWorkflowComplete", label: "流程完成后自动归档 Workspace", hint: "整条流程完成后归档本任务新建的 Paseo Workspace，连同其中的 Agent 和终端一并收起；worktree 目录由 Paseo 移除。归档前按 Paseo 列表核对共用情况，发现他人的 Agent 或无法确认时跳过。Paseo 列表中看不到的 Agent（如 provider 已卸载或隐藏）无法核对，会被一并收起。打回时如需复用已归档的 Workspace，请先在 Paseo 恢复。" },
 ] as const;
 
 let draftSeq = 0;
@@ -122,7 +122,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
       <header className="page-head">
         <div>
           <h2>流程模板</h2>
-          <p>阶段按顺序执行。Agent 阶段可以排一组模型，429 时按这个顺序切换。</p>
+          {!editor ? <p>阶段按顺序执行。Agent 阶段可以排一组模型，429 时按这个顺序切换。</p> : null}
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
@@ -311,6 +311,12 @@ function TemplateForm({
   const stage = editor.stages[index];
   const maxRejects = Number(editor.maxRejects);
   const validThreshold = Number.isInteger(maxRejects) && maxRejects >= 1 && maxRejects <= 20;
+  const archivesBoth = editor.archiveAgentOnStageDeliver && editor.archiveWorkspaceOnWorkflowComplete;
+  const thresholdHint = validThreshold
+    ? translate(policyLanguage, "sendBackThresholdHint", rejectHardLimit(maxRejects))
+    : typeof validationError !== "string" && validationError.key === "sendBackInvalidThreshold"
+      ? undefined
+      : translate(policyLanguage, "sendBackInvalidThreshold");
   function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || catalogBlocked) return;
@@ -345,16 +351,14 @@ function TemplateForm({
     <form className="form-grid template-editor" noValidate onSubmit={submit}>
       <div className="split template-head">
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
-        <Field label="说明" hint="选填"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
+        <Field label="说明"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
       </div>
       <div className="form-grid" lang={policyLanguage}>
-        <Field label={translate(policyLanguage, "sendBackThreshold")} hint={validThreshold
-          ? translate(policyLanguage, "sendBackThresholdHint", maxRejects, rejectHardLimit(maxRejects))
-          : translate(policyLanguage, "sendBackThresholdRule")}>
+        <Field label={translate(policyLanguage, "sendBackThreshold")} hint={thresholdHint}>
           <input aria-label={translate(policyLanguage, "sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
         </Field>
-        <Field label={translate(policyLanguage, "sendBackGuidanceOptional")} hint={translate(policyLanguage, "sendBackGuidanceHint", MAX_REJECT_LIMIT_PROMPT)}>
-          <textarea aria-label={translate(policyLanguage, "sendBackGuidanceOptional")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={translate(policyLanguage, "sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
+        <Field label={translate(policyLanguage, "sendBackGuidance")}>
+          <textarea aria-label={translate(policyLanguage, "sendBackGuidance")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={translate(policyLanguage, "sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
         </Field>
       </div>
       <fieldset className="template-archive">
@@ -362,19 +366,26 @@ function TemplateForm({
         <div className="split">
           {ARCHIVE_OPTIONS.map(({ key, label, hint }) => (
             <label className="template-archive-option" key={key}>
-              <input type="checkbox" checked={editor[key]} aria-labelledby={`${key}-label`} aria-describedby={`${key}-hint`}
+              <input type="checkbox" checked={editor[key]} aria-labelledby={`${key}-label`} aria-describedby={editor[key] ? `${key}-hint archive-retry-hint` : undefined}
                 onChange={(event) => onChange({ ...editor, [key]: event.target.checked })} />
               <span id={`${key}-label`}>{label}</span>
-              <small className="tiny" id={`${key}-hint`}>{hint}</small>
+              {editor[key] ? <small className="tiny" id={`${key}-hint`}>
+                {hint}{archivesBoth && key === "archiveWorkspaceOnWorkflowComplete" ? "末段 Agent 归档失败或未确认时，跳过本次 Workspace 归档。" : null}
+              </small> : null}
             </label>
           ))}
         </div>
+        {editor.archiveAgentOnStageDeliver || editor.archiveWorkspaceOnWorkflowComplete ? (
+          <p className="tiny" id="archive-retry-hint">归档失败或未确认时不重试，可在 Paseo 手动归档。</p>
+        ) : null}
       </fieldset>
       <label className="template-archive-option" lang={policyLanguage}>
-        <input type="checkbox" checked={editor.reuseStageAgent} aria-labelledby="reuse-stage-agent-label" aria-describedby="reuse-stage-agent-hint"
+        <input type="checkbox" checked={editor.reuseStageAgent} aria-labelledby="reuse-stage-agent-label" aria-describedby={editor.reuseStageAgent ? "reuse-stage-agent-hint" : undefined}
           onChange={(event) => onChange({ ...editor, reuseStageAgent: event.target.checked })} />
         <span id="reuse-stage-agent-label">{translate(policyLanguage, "reuseStageAgent")}</span>
-        <small className="tiny" id="reuse-stage-agent-hint">{translate(policyLanguage, "reuseStageAgentHint")}</small>
+        {editor.reuseStageAgent ? <small className="tiny" id="reuse-stage-agent-hint">
+          {translate(policyLanguage, "reuseStageAgentHint")}{editor.archiveAgentOnStageDeliver ? ` ${translate(policyLanguage, "reuseStageAgentArchiveHint")}` : null}
+        </small> : null}
       </label>
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
@@ -498,7 +509,7 @@ function StageEditor({
         </Field>
       </div>
       {stage.kind === "human_only" ? (
-        <Field label="评审说明" hint="选填">
+        <Field label="评审说明">
           <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
         </Field>
       ) : null}
@@ -539,19 +550,19 @@ function StageEditor({
             ))}
             <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { provider: "", modeId: "", thinkingOptionId: "" }] })}>添加模型</Button>
           </div>
-          <Field label="角色指令" hint="选填">
+          <Field label="角色指令">
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
           <details className="stage-advanced">
             <summary>{advancedSummary(stage, followerName, connections, projects, earlier)}</summary>
             <div className="stack">
-              <Field label="覆写 Paseo 宿主机连接" hint="选填，默认沿用项目">
+              <Field label="覆写 Paseo 宿主机连接">
                 <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
                   <option value="">沿用项目默认连接</option>
                   {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </Field>
-              <Field label="选择 Paseo 项目" hint="选填">
+              <Field label="选择 Paseo 项目">
                 <select aria-label="选择 Paseo 项目" value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;
                   if (!id) {
@@ -566,11 +577,11 @@ function StageEditor({
                 </select>
               </Field>
               <Field label="或自定义目录路径">
-                <input value={stage.cwd} placeholder="可留空，沿用项目默认目录" onChange={(event) => onChange({ cwd: event.target.value })} />
+                <input value={stage.cwd} placeholder="沿用项目默认目录" onChange={(event) => onChange({ cwd: event.target.value })} />
               </Field>
               <label className="tiny"><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> 并行隔离（独立 worktree 启动）</label>
               {followerName ? <p className="tiny">沿用「{followerName}」在本项目的 worktree</p> : null}
-              <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成（默认勾选）</label>
+              <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）</label>
               <Field label="默认打回目标">
                 <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
@@ -682,7 +693,7 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
   const target = earlier.find((item) => item.key === stage.defaultRejectKey);
   if (target) tags.push(`默认打回至${target.name || "未命名阶段"}`);
   if (stage.allowAgentEditTask) tags.push("允许改需求");
-  if (tags.length === 0) return "高级设置（选填 · 默认继承项目配置）";
+  if (tags.length === 0) return "高级设置";
   return `高级设置（已覆写：${tags.join(" · ")}）`;
 }
 
