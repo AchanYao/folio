@@ -95,7 +95,7 @@ const messages = {
   folioDidNotRespond: ["Folio 没有响应。", "Folio did not respond."],
   readingLocalData: ["正在读取本机数据…", "Reading local data…"],
   demoBanner: ["示例数据 · 未连接真实 Paseo · 不会写入日常数据库", "Demo data · Not connected to Paseo · Your regular database is not used"],
-  keepYourTasksWorkflowsAnd: ["任务、流程和验收留在你这里。", "Keep your tasks, workflows, and reviews in one place."],
+  keepYourTasksWorkflowsAnd: ["无案牍之劳形", "Free from the toil of paperwork"],
   work: ["工作", "Work"],
   overview: ["总览", "Overview"],
   tasks: ["任务", "Tasks"],
