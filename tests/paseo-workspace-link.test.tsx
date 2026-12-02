@@ -343,6 +343,7 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     acceptanceCriteria: "",
     createdAt: "2026-11-28T00:00:00.000Z",
     updatedAt: "2026-11-28T00:00:00.000Z",
+    completedAt: null,
     templateId: "tpl_1",
     archiveAgentOnStageDeliver: false,
     reuseStageAgent: false,

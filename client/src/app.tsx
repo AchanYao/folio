@@ -156,6 +156,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const taskTriggerRef = useRef<HTMLElement | null>(null);
   const onboardingTrigger = useRef<HTMLButtonElement | null>(null);
+  const returnFocusTaskRef = useRef<string | null>(null);
   const taskSeq = useRef(0);
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
@@ -313,6 +314,25 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
 
+  useEffect(() => {
+    if (taskId) {
+      returnFocusTaskRef.current = taskId;
+      // On either return path, wait for refreshed results before restoring focus.
+      setTasksPhase("loading");
+      return;
+    }
+    if (view !== "board") {
+      returnFocusTaskRef.current = null;
+      return;
+    }
+    const id = returnFocusTaskRef.current;
+    if (!id || boardPhase === "loading") return;
+    returnFocusTaskRef.current = null;
+    const item = contentRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`);
+    const trigger = taskTriggerRef.current;
+    (item ?? (trigger?.isConnected ? trigger : searchRef.current))?.focus();
+  }, [view, taskId, boardPhase]);
+
   function clearQuery() {
     setQuery("");
     setDebouncedQuery("");
@@ -343,16 +363,13 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   }
 
   function closeTask() {
-    const id = taskId;
     navigate("board");
-    window.setTimeout(() => {
-      const card = id ? document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`) : null;
-      if (card) {
-        card.focus();
-        return;
-      }
-      taskTriggerRef.current?.focus();
-    }, 0);
+  }
+
+  function showDoneHistory() {
+    setMode("list");
+    setStatus("done");
+    contentRef.current?.scrollTo({ top: 0 });
   }
 
   function showOnBoard() {
@@ -560,6 +577,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                 onStatus={setStatus}
                 onOnlyWaiting={setOnlyWaiting}
                 onMode={setMode}
+                onDoneHistory={showDoneHistory}
                 onOpen={openTask}
                 onClearQuery={clearQuery}
                 onClearFilters={clearFilters}

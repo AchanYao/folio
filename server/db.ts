@@ -46,6 +46,7 @@ export type TaskRow = {
   reuse_stage_agent: number;
   current_stage_id: string | null;
   workflow_state: WorkflowState;
+  completed_at: string | null;
   closed_at: string | null;
   closed_by: string | null;
   close_reason: string | null;
@@ -411,6 +412,7 @@ type TaskInsert = {
   acceptance_criteria: string;
   created_at: string;
   updated_at: string;
+  completed_at?: string | null;
   template_id?: string | null;
   archive_agent_on_stage_deliver?: number;
   archive_workspace_on_workflow_complete?: number;
@@ -580,6 +582,7 @@ export class DeskStore {
         reuse_stage_agent INTEGER NOT NULL DEFAULT 0,
         current_stage_id TEXT,
         workflow_state TEXT NOT NULL DEFAULT 'idle',
+        completed_at TEXT,
         closed_at TEXT,
         closed_by TEXT,
         close_reason TEXT,
@@ -784,6 +787,14 @@ export class DeskStore {
     `);
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
+      this.ensureColumn("tasks", "completed_at", "completed_at TEXT");
+      this.db.exec(`
+        UPDATE tasks SET completed_at = COALESCE((
+          SELECT created_at FROM activity
+          WHERE task_id = tasks.id AND kind = 'accepted' ORDER BY rowid DESC LIMIT 1
+        ), updated_at)
+        WHERE status = 'done' AND completed_at IS NULL
+      `);
       this.migrateClientTokens();
       this.backfillLegacyModelCandidates();
       this.archiveOpenBlockers();
@@ -1255,8 +1266,8 @@ export class DeskStore {
           id, project_id, title, description, status, owner_type, owner_name, owner_agent_key,
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
-          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1284,6 +1295,7 @@ export class DeskStore {
         row.archive_agent_on_stage_deliver ?? 0,
         row.archive_workspace_on_workflow_complete ?? 0,
         row.reuse_stage_agent ?? 0,
+        row.status === "done" ? row.completed_at ?? null : null,
       );
   }
 
@@ -1296,7 +1308,7 @@ export class DeskStore {
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
          owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?,
-         closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ? WHERE id = ?`,
+         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -1314,6 +1326,7 @@ export class DeskStore {
         next.current_run_id ?? null,
         next.auto_reject_count ?? 0,
         next.auto_reject_source_stage_id ?? null,
+        next.status === "done" ? next.completed_at : null,
         next.closed_at,
         next.closed_by,
         next.close_reason,

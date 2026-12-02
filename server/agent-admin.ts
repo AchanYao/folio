@@ -151,6 +151,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     reuse_stage_agent: 0,
     current_stage_id: null,
     workflow_state: "idle",
+    completed_at: null,
     closed_at: null,
     closed_by: null,
     close_reason: null,

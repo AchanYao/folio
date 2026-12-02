@@ -1,9 +1,12 @@
+import { useRef } from "react";
 import { display, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
+
+const DONE_BOARD_PREVIEW_LIMIT = 5;
 
 export function Board({
   tasks,
@@ -20,6 +23,7 @@ export function Board({
   onStatus,
   onOnlyWaiting,
   onMode,
+  onDoneHistory,
   onOpen,
   onClearQuery,
   onClearFilters,
@@ -39,6 +43,7 @@ export function Board({
   onStatus: (status: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
   onMode: (mode: "board" | "list") => void;
+  onDoneHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
   onClearFilters: () => void;
@@ -46,6 +51,7 @@ export function Board({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const listModeButton = useRef<HTMLButtonElement>(null);
   const projectName = projects.find((project) => project.id === projectId)?.name;
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
@@ -65,7 +71,7 @@ export function Board({
         </div>
         <div className="seg" role="group" aria-label={t("taskView")}>
           <button type="button" aria-pressed={mode === "board"} onClick={() => onMode("board")}>{t("board")}</button>
-          <button type="button" aria-pressed={mode === "list"} onClick={() => onMode("list")}>{t("list")}</button>
+          <button ref={listModeButton} type="button" aria-pressed={mode === "list"} onClick={() => onMode("list")}>{t("list")}</button>
         </div>
       </header>
       <div className="toolbar">
@@ -163,6 +169,11 @@ export function Board({
         <div className="board" aria-busy={phase === "loading"}>
           {TASK_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
+            const preview = column === "done" ? items.sort((a, b) =>
+              (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt) ||
+              b.updatedAt.localeCompare(a.updatedAt),
+            ).slice(0, DONE_BOARD_PREVIEW_LIMIT) : items;
+            const hiddenCount = items.length - preview.length;
             return (
               <section key={column} className="column" data-status={column} aria-label={taskStatusLabel(column, language)}>
                 <header>
@@ -172,7 +183,7 @@ export function Board({
                 <p className="tiny">{taskStatusHint(column, language)}</p>
                 <div className="cards">
                   {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
-                  {items.map((task) => (
+                  {preview.map((task) => (
                     <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
                       <div className="task-card-top">
                         <span className="tiny">{task.projectName}</span>
@@ -183,6 +194,13 @@ export function Board({
                       <TaskMarks task={task} />
                     </button>
                   ))}
+                  {hiddenCount > 0 ? (
+                    <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
+                      onClick={() => {
+                        onDoneHistory();
+                        listModeButton.current?.focus({ preventScroll: true });
+                      }}>{t("viewAllDone", hiddenCount)}</Button>
+                  ) : null}
                 </div>
               </section>
             );

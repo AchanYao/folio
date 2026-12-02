@@ -179,6 +179,7 @@ export type TaskDto = {
   currentStageId: string | null;
   currentRunId: string | null;
   workflowState: WorkflowState;
+  completedAt: string | null;
   closedAt: string | null;
   closedBy: string | null;
   closeReason: string | null;

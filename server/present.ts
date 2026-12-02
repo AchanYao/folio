@@ -65,6 +65,7 @@ export function presentTask(row: TaskRow): TaskDto {
     currentStageId: row.current_stage_id,
     currentRunId: row.current_run_id,
     workflowState: row.workflow_state,
+    completedAt: row.completed_at,
     closedAt: row.closed_at,
     closedBy: row.closed_by,
     closeReason: row.close_reason,

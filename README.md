@@ -8,6 +8,8 @@ It is not a chat window and it is not a model runner. It does not approve tool p
 
 Use **Language** on the sign-in page or in the top bar to choose English or Simplified Chinese. Folio remembers the choice in this browser. The overview, task board, task details, and creation forms switch languages, including validation messages already shown below a field. Task content and recorded activity stay in their original language. The four management pages still have Chinese body text. Labels quoted below use the Simplified Chinese interface.
 
+The board shows the five most recently completed tasks in **Done**, with a count of all matches. **View all** opens the matching Done tasks in List view without clearing your other filters.
+
 ## Install and run Folio
 
 ### macOS, Linux and WSL2

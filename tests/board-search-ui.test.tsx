@@ -44,6 +44,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     acceptanceCriteria: "",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-02T00:00:00.000Z",
+    completedAt: null,
     closedAt: null, closedBy: null, closeReason: null,
     templateId: null,
     archiveAgentOnStageDeliver: false,
@@ -108,6 +109,7 @@ function board(extra: {
     onStatus: () => {},
     onOnlyWaiting: () => {},
     onMode: () => {},
+    onDoneHistory: () => {},
     onOpen: () => {},
     onClearQuery: () => {},
     onClearFilters: () => {},
@@ -311,6 +313,102 @@ it("distinguishes board failures, empty boards and no filter matches in both lan
 });
 
 describe("board search and filters", () => {
+  it.each([0, 1, 5, 6, 44])("previews only the most recently completed tasks (%i total)", (total) => {
+    const done = Array.from({ length: total }, (_, i) => task({
+      id: `done-${i + 1}`, status: "done",
+      completedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+      updatedAt: i === 0 ? "2026-03-01T00:00:00.000Z" : new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+    }));
+    const closed = Array.from({ length: 6 }, (_, i) => task({ id: `closed-${i}`, status: "closed" }));
+    mount(board({ tasks: [...done, ...closed, task()] }));
+    const column = document.querySelector('.column[data-status="done"]')!;
+    expect(column.querySelector("header span")?.textContent).toBe(String(total));
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id")))
+      .toEqual(Array.from({ length: Math.min(total, 5) }, (_, i) => `done-${total - i}`));
+    expect(column.querySelector(".column-empty")?.textContent ?? null).toBe(total === 0 ? "没有任务" : null);
+    expect([...column.querySelectorAll("button:not(.task-card)")].map((button) => button.textContent))
+      .toEqual(total > 5 ? [`查看全部（还有 ${total - 5} 条）`] : []);
+    expect(document.querySelectorAll('.column[data-status="closed"] .task-card')).toHaveLength(6);
+  });
+
+  it("opens all matching Done tasks and restores list context and focus on either detail return path", async () => {
+    const done = Array.from({ length: 44 }, (_, i) => task({
+      id: `done-${i + 1}`, title: `历史 ${i + 1}`, status: "done", workflowState: "waiting_dependencies",
+      completedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    }));
+    const ready = task();
+    const other = task({ id: "other", title: "其他项目 历史", status: "done", projectId: "prj_2" });
+    const fetch = vi.fn(async (raw: string) => {
+      const { pathname, searchParams } = new URL(raw, window.location.origin);
+      if (pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (pathname === "/api/tasks") return Response.json({ tasks: [ready, ...done, other].filter((item) =>
+        (!searchParams.has("projectId") || item.projectId === searchParams.get("projectId")) &&
+        (!searchParams.has("status") || item.status === searchParams.get("status")) &&
+        (!searchParams.has("workflowState") || item.workflowState === searchParams.get("workflowState")) &&
+        item.title.includes(searchParams.get("q") ?? "")) });
+      if (pathname === "/api/tasks/done-1") return Response.json({ task: done[0], artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      return resourceResponse(pathname);
+    });
+    window.history.replaceState(null, "", "/tasks");
+    vi.stubGlobal("fetch", fetch);
+    mount(createElement(App));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>("input.search")!;
+    const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
+    const statusSelect = () => document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
+    const waiting = () => document.querySelector<HTMLButtonElement>(".waiting-filter")!;
+    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="done"] button:not(.task-card)');
+    const setSearch = async (value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await tick(300);
+    };
+    act(() => {
+      projectSelect.value = "prj_1";
+      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      waiting().click();
+    });
+    await setSearch("历史 1");
+    expect(document.querySelector('.column[data-status="done"] header span')?.textContent).toBe("11");
+    expect(overflow()?.textContent).toBe("查看全部（还有 6 条）");
+    await setSearch("历史 44");
+    expect(document.querySelectorAll('.column[data-status="done"] .task-card')).toHaveLength(1);
+    expect(overflow()).toBeNull();
+    await setSearch("历史");
+    expect(overflow()?.textContent).toBe("查看全部（还有 39 条）");
+    expect(document.querySelector('[data-task-id="done-1"]')).toBeNull();
+
+    const historyDepth = window.history.length;
+    act(() => overflow()?.click());
+    await tick();
+    const row = () => document.querySelector<HTMLElement>('tr[data-task-id="done-1"]');
+    const expectList = () => {
+      expect(window.location.pathname + window.location.search).toBe("/tasks");
+      expect(statusSelect().value).toBe("done");
+      expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
+      expect(waiting().getAttribute("aria-pressed")).toBe("true");
+      expect(input.value).toBe("历史");
+      expect(document.querySelectorAll(".list tbody tr")).toHaveLength(44);
+    };
+    expectList();
+    expect(window.history.length).toBe(historyDepth);
+    expect(document.activeElement?.textContent).toBe("列表");
+    for (const useBrowserBack of [false, true]) {
+      act(() => row()?.click());
+      await tick();
+      expect(window.location.pathname).toBe("/tasks/done-1");
+      act(() => {
+        if (useBrowserBack) window.history.back();
+        else [...document.querySelectorAll("button")].find((button) => button.textContent === "返回任务")?.click();
+      });
+      await tick();
+      expectList();
+      expect(document.activeElement).toBe(row());
+    }
+  });
+
   it("shows the project name once on a card", () => {
     mount(board());
     const card = document.querySelector(".task-card");

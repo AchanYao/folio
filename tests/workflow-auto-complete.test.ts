@@ -62,6 +62,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const done = desk.store.getTask(taskId);
     expect(done?.status).toBe("done");
     expect(done?.workflow_state).toBe("completed");
+    expect(done?.completed_at).toBe(desk.store.getStageRun(runId)?.finished_at);
+    expect(body.task).toMatchObject({ completedAt: done?.completed_at });
     expect(done?.current_run_id).toBeNull();
     expect(done?.current_stage_id).toBe(trial.stages[1]!.id);
     expect(desk.store.getTaskStage(trial.stages[1]!.id)?.status).toBe("delivered");
@@ -97,6 +99,21 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(mcpBody.task).toMatchObject({ id: mcpTask, status: "done", workflowState: "completed", currentRunId: null });
     expect(desk.store.getStageRun(mcpRun)?.delivery_summary).toBe("MCP 归档完成");
     expect(await inboxHas(desk, auth, mcpTask, "awaiting_review")).toBe(false);
+  });
+
+  it("clears the completion timestamp when a completed workflow is sent back", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "重开", null, 0);
+    const template = await makeTemplate(desk, auth, [stage("验收", "human_only", 0)]);
+    const id = await makeTask(desk, auth, project, "退回已完成流程", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const current = desk.store.getTask(id)!;
+    const stagePath = `/api/tasks/${id}/stages/${current.current_stage_id}`;
+    expect((await json(desk, auth, "POST", `${stagePath}/approve`, { summary: "验收", expectedRunId: current.current_run_id })).status).toBe(200);
+    expect(desk.store.getTask(id)).toMatchObject({ status: "done", completed_at: expect.any(String) });
+    expect((await json(desk, auth, "POST", `${stagePath}/reject`, { reason: "需要重做", expectedRunId: null })).status).toBe(200);
+    expect(desk.store.getTask(id)).toMatchObject({ status: "awaiting_review", completed_at: null });
   });
 
   it("completes agent-only flows, a trailing agent_human, and releases the next queued task", async () => {
@@ -742,7 +759,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.getTask(plain)?.status).not.toBe("done");
     expect((await load(desk, auth, plain)).acceptanceAction).toEqual({ kind: "accept_task", stageId: null, expectedRunId: null });
     expect((await json(desk, auth, "POST", `/api/tasks/${plain}/accept`, {})).status).toBe(200);
-    expect(desk.store.getTask(plain)?.status).toBe("done");
+    const plainDone = desk.store.getTask(plain)!;
+    expect(plainDone).toMatchObject({ status: "done", completed_at: plainDone.updated_at });
+    const edit = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { title: "更新标题", completedAt: "1900-01-01T00:00:00.000Z" });
+    expect(edit.status).toBe(200);
+    expect(await edit.json()).toMatchObject({ task: { title: "更新标题", completedAt: plainDone.updated_at } });
+    const reopen = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { status: "ready" });
+    expect(reopen.status).toBe(200);
+    expect(await reopen.json()).toMatchObject({ task: { status: "ready", completedAt: null } });
 
     const connectionId = await connect(desk, auth);
     const flowProject = await makeProject(desk, auth, "历史", connectionId, 0);

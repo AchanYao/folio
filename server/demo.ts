@@ -130,6 +130,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     acceptance_criteria: "界面上能看出这是示例，而不是写死的业务。",
     created_at: earlier,
     updated_at: earlier,
+    completed_at: earlier,
   });
   const standard = seedStandardWorkflowTemplate(store);
   const sourceId = newId("src");

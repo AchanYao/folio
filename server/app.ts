@@ -251,6 +251,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reuse_stage_agent: 0,
       current_stage_id: null,
       workflow_state: "idle",
+      completed_at: null,
       closed_at: null,
       closed_by: null,
       close_reason: null,
@@ -351,8 +352,10 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
     }
     const now = new Date().toISOString();
-    opts.store.updateTask(task.id, { status: "done", auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
-    record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`);
+    opts.store.transaction(() => {
+      opts.store.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
+      record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
+    });
     await opts.engine.evaluateBlockedDependents(task.id);
     await opts.engine.drainWaitingSlots(task.project_id);
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
@@ -771,8 +774,7 @@ function insertArtifact(store: DeskStore, taskId: string, body: Record<string, u
   return row;
 }
 
-function record(store: DeskStore, taskId: string, actor: Human, kind: string, body: string): void {
-  const now = new Date().toISOString();
+function record(store: DeskStore, taskId: string, actor: Human, kind: string, body: string, at = new Date().toISOString()): void {
   store.insertActivity({
     id: newId("act"),
     task_id: taskId,
@@ -780,7 +782,7 @@ function record(store: DeskStore, taskId: string, actor: Human, kind: string, bo
     actor_name: actor.name,
     kind,
     body,
-    created_at: now,
+    created_at: at,
   });
 }
 

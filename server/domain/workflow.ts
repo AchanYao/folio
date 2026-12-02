@@ -539,6 +539,7 @@ export class WorkflowEngine {
       this.store.revokeTaskRunTokens(taskId, now);
       this.store.updateTask(taskId, {
         status: "done",
+        completed_at: now,
         workflow_state: "completed",
         current_stage_id: last.id,
         current_run_id: null,
@@ -547,7 +548,7 @@ export class WorkflowEngine {
         updated_at: now,
       });
       const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && last.kind === "human_only");
-      const id = this.activity(taskId, actor, "accepted", humanClose ? `${actor.name} 验收通过。` : `${actor.name} 完成最后阶段，流程已完成。`);
+      const id = this.activity(taskId, actor, "accepted", humanClose ? `${actor.name} 验收通过。` : `${actor.name} 完成最后阶段，流程已完成。`, now);
       this.settleLaunchingExternalEvents(taskId, "started");
       return id;
     });
@@ -3244,7 +3245,7 @@ export class WorkflowEngine {
     return [{ provider: stage.provider, modeId: stage.mode_id, thinkingOptionId: stage.thinking_option_id }];
   }
 
-  private activity(taskId: string, actor: WorkflowActor, kind: string, body: string): string {
+  private activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at = this.stamp()): string {
     const id = newId("act");
     this.store.insertActivity({
       id,
@@ -3253,7 +3254,7 @@ export class WorkflowEngine {
       actor_name: actor.name,
       kind,
       body,
-      created_at: this.stamp(),
+      created_at: at,
     });
     return id;
   }
