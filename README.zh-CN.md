@@ -10,13 +10,35 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 ## 一键安装与启动
 
-支持 macOS、Linux（含 WSL2，不支持原生 Windows）。需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
+### macOS、Linux 和 WSL2
+
+需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
 安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和 `folioctl` 链接到 `~/.local/bin`。如果该目录不在 `PATH`，按提示执行 `export PATH=...`；安装器不会修改 shell 配置。重跑同一条命令即可升级或重装，不删除用户数据。站点正在运行时，用 `folio stop && folio start` 切换到新版本。
+
+### 原生 Windows（无需 WSL）
+
+需要 Windows 10 1809+ 或 Windows 11（x64 或 arm64）、PowerShell 5.1 或 7+，以及自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。`better-sqlite3` 自带 Windows x64/arm64 预编译库；若加载失败，优先试对应架构的 Node.js 24。一键脚本不会编译 SQLite，装好工具再重跑也不会触发编译。如需手动构建，先安装 Visual Studio C++ Build Tools（使用 C++ 的桌面开发）和 Python 3，再在 Folio 源码目录依次运行 `npm ci --include=dev --ignore-scripts`、`npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`、`npm run build`。使用该目录下的 `npm start` 启动；此操作不会更新一键安装版。
+
+用普通 Windows 用户打开 PowerShell，运行：
+
+```powershell
+irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
+```
+
+发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只追加当前**用户**的 PATH，不改系统 PATH 或 shell 配置。从「开始」菜单新开终端，或复制安装器打印的 PowerShell / cmd 命令使当前终端立即生效。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。如果仍找不到命令，核对提示中的命令目录与 `where.exe folio` 的输出。
+
+日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义数据目录请使用当前用户专用的本地 NTFS 目录；站点 CLI 会拒绝不安全的 ACL，不会修改既有权限。重复运行安装命令即可升级或重装。正在运行的站点继续使用旧版本，执行 `folio stop`、`folio start` 后切换。数据库、登录口令、连接和附件均保留。
+
+**本机 Paseo：** 安装器检查 PATH、npm 全局目录、已知 Desktop 安装位置和卸载记录，以及本机 Paseo 数据目录（`%USERPROFILE%\.paseo` 和设置的 `PASEO_HOME`）。无论已安装的 Desktop 或 CLI 正在运行还是已停止，均原样保留。只有确认未安装才执行 `npm install -g @getpaseo/cli`；残缺安装或数据痕迹（例如损坏的 `paseo.pid`）不视为未安装。探测或补装失败时，安装器返回非零并标明环节，已装 Folio 仍可用。请检查 Desktop 安装或 npm 权限，也可设置 `FOLIO_SKIP_PASEO_SETUP=1` 只装 Folio。npm 全局目录不在 PATH 时，按终端提示添加。
+
+**手动连接：** 打开 Paseo Desktop 或执行 `paseo daemon start`。执行 `folio start` 并登录后，在「宿主机」添加连接，填写实际的环回 WebSocket 地址（例如 Paseo 配置确实使用该端口时填 `ws://127.0.0.1:6767/ws`），再点「测试连接」。需要密码时只填在单独的密码栏。如果测试失败，请确认 Paseo 正在运行，检查端口和密码，并使用环回 TCP 监听，而非仅命名管道。安装器不会启动、连接或重新配置 Paseo，不接收密码，也不会新增或改动任何 Folio 连接。
+
+### 启动、查看状态和停止
 
 在任意目录运行：
 
@@ -26,9 +48,9 @@ folio status
 folio stop
 ```
 
-`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用 `~/.folio/data/owner-passphrase.txt` 内的口令登录。首次生成的口令文件权限为 `0600`，终端只打印路径，不打印口令。停止、重装或升级都保留 `~/.folio/data` 下的数据库、口令和附件。站点未运行时，`folio status` 返回退出码 `1`。
+`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用日常数据目录下 `owner-passphrase.txt` 内的口令登录。口令文件仅供用户读取（macOS/Linux 使用 `0600`；Windows 使用私有 ACL），终端只打印路径，不打印口令。站点未运行时，`folio status` 返回退出码 `1`。
 
-`folio stop` 通过私有本机套接字通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
+`folio stop` 通过私有本机套接字或已鉴权的 Windows 命名管道通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
 
 可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
 

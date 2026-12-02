@@ -10,13 +10,35 @@ Use **Language** on the sign-in page or in the top bar to choose English or Simp
 
 ## Install and run Folio
 
-Supported: macOS and Linux (including WSL2, not native Windows) with Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
+### macOS, Linux and WSL2
+
+Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
 The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and `folioctl` into `~/.local/bin`. If that directory is not on `PATH`, follow the printed `export PATH=...` instruction. The installer does not edit shell profiles. Rerun the same command to upgrade or reinstall without deleting user data. If Folio is running, use `folio stop && folio start` to load the new version.
+
+### Native Windows (no WSL)
+
+Use Windows 10 1809+ or Windows 11 (x64 or arm64), PowerShell 5.1 or 7+, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. Installing a missing Paseo CLI requires 22.16+ on the 22.x line. `better-sqlite3` ships Windows x64/arm64 prebuilds. If the prebuild fails, try Node 24 of the matching architecture first. The one-line installer does not compile SQLite; installing build tools and rerunning it does not change that. For a manual source build, install Visual Studio C++ Build Tools (Desktop development with C++) and Python 3, then run `npm ci --include=dev --ignore-scripts`, `npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`, and `npm run build` from a Folio checkout. Use `npm start` from that checkout; this does not update the one-line installation.
+
+In PowerShell, run as your normal Windows user:
+
+```powershell
+irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
+```
+
+Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` and `folioctl.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer appends the bin directory to the current **user** PATH, never the machine PATH or a shell profile. Open a new terminal from Start, or copy the printed PowerShell or cmd PATH command into the current terminal. Set `FOLIO_SKIP_USER_PATH=1` to skip the write. If a command is still not found, use the printed bin path and check `where.exe folio`.
+
+Folio keeps daily data in `%USERPROFILE%\.folio\data`, independently of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the site CLI refuses unsafe ACLs instead of changing existing permissions. Rerun the same installer to upgrade or reinstall. The old release remains available to a running site until `folio stop` and `folio start`. The database, passphrase, connections and attachments are preserved.
+
+**Local Paseo:** The installer checks PATH, the npm global prefix, known Desktop locations and uninstall entries, and the local Paseo homes (`%USERPROFILE%\.paseo` and `PASEO_HOME` if set). It leaves any existing Desktop or CLI installation alone, whether running or stopped. Only confirmed absence triggers `npm install -g @getpaseo/cli`. Incomplete installation or home traces (for example, a damaged `paseo.pid`) are not proof of absence. If the check or install fails, the installer returns nonzero with the failing step; Folio itself remains installed. Check your Desktop installation or npm permissions, or set `FOLIO_SKIP_PASEO_SETUP=1` to install only Folio. If npm's global directory is not on PATH, follow the printed hint.
+
+**Connect manually:** Open Paseo Desktop or run `paseo daemon start`. After `folio start`, sign in and choose **Hosts → Add host**. Enter the daemon's actual loopback WebSocket URL (for example, `ws://127.0.0.1:6767/ws` if that is its configured listener) and use **Test connection**. If Paseo requires a password, enter it only in the separate password field. If the test fails, check whether Paseo is running, verify the port and password, and use a loopback TCP listener rather than a named pipe alone. The installer does not start, connect to, or reconfigure Paseo, request passwords, or add or edit any Folio connections.
+
+### Start, check and stop
 
 From any directory:
 
@@ -26,9 +48,9 @@ folio status
 folio stop
 ```
 
-`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `~/.folio/data/owner-passphrase.txt` to sign in. The file is created with mode `0600`; only its path is printed. The database, attachments, and passphrase stay in `~/.folio/data` when you stop or upgrade. `folio status` exits with code `1` if the site is not running.
+`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `owner-passphrase.txt` in your daily data directory to sign in. The file is private (`0600` on macOS/Linux, a private Windows ACL on Windows); only its path is printed. `folio status` exits with code `1` if the site is not running.
 
-`folio stop` asks the managed instance to shut down through a private local socket. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
+`folio stop` asks the managed instance to shut down through a private local socket or an authenticated Windows named pipe. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
 
 Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.
 

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
@@ -122,7 +123,7 @@ async function runProduction(): Promise<void> {
 
   try {
     if (instanceId && dataDir) {
-      process.umask(0o077);
+      if (process.platform !== "win32") process.umask(0o077);
       release = lockSite(dataDir);
       if (!release) throw new Error("该数据目录的 Folio 正在启动、运行或停止；请先运行 folio status。");
       removeSite(dataDir);
@@ -130,12 +131,13 @@ async function runProduction(): Promise<void> {
     const listening = once(server, "listening");
     server.listen(port, host);
     await listening;
-    if (stopping) return;
     // An occupied port must not open, reconcile or migrate the daily database.
+    if (stopping) return;
     desk = openDesk(process.env, { serveClient: true });
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
-        commandHint: process.argv[1], logFile: siteLog(dataDir) };
+        commandHint: process.argv[1], logFile: siteLog(dataDir),
+        ...(process.platform === "win32" ? { controlToken: randomBytes(32).toString("hex") } : {}) };
       control = openSiteControl(state, () => void shutdown(0));
       await control.listening;
       if (stopping) return;
@@ -156,7 +158,13 @@ async function runProduction(): Promise<void> {
       : code ? `无法启动 ${url}（${code}）。`
       : error instanceof Error ? error.message : "启动失败。";
     console.error(`[folio] ${message}`);
-    if (instanceId && process.connected) process.send?.({ error: message });
+    if (instanceId && process.connected) {
+      if (process.platform === "win32" && process.send) {
+        const flushed = Promise.withResolvers<void>();
+        process.send({ error: message }, () => flushed.resolve());
+        await flushed.promise;
+      } else process.send?.({ error: message });
+    }
     await shutdown(1);
   }
 }
