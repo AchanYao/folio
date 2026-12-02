@@ -50,6 +50,8 @@ folio stop
 
 `folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `owner-passphrase.txt` in your daily data directory to sign in. The file is private (`0600` on macOS/Linux, a private Windows ACL on Windows); only its path is printed. `folio status` exits with code `1` if the site is not running.
 
+On the Overview page, the first-run guide helps you save a task in a new or existing project. No Agent or workflow is required. Saving a task or choosing **Skip** hides the guide in that browser.
+
 `folio stop` asks the managed instance to shut down through a private local socket or an authenticated Windows named pipe. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
 
 Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.

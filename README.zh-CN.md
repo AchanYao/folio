@@ -50,6 +50,8 @@ folio stop
 
 `folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用日常数据目录下 `owner-passphrase.txt` 内的口令登录。口令文件仅供用户读取（macOS/Linux 使用 `0600`；Windows 使用私有 ACL），终端只打印路径，不打印口令。站点未运行时，`folio status` 返回退出码 `1`。
 
+总览页的新手引导会帮助你在新建或已有项目中保存第一张任务，不需要配置 Agent 或启动流程。保存任务或点击 **跳过** 后，该浏览器不再显示引导。
+
 `folio stop` 通过私有本机套接字或已鉴权的 Windows 命名管道通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
 
 可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。

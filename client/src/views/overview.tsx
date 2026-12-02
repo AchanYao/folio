@@ -34,6 +34,7 @@ export function Overview({
   onEditingChange,
   inbox,
   connections,
+  onboarding,
   onOpenTask,
   onOpenProject,
   onOpenStatus,
@@ -47,6 +48,7 @@ export function Overview({
   onEditingChange?: (editing: boolean) => void;
   inbox: InboxItemDto[];
   connections: ConnectionDto[];
+  onboarding?: { onCreate: (trigger: HTMLButtonElement) => void; onSkip: () => void };
   onOpenTask: (id: string) => void;
   onOpenProject: (id: string) => void;
   onOpenStatus: (status: string) => void;
@@ -73,6 +75,18 @@ export function Overview({
   const liveHosts = connections.filter((item) => item.freshness === "live").length;
   return (
     <div className="stack page-wrap">
+      {onboarding ? (
+        <section className="panel onboarding" aria-label={t("onboardingLabel")}>
+          <p aria-live="polite">{t(projects.length === 0 ? "onboardingProjectHint" : "onboardingTaskHint")}</p>
+          <div className="onboarding-actions">
+            <Button type="button" onClick={(event) => onboarding.onCreate(event.currentTarget)}>{t(projects.length === 0 ? "onboardingCreateProject" : "onboardingCreateTask")}</Button>
+            <Button type="button" variant="ghost" onClick={() => {
+              document.getElementById("overview-inbox-heading")?.focus();
+              onboarding.onSkip();
+            }}>{t("onboardingSkip")}</Button>
+          </div>
+        </section>
+      ) : null}
       <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
         <header className="inbox-head"><div><p className="console-label">{t("workOverview")}</p><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2></div><span className="chip">{t("items", inbox.length)}</span></header>
         {inbox.length === 0 ? (
