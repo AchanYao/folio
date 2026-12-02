@@ -808,6 +808,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .topbar-actions { margin-left: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .search-wrap { flex: 1 1 0; max-width: none; }
   .language-select { min-height: 44px; }
+  /* WebKit's native select does not honor min-height alone. */
+  .topbar > .language-select { height: 44px; }
   .search-wrap input.search { padding-right: 52px; }
   .search-wrap input.search:placeholder-shown { padding-right: 10px; }
   .search-kbd { display: none; }

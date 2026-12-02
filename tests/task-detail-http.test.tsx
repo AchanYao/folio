@@ -722,6 +722,64 @@ it("renders every seeded workflow state in the selected language", async () => {
   }
 });
 
+it.each([
+  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "宿主机"], "宿主机与令牌"],
+  ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Hosts"], "Hosts and tokens"],
+] as const)("keeps the mobile Manage dialog for navigation only (%s)", async (language, manage, description, cancel, labels, hostsHeading) => {
+  localStorage.setItem("folio.interface-language", language);
+  window.history.replaceState(null, "", "/tasks");
+  await openDeskPage();
+  const toggle = () => document.querySelector<HTMLButtonElement>(".manage-toggle");
+  await click(toggle);
+  await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(manage));
+  const dialog = openDialog();
+  expect(dialog.textContent).toContain(description);
+  expect(dialog.querySelector(".language-select, [aria-label='界面语言'], [aria-label='Language']")).toBeNull();
+  expect([...dialog.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(labels);
+  await click(() => [...dialog.querySelectorAll("button")].find((node) => node.textContent === cancel));
+  expect(document.querySelector("[role='dialog']")).toBeNull();
+  expect(window.location.pathname).toBe("/tasks");
+
+  for (const [label, pathname, heading] of [
+    [labels[0], "/templates", "流程模板"],
+    [labels[1], "/events", "外部事件"],
+    [labels[2], "/schedules", "定时任务"],
+    [labels[3], "/hosts", hostsHeading],
+  ]) {
+    await click(toggle);
+    await click(() => openDialog().querySelector<HTMLButtonElement>(`nav button[aria-label='${label}']`));
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+    expect(window.location.pathname).toBe(pathname);
+    await until(() => expect(document.querySelector(".content h2")?.textContent).toBe(heading));
+  }
+});
+
+it("switches board headings, top-bar actions and mobile navigation from the top bar without writes", async () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  window.history.replaceState(null, "", "/tasks");
+  const { requests } = await openDeskPage();
+  const backlog = ".column[data-status='backlog'] header strong";
+  function expectBoardLabels(heading: string, actions: readonly string[], labels: readonly string[]) {
+    expect(document.querySelector(backlog)?.textContent).toBe(heading);
+    expect([...topbar().querySelectorAll(".topbar-actions button")].map((node) => node.textContent)).toEqual(actions);
+    expect([...document.querySelectorAll(".nav > button .nav-short, .manage-toggle .nav-label")].map((node) => node.textContent)).toEqual(labels);
+  }
+  await until(() => expectBoardLabels("待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]));
+  const requestMark = requests.length;
+
+  for (const [language, heading, topActions, labels] of [
+    ["en", "Backlog", ["New project", "New task", "Sign out"], ["Overview", "Tasks", "Manage"]],
+    ["zh-CN", "待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]],
+  ] as const) {
+    await chooseLanguage(language, topbar());
+    expectBoardLabels(heading, topActions, labels);
+    expect(localStorage.getItem("folio.interface-language")).toBe(language);
+    expect(window.location.pathname).toBe("/tasks");
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+  }
+  expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
+});
+
 it("offers the language selector in the top bar and in both create dialogs", async () => {
   const { requests } = await openDeskPage();
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());

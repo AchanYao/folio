@@ -525,7 +525,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
         </section>
       </div>
       <Dialog open={manageOpen} onOpenChange={setManageOpen} title={t("manage")} description={t("chooseAManagementPage")} onCloseAutoFocus={(event) => { event.preventDefault(); manageButton.current?.focus(); }}>
-        <div className="dialog-language"><LanguageSelect /></div>
         <nav className="manage-menu" aria-label={t("managementPages")}>{managementLinks}</nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>{t("cancel")}</Button>
       </Dialog>
       <Feedback />
