@@ -78,7 +78,7 @@ export const tools = [
 ] as const;
 
 export const extendedTools = [
-  { name: "get_task_context", description: "读取任务上下文。评论和阶段运行是最近 20 条预览。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "get_task_context", description: "读取任务上下文。mode=stage 精简首读；默认全量视图的评论和运行是最近 20 条预览。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, mode: { type: "string", enum: ["stage", "full"] }, runId: { type: "string", description: "首读运行 id，默认当前运行" } }, required: ["taskId"] } },
   { name: "get_task_comments", description: "按 id 读取评论原文，或分页读取更早的评论。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, commentId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
   { name: "get_stage_runs", description: "按 id 读取阶段运行原文，或分页读取更早的运行。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, runId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
   { name: "get_linked_task", description: "读取本任务已关联的另一张任务。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, linkedTaskId: { type: "string" } }, required: ["linkedTaskId"] } },

@@ -301,6 +301,8 @@ DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 
 Stage execution uses a one-time `folio_run_` token against HTTP MCP. Management uses a `desk_` admin token against the same `POST /api/agent/v1/mcp`. That does not mean some external product is already wired up.
 
+A newly created stage agent starts with the task ID. Its first read is `get_task_context` with `mode: "stage"`, or `GET /api/agent/v1/tasks/:id/context?mode=stage`. This returns the full task requirements and current stage instructions, delivery rules, and any rejection or model-switch handoff for that run, without the history previews. A stage token may omit `taskId` in MCP and can only select its own `runId`; a preconfigured admin token can read and deliver by task ID even when the host does not inject Folio MCP. Omitting `mode` keeps the original response. Fetch full comments and run records separately with `get_task_comments` and `get_stage_runs`.
+
 ## External events
 
 Create an event source on 「外部事件」. The webhook address on the page is the browser origin (`window.location.origin`), not `FOLIO_AGENT_BASE_URL`. The secret is shown once:

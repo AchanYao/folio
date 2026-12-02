@@ -111,6 +111,8 @@ describe("mcp stdio", () => {
     expect(names).not.toContain("list_my_tasks");
     const called = await ask(runEnv, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_task_context", arguments: {} } });
     expect(called?.result?.content?.[0]?.text ?? "").toContain(taskId);
+    const stageRead = await ask(runEnv, { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "get_task_context", arguments: { mode: "stage" } } });
+    expect(JSON.parse(stageRead?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ task: { id: taskId }, currentStage: { name: "开发" }, rejection: null, handoff: null });
     const renamed = await ask(adminEnv, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "update_project", arguments: { projectId, name: "改完的项目" } } });
     expect(renamed?.result?.content?.[0]?.text ?? "").toContain("改完的项目");
   });

@@ -52,8 +52,9 @@ describe("workflow M2 signoff probes", () => {
       targetTaskId: taskId,
       relation: "blocks",
     })).status).toBe(201);
+    const reason = "回到第一段，依赖解除后继续。".repeat(52);
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stage2?.current_stage_id}/reject`, {
-      reason: "回到第一段",
+      reason,
       targetStageId: stage1?.current_stage_id,
       expectedRunId: stage2?.current_run_id,
     });
@@ -69,6 +70,9 @@ describe("workflow M2 signoff probes", () => {
     expect(resumed?.current_stage_id).toBe(stage1?.current_stage_id);
     expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.task_stage_id).toBe(stage1?.current_stage_id);
     expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.status).toBe("waiting_human");
+    const resumedRun = desk.store.getStageRun(resumed!.current_run_id!)!;
+    expect(JSON.parse(resumedRun.rejection_json ?? "null")).toMatchObject({ reason, sourceRunId: stage2?.current_run_id, sourceStageName: "第二段" });
+    expect(resumed?.pending_stage_rejection_json).toBeNull();
   });
 
   it("claims the new spawn generation after a cross-provider rebuild, and retries a failed directory read", async () => {

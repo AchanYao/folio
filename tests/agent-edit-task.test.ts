@@ -177,8 +177,11 @@ describe("agent edit task content", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const first = session.creates.at(-1)?.options;
     const token = first?.env?.FOLIO_TOKEN ?? "";
-    expect(first?.prompt).toContain("update_task");
-    expect(first?.prompt).toContain("必须填写 reason");
+    const view = toolPayload(await mcp(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(view).toMatchObject({ rules: {
+      canEditTask: true, editableFields: ["title", "description", "acceptanceCriteria"],
+      editGuidance: expect.stringContaining("必须填写 reason"),
+    } });
     expect(preapproved(first)).toContain("update_task");
     const listed = await mcp(desk, token, "tools/list", {});
     const tool = listed.result?.tools?.find((item) => item.name === "update_task");
@@ -210,9 +213,9 @@ describe("agent edit task content", () => {
     expect(((await rest.json()) as { changedFields: string[] }).changedFields).toEqual(["description"]);
     const delivered = await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "定稿完成" } });
     expect(delivered.result?.isError).not.toBe(true);
-    expect(session.creates.at(-1)?.options.prompt).toContain("新标题");
-    expect(session.creates.at(-1)?.options.prompt).toContain("补上说明");
-    expect(session.creates.at(-1)?.options.prompt).toContain("新验收");
+    const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
+    const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(nextView).toMatchObject({ task: { title: "新标题", description: "补上说明", acceptanceCriteria: "新验收" }, rules: { canEditTask: false } });
 
     const closed = new FakeSession();
     closed.holdWaits = true;
@@ -330,12 +333,10 @@ describe("agent edit task content", () => {
     expect(desk.store.listActivity(taskId).filter((item) => item.kind === "task_content_updated")).toHaveLength(2);
 
     expect((await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "交付" } })).result?.isError).not.toBe(true);
-    const nextPrompt = session.creates.at(-1)?.options.prompt ?? "";
-    expect(nextPrompt).toContain("定稿标题");
-    expect(nextPrompt).toContain(after);
-    expect(nextPrompt).toContain("[需求正文变更]");
-    expect(nextPrompt).toContain(first.revisionCommentId);
-    expect(nextPrompt).not.toContain("BEFORE-END");
+    const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
+    const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(nextView).toMatchObject({ task: { title: "定稿标题", description: after }, historySummary: { commentsTotal: 2 } });
+    expect(JSON.stringify(nextView)).not.toMatch(/\[需求正文变更\]|BEFORE-END/);
     expect(desk.store.getStageRun(runId)?.status).toBe("delivered");
     const finished = await mcpResponse(desk, token, "tools/call", { name: "update_task", arguments: { title: "结束后", reason: "晚了" } });
     const finishedBody = await finished.json() as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };

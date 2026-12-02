@@ -16,11 +16,11 @@ import {
 } from "./agent-admin.js";
 import {
   addTaskComment,
-  buildTaskContext,
   deliverForActor,
   linkedTaskContext,
   readStageRuns,
   readTaskComments,
+  readTaskContext,
   requireTaskAccess,
 } from "./agent-ops.js";
 import { ingestFromBody } from "./domain/events.js";
@@ -171,7 +171,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return opts.engine.updateTaskContentByRun(actor, body);
   }
   assertToolArgs(name, args, actor.kind !== "run");
-  if (name === "get_task_context") return buildTaskContext(opts.store, requireTaskAccess(opts.store, taskIdOf(actor, args), actor).id);
+  if (name === "get_task_context") return readTaskContext(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "get_task_comments") {
     return readTaskComments(opts.store, actor, taskIdOf(actor, args), {
       commentId: args.commentId,
@@ -329,6 +329,7 @@ type ToolSchema = {
 type JsonField = {
   type: string | string[];
   description: string;
+  enum?: string[];
   items?: JsonField;
   properties?: Record<string, JsonField>;
   required?: string[];
@@ -371,7 +372,11 @@ const STAGE_ITEM: JsonField = {
 };
 
 const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
-  get_task_context: schema("读取任务上下文。评论和阶段运行只含最近 20 条、每段最多 200 字的预览。原文用 get_task_comments 或 get_stage_runs。阶段令牌可以省略 taskId。", { taskId: field("string", "任务 id") }),
+  get_task_context: schema("读取任务上下文。mode=stage 精简首读，包含本次运行、阶段指示、交付规则及本轮打回或重建交接。默认全量视图的历史仅含最近 20 条、每段最多 200 字预览。阶段令牌可以省略 taskId。", {
+    taskId: field("string", "任务 id"),
+    mode: { type: "string", enum: ["stage", "full"], description: "stage 精简首读；full 默认全量视图" },
+    runId: field("string", "首读运行 id，默认当前运行；阶段令牌只能指定自身运行"),
+  }),
   get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
     commentId: field("string", "评论 id。传入时返回该条完整原文"),

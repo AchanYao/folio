@@ -27,12 +27,12 @@ import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
   addTaskComment,
-  buildTaskContext,
   deliverForActor,
   linkedTaskContext,
   listVisibleTasks,
   readStageRuns,
   readTaskComments,
+  readTaskContext,
   requireTaskAccess,
 } from "./agent-ops.js";
 import { hashToken, newId } from "./crypto.js";
@@ -111,9 +111,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/tasks/:id/context", (c) => {
-    const actor = actorOf(c);
-    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    return c.json(buildTaskContext(opts.store, task.id));
+    return c.json(readTaskContext(opts.store, actorOf(c), c.req.param("id"), {
+      mode: c.req.query("mode"), runId: c.req.query("runId"),
+    }));
   });
 
   app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {

@@ -7,6 +7,7 @@ import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { CommentRow, StageRunRow } from "../server/db.js";
+import { buildTaskHistoryXml } from "../server/domain/task-history.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -32,7 +33,92 @@ afterEach(async () => {
   }
 });
 
-describe("task history prompt injection", () => {
+describe("task history and stage context", () => {
+  it("keeps first-read JSON unchanged apart from counts when long history accumulates", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "历史隔离", connectionId);
+    const currentTemplate = "当前完整模板".repeat(500);
+    const otherTemplate = "其他阶段模板不应内联".repeat(200);
+    const templateId = await makeTemplate(desk, auth, [
+      { ...stage("当前", "agent", 0), promptTemplate: currentTemplate },
+      { ...stage("其他阶段", "agent", 1), promptTemplate: otherTemplate },
+    ]);
+    const taskId = await makeTask(desk, auth, project, "首读", templateId);
+    const peerId = await makeTask(desk, auth, project, "关联文档", templateId);
+    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const peerStageId = desk.store.listTaskStages(peerId)[0]!.id;
+    const now = "2025-01-01T00:00:00.000Z";
+    const description = "完整长正文\n".repeat(1700);
+    const acceptanceCriteria = "完整验收条件\n".repeat(400);
+    desk.store.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: now });
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/links`, { targetTaskId: peerId, relation: "relates_to" })).status).toBe(201);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    const artifact = await rpc(desk, token, "tools/call", { name: "add_artifact", arguments: { label: "产物", href: "https://example.test/work" } });
+    expect(artifact.body.result?.isError).not.toBe(true);
+    const addAttachment = (id: string, task: string) => {
+      desk.store.insertAttachment({
+        id, task_id: task, stage_run_id: null, filename: `file-${id}.txt`, mime_type: "text/plain",
+        size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: id,
+        uploaded_by_type: "human", uploaded_by_name: "测试", created_at: now,
+      });
+    };
+    addAttachment("att_own", taskId);
+    const path = `/api/agent/v1/tasks/${taskId}/context`;
+    const read = async () => {
+      const response = await agentJson(desk, token, "GET", `${path}?mode=stage`);
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      return { payload: JSON.parse(text), bytes: Buffer.byteLength(text) };
+    };
+    const baseline = await read();
+    expect(baseline.payload).toMatchObject({
+      task: { description, acceptanceCriteria }, currentRun: { attempt: 1 }, currentStage: { promptTemplate: currentTemplate },
+      rejection: null, handoff: null, historySummary: { commentsTotal: 0, runsTotal: 1 },
+      attachments: [{ id: "att_own", filename: "file-att_own.txt", mimeType: "text/plain", sizeBytes: 10 }],
+      artifacts: [{ label: "产物", href: "https://example.test/work" }],
+      links: [{ peer: { id: peerId, title: "关联文档" }, peerAttachmentsCount: 0 }],
+    });
+    const history = "长历史不应内联。".repeat(500);
+    const delivery = "关联任务的长交付。".repeat(500);
+    for (let i = 0; i < 100; i++) putComment(desk, { id: `cmt_load_${i}`, taskId, body: history, createdAt: now, actorType: "human", actorName: "测试" });
+    for (let i = 0; i < 60; i++) putRun(desk, { id: `run_load_${i}`, taskId, stageId, attempt: i + 2, status: "delivered", startedAt: now, summary: history, error: history });
+    putRun(desk, { id: "run_peer_long", taskId: peerId, stageId: peerStageId, attempt: 1, status: "delivered", startedAt: now, summary: delivery });
+    for (let i = 0; i < 75; i++) addAttachment(`att_peer_${i}`, peerId);
+
+    const filled = await read();
+    expect(filled.payload).toEqual({
+      ...baseline.payload,
+      historySummary: { commentsTotal: 100, runsTotal: 61 },
+      links: [{ ...baseline.payload.links[0], peerAttachmentsCount: 75 }],
+    });
+    expect(filled.bytes - baseline.bytes).toBe(4);
+    expect(filled.payload).not.toHaveProperty("comments");
+    expect(filled.payload).not.toHaveProperty("runs");
+    expect(JSON.stringify(filled.payload)).not.toContain(otherTemplate);
+    expect(filled.payload.links[0]).not.toHaveProperty("latestDelivery");
+    expect(filled.payload.links[0]).not.toHaveProperty("peerAttachments");
+    const mcpStage = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(mcpStage.body)).toEqual(filled.payload);
+    const mcpFull = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "full" } });
+    const restFull = await agentJson(desk, token, "GET", path);
+    const full = await restFull.json();
+    expect(toolJson(mcpFull.body)).toEqual(full);
+    expect(full).toMatchObject({ commentsMeta: { total: 100, shown: 20 }, runsMeta: { total: 61, shown: 20 } });
+    const comment = await rpc(desk, token, "tools/call", { name: "get_task_comments", arguments: { commentId: "cmt_load_0" } });
+    const run = await rpc(desk, token, "tools/call", { name: "get_stage_runs", arguments: { runId: "run_load_0" } });
+    const peer = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId } });
+    expect(toolJson(comment.body)).toMatchObject({ comment: { body: history } });
+    expect(toolJson(run.body)).toMatchObject({ run: { deliverySummary: history, error: history } });
+    expect(toolJson(peer.body)).toMatchObject({ task: { id: peerId }, attachments: expect.arrayContaining([expect.objectContaining({ id: "att_peer_74" })]) });
+    const peerRun = await agentJson(desk, await issue(desk, auth, "管理员"), "GET", `/api/agent/v1/tasks/${peerId}/runs/run_peer_long`);
+    expect(await peerRun.json()).toMatchObject({ run: { deliverySummary: delivery } });
+  });
+
   it("previews the latest history, keeps decisions, and escapes comment text", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
@@ -118,9 +204,9 @@ describe("task history prompt injection", () => {
     });
 
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
     const createsBefore = session.creates.length;
     const liveRunId = session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "";
+    const prompt = serializedHistory(desk, taskId, liveRunId, true);
     const liveAgentId = desk.store.getStageRun(liveRunId)?.paseo_agent_id ?? "";
     expect(createsBefore).toBe(1);
     expect(liveAgentId).toBeTruthy();
@@ -276,8 +362,8 @@ describe("task history prompt injection", () => {
       });
     }
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
     const liveRunId = session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "";
+    const prompt = serializedHistory(desk, taskId, liveRunId, true);
     expect(prompt).toContain('<runs total="25" shown="20" omitted="5">');
     expect(prompt).toContain('<omitted count="5">另有 5 条更早运行未展开</omitted>');
     expect(prompt).toContain('<comments total="25" shown="20" omitted="5">');
@@ -355,20 +441,16 @@ describe("task history prompt injection", () => {
       startedAt: "2026-10-02T00:00:00.000Z",
     });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
+    const startup = session.creates[0]!.options;
+    const prompt = serializedHistory(desk, taskId, startup.env?.FOLIO_STAGE_RUN_ID ?? "", false);
     expect(prompt).toContain("<task-history ");
     expect(prompt).toContain(PLAIN_NOTE);
     expect(prompt).not.toContain("get_task_comments");
     expect(prompt).not.toContain("get_stage_runs");
-    expect(prompt).toContain("请独立完成本阶段，结束时在回复末尾写清交付摘要。");
     expect(prompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(prompt).not.toContain("由人在 Folio 里通过或打回");
     expect(prompt).not.toContain("请在 Paseo 里和人确认口径或方案");
-    expect(prompt).not.toContain("deliver_stage");
-    expect(prompt).not.toContain("MCP folio");
-    expect(prompt).not.toContain("/api/agent/v1/");
-    expect(prompt).not.toContain("reject_stage");
-    expect(prompt).not.toContain("folio_run_");
+    expect(startup.prompt).not.toMatch(/deliver_stage|MCP folio|\/api\/agent\/v1\/|reject_stage|folio_run_|get_task_comments|get_stage_runs/);
     expect(prompt).toContain(`${"注".repeat(200)}…`);
     expect(prompt).not.toContain(tail);
     expect(prompt).toContain("<reason>口径不对</reason>");
@@ -416,11 +498,11 @@ describe("task history prompt injection", () => {
       createdAt: "2026-10-03T00:01:00.000Z",
     });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
+    const startup = session.creates[0]!.options;
+    const prompt = serializedHistory(desk, taskId, startup.env?.FOLIO_STAGE_RUN_ID ?? "", false);
     expect(prompt).toContain("<task-history ");
     expect(prompt).toContain(PLAIN_NOTE);
     expect(prompt).not.toContain(INJECT_NOTE);
-    expect(prompt).toContain("请独立完成本阶段，结束时在回复末尾写清交付摘要。");
     expect(prompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(prompt).not.toContain("由人在 Folio 里通过或打回");
     expect(prompt).not.toContain("请在 Paseo 里和人确认口径或方案");
@@ -435,7 +517,7 @@ describe("task history prompt injection", () => {
     expect(rejected).not.toContain("truncated=");
     expect(rejected).toContain('agent="agt_short"');
     expect(rejected).toContain('host="本机"');
-    const system = outsideHistoryText(prompt);
+    const system = outsideHistoryText(prompt) + startup.prompt;
     expect(system).not.toContain("deliver_stage");
     expect(system).not.toContain("reject_stage");
     expect(system).not.toContain("get_task_comments");
@@ -704,10 +786,16 @@ describe("task history prompt injection", () => {
       method: "tools/call",
       params: { name: "get_stage_runs", arguments: { runId, full: true } },
     }));
+    const contextGate = heldBody(JSON.stringify({
+      jsonrpc: "2.0", id: 3, method: "tools/call",
+      params: { name: "get_task_context", arguments: { mode: "stage" } },
+    }));
     const commentCall = desk.app.request("http://localhost/api/agent/v1/mcp", mcpStream(token, commentGate.stream));
     const runCall = desk.app.request("http://localhost/api/agent/v1/mcp", mcpStream(token, runGate.stream));
+    const contextCall = desk.app.request("http://localhost/api/agent/v1/mcp", mcpStream(token, contextGate.stream));
     await commentGate.pulled;
     await runGate.pulled;
+    await contextGate.pulled;
     expect(desk.store.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
 
     await desk.engine.deliverStage(taskId, runId, {
@@ -730,6 +818,7 @@ describe("task history prompt injection", () => {
 
     commentGate.release();
     runGate.release();
+    contextGate.release();
     const commentText = await (await commentCall).text();
     const runText = await (await runCall).text();
     expect(commentText).not.toContain(secretComment);
@@ -742,9 +831,56 @@ describe("task history prompt injection", () => {
     expect(runBody.result?.isError).toBe(true);
     expect(toolJson(commentBody)).toMatchObject({ status: 401, code: "agent_auth" });
     expect(toolJson(runBody)).toMatchObject({ status: 401, code: "agent_auth" });
+    const contextBody = await (await contextCall).json();
+    expect(contextBody.result?.isError).toBe(true);
+    expect(toolJson(contextBody)).toMatchObject({ status: 401, code: "agent_auth" });
+    expect((await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/context?mode=stage`)).status).toBe(401);
     const fresh = await rpc(desk, token, "tools/call", { name: "get_task_comments", arguments: { commentId: "cmt_after_auth" } });
     expect(fresh.status).toBe(401);
     expect(session.creates).toHaveLength(createsBefore);
+  });
+
+  it("validates stage context arguments and isolates explicit run views across token scopes", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "身份边界", connection);
+    const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0)]);
+    const taskId = await makeTask(desk, auth, project, "首个任务", template);
+    const peer = await makeTask(desk, auth, project, "第二个任务", template);
+    const admin = await issue(desk, auth, "管理员");
+    const path = `/api/agent/v1/tasks/${taskId}/context`;
+    expect(await (await agentJson(desk, admin, "GET", `${path}?mode=stage`)).json()).toMatchObject({ currentRun: null, currentStage: null, rejection: null, handoff: null });
+    for (const id of [taskId, peer]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    const ownRun = desk.store.getTask(taskId)!.current_run_id!;
+    const otherRun = desk.store.getTask(peer)!.current_run_id!;
+    const call = (bearer: string, args: object) => rpc(desk, bearer, "tools/call", { name: "get_task_context", arguments: { mode: "stage", ...args } });
+    const restError = async (bearer: string, url: string, status: number, code: string) => {
+      const response = await agentJson(desk, bearer, "GET", url);
+      expect(response.status).toBe(status);
+      expect(await response.json()).toMatchObject({ error: { code } });
+    };
+    expect(toolJson((await call(token, { runId: ownRun })).body)).toMatchObject({ currentRun: { id: ownRun } });
+    expect(toolJson((await call(token, { taskId: peer })).body)).toMatchObject({ status: 403, code: "forbidden" });
+    expect(toolJson((await call(token, { runId: otherRun })).body)).toMatchObject({ status: 403, code: "forbidden" });
+    expect(toolJson((await call(admin, { taskId, runId: otherRun })).body)).toMatchObject({ status: 404, code: "not_found" });
+    await restError(token, `/api/agent/v1/tasks/${peer}/context?mode=stage`, 403, "forbidden");
+    await restError(token, `${path}?mode=stage&runId=${otherRun}`, 403, "forbidden");
+    await restError(admin, `${path}?mode=stage&runId=${otherRun}`, 404, "not_found");
+    for (const field of ["mode", "runId"]) {
+      for (const value of ["", "  ", null, 123, false]) {
+        expect(toolJson((await call(token, { [field]: value })).body)).toMatchObject({ status: 400, code: "bad_field" });
+      }
+    }
+    for (const query of ["mode=", "mode=other", "mode=stage&runId=", "mode=stage&runId=%20"]) {
+      await restError(token, `${path}?${query}`, 400, "bad_field");
+    }
+    await desk.engine.rejectStage(taskId, desk.store.getStageRun(ownRun)!.task_stage_id, { kind: "human", name: "编辑" }, { reason: "本轮范围变更", expectedRunId: ownRun });
+    expect(toolJson((await call(admin, { taskId, runId: ownRun })).body)).toMatchObject({ currentRun: { id: ownRun, status: "rejected" }, rejection: null });
+    expect(toolJson((await call(admin, { taskId })).body)).toMatchObject({ currentRun: { attempt: 2 }, rejection: { reason: "本轮范围变更" } });
   });
 
   it("escapes XML 1.0-illegal characters in the prompt and keeps them raw on read APIs", async () => {
@@ -782,7 +918,7 @@ describe("task history prompt injection", () => {
     expect(reason.length).toBeLessThanOrEqual(200);
 
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
+    const prompt = serializedHistory(desk, taskId, session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "", true);
     const xml = historyXml(prompt);
     expect(xmlParseable(xml)).toBe(true);
     expect(prompt.includes("\u0001")).toBe(false);
@@ -819,7 +955,7 @@ describe("task history prompt injection", () => {
     const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0)]);
     const taskId = await makeTask(desk, auth, project, "没有评论", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const prompt = session.creates[0]?.options.prompt ?? "";
+    const prompt = serializedHistory(desk, taskId, session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "", true);
     expect(prompt).toContain(INJECT_NOTE);
     expect(prompt).toContain('<runs total="0" shown="0" omitted="0" />');
     expect(prompt).toContain('<comments total="0" shown="0" omitted="0" />');
@@ -837,6 +973,28 @@ type CommentView = {
   hostName?: string | null;
   stageRunId?: string | null;
 };
+
+// The XML serializer remains part of the original-session reuse message, not createAgent.
+function serializedHistory(desk: OpenedDesk, taskId: string, currentRunId: string, inject: boolean): string {
+  const runs = desk.store.listStageRuns(taskId).filter(({ id }) => id !== currentRunId);
+  const comments = desk.store.listComments(taskId);
+  const host = (id: string | null | undefined) => id ? desk.store.getConnection(id)?.name ?? null : null;
+  return buildTaskHistoryXml({
+    inject,
+    runs: runs.map((run) => ({
+      id: run.id, stage: desk.store.getTaskStage(run.task_stage_id)!.name, attempt: run.attempt,
+      status: run.status, at: run.finished_at ?? run.started_at, agent: run.paseo_agent_id,
+      host: host(run.connection_id), deliverySummary: run.delivery_summary, error: run.error,
+    })),
+    comments: comments.map((comment) => {
+      const run = comment.stage_run_id ? desk.store.getStageRun(comment.stage_run_id) : null;
+      return {
+        id: comment.id, actorType: comment.actor_type, actor: comment.actor_name, at: comment.created_at,
+        stageRunId: comment.stage_run_id, agent: run?.paseo_agent_id ?? null, host: host(run?.connection_id), body: comment.body,
+      };
+    }),
+  });
+}
 
 type RunView = {
   id: string;

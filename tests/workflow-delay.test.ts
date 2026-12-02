@@ -337,7 +337,12 @@ describe("delay stage engine", () => {
     expect(detail.runs.find((run) => run.kind === "delay")?.deliverySummary).toBe("定时等待已到期");
     expect(detail.task.workflowState).toBe("running");
     expect(session.creates).toHaveLength(3);
-    expect(session.creates[2]?.options.prompt).toContain("审查");
+    const started = session.creates[2]!.options;
+    const context = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskX}/context?mode=stage`, {
+      headers: { authorization: `Bearer ${started.env!.FOLIO_TOKEN}` },
+    });
+    expect(context.status).toBe(200);
+    expect(await context.json()).toMatchObject({ currentStage: { name: "审查" } });
   });
 
   it("advances immediately when waitUntil is already in the past", async () => {

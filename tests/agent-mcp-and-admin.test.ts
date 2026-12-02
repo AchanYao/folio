@@ -296,9 +296,8 @@ describe("agent mcp and admin", () => {
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     expect(token).toMatch(/^folio_run_/);
     const runId = session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "";
-    expect(session.creates[0]?.options.prompt).toContain("别的项目");
-    expect(session.creates[0]?.options.prompt).toContain(`/tasks/${taskId}/linked/${linked}/attachments/`);
-    expect(session.creates[0]?.options.prompt).toContain("get_linked_task");
+    const firstRead = await rpc(desk, token, 20, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(firstRead.body)).toMatchObject({ links: [{ peer: { id: linked, projectName: "别的项目" } }], readMore: { linkedTask: "get_linked_task" } });
 
     const cookieOnly = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, authed(auth));
     expect(cookieOnly.status).toBe(401);
