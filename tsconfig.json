@@ -19,5 +19,15 @@
       "@shared/*": ["./shared/*"]
     }
   },
-  "include": ["client", "server", "shared", "cli", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "client",
+    "server",
+    "shared",
+    "cli",
+    "tests",
+    "scripts/plugin-child.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": ["client/plugin", "server/plugin", "shared/plugin.ts", "index.client.tsx", "index.server.ts"]
 }

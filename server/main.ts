@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import type { ViteDevServer } from "vite";
 import { openDesk, type OpenedDesk } from "./open.js";
@@ -136,7 +137,7 @@ async function runProduction(): Promise<void> {
     desk = openDesk(process.env, { serveClient: true });
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
-        commandHint: process.argv[1], logFile: siteLog(dataDir),
+        commandHint: fileURLToPath(import.meta.url), logFile: siteLog(dataDir),
         ...(process.platform === "win32" ? { controlToken: randomBytes(32).toString("hex") } : {}) };
       control = openSiteControl(state, () => void shutdown(0));
       await control.listening;

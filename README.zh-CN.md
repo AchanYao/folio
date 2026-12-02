@@ -58,6 +58,34 @@ folio stop
 
 可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
 
+### 作为 Paseo 插件运行（可选）
+
+仓库根目录同时是一个 Paseo 插件。安装一次后，Folio 站点由 Paseo 守护进程托管：不用执行 `folio start`，不用另开终端，网页界面、登录、API 和数据库都保持不变。插件进入 `running` 时会在 `127.0.0.1:47321` 启动一个普通 Folio 进程，用实例响应头校验 `/health`，并且只在插件重载、停用、移除或守护进程退出时停止这一个进程。
+
+需要 Paseo 0.15.3 或更新版本、守护进程的 **Enable plugins** 开关（`<PASEO_HOME>/config.json` 根字段 `pluginsEnabled`），以及本仓库支持的 Node.js 版本。优先从受管 Git 源安装，让 Paseo 构建干净的检出：
+
+```bash
+paseo plugin install git:AchanYao/folio
+paseo plugin ls
+```
+
+清单会在暂存目录执行 `npm ci --include=dev` 和 `npm run build:paseo`。`build:paseo` 会构建前端并写入本次安装的标记，让运行中的插件只绑定自己的检出目录；受管更新在 Paseo 改写配置路径之前也会选中新目录。首次准备会构建 `better-sqlite3`；若没有可用的预编译包，请先安装 C++ 工具链和 Python 3。本地目录安装不会自动执行清单构建，需先手动准备：
+
+```bash
+cd /path/to/folio
+npm ci --include=dev
+npm run build:paseo
+paseo plugin install /path/to/folio
+```
+
+在侧边栏打开 **Folio**，点 **打开 Folio**，或使用 `paseo plugin logs folio` 打印的地址。日常数据默认在 `~/.folio/data`（设置 `FOLIO_HOME` 时为 `$FOLIO_HOME/data`），独立于受管插件目录，重载和更新都不会覆盖。首次启动会把登录口令写入该目录的 `owner-passphrase.txt`（权限 `0600`）；终端只打印路径，不打印口令。自定义数据目录必须是已存在的绝对路径；插件不会迁移或复制现有数据库。
+
+端口、数据目录和浏览器地址在 **Settings → Plugins → Folio** 中修改，保存后插件会重启自有进程。端口被占用时会明确报错，不会自动换端口；数据目录已被另一个 Folio 实例占用时，会因启动锁失败而不是共享同一数据库。插件运行期间不要对同一数据目录执行 `folio start`。可用 `folio status --data-dir <目录>` 查看插件托管的站点，但停止和重载请通过 Paseo，保证插件与进程状态一致。
+
+`127.0.0.1` 指守护进程所在机器，不是显示 Paseo 的设备。手机或远程 Paseo 客户端打不开默认地址。要在这些设备上访问，请为环回监听配置 HTTPS 反向代理，把代理主机名加入该 Folio 进程的 `DESK_ALLOWED_HOSTS`，再把 HTTPS 地址填入浏览器地址。Folio 的 Host 和 Origin 校验继续生效；插件不会监听公网，也不提供隧道。
+
+自动化场景可用 `FOLIO_PLUGIN_ROOT`、`FOLIO_PLUGIN_DATA_DIR`、`FOLIO_PLUGIN_PORT`、`FOLIO_PLUGIN_BROWSER_URL` 覆盖安装目录查找和已保存设置。上面的 CLI 与容器用法不变；`paseo plugin disable folio` 只停止插件托管的站点。
+
 ### 上传和下载任务附件
 
 ```text

@@ -58,6 +58,34 @@ On the Overview page, the first-run guide helps you save a task in a new or exis
 
 Use `folio start --port 47322`, `--host` to choose a loopback address, or `--foreground` (`-f`) to run until Ctrl+C. The start flags `--port`, `--host`, and `--data-dir` override `DESK_PORT`, `DESK_BIND`, and `DESK_DATA_DIR` respectively. `FOLIO_HOME` changes the default to `$FOLIO_HOME/data`. If you choose a custom data directory, pass the same `--data-dir` to `status` and `stop` (or keep `DESK_DATA_DIR` set). Only one CLI-managed instance can use a data directory; another instance needs a different directory and port. A busy port is reported as an error; Folio does not stop the service using it.
 
+### Run as a Paseo plugin (optional)
+
+The repository root is also a Paseo plugin. Install it once and the Paseo daemon owns the Folio site: no `folio start`, no extra terminal, the same web UI, login, API, and database. The plugin starts an ordinary Folio process on `127.0.0.1:47321` when it becomes `running`, verifies the instance header on `/health`, and stops only that process when the plugin is reloaded, disabled, removed, or the daemon exits.
+
+Requires Paseo 0.15.3 or later, the daemon's **Enable plugins** switch (root `pluginsEnabled` in `<PASEO_HOME>/config.json`), and the Node.js version this repository supports. Install from a managed Git source so Paseo builds a clean checkout:
+
+```bash
+paseo plugin install git:AchanYao/folio
+paseo plugin ls
+```
+
+The manifest runs `npm ci --include=dev` and `npm run build:paseo` from the staged checkout. `build:paseo` builds the UI and writes the per-install marker that binds a running plugin to its own checkout, so a managed update picks the new checkout even before Paseo rewrites the configured path. The first prepare step builds `better-sqlite3`; if no prebuild is available, install a C++ toolchain and Python 3 first. The same commands are the manual preparation for a local directory install, which Paseo does not build for you:
+
+```bash
+cd /path/to/folio
+npm ci --include=dev
+npm run build:paseo
+paseo plugin install /path/to/folio
+```
+
+Open **Folio** in the sidebar and choose **打开 Folio**, or use the URL printed in `paseo plugin logs folio`. Daily data defaults to `~/.folio/data` (`$FOLIO_HOME/data` when set), independently of the managed plugin checkout, and survives reloads and updates. The first start writes the sign-in passphrase to `owner-passphrase.txt` in that directory with mode `0600`; the file path is printed, the passphrase is not. Custom data directories must be absolute and already exist; the plugin never migrates or copies an existing database.
+
+Port, data directory, and browser URL are under **Settings → Plugins → Folio**. Changing them restarts the owned process. A busy port is reported as an error and Folio does not fall back to another port; a data directory already served by another Folio instance fails its lock instead of sharing it. Do not run `folio start` against the same data directory while the plugin is running. `folio status --data-dir <dir>` can inspect the plugin-owned site, but stop and reload it through Paseo so the plugin and the process stay in sync.
+
+`127.0.0.1` is the daemon machine, not the device showing Paseo. A phone or a remote Paseo client cannot open the default URL. To expose Folio there, put an HTTPS reverse proxy in front of the loopback listener, set the proxy hostname in `DESK_ALLOWED_HOSTS` for the plugin's Folio process, and enter the HTTPS address as the browser URL. Folio's Host and Origin checks still apply; the plugin does not bind a public interface and does not provide a tunnel.
+
+For automation, `FOLIO_PLUGIN_ROOT`, `FOLIO_PLUGIN_DATA_DIR`, `FOLIO_PLUGIN_PORT`, and `FOLIO_PLUGIN_BROWSER_URL` override the installation lookup and the saved settings. The CLI and container workflows above are unchanged; `paseo plugin disable folio` stops only the plugin-owned site.
+
 ### Upload and download task attachments
 
 ```text
