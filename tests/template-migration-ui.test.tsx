@@ -203,6 +203,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_1", position: 0, name: "开发", kind: "agent", status: "delivered" },
         next: { id: "stg_1", position: 0, name: "开发", kind: "agent" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "delivered",
       },
       {
@@ -210,13 +212,17 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_2", position: 1, name: "审查", kind: "human_only", status: "pending" },
         next: { id: "stg_2", position: 1, name: "独立审查", kind: "human_only" },
         configurationChanged: true,
+        otherConfigurationChanged: true,
+        promptDiff: null,
         resultStatus: "pending",
       },
       {
         action: "added",
         previous: null,
         next: { id: "stg_3", position: 2, name: "验收", kind: "human_only" },
-        configurationChanged: true,
+        configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: null,
       },
       {
@@ -224,6 +230,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_0", position: 3, name: "旧阶段", kind: "delay", status: "skipped" },
         next: null,
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "archived_history",
       },
       {
@@ -231,6 +239,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_4", position: 4, name: "收尾", kind: "agent", status: "delivered" },
         next: { id: "stg_4", position: 4, name: "收尾", kind: "agent" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: null,
       },
       {
@@ -238,6 +248,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_5", position: 5, name: "发布", kind: "delay", status: "pending" },
         next: { id: "stg_5", position: 6, name: "发布", kind: "delay" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "pending",
       },
     ],
@@ -274,6 +286,47 @@ function migrateCalls(calls: Call[]) {
 }
 
 describe("template migration ui", () => {
+  it("scopes before/after prompt text to changed stages and switches labels without changing the original text", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    const plan = preview({ warnings: ["已交付阶段「开发」的配置有更新，不会重跑；原交付保留在历史中。"] });
+    const longPrompt = "角色说明\n\t  <literal>  \n\n" + "x".repeat(19_976) + "END";
+    plan.stageDiff[0] = { ...plan.stageDiff[0]!, action: "updated", configurationChanged: true,
+      otherConfigurationChanged: false, promptDiff: { before: longPrompt, after: "" } };
+    plan.stageDiff[5] = { ...plan.stageDiff[5]!, configurationChanged: true,
+      otherConfigurationChanged: true, promptDiff: { before: "", after: "  New role\n  indented  \nEND" } };
+    const calls = stub((call) => call.path.endsWith("/template-migration/preview") ? plan : body());
+    await render(mount(), createElement(LanguageProvider, null, createElement(LanguageSelect), createElement(TaskDetail, detailProps())));
+    await until(() => expect(maybeButton("Migrate template version")).toBeTruthy());
+    await click("Migrate template version");
+    await until(() => expect(dialog()?.querySelectorAll("summary")).toHaveLength(2));
+    const summaries = Array.from(dialog()!.querySelectorAll("summary"));
+    expect(summaries.map((node) => node.textContent)).toEqual(["Stage prompt changed", "Stage prompt changed"]);
+    await act(async () => { summaries.forEach((node) => node.click()); });
+    const delivered = summaries[0]!.closest("li")!;
+    const moved = summaries[1]!.closest("li")!;
+    expect(delivered.textContent).toContain("开发 · Delivered");
+    expect(delivered.textContent).toContain("Keep delivered");
+    expect(delivered.textContent).not.toContain("Configuration updated");
+    expect(moved.textContent).toContain("Reordered");
+    expect(moved.textContent).toContain("Configuration updated");
+    expect(delivered.querySelector("pre")?.textContent).toBe(longPrompt);
+    expect(moved.querySelector("pre")?.textContent).toBe("  New role\n  indented  \nEND");
+    expect(delivered.textContent).toContain("Previous stage prompt");
+    expect(delivered.textContent).toContain("Updated stage prompt");
+    expect(delivered.textContent).toContain("No stage prompt");
+    expect(moved.textContent).toContain("No stage prompt");
+    expect(button("Confirm migration").disabled).toBe(false);
+
+    const language = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => { language.value = "zh-CN"; language.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(summaries[0]?.textContent).toBe("阶段提示词已变更");
+    for (const label of ["原阶段提示词", "新版阶段提示词", "无阶段提示词"]) expect(delivered.textContent).toContain(label);
+    expect(delivered.querySelector("pre")?.textContent).toBe(longPrompt);
+    expect(dialog()?.textContent).toContain("不会重跑");
+    await click("取消");
+    expect(migrateCalls(calls)).toEqual([]);
+  });
+
   it("switches migration guidance and archived history without translating stage names or run content", async () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
     const current = body();

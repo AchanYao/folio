@@ -19,6 +19,58 @@ afterEach(async () => {
 });
 
 describe("task template migration API", () => {
+  it.each([
+    ["旧角色\n\t  indent  \n\nEND", "新角色\r\n  R&D <b>  \n\n" + "x".repeat(19_982)],
+    ["", "新角色\n  keep  \nEND"],
+    ["旧角色\n  keep  \nEND", ""],
+  ])("previews stored stage prompts verbatim through human, admin REST and admin MCP (%#)", async (before, after) => {
+    const desk = await bootDesk();
+    const project = await createProject(desk, "阶段提示词迁移");
+    const stage = { name: "审查", kind: "human_only" as const, position: 0, autoAdvance: false };
+    const template = await createTemplate(desk, [{ ...stage, promptTemplate: before }]);
+    const task = await createTask(desk, project, "迁移预览", template.id);
+    await patchTemplate(desk, template.id, [{ ...stage, id: template.stages[0]!.id, promptTemplate: after }]);
+    const original = snapshot(desk, task.id);
+    const admin = await issueToken(desk, "管家");
+    const human = await previewTask(desk, task.id);
+    const rest = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`));
+    const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: task.id } });
+    expect(toolFailed(mcp.body)).toBe(false);
+    for (const result of [human, rest, toolJson<PreviewBody>(mcp.body)]) {
+      expect(result).toMatchObject({ canMigrate: true, hasChanges: true, planToken: expect.any(String), stageDiff: [{
+        action: "updated", configurationChanged: true, otherConfigurationChanged: false,
+        previous: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name },
+        next: { id: template.stages[0]!.id, name: stage.name }, promptDiff: { before, after },
+      }] });
+      expect(result.warnings).toContain("迁移后保持未启动，请手动启动流程。");
+    }
+    expect(snapshot(desk, task.id)).toEqual(original);
+  });
+
+  it("keeps stage actions independent of prompt diffs when reordering, editing, removing and adding stages", async () => {
+    const desk = await bootDesk();
+    const project = await createProject(desk, "混合迁移");
+    const stages = ["Move", "Rename", "Keep", "Remove"].map((name, position) => ({
+      name, position, kind: "human_only" as const, autoAdvance: false, promptTemplate: `${name} original`,
+    }));
+    const template = await createTemplate(desk, stages);
+    const task = await createTask(desk, project, "迁移预览", template.id);
+    const [move, rename, keep, remove] = stages.map((stage, i) => ({ ...stage, id: template.stages[i]!.id }));
+    await patchTemplate(desk, template.id, [
+      { ...remove!, name: "New", id: undefined, position: 0, promptTemplate: "New stage prompt" },
+      { ...rename!, name: "Renamed", autoAdvance: true }, keep!,
+      { ...move!, position: 3, autoAdvance: true, promptTemplate: "Move updated" },
+    ]);
+    expect(await previewTask(desk, task.id)).toMatchObject({ canMigrate: true, hasChanges: true, stageDiff: [
+      { action: "reordered", previous: { name: "Move", position: 0 }, next: { name: "Move", position: 3 },
+        configurationChanged: true, otherConfigurationChanged: true, promptDiff: { before: "Move original", after: "Move updated" } },
+      { action: "updated", previous: { name: "Rename" }, next: { name: "Renamed" }, configurationChanged: true, otherConfigurationChanged: true, promptDiff: null },
+      { action: "unchanged", previous: { name: "Keep" }, configurationChanged: false, otherConfigurationChanged: false, promptDiff: null },
+      { action: "removed", previous: { name: "Remove" }, next: null, promptDiff: null },
+      { action: "added", previous: null, next: { name: "New" }, promptDiff: null },
+    ] });
+  });
+
   it("previews and migrates a prompt-only change without resetting the send-back count", async () => {
     const desk = await bootDesk();
     const project = await createProject(desk, "Prompt migration");
@@ -241,7 +293,7 @@ describe("task template migration API", () => {
       planToken: preview.planToken, nextStage: { name: "需求 v2" }, warnings: ["The workflow will stay unstarted after migration. Start it manually."],
     });
     await patchTemplate(desk, template.id, [
-      { id: template.stages[0]!.id, name: "需求 v3", kind: "human_only", position: 0, promptTemplate: "需求", autoAdvance: true },
+      { id: template.stages[0]!.id, name: "需求 v2", kind: "human_only", position: 0, promptTemplate: "需求 v3 新提示词", autoAdvance: true },
       { id: template.stages[1]!.id, name: "验收", kind: "human_only", position: 1, promptTemplate: "验收", autoAdvance: true },
     ]);
     const before = snapshot(desk, task.id);
@@ -253,6 +305,7 @@ describe("task template migration API", () => {
     expect(englishConflict.status).toBe(409);
     expect(await englishConflict.json()).toMatchObject({ error: { code: "migration_stale_plan", message: "The preview expired because the template, task state, or unlock links changed. Preview again before confirming." } });
     expect(snapshot(desk, task.id)).toEqual(before);
+    expect(desk.session.creates).toHaveLength(0);
   });
 
   it("refuses completed tasks in preview and confirm", async () => {
@@ -276,6 +329,24 @@ describe("task template migration API", () => {
     const confirmed = await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration`, { planToken: "anything" });
     expect(confirmed.status).toBe(409);
     expect(await errorCode(confirmed)).toBe("migration_task_completed");
+  });
+
+  it("refuses closed tasks even after a prompt-only template update", async () => {
+    const desk = await bootDesk();
+    const project = await createProject(desk, "迁移项目");
+    const stage = { name: "Review", kind: "human_only" as const, position: 0, promptTemplate: "Old role", autoAdvance: false };
+    const template = await createTemplate(desk, [stage]);
+    const task = await createTask(desk, project, "已关闭任务", template.id);
+    expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/close`, { reason: "No longer needed", expectedRunId: null })).status).toBe(200);
+    await patchTemplate(desk, template.id, [{ ...stage, id: template.stages[0]!.id, promptTemplate: "New role" }]);
+    const before = snapshot(desk, task.id);
+    expect(await previewTask(desk, task.id)).toMatchObject({ canMigrate: false, hasChanges: true, planToken: null,
+      blockingReasons: [{ code: "migration_task_closed" }] });
+    const response = await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration`, { planToken: "not-a-plan" });
+    expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe("task_closed");
+    expect(snapshot(desk, task.id)).toEqual(before);
+    expect(desk.session.creates).toHaveLength(0);
   });
 
   it("opens migration only to admin REST and MCP, and proxies it from the CLI", async () => {

@@ -4,6 +4,8 @@
 
 A task takes a snapshot of its template when created. Saving a template does not update existing tasks; use explicit template migration where available.
 
+In the migration preview, expand **Stage prompt changed** on a matched stage to compare the original and updated prompts before confirming. An empty prompt is labeled **No stage prompt**. Confirming updates only this task's snapshot. Future runs use the new prompt, including when you send the task back to a delivered stage; migration itself does not rerun it.
+
 - [Send-back limits and guidance](#send-back)
 - [Paseo auto-archive](#auto-archive)
 - [Reusing a stage Agent](#reuse-stage-agent)
