@@ -9,20 +9,29 @@ import { hasDemoDataSegment } from "../server/data-dir.js";
 import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
 import { resolveListenHost } from "../server/url.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
+import { runAttachmentCommand } from "./folioctl.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const entry = path.join(root, "server/main.ts");
 const help = `用法：
+本机站点：
   folio start [--port <端口>] [--host <地址>] [--data-dir <目录>] [--foreground|-f]
   folio status [--data-dir <目录>]
   folio stop [--data-dir <目录>]
-  folio --version
-
 默认后台运行日常站点：http://127.0.0.1:47321
-默认数据目录：~/.folio/data（可用 FOLIO_HOME 或 DESK_DATA_DIR 覆盖）`;
+默认数据目录：~/.folio/data（可用 FOLIO_HOME 或 DESK_DATA_DIR 覆盖）
+
+附件传输（使用独立的服务地址和令牌，不依赖本机站点）：
+  folio attachment upload <taskId> <filePath> [--filename <name>] [--mime <type>]
+  folio attachment download <taskId> <attachmentId> [-o|--output <path>] [--force]
+  folio attachment --help
+兼容入口：folioctl upload / download
+
+  folio --version`;
 
 async function main(): Promise<number> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === "attachment") return runAttachmentCommand(args, "folio attachment");
   if (!command || ["help", "--help", "-h"].includes(command) || args.includes("--help") || args.includes("-h")) {
     console.log(help);
     return 0;

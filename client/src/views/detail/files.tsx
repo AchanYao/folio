@@ -29,11 +29,13 @@ export function FilesPanel({
   attachments,
   artifacts,
   onChanged,
+  readOnly = false,
 }: {
   taskId: string;
   attachments: AttachmentDto[];
   artifacts: ArtifactDto[];
   onChanged: () => void;
+  readOnly?: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -133,7 +135,7 @@ export function FilesPanel({
   return (
     <fieldset className="section" disabled={op.pending} aria-busy={op.pending}>
       <h3>{t("fileAttachments")}</h3>
-      <p className="tiny">{t("attachmentHelp")}</p>
+      {!readOnly && <><p className="tiny">{t("attachmentHelp")}</p>
       <label className={dragging ? "dropzone active" : "dropzone"} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
         <span>{t("dropFilesHereOrChoose")}</span>
         <input
@@ -147,7 +149,7 @@ export function FilesPanel({
             void upload(files);
           }}
         />
-      </label>
+      </label></>}
       {progress !== null ? <progress max={1} value={progress} aria-label={t("uploadProgress")} /> : null}
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       {attachments.length === 0 ? <p className="tiny">{t("noFileAttachmentsYet")}</p> : attachments.map((item) => {
@@ -174,7 +176,7 @@ export function FilesPanel({
             <div className="detail-actions">
               {preview ? <Button type="button" size="sm" variant="outline" onClick={() => void openAttachment(item.id, item.filename, true)}>{t("preview")}</Button> : null}
               <Button type="button" size="sm" variant="outline" onClick={() => void openAttachment(item.id, item.filename, false)}>{t("download")}</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void remove(item.id)}>{t("delete")}</Button>
+              {!readOnly && <Button type="button" size="sm" variant="ghost" onClick={() => void remove(item.id)}>{t("delete")}</Button>}
             </div>
           </article>
         );
@@ -188,11 +190,11 @@ export function FilesPanel({
           <div className="tiny">{artifact.createdBy} · {formatWhen(artifact.createdAt, language)}</div>
         </div>
       ))}
-      <form className="form-grid" onSubmit={addArtifact}>
+      {!readOnly && <form className="form-grid" onSubmit={addArtifact}>
         <Field label={t("artifactName")}><input value={label} onChange={(event) => setLabel(event.target.value)} /></Field>
         <Field label={t("uRLOrPath")}><input value={href} onChange={(event) => setHref(event.target.value)} /></Field>
         <Button type="submit" variant="outline" size="sm">{t("addExternalLink")}</Button>
-      </form>
+      </form>}
     </fieldset>
   );
 }

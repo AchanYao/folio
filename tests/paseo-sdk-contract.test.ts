@@ -8,6 +8,7 @@ import {
   ArchiveWorkspaceRequestSchema,
   CreateAgentRequestMessageSchema,
   FetchAgentsRequestMessageSchema,
+  FetchAgentTimelineRequestMessageSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
 } from "@getpaseo/protocol/messages";
@@ -23,6 +24,7 @@ import {
   ScheduleUpdateRequestSchema,
 } from "@getpaseo/protocol/schedule/rpc-schemas";
 import { openLiveSession, type DeskSession } from "../server/paseo/official.js";
+import { normalizeAgent } from "../server/paseo/normalize.js";
 import { truncateUtf16 } from "../server/domain/task-history.js";
 type Host = { url: string; inbound: Array<Record<string, unknown>>; close: () => Promise<void> };
 
@@ -36,6 +38,86 @@ afterEach(async () => {
 });
 
 describe("locked Paseo SDK wire contract", () => {
+  it.each(["matched", "unrelated", "rejected-start", "changed-turn", "archived"] as const)("correlates a submitted prompt with the live turn (%s)", async (kind) => {
+    const messageId = "reuse:run_contract:nonce";
+    const timestamp = "2026-11-25T00:00:00.000Z";
+    const daemon = await host(true, undefined, undefined, {
+      agent: { ...agentSnapshot(), status: "running", activeTurn: { turnId: kind === "changed-turn" ? "next" : "new", startedAt: timestamp },
+        ...(kind === "archived" ? { archivedAt: timestamp } : {}) },
+      entries: [{ provider: "omp", timestamp, seqStart: 1, seqEnd: 1, sourceSeqRanges: [{ startSeq: 1, endSeq: 1 }], collapsed: ["identity"],
+        ...(kind === "rejected-start" ? {} : { turnId: "new" }),
+        item: { type: "user_message", text: "test prompt", messageId, clientMessageId: kind === "unrelated" ? "other" : messageId } }],
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      await expect(session.matchPromptTurn("agt_contract", messageId, { kind: "active", turnId: "new" })).resolves.toBe(kind === "matched" ? "new" : null);
+      expect(FetchAgentTimelineRequestMessageSchema.parse(message(daemon.inbound, "fetch_agent_timeline_request")))
+        .toMatchObject({ agentId: "agt_contract", direction: "tail", wholeTurns: true });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it.each(["matched", "idle", "later-prompt", "later-rejected-prompt", "later-turn-event", "rejected-start", "changed-snapshot", "changed-error", "previous-turn"] as const)("attributes a terminal snapshot only to the latest admitted prompt (%s)", async (kind) => {
+    const messageId = "reuse:run_contract:nonce";
+    const timestamp = "2026-11-25T00:00:00.000Z";
+    const prompt = (seq: number, clientMessageId: string, turnId?: string) => ({
+      provider: "omp", timestamp, seqStart: seq, seqEnd: seq,
+      sourceSeqRanges: [{ startSeq: seq, endSeq: seq }], collapsed: ["identity"], turnId,
+      item: { type: "user_message", text: "test prompt", clientMessageId },
+    });
+    const snapshot = { ...agentSnapshot(), id: "agt_contract", status: kind === "idle" ? "idle" : "error", activeTurn: null, updatedAt: timestamp,
+      ...(kind === "idle" ? {} : { lastError: "429 quota" }) } as const;
+    const daemon = await host(true, undefined, undefined, {
+      agent: snapshot,
+      entries: [prompt(1, messageId, kind === "rejected-start" ? undefined : kind === "previous-turn" ? "old" : "new"),
+        ...(kind === "later-prompt" || kind === "later-rejected-prompt" ? [prompt(2, "unrelated", kind === "later-prompt" ? "later" : undefined)] : []),
+        ...(kind === "later-turn-event" ? [{ ...prompt(2, "unrelated", "later"), item: { type: "error", message: "429 on other turn" } }] : [])],
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const observed = normalizeAgent({ ...snapshot,
+        ...(kind === "changed-snapshot" ? { updatedAt: "2026-11-24T00:00:00.000Z" } : {}),
+        ...(kind === "changed-error" ? { lastError: "a different failure at the same timestamp" } : {}),
+      });
+      await expect(session.matchPromptTurn("agt_contract", messageId, { kind: "observed", previousTurnId: "old", snapshot: observed }))
+        .resolves.toBe(kind === "matched" || kind === "idle" ? "new" : null);
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("keeps only resumability from live closed snapshots, even when project is null", async () => {
+    const daemon = await host(true, undefined, (id) => ({
+      agent: id === "missing" ? null : {
+        ...agentSnapshot(), id, status: "closed", workspaceId: "ws_contract",
+        persistence: id === "no-persistence" ? null : { provider: "omp", sessionId: "private-session-handle" },
+        providerUnavailable: id === "provider-unavailable",
+      },
+      project: null,
+      error: id === "rejected" ? "Agent metadata lookup timed out in daemon storage" : null,
+    }));
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const live = await session.refreshAgent("resumable");
+      expect(live).toMatchObject({ status: "closed", workspaceId: "ws_contract", resumable: true });
+      expect(JSON.stringify(live)).not.toContain("private-session-handle");
+      await expect(session.refreshAgent("no-persistence")).resolves.toMatchObject({ resumable: false });
+      await expect(session.refreshAgent("provider-unavailable")).resolves.toMatchObject({ resumable: false });
+      await expect(session.refreshAgent("missing")).resolves.toBeNull();
+      await expect(session.refreshAgent("rejected")).rejects.toThrow("timed out in daemon storage");
+      expect(session.getConnectionState().status).toBe("connected");
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
   it.each(["complete", "more pages", "unexpected next cursor", "unexpected previous cursor", "oversized reply"] as const)("checks a single directory reply for Workspace archival (%s)", async (shape) => {
     const project = { projectKey: "project", projectName: "Contract", checkout: {
       cwd: "/work/app", isGit: false, currentBranch: null, remoteUrl: null, isPaseoOwnedWorktree: false, mainRepoRoot: null,
@@ -317,7 +399,7 @@ function message(inbound: Array<Record<string, unknown>>, type: string): Record<
 async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   entries: unknown[];
   pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
-}): Promise<Host> {
+}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }, timeline?: { agent: unknown; entries: unknown[] }): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -335,7 +417,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
               status: "server_info",
               protocolVersion: 1,
               serverId: "srv_folio_contract",
-              features: { agentConfigApply: allowApply, creationLifecycle: false, workspaceMultiplicity: true, backgroundWorkspaces: true },
+              features: { agentConfigApply: allowApply, creationLifecycle: false, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true },
             },
           },
         }));
@@ -374,6 +456,19 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
       if (inner.type === "fetch_agents_request" && directory) {
         const request = FetchAgentsRequestMessageSchema.parse(inner);
         reply({ type: "session", message: { type: "fetch_agents_response", payload: { requestId, ...directory(Boolean(request.page?.cursor)) } } });
+        return;
+      }
+      if (inner.type === "fetch_agent_request" && fetchOne) {
+        reply({ type: "session", message: { type: "fetch_agent_response", payload: { requestId, ...fetchOne(String(inner.agentId)) } } });
+        return;
+      }
+      if (inner.type === "fetch_agent_timeline_request" && timeline) {
+        const cursor = { epoch: "epoch", seq: 1 };
+        reply({ type: "session", message: { type: "fetch_agent_timeline_response", payload: {
+          requestId, agentId: inner.agentId, direction: "tail", projection: "projected", epoch: cursor.epoch,
+          window: { minSeq: 1, maxSeq: 1, nextSeq: 2 }, startCursor: cursor, endCursor: cursor,
+          reset: false, staleCursor: false, gap: false, hasOlder: false, hasNewer: false, error: null, ...timeline,
+        } } });
         return;
       }
       if (inner.type === "create_agent_request") {

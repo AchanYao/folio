@@ -11,6 +11,16 @@ import { TaskDetail } from "../client/src/views/detail.js";
 let view: Root | null = null;
 const request = api.request.bind(api);
 
+async function submitReject() {
+  const open = [...document.querySelectorAll("button")].find((button) => button.textContent === "打回重做");
+  expect(open).toBeDefined();
+  await act(async () => { open!.click(); });
+  const form = document.querySelector("form.reject-form");
+  expect(form).toBeInstanceOf(HTMLFormElement);
+  // These tests exercise the workspace refresh after form submission, not native validation.
+  await act(async () => { form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+}
+
 afterEach(() => {
   api.request = request;
   view?.unmount();
@@ -138,9 +148,9 @@ describe("task detail paseo workspace link", () => {
     expect(document.body.textContent).toContain("另一台");
   });
 
-  it("hides the old workspace as soon as retry is clicked and ignores a stale detail", async () => {
+  it("hides the old workspace while reject is pending and ignores a stale detail", async () => {
     const failed = workspace("ws_failed", "https://app.paseo.sh/h/srv_test/workspace/ws_failed");
-    const retried = workspace("ws_retry", "https://app.paseo.sh/h/srv_test/workspace/ws_retry");
+    const replacement = workspace("ws_new", "https://app.paseo.sh/h/srv_test/workspace/ws_new");
     let mode: "failed" | "stale" | "next" = "failed";
     let releasePost: () => void = () => {};
     let postStarted = false;
@@ -153,7 +163,7 @@ describe("task detail paseo workspace link", () => {
         mode = "next";
         return {};
       }
-      if (mode === "next") return failedPayload(retried);
+      if (mode === "next") return failedPayload(replacement);
       return failedPayload(failed);
     }) as typeof api.request;
     const host = document.createElement("div");
@@ -163,11 +173,7 @@ describe("task detail paseo workspace link", () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
-    const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "重试当前阶段");
-    expect(retry).toBeTruthy();
-    await act(async () => {
-      retry?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    await submitReject();
     expect(postStarted).toBe(true);
     expect(document.body.textContent).not.toContain("打开 Paseo Workspace");
     expect(document.querySelector("a")).toBeNull();
@@ -181,10 +187,10 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       releasePost();
     });
-    expect(document.querySelector("a")?.getAttribute("href")).toBe(retried.url);
+    expect(document.querySelector("a")?.getAttribute("href")).toBe(replacement.url);
   });
 
-  it("does not revive the old workspace when retry took effect but the response was lost", async () => {
+  it("does not revive the old workspace when reject took effect but the response was lost", async () => {
     const failed = workspace("ws_failed", "https://app.paseo.sh/h/srv_test/workspace/ws_failed");
     let posted = false;
     let detailAfterPost = false;
@@ -218,11 +224,7 @@ describe("task detail paseo workspace link", () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
-    const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "重试当前阶段");
-    await act(async () => {
-      retry?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await submitReject();
     expect(detailAfterPost).toBe(true);
     expect(document.querySelector("a")).toBeNull();
     await act(async () => {
@@ -232,7 +234,7 @@ describe("task detail paseo workspace link", () => {
     expect(document.body.textContent).toContain("操作失败");
   });
 
-  it("opens the workspace from the detail that follows a lost retry response", async () => {
+  it("opens the workspace from the detail that follows a lost reject response", async () => {
     const failed = workspace("ws_failed", "https://app.paseo.sh/h/srv_test/workspace/ws_failed");
     const next = workspace("ws_nuevo", "https://app.paseo.sh/h/srv_test/workspace/ws_nuevo");
     next.stageRunId = "run_2";
@@ -260,21 +262,18 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
-    const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "重试当前阶段");
-    await act(async () => {
-      retry?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    await submitReject();
     expect(document.querySelector("a")?.getAttribute("href")).toBe(next.url);
     expect(document.querySelector("a")?.getAttribute("href")).not.toBe(failed.url);
   });
 
-  it("restores the old workspace only when the detail after a failed retry is still that run", async () => {
+  it("restores the old workspace only when the detail after a failed reject is still that run", async () => {
     const failed = workspace("ws_failed", "https://app.paseo.sh/h/srv_test/workspace/ws_failed");
     let posted = false;
     api.request = (async (_path: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         posted = true;
-        throw new Error("rejected before retry");
+        throw new Error("reject not applied");
       }
       return failedPayload(failed);
     }) as typeof api.request;
@@ -284,10 +283,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
-    const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "重试当前阶段");
-    await act(async () => {
-      retry?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
+    await submitReject();
     expect(posted).toBe(true);
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
   });
@@ -322,7 +318,6 @@ function props(taskId: string, revision: number) {
   return {
     taskId,
     projects: [],
-    identities: [],
     connections: [],
     humanName: "负责人",
     revision,
@@ -348,8 +343,10 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     acceptanceCriteria: "",
     createdAt: "2026-11-28T00:00:00.000Z",
     updatedAt: "2026-11-28T00:00:00.000Z",
+    completedAt: null,
     templateId: "tpl_1",
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     currentStageId: "stg_1",
     currentRunId: "run_1",
@@ -359,6 +356,7 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     externalSourceId: null,
     autoRejectCount: 0,
     maxRejects: 3,
+    rejectLimitPrompt: "",
     autoRejectSourceStageId: null,
   };
   const stage: TaskStageDto = {

@@ -24,6 +24,27 @@ afterEach(async () => {
 });
 
 describe("human language workflow", () => {
+  it.each([
+    [4, "自动打回已达硬上限（4/4），需要人工通过或打回。", "Automatic send-backs have reached the hard limit (4/4); a human must approve or send back."],
+    [2, "此前因自动打回达到上限而挂起，仍需人工通过或打回。", "Previously paused at the automatic send-back limit; a human must still approve or send back."],
+  ] as const)("shows bilingual inbox copy for a parked task with %i send-backs", async (count, chinese, english) => {
+    const opened = desk = await boot();
+    const auth = await login(opened.app, opened.passphrase);
+    const projectId = await project(opened, auth, "Guardrail language");
+    const templateId = await template(opened, auth, [stage("Review", "human_only")]);
+    expect((await call(opened, auth, "PATCH", `/api/templates/${templateId}`, { body: { maxRejects: 2 } })).status).toBe(200);
+    const taskId = await task(opened, auth, projectId, "Parked review", templateId);
+    expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
+    const now = new Date().toISOString();
+    opened.store.updateTask(taskId, { auto_reject_count: count, updated_at: now });
+    opened.store.updateStageRun(opened.store.getTask(taskId)!.current_run_id!, { auto_reject_parked: 1, updated_at: now });
+
+    const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
+    expect(inboxItem(await en.json(), taskId)).toMatchObject({ detail: english, detailByLanguage: { "zh-CN": chinese, en: english } });
+    const zh = await call(opened, auth, "GET", "/api/inbox", { language: "zh-CN" });
+    expect(inboxItem(await zh.json(), taskId).detail).toBe(chinese);
+  });
+
   it("localizes expected_run_required and stale_run without changing status or code", async () => {
     const opened = desk = await boot();
     const auth = await login(opened.app, opened.passphrase);
@@ -151,13 +172,13 @@ describe("human language workflow", () => {
     const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
     expect(en.status).toBe(200);
     const enItem = inboxItem(await en.json(), taskId);
-    expect(enItem.detail).toBe(`Execution error: ${rawError}. Continue in Paseo, or approve, send back, or retry in Folio.`);
-    expect(enItem.detailByLanguage?.["zh-CN"]).toBe(`执行报错：${rawError}。可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。`);
+    expect(enItem.detail).toBe(`Execution error: ${rawError}. Continue in Paseo, or approve or send back in Folio.`);
+    expect(enItem.detailByLanguage?.["zh-CN"]).toBe(`执行报错：${rawError}。可以在 Paseo 里继续，或在 Folio 里通过或打回。`);
     expect(enItem.detailByLanguage?.en).toContain(rawError);
 
     const zh = await call(opened, auth, "GET", "/api/inbox", { language: "zh-CN" });
     const zhItem = inboxItem(await zh.json(), taskId);
-    expect(zhItem.detail).toBe(`执行报错：${rawError}。可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。`);
+    expect(zhItem.detail).toBe(`执行报错：${rawError}。可以在 Paseo 里继续，或在 Folio 里通过或打回。`);
     expect(zhItem.detailByLanguage?.["zh-CN"]).toBe(zhItem.detail);
 
     const legacy = await call(opened, auth, "GET", "/api/inbox", {});
@@ -179,6 +200,7 @@ describe("human language workflow", () => {
       opened.store.updateStageRun(runId, { status: "running", paseo_unreachable_at: now, paseo_unreachable_reason: `与 Paseo 通信中断：${reason}`, updated_at: now });
       const result = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
       const detail = inboxItem(await result.json(), taskId).detail;
+      expect(detail).toContain("Until then, you cannot approve or send back.");
       expect(detail).toContain(`(${expected})`);
       expect(detail).not.toContain("与 Paseo 通信中断：");
     }

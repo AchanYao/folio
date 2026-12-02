@@ -1,11 +1,11 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, notify } from "@/components/ui/feedback";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Server, X } from "lucide-react";
-import type { AgentIdentityDto, ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -13,6 +13,7 @@ import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
+import { pagePath, parsePagePath, type View } from "@/lib/page-route";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
@@ -23,12 +24,21 @@ import { Overview } from "./views/overview";
 import { Schedules } from "./views/schedules";
 import { Templates } from "./views/templates";
 
-type View = "overview" | "board" | "templates" | "events" | "schedules" | "agents";
-
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
+const onboardingStorageKey = "folio.onboarding.v1";
+type OnboardingResult = "completed" | "skipped";
+type CreateResult = { project: ProjectDto } | { taskId: string };
 
-function taskListKey(query: string, projectId: string, status: string, owner: string): string {
-  return `${query.trim()}\n${projectId}\n${status}\n${owner}`;
+function readOnboarding(): OnboardingResult | null {
+  try {
+    const saved = localStorage.getItem(onboardingStorageKey);
+    if (saved === "completed" || saved === "skipped") return saved;
+  } catch { /* Storage is optional. */ }
+  return null;
+}
+
+function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean): string {
+  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}`;
 }
 
 export function App() {
@@ -40,7 +50,33 @@ function SessionGate() {
   const [meta, setMeta] = useState<MetaDto | null>(null);
   const [bootError, setBootError] = useState(false);
   const [session, setSession] = useState<{ id: number; name: string } | null>(null);
+  // This browser preference outlives the login session, even without storage.
+  const [onboarding, setOnboarding] = useState(readOnboarding);
   const generation = useRef(0);
+
+  function finishOnboarding(result: OnboardingResult) {
+    if (onboarding) return;
+    const saved = readOnboarding();
+    if (saved) {
+      setOnboarding(saved);
+      return;
+    }
+    setOnboarding(result);
+    try { localStorage.setItem(onboardingStorageKey, result); } catch { /* Keep this page usable. */ }
+  }
+
+  useEffect(() => {
+    function syncOnboarding() {
+      const saved = readOnboarding();
+      if (saved) setOnboarding(saved);
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === onboardingStorageKey) syncOnboarding();
+    }
+    window.addEventListener("storage", onStorage);
+    syncOnboarding();
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const signIn = useCallback((csrf: string, name: string) => {
     api.csrf = csrf;
@@ -68,20 +104,26 @@ function SessionGate() {
 
   if (!meta) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
   if (!session) return <Login meta={meta} onIn={signIn} />;
-  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} />;
+  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} />;
 }
 
-function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string; onExpired: () => void }) {
+function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
+  meta: MetaDto;
+  humanName: string;
+  onExpired: () => void;
+  onboarding: OnboardingResult | null;
+  onFinishOnboarding: (result: OnboardingResult) => void;
+}) {
   const language = useLanguage();
   const t = useTranslator();
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<View>("overview");
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
+  const { view, taskId } = route;
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
-  const [owner, setOwner] = useState("");
+  const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
   const [revision, setRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -103,22 +145,45 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const { data: projects } = projectResource;
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
-  const identityResource = useResource<AgentIdentityDto>("/api/identities", "identities", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
   const needsTemplates = creating !== null || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
-  const { data: identities } = identityResource;
   const { data: tokens } = tokenResource;
   const { data: templates } = templateResource;
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const taskTriggerRef = useRef<HTMLElement | null>(null);
+  const onboardingTrigger = useRef<HTMLButtonElement | null>(null);
+  const returnFocusTaskRef = useRef<string | null>(null);
   const taskSeq = useRef(0);
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
   const composing = useRef(false);
+
+  useEffect(() => {
+    // Desk only mounts after authentication; leave the login URL untouched.
+    function syncRoute() {
+      const { pathname, search, hash } = window.location;
+      const next = parsePagePath(pathname);
+      if (next.pathname !== pathname) {
+        const url = next.pathname === "/" ? "/" : `${next.pathname}${search}${hash}`;
+        window.history.replaceState(window.history.state, "", url);
+      }
+      setRoute(next);
+    }
+    syncRoute();
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  function navigate(nextView: View, nextTaskId: string | null = null) {
+    const current = parsePagePath(window.location.pathname);
+    if (current.view === nextView && current.taskId === nextTaskId) return;
+    window.history.pushState(null, "", pagePath(nextView, nextTaskId));
+    setRoute(parsePagePath(window.location.pathname));
+  }
 
   useEffect(() => {
     if (query.trim() === debouncedQuery.trim()) return;
@@ -135,14 +200,13 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
-      const key = taskListKey(debouncedQuery, projectId, status, owner);
+      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
       if (announce) setTasksPhase("loading");
       const params = new URLSearchParams();
       if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
       if (projectId) params.set("projectId", projectId);
       if (status) params.set("status", status);
-      if (owner === "human") params.set("ownerType", "human");
-      if (owner && owner !== "human") params.set("ownerAgentKey", owner);
+      if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
         if (stop || seq !== taskSeq.current) return;
         tasksKeyRef.current = key;
@@ -171,7 +235,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
       stop = true;
       window.clearInterval(timer);
     };
-  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, owner, taskReload, view, taskId]);
+  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (!humanName) return;
@@ -245,10 +309,29 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
   const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
-  const taskListAligned = tasksFor === taskListKey(query, projectId, status, owner);
+  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting);
   const boardTasks = taskListAligned ? tasks : [];
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
+
+  useEffect(() => {
+    if (taskId) {
+      returnFocusTaskRef.current = taskId;
+      // On either return path, wait for refreshed results before restoring focus.
+      setTasksPhase("loading");
+      return;
+    }
+    if (view !== "board") {
+      returnFocusTaskRef.current = null;
+      return;
+    }
+    const id = returnFocusTaskRef.current;
+    if (!id || boardPhase === "loading") return;
+    returnFocusTaskRef.current = null;
+    const item = contentRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`);
+    const trigger = taskTriggerRef.current;
+    (item ?? (trigger?.isConnected ? trigger : searchRef.current))?.focus();
+  }, [view, taskId, boardPhase]);
 
   function clearQuery() {
     setQuery("");
@@ -259,44 +342,38 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
     clearQuery();
     setProjectId("");
     setStatus("");
-    setOwner("");
+    setOnlyWaiting(false);
   }
 
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
-    setOwner("");
+    setOnlyWaiting(false);
     setStatus(next);
-    setTaskId(null);
-    setView("board");
+    navigate("board");
     contentRef.current?.scrollTo({ top: 0 });
   }
 
   function openTask(id: string, trigger?: HTMLElement | null) {
     const focusTarget = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (focusTarget) taskTriggerRef.current = focusTarget;
-    setTaskId(id);
-    setView("board");
+    navigate("board", id);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
 
   function closeTask() {
-    const id = taskId;
-    setTaskId(null);
-    window.setTimeout(() => {
-      const card = id ? document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(id)}"]`) : null;
-      if (card) {
-        card.focus();
-        return;
-      }
-      taskTriggerRef.current?.focus();
-    }, 0);
+    navigate("board");
+  }
+
+  function showDoneHistory() {
+    setMode("list");
+    setStatus("done");
+    contentRef.current?.scrollTo({ top: 0 });
   }
 
   function showOnBoard() {
-    setView("board");
-    setTaskId(null);
+    navigate("board");
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
@@ -304,20 +381,19 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
   function showSearchOnBoard() {
     setProjectId("");
     setStatus("");
-    setOwner("");
+    setOnlyWaiting(false);
     showOnBoard();
   }
 
   function openSearchHit(id: string, trigger?: HTMLElement | null) {
     setProjectId("");
     setStatus("");
-    setOwner("");
+    setOnlyWaiting(false);
     openTask(id, trigger);
   }
 
   function go(next: View) {
-    setView(next);
-    if (next !== "board") setTaskId(null);
+    navigate(next);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
   }
@@ -376,9 +452,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
             <div className="manage-links"><p className="rail-heading">{t("manage")}</p>{managementLinks}</div>
             <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>{t("manage")}</span></button>
           </nav>
-          <div className="rail-foot">
-            <div>{humanName}</div>
-          </div>
         </aside>
         <section className="main">
           <header className="topbar">
@@ -452,7 +525,6 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
             <ResourceError label={t("hostConnections")} resource={connectionResource} />
             {view === "overview" ? <ResourceError label={t("backlog")} resource={inboxResource} /> : null}
             {view === "overview" && needsTemplates ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
-            {view === "board" || view === "agents" ? <ResourceError label={t("agentIdentity")} resource={identityResource} /> : null}
             {view === "agents" ? <ResourceError label={t("tokens")} resource={tokenResource} /> : null}
             {view === "overview" ? (
               <Overview
@@ -462,8 +534,15 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 onEditingChange={setEditingProject}
                 inbox={inbox}
                 connections={connections}
+                onboarding={!onboarding && projectResource.loaded ? {
+                  onCreate: (trigger) => {
+                    onboardingTrigger.current = trigger;
+                    setCreating(projects.length === 0 ? "project" : "task");
+                  },
+                  onSkip: () => onFinishOnboarding("skipped"),
+                } : undefined}
                 onOpenTask={openTask}
-                onOpenProject={(id) => { setProjectId(id); setView("board"); setTaskId(null); }}
+                onOpenProject={(id) => { setProjectId(id); showOnBoard(); }}
                 onOpenStatus={openFilteredStatus}
                 onOpenAgents={() => go("agents")}
                 onProjectDeleted={(id) => { if (projectId === id) setProjectId(""); }}
@@ -475,9 +554,7 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 key={taskId}
                 taskId={taskId}
                 projects={projects}
-                identities={identities}
                 connections={connections}
-                humanName={humanName}
                 revision={revision}
                 onChanged={() => setRevision((value) => value + 1)}
                 onClose={closeTask}
@@ -488,10 +565,9 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
               <Board
                 tasks={boardTasks}
                 projects={projects}
-                identities={identities}
                 projectId={projectId}
                 status={status}
-                owner={owner}
+                onlyWaiting={onlyWaiting}
                 query={query}
                 mode={mode}
                 activeId={taskId}
@@ -499,25 +575,25 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
                 error={boardError}
                 onProject={setProjectId}
                 onStatus={setStatus}
-                onOwner={setOwner}
+                onOnlyWaiting={setOnlyWaiting}
                 onMode={setMode}
+                onDoneHistory={showDoneHistory}
                 onOpen={openTask}
                 onClearQuery={clearQuery}
                 onClearFilters={clearFilters}
                 onRetry={() => setTaskReload((value) => value + 1)}
               />
             ) : null}
-            {view !== "overview" && view !== "board" ? <ChineseManagementBody>
-              {view === "templates" ? <Templates connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
+            {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
+              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
               {view === "schedules" ? <Schedules connections={connections} /> : null}
-              {view === "agents" ? <Agents connections={connections} identities={identities} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
             </ChineseManagementBody> : null}
           </div>
         </section>
       </div>
       <Dialog open={manageOpen} onOpenChange={setManageOpen} title={t("manage")} description={t("chooseAManagementPage")} onCloseAutoFocus={(event) => { event.preventDefault(); manageButton.current?.focus(); }}>
-        <div className="dialog-language"><LanguageSelect /></div>
         <nav className="manage-menu" aria-label={t("managementPages")}>{managementLinks}</nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>{t("cancel")}</Button>
       </Dialog>
       <Feedback />
@@ -527,15 +603,28 @@ function Desk({ meta, humanName, onExpired }: { meta: MetaDto; humanName: string
         templates={templates}
         templateResource={templateResource}
         connections={connections}
-        identities={identities}
         humanName={humanName}
         onClose={() => setCreating(null)}
+        onCloseAutoFocus={(event) => {
+          const trigger = onboardingTrigger.current;
+          onboardingTrigger.current = null;
+          if (!trigger?.isConnected) return;
+          event.preventDefault();
+          trigger.focus();
+        }}
         onRefresh={() => setRevision((value) => value + 1)}
-        onCreated={(id) => {
-          notify(id ? message("taskCreated") : message("projectCreated"));
+        onTaskSaved={() => onFinishOnboarding("completed")}
+        onCreated={(created) => {
+          if ("project" in created) {
+            const { project } = created;
+            projectResource.applyMutation((current) => [project, ...current.filter((item) => item.id !== project.id)]);
+            notify(message("projectCreated"));
+          } else {
+            notify(message("taskCreated"));
+            openTask(created.taskId);
+          }
           setCreating(null);
           setRevision((value) => value + 1);
-          if (id) openTask(id);
         }}
       />
     </div>
@@ -564,10 +653,11 @@ function CreateDialog({
   templates,
   templateResource,
   connections,
-  identities,
   humanName,
   onClose,
+  onCloseAutoFocus,
   onRefresh,
+  onTaskSaved,
   onCreated,
 }: {
   kind: "project" | "task" | null;
@@ -575,11 +665,12 @@ function CreateDialog({
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
-  identities: AgentIdentityDto[];
   humanName: string;
   onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
   onRefresh: () => void;
-  onCreated: (taskId?: string) => void;
+  onTaskSaved: () => void;
+  onCreated: (created: CreateResult) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -587,6 +678,7 @@ function CreateDialog({
   const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
   const [templateId, setTemplateId] = useState("");
   const [startNow, setStartNow] = useState(false);
+  const startHintId = useId();
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [projectConnection, setProjectConnection] = useState("");
@@ -648,7 +740,7 @@ function CreateDialog({
       if (kind === "project") {
         const template = String(form.get("defaultTemplateId") ?? "");
         const connection = String(form.get("defaultConnectionId") ?? "");
-        await api.request("/api/projects", {
+        const { project } = await api.request<{ project: ProjectDto }>("/api/projects", {
           method: "POST",
           body: JSON.stringify({
             name: form.get("name"),
@@ -660,15 +752,14 @@ function CreateDialog({
             maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
           }),
         });
-        onCreated();
+        onCreated({ project });
         return;
       }
       if (createdId) {
         await api.request(`/api/tasks/${createdId}/start`, { method: "POST", body: "{}" });
-        onCreated(createdId);
+        onCreated({ taskId: createdId });
         return;
       }
-      const ownerType = String(form.get("ownerType") ?? "human");
       const created = await api.request<{ task: TaskDto }>("/api/tasks", {
         method: "POST",
         body: JSON.stringify({
@@ -679,11 +770,10 @@ function CreateDialog({
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
           reviewerName: form.get("reviewerName") || humanName,
-          ownerType,
           ownerName: form.get("ownerName") || humanName,
-          ownerAgentKey: ownerType === "agent" ? form.get("ownerAgentKey") : undefined,
         }),
       });
+      if (created.task.id) onTaskSaved();
       if (startNow && templateId) {
         try {
           await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: "{}" });
@@ -694,7 +784,7 @@ function CreateDialog({
           return;
         }
       }
-      onCreated(created.task.id);
+      onCreated({ taskId: created.task.id });
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -704,7 +794,7 @@ function CreateDialog({
 
   const chosen = projects.find((item) => item.id === projectChoice);
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} description={kind === "task" ? t("createTaskHelp") : t("createProjectHelp")}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <div className="dialog-language"><LanguageSelect /></div>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
@@ -744,7 +834,7 @@ function CreateDialog({
             </Field>
             {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
-            <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
+            <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
           </>
         ) : (
           <>
@@ -766,34 +856,20 @@ function CreateDialog({
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
             <Field label={t("nextStep")}><input name="nextAction" /></Field>
             <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
             <Field label={t("reviewer")}><input name="reviewerName" defaultValue={humanName} /></Field>
-            <div className="split">
-              <Field label={t("ownerType")}>
-                <select name="ownerType" defaultValue="human">
-                  <option value="human">{t("human")}</option>
-                  <option value="agent">{t("agentIdentity")}</option>
-                </select>
-              </Field>
-              <Field label={t("personSName")}><input name="ownerName" defaultValue={humanName} /></Field>
-            </div>
-            {identities.length > 0 ? (
-              <Field label={t("ifOwnedByAnAgent")}>
-                <select name="ownerAgentKey" defaultValue={identities[0]?.agentKey}>
-                  {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
-                </select>
-              </Field>
-            ) : <p className="tiny">{t("noAgentIdentitiesYetYou")}</p>}
+            <Field label={t("owner")}><input name="ownerName" defaultValue={humanName} maxLength={40} /></Field>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
           <Button type="submit" disabled={submitting}>{createdId ? t("retryStartingWorkflow") : t("save")}</Button>
-          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated(createdId)}>{t("openTask")}</Button> : null}
+          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdId })}>{t("openTask")}</Button> : null}
         </div>
       </form>
     </Dialog>

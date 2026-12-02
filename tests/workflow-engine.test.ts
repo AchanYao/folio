@@ -361,6 +361,79 @@ describe("workflow engine", () => {
     expect(prompt).toContain("上游A");
   });
 
+  it("creates incoming blocks with upstream validation and filters the actual unmet dependencies", async () => {
+    const desk = await bootFlow(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "依赖项目", connection, 0);
+    const other = await makeProject(desk, auth, "其他项目", connection, 0);
+    const template = await makeTemplate(desk, auth, [stage("交付", "human_only", 0, []), stage("验收", "human_only", 1, [])]);
+    const a = await makeTask(desk, auth, project, "验收依赖 A", template, "in_progress");
+    const b = await makeTask(desk, auth, project, "前置 B", template);
+    const c = await makeTask(desk, auth, other, "前置 C", template);
+    const outside = await makeTask(desk, auth, other, "验收依赖 外部", template);
+    const [delivery, review] = (await load(desk, auth, b)).stages;
+    const ownStage = (await load(desk, auth, a)).stages[0]!.id;
+    const incoming = { targetTaskId: b, relation: "blocks", direction: "incoming", unlockStageId: delivery!.id };
+    async function add(id: string, body: unknown) {
+      const response = await json(desk, auth, "POST", `/api/tasks/${id}/links`, body);
+      return { status: response.status, ...(await response.json()) };
+    }
+    expect(await add(a, { ...incoming, unlockStageId: ownStage })).toMatchObject({ status: 400, error: { code: "bad_unlock_stage" } });
+    expect(await add(a, { ...incoming, targetTaskId: a })).toMatchObject({ status: 400, error: { code: "self_link" } });
+    const result = await add(a, incoming);
+    expect(result).toMatchObject({ status: 201, link: { sourceTaskId: b, targetTaskId: a, peer: { id: b }, satisfied: false,
+      unlockStageName: "交付", sourceStages: [{ id: delivery!.id, position: 0, name: "交付" }, { id: review!.id, position: 1, name: "验收" }] } });
+    expect(desk.store.getTask(a)?.workflow_state).toBe("idle");
+    expect(await add(a, incoming)).toMatchObject({ status: 409, error: { code: "duplicate_link" } });
+    expect(await add(b, { ...incoming, targetTaskId: a, unlockStageId: ownStage })).toMatchObject({ status: 400, error: { code: "link_cycle" } });
+    expect((await add(a, { targetTaskId: c, relation: "blocks", direction: "incoming" })).status).toBe(201);
+    expect((await add(outside, { targetTaskId: c, relation: "blocks", direction: "incoming" })).status).toBe(201);
+    for (const id of [a, b, outside]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const upstream = desk.store.getTask(b)!;
+    await desk.engine.approveStage(b, delivery!.id, { kind: "human", name: "测试" }, { summary: "已交付", expectedRunId: upstream.current_run_id });
+    expect(desk.store.getTask(b)?.status).not.toBe("done");
+    const list = await desk.app.request(`/api/tasks?workflowState=waiting_dependencies&projectId=${project}&status=in_progress&ownerType=human&q=${encodeURIComponent("验收依赖")}`, authed(auth));
+    expect(list.status).toBe(200);
+    const { tasks } = await list.json();
+    expect(tasks.map((task: { id: string; waitingOn: unknown }) => [task.id, task.waitingOn])).toEqual([[a, [{ taskId: c, title: "前置 C", unlockStageName: null }]]]);
+    const detail = await desk.app.request(`/api/tasks/${a}`, authed(auth));
+    expect((await detail.json()).links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceTaskId: b, satisfied: true }), expect.objectContaining({ sourceTaskId: c, satisfied: false }),
+    ]));
+    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_dependencies");
+    expect((await desk.app.request(`/api/tasks/${b}/stages`)).status).toBe(401);
+    const options = await desk.app.request(`/api/tasks/${b}/stages`, authed(auth));
+    expect(await options.json()).toEqual({ stages: [{ id: delivery!.id, position: 0, name: "交付" }, { id: review!.id, position: 1, name: "验收" }] });
+    const invalid = await desk.app.request("/api/tasks?workflowState=no-such-state", authed(auth));
+    expect(invalid.status).toBe(400);
+    expect((await invalid.json()).error.code).toBe("bad_workflow_state");
+  });
+
+  it("reports only active stage options and re-evaluates an existing dependency edited from either end", async () => {
+    const desk = await bootFlow(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "调整解锁", connection, 0);
+    const template = await makeTemplate(desk, auth, [stage("交付", "human_only", 0, []), stage("验收", "human_only", 1, []), stage("旧阶段", "human_only", 2, [])]);
+    const a = await makeTask(desk, auth, project, "下游", template);
+    const b = await makeTask(desk, auth, project, "上游", template);
+    const [delivery, review, archived] = (await load(desk, auth, b)).stages;
+    const created = await json(desk, auth, "POST", `/api/tasks/${b}/links`, { targetTaskId: a, relation: "blocks", unlockStageId: archived!.id });
+    const { link } = await created.json();
+    desk.store.db.prepare("UPDATE task_stages SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), archived!.id);
+    const response = await desk.app.request(`/api/tasks/${b}`, authed(auth));
+    expect((await response.json()).links).toMatchObject([{ unlockStageName: "旧阶段", satisfied: false, sourceStages: [{ id: delivery!.id }, { id: review!.id }] }]);
+    for (const id of [a, b]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    await desk.engine.approveStage(b, delivery!.id, { kind: "human", name: "测试" }, { summary: "已交付", expectedRunId: desk.store.getTask(b)!.current_run_id });
+    const reset = await json(desk, auth, "PATCH", `/api/tasks/${b}/links/${link.id}`, { unlockStageId: null });
+    expect((await reset.json()).link).toMatchObject({ unlockStageId: null, satisfied: false });
+    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_dependencies");
+    const changed = await json(desk, auth, "PATCH", `/api/tasks/${a}/links/${link.id}`, { unlockStageId: delivery!.id });
+    expect((await changed.json()).link).toMatchObject({ unlockStageId: delivery!.id, satisfied: true });
+    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_human");
+  });
+
   it("queues a second task until the running task leaves the concurrency slot", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
@@ -478,10 +551,11 @@ function stage(name: string, kind: "agent" | "human_only", position: number, pro
   };
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null, status?: "in_progress"): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", {
     projectId,
     title,
+    status,
     description: "把功能做完",
     acceptanceCriteria: "人能验收",
     ...(templateId ? { templateId } : {}),

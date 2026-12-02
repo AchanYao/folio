@@ -2,17 +2,21 @@ import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
-import { normalizeStageModels, type ModelCandidate, type StageKind } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
+import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
+import type { DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
 import type { AttachmentRow } from "./db.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
 import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
-import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
+import { requestLanguage } from "./i18n.js";
+import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
 import {
@@ -25,6 +29,8 @@ import {
 import {
   attachmentContentHeaders,
   AttachmentStorageError,
+  drainPendingAttachmentDeletes,
+  schedulePendingAttachmentDeleteDrain,
   type AttachmentStorage,
 } from "./storage/attachments.js";
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
@@ -32,6 +38,19 @@ import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js
 type Human = { kind: "human"; name: string };
 
 const MAX_MODEL_CANDIDATES = 16;
+
+function linkStages(store: DeskStore, taskId: string): LinkStageDto[] {
+  return store.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
+}
+
+export function presentHumanTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
+  const link = presentTaskLink(store, row, taskId);
+  if (row.relation === "blocks") {
+    link.satisfied = isBlockSatisfied(store, row);
+    link.sourceStages = linkStages(store, row.source_task_id);
+  }
+  return link;
+}
 
 export function mountWorkflowApi<E extends { Variables: object }>(
   app: Hono<E>,
@@ -67,8 +86,10 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: maxRejectsOf(body.maxRejects),
-      archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver") ?? 0,
-      archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete") ?? 0,
+      reject_limit_prompt: rejectLimitPromptOf(body.rejectLimitPrompt),
+      archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver") ?? 0,
+      archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete") ?? 0,
+      reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent") ?? 0,
       created_at: now,
       updated_at: now,
     };
@@ -91,7 +112,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const current = opts.store.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    const stages = body.stages === undefined ? undefined : parseStages(body.stages);
+    const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
     const effectiveStages = stages ?? opts.store.listWorkflowStages(id);
     const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
@@ -103,8 +124,10 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
       max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
-      archive_agent_on_stage_deliver: parseArchiveFlag(body, "archiveAgentOnStageDeliver"),
-      archive_workspace_on_workflow_complete: parseArchiveFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+      reject_limit_prompt: body.rejectLimitPrompt === undefined ? undefined : rejectLimitPromptOf(body.rejectLimitPrompt),
+      archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
+      archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
+      reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
       updated_at: new Date().toISOString(),
       stages,
     });
@@ -141,6 +164,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {
     human(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const comment = opts.store.getComment(c.req.param("commentId"));
     if (!comment || comment.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
     opts.store.deleteComment(comment.id);
@@ -152,6 +176,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const next = text(body.body, "评论", 1, 20000);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const updated = opts.store.updateTaskComment(task.id, c.req.param("commentId"), next, {
       id: newId("act"),
       task_id: task.id,
@@ -165,21 +190,32 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ comment: presentComment(updated) });
   });
 
+  app.get("/api/tasks/:id/stages", (c) => {
+    human(c);
+    const task = requireTask(opts.store, c.req.param("id"));
+    return c.json({ stages: linkStages(opts.store, task.id) });
+  });
+
   app.post("/api/tasks/:id/links", async (c) => {
     const actor = human(c);
     const task = requireTask(opts.store, c.req.param("id"));
     const body = await readJson(c);
-    const targetId = text(body.targetTaskId, "关联任务", 1, 80);
-    if (targetId === task.id) throw new HttpError(400, "self_link", "任务不能关联自己。");
-    if (!opts.store.getTask(targetId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
+    const peerId = text(body.targetTaskId, "关联任务", 1, 80);
+    if (peerId === task.id) throw new HttpError(400, "self_link", "任务不能关联自己。");
+    if (!opts.store.getTask(peerId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
     const relation = relationOf(text(body.relation, "关联类型", 1, 40));
-    const unlockStageId = unlockOf(opts.store, relation, task.id, body.unlockStageId);
-    if (relation === "blocks" && blocksWouldCycle(opts.store, task.id, targetId)) {
+    const { direction = "outgoing" } = body;
+    if (direction !== "outgoing" && (direction !== "incoming" || relation !== "blocks")) {
+      throw new HttpError(400, "bad_link_direction", "关联方向无效；只有阻塞关联支持反向添加。");
+    }
+    const [sourceId, targetId] = direction === "incoming" ? [peerId, task.id] : [task.id, peerId];
+    const unlockStageId = unlockOf(opts.store, relation, sourceId, body.unlockStageId);
+    if (relation === "blocks" && blocksWouldCycle(opts.store, sourceId, targetId)) {
       throw new HttpError(400, "link_cycle", "阻塞关联不能成环。");
     }
     const row = {
       id: newId("lnk"),
-      source_task_id: task.id,
+      source_task_id: sourceId,
       target_task_id: targetId,
       relation,
       unlock_stage_id: unlockStageId,
@@ -192,7 +228,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       if (isTaskLinkDuplicate(error)) throw new HttpError(409, "duplicate_link", "这条关联已经存在。");
       throw error;
     }
-    return c.json({ link: presentTaskLink(opts.store, row, task.id) }, 201);
+    return c.json({ link: presentHumanTaskLink(opts.store, row, task.id) }, 201);
   });
 
   app.delete("/api/tasks/:id/links/:linkId", async (c) => {
@@ -211,17 +247,21 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.patch("/api/tasks/:id/links/:linkId", async (c) => {
     human(c);
     const body = await readJson(c);
-    const relation = relationOf(text(body.relation, "关联类型", 1, 40));
     const task = requireTask(opts.store, c.req.param("id"));
     const current = opts.store.getTaskLink(c.req.param("linkId"));
     if (!current || (current.source_task_id !== task.id && current.target_task_id !== task.id)) {
       throw new HttpError(404, "not_found", "关联不存在。");
     }
+    const unlockOnly = body.relation === undefined && body.unlockStageId !== undefined;
+    const relation = unlockOnly ? current.relation : relationOf(text(body.relation, "关联类型", 1, 40));
+    if (unlockOnly && relation !== "blocks") {
+      throw new HttpError(400, "bad_unlock_stage", "只有阻塞关联可以指定解锁阶段。");
+    }
     const unlockStageId = unlockOf(
       opts.store,
       relation,
       current.source_task_id,
-      body.unlockStageId === undefined ? current.unlock_stage_id : body.unlockStageId,
+      body.unlockStageId === undefined ? (relation === current.relation ? current.unlock_stage_id : null) : body.unlockStageId,
     );
     if (relation === "blocks" && blocksWouldCycle(opts.store, current.source_task_id, current.target_task_id, current.id)) {
       throw new HttpError(400, "link_cycle", "阻塞关联不能成环。");
@@ -230,7 +270,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       const updated = opts.store.updateOwnedTaskLink(task.id, c.req.param("linkId"), relation, unlockStageId);
       if (!updated) throw new HttpError(404, "not_found", "关联不存在。");
       if (current.relation === "blocks" || updated.relation === "blocks") await opts.engine.wakeTasks([updated.target_task_id]);
-      return c.json({ link: presentTaskLink(opts.store, updated, task.id) });
+      return c.json({ link: presentHumanTaskLink(opts.store, updated, task.id) });
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (isTaskLinkDuplicate(error)) throw new HttpError(409, "duplicate_link", "这条关联已经存在。");
@@ -245,10 +285,24 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
+  app.post("/api/tasks/:id/template-migration/preview", (c) => {
+    human(c);
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined));
+  });
+
+  app.post("/api/tasks/:id/template-migration", async (c) => {
+    const actor = human(c);
+    const body = await readJson(c);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+  });
+
   app.post("/api/tasks/:id/stages/:stageId/approve", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
     const expectedRunId = requiredRunId(body.expectedRunId);
     await opts.engine.approveStage(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, { summary, expectedRunId });
@@ -258,8 +312,13 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/tasks/:id/stages/:stageId/reject", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
-    const expectedRunId = requiredRunId(body.expectedRunId);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
+    const expectedRunId = requiredRunId(body.expectedRunId);
+    const expectedUnreconciled = body.expectedUnreconciled;
+    if (expectedUnreconciled !== undefined && typeof expectedUnreconciled !== "boolean") {
+      throw new HttpError(400, "bad_field", "打回草稿的待对账状态需要是布尔值。");
+    }
     if (task.current_stage_id !== c.req.param("stageId")) {
       throw new HttpError(409, "not_current", "只能打回当前阶段。");
     }
@@ -267,7 +326,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       ? c.req.param("stageId")
       : text(body.targetStageId, "打回阶段", 1, 80);
     const reason = text(body.reason, "打回原因", 1, 4000);
-    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId });
+    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId, expectedUnreconciled });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
@@ -281,21 +340,14 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    const stage = opts.store.getTaskStage(c.req.param("stageId"));
+    assertTaskNotClosed(task);
+    const stage = opts.store.getActiveTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
     const patch = parseTaskStagePolicy(body);
     opts.store.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
     const saved = opts.store.getTaskStage(stage.id);
     if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
     return c.json({ stage: presentTaskStage(saved) });
-  });
-
-  app.post("/api/tasks/:id/retry", async (c) => {
-    const actor = human(c);
-    const body = await readJson(c);
-    const task = requireTask(opts.store, c.req.param("id"));
-    await opts.engine.retryStage(task.id, { kind: "human", name: actor.name }, retryStageOptions(body));
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
   app.get("/api/connections/:id/catalog", async (c) => {
@@ -314,6 +366,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/tasks/:id/attachments", async (c) => {
     const actor = human(c);
     const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
     let parsed;
     try {
       parsed = await parseStreamingUpload(c.req.raw);
@@ -346,11 +399,19 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 
   app.delete("/api/tasks/:id/attachments/:attId", async (c) => {
     human(c);
-    const task = requireTask(opts.store, c.req.param("id"));
-    const row = opts.store.getAttachment(c.req.param("attId"));
-    if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
-    if (row.storage_backend === opts.storage.backend) await opts.storage.delete(row.storage_key);
-    opts.store.deleteAttachment(row.id);
+    const cleanup = opts.store.transaction(() => {
+      const task = requireTask(opts.store, c.req.param("id"));
+      assertTaskNotClosed(task);
+      const row = opts.store.getAttachment(c.req.param("attId"));
+      if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
+      // Commit the visible deletion before touching storage: close must never observe a row
+      // whose bytes are already scheduled for irreversible deletion.
+      const activeBackend = row.storage_backend === opts.storage.backend;
+      if (activeBackend) opts.store.enqueuePendingAttachmentDelete(row.storage_backend, row.storage_key);
+      opts.store.deleteAttachment(row.id);
+      return activeBackend;
+    });
+    if (cleanup) await drainPendingAttachmentDeletes(opts.store, opts.storage);
     return c.json({ ok: true });
   });
 }
@@ -378,12 +439,16 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   return task;
 }
 
-export function parseStages(value: unknown): WorkflowStageInput[] {
+export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "bad_stages", "阶段需要是非空列表。");
   if (value.length > 30) throw new HttpError(400, "bad_stages", "阶段太多。");
   const stages = value.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_stages", "阶段格式不对。");
     const record = item as Record<string, unknown>;
+    const id = opts.preserveIds ? record.id : undefined;
+    if (id !== undefined && (typeof id !== "string" || !id.trim() || id.length > 80)) {
+      throw new HttpError(400, "bad_stages", "阶段 ID 格式不对。");
+    }
     const kind = stageKindOf(text(record.kind, "阶段类型", 1, 40));
     const position = record.position === undefined ? index : positionOf(record.position);
     if (kind === "delay") assertDelayHasNoExecutionConfig(record);
@@ -401,6 +466,7 @@ export function parseStages(value: unknown): WorkflowStageInput[] {
       for (const candidate of models.modelCandidates) assertProviderModelFormat(candidate.provider);
     }
     return {
+      ...(id ? { id } : {}),
       position,
       name: text(record.name, "阶段名", 1, 80),
       kind,
@@ -658,7 +724,7 @@ export function relationOf(value: string): "relates_to" | "blocks" | "parent_of"
   throw new HttpError(400, "bad_relation", "关联类型只能是 relates_to、blocks 或 parent_of。");
 }
 
-export function parseArchiveFlag(body: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete"): number | undefined {
+export function parseWorkflowFlag(body: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent"): number | undefined {
   const value = body[key];
   if (value === undefined) return undefined;
   if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${key} 必须是布尔值。`);
@@ -680,7 +746,7 @@ function allowAgentEditTaskOf(value: unknown): number {
 export function maxRejectsOf(value: unknown): number {
   if (value === undefined) return 3;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
-    throw new HttpError(400, "bad_field", "自动打回上限必须是 1 到 20 的整数。");
+    throw new HttpError(400, "bad_field", "打回提示阈值必须是 1 到 20 的整数。");
   }
   return value;
 }
@@ -693,9 +759,13 @@ function defaultRejectPositionOf(value: unknown): number | null {
   return value;
 }
 
+export function rejectLimitPromptOf(value: unknown): string {
+  return text(value ?? "", "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
+}
+
 function parseTaskStagePolicy(body: Record<string, unknown>): { allow_agent_edit_task: number } {
-  if (Object.hasOwn(body, "maxRejects") || Object.hasOwn(body, "defaultRejectPosition")) {
-    throw new HttpError(400, "bad_field", "打回上限和默认打回目标请在流程模板配置，不支持在任务内修改。");
+  if (["maxRejects", "defaultRejectPosition", "rejectLimitPrompt"].some((key) => Object.hasOwn(body, key))) {
+    throw new HttpError(400, "bad_field", "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。");
   }
   if (typeof body.allowAgentEditTask !== "boolean") {
     throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
@@ -716,7 +786,7 @@ export function unlockOf(store: DeskStore, relation: "relates_to" | "blocks" | "
   }
   if (relation !== "blocks") throw new HttpError(400, "bad_unlock_stage", "只有阻塞关联可以指定解锁阶段。");
   const id = text(value, "解锁阶段", 1, 80);
-  const stage = store.getTaskStage(id);
+  const stage = store.getActiveTaskStage(id);
   if (!stage || stage.task_id !== sourceTaskId) {
     throw new HttpError(400, "bad_unlock_stage", "解锁阶段必须属于上游任务。");
   }
@@ -741,6 +811,7 @@ async function compensateStoredObject(
     await opts.storage.delete(key);
   } catch (error) {
     opts.store.enqueuePendingAttachmentDelete(opts.storage.backend, key);
+    schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
 }
@@ -761,28 +832,6 @@ function requiredRunId(value: unknown): string | null {
   return text(value, "运行", 1, 80);
 }
 
-export function retryStageOptions(body: Record<string, unknown>): {
-  confirmUnreconciled?: boolean;
-  expectedRunId?: string | null;
-  expectedSpawnNonce?: string | null;
-} {
-  if (body.confirmUnreconciled !== undefined && typeof body.confirmUnreconciled !== "boolean") {
-    throw new HttpError(400, "bad_field", "confirmUnreconciled需要是布尔值。");
-  }
-  return {
-    confirmUnreconciled: body.confirmUnreconciled === true,
-    expectedRunId: boundRetryId(body, "expectedRunId", "运行"),
-    expectedSpawnNonce: boundRetryId(body, "expectedSpawnNonce", "spawnNonce"),
-  };
-}
-
-function boundRetryId(body: Record<string, unknown>, key: string, label: string): string | null | undefined {
-  if (!Object.prototype.hasOwnProperty.call(body, key)) return undefined;
-  const value = body[key];
-  if (value === null || value === "") return null;
-  return text(value, label, 1, 200);
-}
-
 export async function persistTaskAttachment(
   opts: { store: DeskStore; storage: AttachmentStorage },
   input: {
@@ -800,7 +849,11 @@ export async function persistTaskAttachment(
 ): Promise<AttachmentRow> {
   const filename = downloadName(input.filename);
   const mime = normalizeMime(input.mime);
-  if (input.stageRunId) assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
+  const assertWritable = () => {
+    if (input.stageRunId) assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
+    assertTaskNotClosed(requireTask(opts.store, input.taskId));
+  };
+  assertWritable();
   const id = newId("att");
   const key = opts.storage.objectKey(input.taskId, id);
   let saved;
@@ -812,14 +865,6 @@ export async function persistTaskAttachment(
   if (saved.sha256 !== input.sha256 || saved.size !== input.size) {
     await compensateStoredObject(opts, key);
     throw new HttpError(500, "internal", "附件校验失败。");
-  }
-  if (input.stageRunId) {
-    try {
-      assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
-    } catch (error) {
-      await compensateStoredObject(opts, key);
-      throw error;
-    }
   }
   const row: AttachmentRow = {
     id,
@@ -836,7 +881,10 @@ export async function persistTaskAttachment(
     created_at: new Date().toISOString(),
   };
   try {
-    opts.store.insertAttachment(row);
+    opts.store.transaction(() => {
+      assertWritable();
+      opts.store.insertAttachment(row);
+    });
   } catch (error) {
     await compensateStoredObject(opts, key);
     throw error;

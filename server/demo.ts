@@ -11,12 +11,6 @@ export function seedDemoIfEmpty(store: DeskStore): void {
   store.transaction(() => {
   const now = new Date().toISOString();
   const earlier = new Date(Date.now() - 1000 * 60 * 50).toISOString();
-  store.insertIdentity({
-    id: newId("idn"),
-    agent_key: "agt_demo_recorder",
-    display_name: "记录员",
-    created_at: now,
-  });
   const desk: string = newId("prj");
   const samples: string = newId("prj");
   store.insertProject({
@@ -40,9 +34,9 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     title: "核对空状态是否会假装有代理在线",
     description: "断开 Paseo 时，代理目录应该是干净的空状态，不能填示例会话。",
     status: "awaiting_review",
-    owner_type: "agent",
+    owner_type: "human",
     owner_name: "记录员",
-    owner_agent_key: "agt_demo_recorder",
+    owner_agent_key: null,
     reviewer_name: "负责人",
     next_action: "打开代理页，确认没有伪造的实时活动。",
     acceptance_criteria: "未连接时目录为空，并写明这不是实时心跳。人验收后才算完成。",
@@ -94,15 +88,15 @@ export function seedDemoIfEmpty(store: DeskStore): void {
   store.insertTask({
     id: newId("tsk"),
     project_id: desk,
-    title: "给记录员签发只读自己任务的令牌",
-    description: "令牌绑定代理身份。请求体里的角色字段不能把代理变成验收人。",
+    title: "给受信任的客户端签发管理令牌",
+    description: "命名客户端令牌可管理全局并代过纯人工阶段，操作以令牌名署名。",
     status: "ready",
-    owner_type: "agent",
+    owner_type: "human",
     owner_name: "记录员",
-    owner_agent_key: "agt_demo_recorder",
+    owner_agent_key: null,
     reviewer_name: "负责人",
-    next_action: "在代理页签发令牌，并用 CLI 读自己的任务。",
-    acceptance_criteria: "令牌不能把任务标成已完成。",
+    next_action: "在宿主机的令牌页查看权限说明，只向完全信任的客户端签发。",
+    acceptance_criteria: "令牌明文只显示一次；无流程任务仍只能由人验收。",
     created_at: earlier,
     updated_at: earlier,
   });
@@ -136,6 +130,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     acceptance_criteria: "界面上能看出这是示例，而不是写死的业务。",
     created_at: earlier,
     updated_at: earlier,
+    completed_at: earlier,
   });
   const standard = seedStandardWorkflowTemplate(store);
   const sourceId = newId("src");

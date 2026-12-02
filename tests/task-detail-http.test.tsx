@@ -10,7 +10,7 @@ import { api } from "../client/src/lib/api.js";
 import type { AcceptanceAction } from "../shared/types.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
-import { boot, cleanup, FakeSession } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession } from "./helpers.js";
 import { seedTaskDetail } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
@@ -21,6 +21,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -87,7 +88,10 @@ async function openDeskPage() {
     return new Response(data, { status });
   });
   await mount();
-  return { store: opened.store, tasks, requests, details };
+  return {
+    store: opened.store, tasks, requests, details,
+    request: (pathname: string, init?: RequestInit) => opened.app.request(`http://localhost${pathname}`, authed(auth, init)),
+  };
 }
 
 async function mount() {
@@ -110,6 +114,89 @@ async function click(find: () => HTMLElement | null | undefined) {
   await until(() => expect(find()).toBeTruthy());
   await act(async () => find()!.click());
 }
+
+async function selectOption(selector: string, value: string) {
+  const field = () => document.querySelector<HTMLSelectElement>(selector);
+  await until(() => expect([...field()?.options ?? []].map((option) => option.value)).toContain(value));
+  await act(async () => {
+    field()!.value = value;
+    field()!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("creates an incoming link, loads only the selected upstream stages, and edits the unlock point from both ends", async () => {
+  window.history.replaceState(null, "", "/tasks");
+  const { store, tasks, requests } = await openDeskPage();
+  await openBoardTask(tasks.idle);
+  await click(() => button("关联"));
+  await selectOption(".links-panel form select[name='relation']", "blocks_incoming");
+  const target = ".links-panel form select[required]";
+  // Hold the first real response until after the second upstream is selected.
+  const fetch = globalThis.fetch;
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const response = await fetch(path, init);
+    if (path === `/api/tasks/${tasks.human.id}/stages`) await gate;
+    return response;
+  });
+  await selectOption(target, tasks.human.id);
+  expect(button("添加关联")?.disabled).toBe(true);
+  await selectOption(target, tasks.middle.id);
+  const createUnlock = ".links-panel form select[name='unlockStageId']";
+  const stageId = store.listTaskStages(tasks.middle.id)[1]!.id;
+  await selectOption(createUnlock, stageId);
+  await act(async () => release());
+  expect(document.querySelector<HTMLSelectElement>(createUnlock)?.value).toBe(stageId);
+  await click(() => button("添加关联"));
+  await until(() => expect(button("关联 (1)")).toBeTruthy());
+  expect(store.getTask(tasks.idle.id)?.workflow_state).toBe("idle");
+  expect(requests).toContainEqual(expect.objectContaining({ method: "POST", status: 201,
+    body: { direction: "incoming", relation: "blocks", targetTaskId: tasks.middle.id, unlockStageId: stageId } }));
+  const edit = ".links-panel article select[name='unlockStageId']";
+  await selectOption(edit, "");
+  await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("整单完成解锁"));
+  await click(() => button(tasks.middle.title));
+  await click(() => button("关联 (1)"));
+  await selectOption(edit, stageId);
+  await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("交付「收尾」即解锁"));
+  await selectOption(".links-panel article select:not([name='unlockStageId'])", "relates_to");
+  await until(() => expect(document.querySelector(edit)).toBeNull());
+  await selectOption(".links-panel article select", "blocks");
+  await until(() => expect(document.querySelector<HTMLSelectElement>(edit)?.value).toBe(""));
+});
+
+it("finds waiting tasks in both views and explains only unmet dependencies without opening the Links tab", async () => {
+  window.history.replaceState(null, "", "/tasks");
+  const { store, tasks, requests } = await openDeskPage();
+  const target = tasks.waitingDependencies.id;
+  for (const [i, [source, stageId]] of ([[tasks.middle.id, tasks.middle.stageId], [tasks.auto.id, tasks.auto.stageId], [tasks.plainBacklog.id, null]] as const).entries()) {
+    store.insertTaskLink({ id: newId("lnk"), source_task_id: source, target_task_id: target, relation: "blocks", unlock_stage_id: stageId, created_by: "测试", created_at: new Date(i).toISOString() });
+  }
+  await click(() => document.querySelector(".toolbar button[aria-pressed='false']"));
+  const row = () => document.querySelector(`[data-task-id='${target}']`);
+  await until(() => expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收"));
+  expect(row()?.textContent).toContain("等 2 项");
+  expect(requests.some(({ pathname }) => pathname.includes("workflowState=waiting_dependencies"))).toBe(true);
+  expect(document.querySelectorAll(".task-card")).toHaveLength(1);
+  await click(() => button("列表"));
+  expect(row()?.tagName).toBe("TR");
+  expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收");
+  await click(() => row() as HTMLElement);
+  await until(() => expect(button("关联 (3)")).toBeTruthy());
+  const panel = document.querySelector(".decision-panel")!;
+  expect(panel.textContent).toContain("交付「人工验收」即解锁");
+  expect(panel.textContent).toContain("整单完成解锁");
+  expect(panel.textContent).not.toContain(tasks.auto.title);
+  await chooseLanguage("en", topbar());
+  expect(button("Links (3)")).toBeTruthy();
+  expect(panel.textContent).toContain("Unlocked when the task completes");
+  await click(() => button(tasks.middle.title));
+  await until(() => expect(window.location.pathname).toBe(`/tasks/${tasks.middle.id}`));
+  await click(() => button("Back to tasks"));
+  await until(() => expect(document.querySelectorAll(".list tbody tr")).toHaveLength(1));
+  await click(() => document.querySelector(".filter-bar .chip-remove"));
+  await until(() => expect(document.querySelectorAll(".list tbody tr").length).toBeGreaterThan(1));
+});
 
 const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
@@ -140,6 +227,97 @@ function openDialog(): HTMLElement {
   if (!node) throw new Error("Missing dialog");
   return node;
 }
+
+it("closes a live task with an honest Paseo notice and retains its history on reload", async () => {
+  const { tasks, details, requests } = await openDeskPage();
+  await click(() => document.querySelector<HTMLElement>(`[data-task-id="${tasks.unreachable.id}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>(".row-link")].find((item) => item.querySelector(".row-title")?.textContent === tasks.unreachable.title));
+  await click(() => button("关闭任务"));
+  expect(openDialog().textContent).toContain("不会自动停止外部 Paseo Agent");
+  const reason = openDialog().querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "第三方更新已覆盖需求");
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求"));
+  expect(requests).toContainEqual({ method: "POST", pathname: `/api/tasks/${tasks.unreachable.id}/close`, body: { expectedRunId: tasks.unreachable.runId, reason: "第三方更新已覆盖需求" }, status: 200 });
+  await mount();
+  await until(() => expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("已关闭"));
+  expect(details.get(`/api/tasks/${tasks.unreachable.id}`)?.acceptanceAction).toBeNull();
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("外部 Paseo Agent 未自动停止");
+  expect(button("关闭任务")).toBeUndefined();
+  expect(button("打回")).toBeUndefined();
+  expect(document.querySelector(".history-run")?.textContent).toContain("取消");
+  await chooseLanguage("en", topbar());
+  expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("Closed");
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求");
+});
+
+it("keeps existing comments read-only after close while allowing follow-up notes", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  const commentsPath = `/api/tasks/${id}/comments`;
+  const original = "立项记录 · Original scoping note";
+  await openBoardTask(tasks.unreachable);
+  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, original));
+  await click(() => button("发送评论"));
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  const commentPath = `${commentsPath}/${store.listComments(id).find((row) => row.body === original)!.id}`;
+  const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
+  expect(document.querySelectorAll(actions)).toHaveLength(2);
+
+  await click(() => button("关闭任务"));
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "立项评估无需做"));
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("立项评估无需做"));
+  await mount();
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  expect.soft(document.querySelectorAll(actions)).toHaveLength(0);
+
+  await expect.soft(api.request(commentPath, { method: "PATCH", body: JSON.stringify({ body: "changed after close" }) }))
+    .rejects.toMatchObject({ status: 409, code: "task_closed" });
+  await expect.soft(api.request(commentPath, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
+
+  const followUp = "补记 · Follow-up after closure";
+  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, followUp));
+  await click(() => button("发送评论"));
+  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(followUp));
+  expect(requests).toContainEqual({ method: "POST", pathname: commentsPath, body: { body: followUp }, status: 201 });
+  expect(store.listComments(id).map((comment) => comment.body)).toEqual(expect.arrayContaining([original, followUp]));
+});
+
+it("keeps old attachments visible and downloadable when a client tries to delete them after close", async () => {
+  const { tasks, request } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  const attachmentsPath = `/api/tasks/${id}/attachments`;
+  const filename = "closure-history.txt";
+  const content = "Original attachment bytes\n";
+  const form = new FormData();
+  form.set("file", new File([content], filename, { type: "text/plain" }));
+  const uploaded = await request(attachmentsPath, { method: "POST", body: form });
+  expect(uploaded.status).toBe(201);
+  const { attachment } = await uploaded.json();
+  const path = `${attachmentsPath}/${attachment.id}`;
+
+  await openBoardTask(tasks.unreachable);
+  await click(() => button("关闭任务"));
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "保留原始附件"));
+  await click(() => button("确认关闭"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("保留原始附件"));
+  await mount();
+  await click(() => button("附件与产物"));
+  await until(() => expect(document.querySelector(".file-row")?.textContent).toContain(filename));
+  const actions = [...document.querySelectorAll(".file-row button")].map((node) => node.textContent);
+  expect(actions).toContain("下载");
+  expect(actions).not.toContain("删除");
+
+  await expect.soft(api.request(path, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
+  const download = await request(path);
+  expect.soft(download.status).toBe(200);
+  expect.soft(await download.text()).toBe(content);
+  const reloaded = await (await request(`/api/tasks/${id}`)).json();
+  expect(reloaded.attachments).toContainEqual(attachment);
+});
 
 type DetailChrome = {
   tabs: string[];
@@ -197,6 +375,138 @@ async function openBoardTask(task: { id: string; title: string }) {
   await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(task.title));
 }
 
+const bodyDescription = "说明 Original brief\n\n  第二段 <plain text>\n" + "Identifier".repeat(240);
+const bodyCriteria = "验收 Original criteria\n1. 第一项\n2. 第二项";
+
+function detailBodySections() {
+  return [...document.querySelectorAll(".task-detail-body h3")]
+    .filter((heading) => ["说明", "验收标准", "Description", "Acceptance criteria"].includes(heading.textContent ?? ""))
+    .map((heading) => [heading.textContent, heading.nextElementSibling?.textContent]);
+}
+
+it("shows the original task body by default and omits blank fields", async () => {
+  const { store, tasks: { mixed, plainBacklog, idle, auto }, requests } = await openDeskPage();
+  const cases = [
+    [mixed, bodyDescription, bodyCriteria, [["说明", bodyDescription], ["验收标准", bodyCriteria]]],
+    [plainBacklog, bodyDescription, " \n ", [["说明", bodyDescription]]],
+    [idle, "", bodyCriteria, [["验收标准", bodyCriteria]]],
+    [auto, "\n\t", "", []],
+  ] as const;
+  for (const [task, description, acceptance_criteria, expected] of cases) {
+    store.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
+    await openBoardTask(task);
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("活动与评论");
+    expect(detailBodySections()).toEqual(expected);
+    expect(document.querySelector(".detail form [name='description']")).toBeNull();
+  }
+  expect(requests.every(({ method }) => method === "GET")).toBe(true);
+});
+
+it("updates the visible task body as soon as the properties edit is saved", async () => {
+  const { tasks: { mixed }, requests } = await openDeskPage();
+  await openBoardTask(mixed);
+  await click(() => button("属性"));
+  await click(() => button("编辑属性"));
+  await act(async () => {
+    setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='description']")!, bodyDescription);
+    setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='acceptanceCriteria']")!, bodyCriteria);
+  });
+  await click(() => button("保存修改"));
+  await until(() => expect(detailBodySections()).toEqual([["说明", bodyDescription], ["验收标准", bodyCriteria]]));
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("属性");
+  expect(requests.filter(({ method }) => method === "PATCH")).toEqual([
+    expect.objectContaining({ pathname: `/api/tasks/${mixed.id}`, status: 200, body: expect.objectContaining({
+      description: bodyDescription, acceptanceCriteria: bodyCriteria,
+    }) }),
+  ]);
+});
+
+it("keeps send-back count on failure, then refreshes and records a successful reset", async () => {
+  const { store, tasks: { human }, requests } = await openDeskPage();
+  const path = `/api/tasks/${human.id}/reject-count/reset`;
+  const reset = () => button("重置打回次数");
+  await openBoardTask(human);
+  expect(reset()).toBeUndefined();
+  store.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
+  await mount();
+  await until(() => expect(reset()?.parentElement?.textContent).toMatch(/打回次数：已用 2 次（提示阈值 \d+ \/ 硬上限 \d+）/));
+
+  const forward = fetch;
+  const gate = Promise.withResolvers<void>();
+  const failedReset = vi.fn(async () => {
+    await gate.promise;
+    return Response.json({ error: { message: "没有清零权限" } }, { status: 403 });
+  });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === path ? failedReset() : forward(url, init));
+  await click(reset);
+  expect(reset()?.disabled).toBe(true);
+  await click(reset);
+  expect(failedReset).toHaveBeenCalledTimes(1);
+  await act(async () => gate.resolve());
+  await until(() => expect(document.querySelector('.detail [role="alert"]')?.textContent).toBe("没有清零权限"));
+  expect(reset()?.disabled).toBe(false);
+  expect(store.getTask(human.id)?.auto_reject_count).toBe(2);
+
+  vi.stubGlobal("fetch", forward);
+  await click(reset);
+  await until(() => expect(reset()).toBeUndefined());
+  expect(document.querySelector(".console-top")?.textContent).toMatch(/打回次数：已用 0 次（提示阈值 \d+ \/ 硬上限 \d+）/);
+  expect(document.body.textContent).toContain("打回次数已重置");
+  expect(requests).toContainEqual({ method: "POST", pathname: path, body: {}, status: 200 });
+  expect(store.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));
+});
+
+it("returns focus to the edit-project delete entry when confirmation is cancelled", async () => {
+  const { requests } = await openDeskPage();
+  await click(() => document.querySelector<HTMLButtonElement>(".project-table .row-actions button"));
+  await click(() => button("删除项目"));
+  expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目");
+  expect(button("确认删除项目")).toBeDefined();
+  await click(() => button("取消"));
+  await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("编辑项目"));
+  await until(() => expect(document.activeElement).toBe(button("删除项目")));
+  expect(requests.some(({ method }) => method === "DELETE")).toBe(false);
+});
+
+it.each([false, true])("counts closed tasks in project deletion confirmation (mixed statuses: %s)", async (mixed) => {
+  const { request, requests, store } = await openDeskPage();
+  async function post<T>(pathname: string, body: object, status = 201): Promise<T> {
+    const response = await request(pathname, { method: "POST", body: JSON.stringify(body) });
+    expect(response.status).toBe(status);
+    return await response.json() as T;
+  }
+  const name = "Project deletion count";
+  const { project } = await post<{ project: { id: string } }>("/api/projects", { name });
+  const { task: closed } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: "Kept as history" });
+  await post(`/api/tasks/${closed.id}/close`, { reason: "No longer needed", expectedRunId: null }, 200);
+  expect(store.getTask(closed.id)?.status).toBe("closed");
+  const otherIds: string[] = [];
+  if (mixed) {
+    for (const status of ["backlog", "ready"] as const) {
+      const { task } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: `Other ${status}`, status });
+      otherIds.push(task.id);
+    }
+  }
+
+  await mount();
+  await click(() => {
+    const row = [...document.querySelectorAll(".project-table tbody tr")].find((item) => item.querySelector("td button")?.textContent === name);
+    return row?.querySelector<HTMLButtonElement>(mixed ? ".row-actions button:first-child" : ".row-actions button:last-child");
+  });
+  if (mixed) await click(() => button("删除项目"));
+  await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目"));
+  expect(openDialog().textContent).toContain(mixed ? "共包含 3 个任务" : "共包含 1 个任务");
+  await chooseLanguage("en", openDialog());
+  expect(openDialog().textContent).toContain(mixed ? "and its 3 task" : "and its 1 task");
+
+  const path = `/api/projects/${project.id}`;
+  expect(requests.some(({ method, pathname }) => method === "DELETE" && pathname === path)).toBe(false);
+  await click(() => button("Confirm project deletion"));
+  await until(() => expect(requests).toContainEqual({ method: "DELETE", pathname: path, body: null, status: 200 }));
+  expect(store.getProject(project.id)).toBeNull();
+  for (const id of [closed.id, ...otherIds]) expect(store.getTask(id)).toBeNull();
+});
+
 it("accepts an unstaged task from the inbox and saves only its new title without reopening it", async () => {
   const { store, tasks: { plain }, requests } = await openDeskPage();
   const path = `/api/tasks/${plain.id}`;
@@ -218,8 +528,9 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   expect(store.getTask(plain.id)).toMatchObject({ title, status: "done" });
   expect(statusBeforeSave).toBe("done");
 
-  await mount(); // A fresh app, not the form's local state.
-  await openBoardTask({ ...plain, title });
+  await mount(); // A fresh app at the same detail URL, not the form's local state.
+  await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(title));
+  expect(window.location.pathname).toBe(`/tasks/${plain.id}`);
   expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成");
   await click(() => button("属性"));
   expect(document.querySelector(".read-values")?.textContent).toContain("状态已完成");
@@ -306,6 +617,7 @@ it("does not offer acceptance when the server supplies no action, including auto
 it("switches the interface in place from the top bar without losing detail tabs or user text", async () => {
   const { store, tasks, requests } = await openDeskPage();
   const task = tasks.executionError;
+  store.updateTask(task.id, { acceptance_criteria: bodyCriteria, updated_at: new Date().toISOString() });
   await openBoardTask(task);
   await until(() => expect(document.querySelector(".decision-panel")).not.toBeNull());
   const runError = store.getStageRun(task.runId)?.error ?? "";
@@ -315,12 +627,14 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(comment);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][3]);
   await until(() => expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true"));
   expect(document.body.textContent).toContain(description);
   const chinese = detailChrome();
   expect(chinese.tabs).toEqual(["活动与评论", "附件与产物", "关联", "属性"]);
+  expect(document.body.textContent).not.toContain("流程任务由工作流引擎派发");
   const requestMark = requests.length;
 
   await chooseLanguage("en", topbar());
@@ -328,9 +642,11 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expectEnglishChrome();
   expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
+  expect(document.body.textContent).not.toContain("Manual dispatch to old sessions is unavailable");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  expect(detailBodySections()).toEqual([["Description", description], ["Acceptance criteria", bodyCriteria]]);
 
   await chooseLanguage("zh-CN", topbar());
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
@@ -338,6 +654,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
+  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][0]);
   expect(document.body.textContent).toContain(comment);
@@ -369,6 +686,7 @@ it("keeps comment and reject drafts while the interface language round-trips", a
   expect(button("Send back")).toBeTruthy();
   expect([...document.querySelectorAll(".reject-form .field-label")].some((node) => node.textContent?.trim().startsWith("Send-back reason"))).toBe(true);
   expect(button("重试当前阶段")).toBeUndefined();
+  expect(button("Retry current stage")).toBeUndefined();
 
   await chooseLanguage("zh-CN", topbar());
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe(rejectDraft);
@@ -404,6 +722,64 @@ it("renders every seeded workflow state in the selected language", async () => {
     expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
     expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
   }
+});
+
+it.each([
+  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "宿主机"], "宿主机与令牌"],
+  ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Hosts"], "Hosts and tokens"],
+] as const)("keeps the mobile Manage dialog for navigation only (%s)", async (language, manage, description, cancel, labels, hostsHeading) => {
+  localStorage.setItem("folio.interface-language", language);
+  window.history.replaceState(null, "", "/tasks");
+  await openDeskPage();
+  const toggle = () => document.querySelector<HTMLButtonElement>(".manage-toggle");
+  await click(toggle);
+  await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(manage));
+  const dialog = openDialog();
+  expect(dialog.textContent).toContain(description);
+  expect(dialog.querySelector(".language-select, [aria-label='界面语言'], [aria-label='Language']")).toBeNull();
+  expect([...dialog.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(labels);
+  await click(() => [...dialog.querySelectorAll("button")].find((node) => node.textContent === cancel));
+  expect(document.querySelector("[role='dialog']")).toBeNull();
+  expect(window.location.pathname).toBe("/tasks");
+
+  for (const [label, pathname, heading] of [
+    [labels[0], "/templates", "流程模板"],
+    [labels[1], "/events", "外部事件"],
+    [labels[2], "/schedules", "定时任务"],
+    [labels[3], "/hosts", hostsHeading],
+  ]) {
+    await click(toggle);
+    await click(() => openDialog().querySelector<HTMLButtonElement>(`nav button[aria-label='${label}']`));
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+    expect(window.location.pathname).toBe(pathname);
+    await until(() => expect(document.querySelector(".content h2")?.textContent).toBe(heading));
+  }
+});
+
+it("switches board headings, top-bar actions and mobile navigation from the top bar without writes", async () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  window.history.replaceState(null, "", "/tasks");
+  const { requests } = await openDeskPage();
+  const backlog = ".column[data-status='backlog'] header strong";
+  function expectBoardLabels(heading: string, actions: readonly string[], labels: readonly string[]) {
+    expect(document.querySelector(backlog)?.textContent).toBe(heading);
+    expect([...topbar().querySelectorAll(".topbar-actions button")].map((node) => node.textContent)).toEqual(actions);
+    expect([...document.querySelectorAll(".nav > button .nav-short, .manage-toggle .nav-label")].map((node) => node.textContent)).toEqual(labels);
+  }
+  await until(() => expectBoardLabels("待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]));
+  const requestMark = requests.length;
+
+  for (const [language, heading, topActions, labels] of [
+    ["en", "Backlog", ["New project", "New task", "Sign out"], ["Overview", "Tasks", "Manage"]],
+    ["zh-CN", "待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]],
+  ] as const) {
+    await chooseLanguage(language, topbar());
+    expectBoardLabels(heading, topActions, labels);
+    expect(localStorage.getItem("folio.interface-language")).toBe(language);
+    expect(window.location.pathname).toBe("/tasks");
+    expect(document.querySelector("[role='dialog']")).toBeNull();
+  }
+  expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
 });
 
 it("offers the language selector in the top bar and in both create dialogs", async () => {
@@ -443,6 +819,7 @@ it("keeps shared form tooltips in Chinese inside the out-of-scope management bod
   await click(() => document.querySelector(".manage-links button[aria-label='Workflow templates']"));
   await click(() => button("新建模板"));
   expect(document.querySelector(".content .req")?.getAttribute("title")).toBe("必填");
+  expect(document.querySelector("#reuse-stage-agent-label")?.textContent).toBe("Prefer reusing the stage Agent");
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
 });
 

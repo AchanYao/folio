@@ -1,0 +1,229 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ConnectionDto, TokenDto } from "../shared/types.js";
+import { App } from "../client/src/app.js";
+import { api } from "../client/src/lib/api.js";
+import { sampleAgent } from "./helpers.js";
+
+let root: Root | undefined;
+const oldName = "本机 mcp-cli";
+const primary = "bg-[hsl(var(--primary))]";
+const timestamp = new Date(Date.now() - 3 * 60_000).toISOString();
+async function mount({ connections = [], tokens = [] }: {
+  connections?: ConnectionDto[]; tokens?: TokenDto[];
+} = {}) {
+  window.history.replaceState(null, "", "/hosts");
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/meta") return Response.json({ demo: false });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    if (url === "/api/connections") return Response.json({ connections });
+    if (url === "/api/tokens") return init?.method === "POST"
+      ? Response.json({ secret: "fixture-one-time-secret" }, { status: 201 }) : Response.json({ tokens });
+    if (url === "/api/tokens/old") return Response.json({ ok: true });
+    if (url === "/api/connections/host" && init?.method === "PATCH") {
+      const { injectFolioMcp } = JSON.parse(String(init.body));
+      connections = connections.map((connection) => connection.id === "host" ? { ...connection, injectFolioMcp } : connection);
+      return Response.json({ connection: connections[0] });
+    }
+    if (url === "/api/connections/relay/test" || (url === "/api/connections/relay" && init?.method === "PATCH")) {
+      return Response.json({ ok: false, error: {
+        code: "connect_failed", message: "连接失败。", translations: {
+          "zh-CN": { message: "连接失败。", hint: "请核对端点。" },
+          en: { message: "Connection failed.", hint: "Check the endpoint." },
+        },
+      } }, { status: init?.method === "PATCH" ? 400 : 200 });
+    }
+    return Response.json({ [url.slice(5)]: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<App />));
+  return fetch;
+}
+
+const page = () => document.querySelector<HTMLElement>('.page-wrap:has([role="tablist"])')!;
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+const englishRisk = /manage all of Folio.*pass human-only stages.*only to clients you fully trust/i;
+const chineseRisk = /管理 Folio 全局.*代过纯人工阶段.*仅签发给完全信任的客户端/;
+const linkedDescription = (element: Element) => document.getElementById(element.getAttribute("aria-describedby") ?? "");
+const button = (label: string, within: ParentNode = page()) => [...within.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+async function click(label: string, within: ParentNode = page()) {
+  const item = button(label, within);
+  expect(item, label).toBeDefined();
+  await act(async () => item!.click());
+}
+async function select(item: HTMLSelectElement, value: string) {
+  await act(async () => { item.value = value; item.dispatchEvent(new Event("change", { bubbles: true })); });
+}
+const choose = (language: string, within: ParentNode = document) => select(within.querySelector<HTMLSelectElement>(".language-select")!, language);
+async function enter(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function submit(form: HTMLFormElement) {
+  await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+}
+function actions(form: HTMLFormElement, submitLabel: string) {
+  const save = button(submitLabel, form)!;
+  const cancel = button("Cancel", form)!;
+  expect(save.classList.contains(primary)).toBe(true);
+  expect(save.type).toBe("submit");
+  expect(cancel.type).toBe("button");
+  expect(cancel.classList.contains(primary)).toBe(false);
+  expect(cancel.parentElement).toBe(save.parentElement);
+  expect(save.nextElementSibling).toBe(cancel);
+}
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+  localStorage.clear();
+  api.csrf = null;
+  vi.unstubAllGlobals();
+});
+
+it("keeps one primary action for the current tab and tells an empty account how to start", async () => {
+  const fetch = await mount();
+  expect(page().textContent).toContain("No hosts yet.");
+  expect(button("+ Add host")?.classList.contains(primary)).toBe(true);
+  expect(button("New token")).toBeUndefined();
+  expect(page().textContent).not.toMatch(/WebSocket|relay pairing|mcp-cli/);
+  await click("+ Add host");
+  actions(dialog().querySelector("form")!, "Add host");
+  const name = dialog().querySelector("input")!;
+  expect(name.value).toBe("Paseo host");
+  await choose("zh-CN", dialog());
+  expect(name.value).toBe("Paseo 宿主机");
+  await enter(name, "开发主机");
+  await choose("en", dialog());
+  expect(name.value).toBe("开发主机");
+  await click("Cancel", dialog());
+  expect(dialog()).toBeNull();
+  await click("Tokens (0)");
+  expect(button("+ Add host")).toBeUndefined();
+  expect(button("New token")?.classList.contains(primary)).toBe(true);
+  expect(page().textContent).toContain("No tokens yet.");
+  expect(page().textContent).not.toMatch(englishRisk);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(chineseRisk);
+  await choose("en");
+  expect(page().textContent).not.toMatch(/legacy identities|task_worker/i);
+  await click("New token");
+  const form = page().querySelector("form")!;
+  actions(form, "Issue token");
+  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(englishRisk);
+  expect(form.querySelectorAll("input, select")).toHaveLength(1);
+  await enter(form.querySelector("input")!, "Cursor 本机");
+  await submit(form);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([["/api/tokens", { name: "Cursor 本机" }]]);
+  expect(fetch.mock.calls.some(([url]) => url === "/api/identities")).toBe(false);
+});
+
+it("keeps the warning localized, preserves drafts and token names, and clears the one-time token on close", async () => {
+  const fetch = await mount({ tokens: [{ id: "old", createdAt: timestamp, name: oldName, tokenPrefix: "desk_fixture", scope: "admin", canApproveHumanStages: true, revokedAt: null }] });
+  await click("Tokens (1)");
+  expect(page().textContent).toContain(oldName);
+  expect(page().textContent).not.toMatch(englishRisk);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(chineseRisk);
+  await choose("en");
+  expect(page().textContent).not.toMatch(/REST|HTTP MCP/);
+  expect(button("Revoke")?.closest(".token-row")).not.toBeNull();
+  expect(page().textContent).toContain("3 min ago");
+  await click("New token");
+  const form = page().querySelector("form")!;
+  actions(form, "Issue token");
+  expect(form.querySelector("select, input[type=checkbox]")).toBeNull();
+  expect(button("New token")).toBeUndefined();
+  const name = form.querySelector("input")!;
+  await choose("zh-CN");
+  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(chineseRisk);
+  expect(name.value).toBe("工作令牌");
+  expect(page().textContent).toContain("3 分钟前");
+  await enter(name, "我的 MCP 客户端");
+  await choose("en");
+  expect(name.value).toBe("我的 MCP 客户端");
+  await submit(form);
+  const write = fetch.mock.calls.find(([url, init]) => url === "/api/tokens" && init?.method === "POST")!;
+  expect(JSON.parse(String(write[1]?.body))).toEqual({ name: "我的 MCP 客户端" });
+  expect(dialog().textContent).toContain("fixture-one-time-secret");
+  expect(dialog().textContent).toContain("This token is shown only once");
+  await choose("zh-CN", dialog());
+  expect(dialog().textContent).toContain("令牌只显示这一次");
+  await click("关闭", dialog());
+  expect(document.body.textContent).not.toContain("fixture-one-time-secret");
+  expect(page().textContent).not.toMatch(chineseRisk);
+  expect(Object.values({ ...localStorage })).not.toContain("fixture-one-time-secret");
+  await click("吊销");
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url)).toEqual(["/api/tokens/old"]);
+});
+
+it("discloses the MCP injection consequence next to the switch only while it is off", async () => {
+  const fetch = await mount({ connections: [{
+    id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
+    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
+    connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [],
+  }] });
+  const injection = page().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const en = /newly created stage agents.*cannot deliver.*approve or send back.*in Folio/i;
+  const zh = /之后新建的阶段 Agent.*不能自行交付.*在 Folio 中通过或打回/;
+  expect(injection.checked).toBe(true);
+  expect(page().textContent).not.toMatch(en);
+  await choose("zh-CN");
+  expect(page().textContent).not.toMatch(zh);
+  await act(async () => injection.click());
+  expect(injection.checked).toBe(false);
+  expect(injection.closest("label")?.nextElementSibling?.textContent).toMatch(zh);
+  await choose("en");
+  expect(injection.closest("label")?.nextElementSibling?.textContent).toMatch(en);
+  await act(async () => injection.click());
+  expect(injection.checked).toBe(true);
+  expect(page().textContent).not.toMatch(en);
+  expect(fetch.mock.calls.filter(([url]) => url === "/api/connections/host")
+    .map(([, init]) => [init?.method, JSON.parse(String(init?.body))]))
+    .toEqual([["PATCH", { injectFolioMcp: false }], ["PATCH", { injectFolioMcp: true }]]);
+});
+
+it("re-renders stored host statuses and errors without a language-triggered API write", async () => {
+  const relay: ConnectionDto = {
+    id: "relay", name: "我的宿主机", url: "wss://relay.example", transport: "relay",
+    place: "中继 relay.example:443", placeText: { "zh-CN": "中继 relay.example:443", en: "Relay relay.example:443" },
+    hasPassword: false, hasRelayKey: true, watchEnabled: true, injectFolioMcp: true,
+    connection: "error", subscription: "none", freshness: "stale", observedAt: timestamp,
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
+    agents: [{ ...sampleAgent({ title: "用户会话" }), snapshot: "stale", execution: "unconfirmed", label: "快照已过期，执行是否还在无法确认" }],
+  };
+  const fetch = await mount({ connections: [relay,
+    { ...relay, id: "idle", name: "Idle host", connection: "idle" },
+    { ...relay, id: "previous", name: "Previous host", connection: "disconnected" },
+  ] });
+  const rows = [...page().querySelectorAll(".row-link")];
+  expect(rows.find((item) => item.textContent?.includes("Idle host"))?.textContent).toContain("Not connected");
+  expect(rows.find((item) => item.textContent?.includes("Previous host"))?.textContent).toContain("Disconnected");
+  expect(page().textContent).toContain("Relay relay.example:443");
+  expect(page().textContent).toContain("我的宿主机");
+  expect(page().textContent).toContain("用户会话");
+  expect(page().textContent).not.toMatch(/中继|无法确认/);
+  await click("Test connection");
+  expect(page().textContent).toContain("Connection failed. Check the endpoint.");
+  const injection = page().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => injection.click());
+  expect(injection.checked).toBe(true);
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method).length;
+  await choose("zh-CN");
+  expect(page().textContent).toContain("连接失败。 请核对端点。");
+  expect(page().textContent).toContain("快照已过期，执行是否还在无法确认");
+  expect(fetch.mock.calls.filter(([, init]) => init?.method)).toHaveLength(writes);
+});

@@ -1,17 +1,19 @@
+import { useRef } from "react";
 import { display, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_STATUSES, isTaskStatus, type AgentIdentityDto, type ProjectDto, type TaskDto } from "@shared/types";
+import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
-import { taskStatusHint, taskStatusLabel, workflowChip } from "@/lib/labels";
+import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
+
+const DONE_BOARD_PREVIEW_LIMIT = 5;
 
 export function Board({
   tasks,
   projects,
-  identities,
   projectId,
   status,
-  owner,
+  onlyWaiting,
   query,
   mode,
   activeId,
@@ -19,8 +21,9 @@ export function Board({
   error,
   onProject,
   onStatus,
-  onOwner,
+  onOnlyWaiting,
   onMode,
+  onDoneHistory,
   onOpen,
   onClearQuery,
   onClearFilters,
@@ -28,10 +31,9 @@ export function Board({
 }: {
   tasks: TaskDto[];
   projects: ProjectDto[];
-  identities: AgentIdentityDto[];
   projectId: string;
   status: string;
-  owner: string;
+  onlyWaiting: boolean;
   query: string;
   mode: "board" | "list";
   activeId: string | null;
@@ -39,8 +41,9 @@ export function Board({
   error: DisplayText | null;
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
-  onOwner: (owner: string) => void;
+  onOnlyWaiting: (waiting: boolean) => void;
   onMode: (mode: "board" | "list") => void;
+  onDoneHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
   onClearFilters: () => void;
@@ -48,13 +51,13 @@ export function Board({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const listModeButton = useRef<HTMLButtonElement>(null);
   const projectName = projects.find((project) => project.id === projectId)?.name;
-  const ownerName = owner === "human" ? t("human") : identities.find((identity) => identity.agentKey === owner)?.displayName;
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
-    owner ? { id: "owner", label: ownerName ?? t("owner"), clear: () => onOwner("") } : null,
+    onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
   const updating = phase === "loading" && tasks.length > 0;
@@ -64,14 +67,15 @@ export function Board({
       <header className="page-head">
         <div>
           <h2>{t("tasks")}</h2>
-          <p>{t("taskBoardHelp")}</p>
         </div>
         <div className="seg" role="group" aria-label={t("taskView")}>
           <button type="button" aria-pressed={mode === "board"} onClick={() => onMode("board")}>{t("board")}</button>
-          <button type="button" aria-pressed={mode === "list"} onClick={() => onMode("list")}>{t("list")}</button>
+          <button ref={listModeButton} type="button" aria-pressed={mode === "list"} onClick={() => onMode("list")}>{t("list")}</button>
         </div>
       </header>
       <div className="toolbar">
+        <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
+          aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
         <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -79,11 +83,6 @@ export function Board({
         <select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
           <option value="">{t("allStatuses")}</option>
           {TASK_STATUSES.map((item) => <option key={item} value={item}>{taskStatusLabel(item, language)}</option>)}
-        </select>
-        <select aria-label={t("owner")} value={owner} onChange={(event) => onOwner(event.target.value)}>
-          <option value="">{t("allOwners")}</option>
-          <option value="human">{t("human")}</option>
-          {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
         </select>
       </div>
       <div className="filter-bar">
@@ -94,7 +93,7 @@ export function Board({
             <span aria-hidden="true">×</span>
           </button>
         ))}
-        {filters.length > 1 ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
+        {filters.length > 1 || onlyWaiting ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
       </div>
       {error && tasks.length > 0 ? (
         <p className="note bad">{display(error, language)} <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button></p>
@@ -127,7 +126,7 @@ export function Board({
         </div>
       ) : mode === "list" ? (
         <div className="table-wrap">
-          <table className="list">
+          <table className="list task-list">
             <thead>
               <tr>
                 <th>{t("status")}</th>
@@ -169,8 +168,13 @@ export function Board({
         <div className="board" aria-busy={phase === "loading"}>
           {TASK_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
+            const preview = column === "done" ? items.sort((a, b) =>
+              (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt) ||
+              b.updatedAt.localeCompare(a.updatedAt),
+            ).slice(0, DONE_BOARD_PREVIEW_LIMIT) : items;
+            const hiddenCount = items.length - preview.length;
             return (
-              <section key={column} className="column" aria-label={taskStatusLabel(column, language)}>
+              <section key={column} className="column" data-status={column} aria-label={taskStatusLabel(column, language)}>
                 <header>
                   <strong>{taskStatusLabel(column, language)}</strong>
                   <span>{items.length}</span>
@@ -178,17 +182,24 @@ export function Board({
                 <p className="tiny">{taskStatusHint(column, language)}</p>
                 <div className="cards">
                   {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
-                  {items.map((task) => (
+                  {preview.map((task) => (
                     <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
                       <div className="task-card-top">
                         <span className="tiny">{task.projectName}</span>
                         <span className="tiny">{task.ownerName}</span>
                       </div>
                       <h3>{task.title}</h3>
-                      {task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
+                      {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
                       <TaskMarks task={task} />
                     </button>
                   ))}
+                  {hiddenCount > 0 ? (
+                    <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
+                      onClick={() => {
+                        onDoneHistory();
+                        listModeButton.current?.focus({ preventScroll: true });
+                      }}>{t("viewAllDone", hiddenCount)}</Button>
+                  ) : null}
                 </div>
               </section>
             );
@@ -202,15 +213,25 @@ export function Board({
 function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
-  const flow = workflowChip(task, language);
+  const waiting = task.workflowState === "waiting_dependencies";
+  const flow = workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
   const external = task.externalRef || (task.externalUrl ? t("external") : "");
+  const dependencies = waiting ? task.waitingOn : undefined;
+  const first = dependencies?.[0];
+  const count = dependencies?.length ?? 0;
   if (!project && !flow && !external && !task.linkCount) return null;
   return (
-    <div className="chips">
-      {project ? <span className="tiny">{task.projectName}</span> : null}
-      {flow ? <span className="chip" data-kind={task.workflowState}>{flow}</span> : null}
-      {external ? <span className="chip">{external}</span> : null}
-      {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
-    </div>
+    <>
+      <div className="chips">
+        {project ? <span className="tiny">{task.projectName}</span> : null}
+        {flow ? <span className="chip" data-kind={task.workflowState}>{flow}</span> : null}
+        {external ? <span className="chip">{external}</span> : null}
+        {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
+      </div>
+      {first && <p className="tiny waiting-summary">
+        {first.unlockStageName ? t("waitingOnStage", first.title, first.unlockStageName) : t("waitingOnTask", first.title)}
+        {count > 1 ? ` · ${t("waitingOnTotal", count)}` : null}
+      </p>}
+    </>
   );
 }

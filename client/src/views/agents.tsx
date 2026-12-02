@@ -1,14 +1,17 @@
 import { copyText, notify, usePending } from "@/components/ui/feedback";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { connectionLabel } from "@shared/liveness";
-import { SUGGESTED_DAEMON_URL, type AgentIdentityDto, type AgentViewDto, type ConnectionDto, type TokenDto } from "@shared/types";
+import type { ExecutionKind } from "@shared/liveness";
+import { SUGGESTED_DAEMON_URL, type AgentViewDto, type ConnectionDto, type ExplainedError, type TokenDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
-import { ApiError, api } from "@/lib/api";
+import { ConstraintField, Field } from "@/components/ui/field";
+import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
+import { errorText } from "@/lib/labels";
+import { LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 
 type Catalog = {
   providers: Array<{ id: string; label?: string; models: Array<{ id: string; label?: string }> }>;
@@ -18,27 +21,75 @@ type Catalog = {
 
 type Run = (action: () => Promise<void>) => Promise<void>;
 
+const connectionLabels: Record<ConnectionDto["connection"], MessageKey> = {
+  idle: "hostNotConnected", connecting: "hostConnecting", connected: "hostConnected",
+  disconnected: "hostDisconnected", disposed: "hostDisposed", error: "hostConnectionFailed",
+};
+
+const sessionLabels: Record<ExecutionKind, MessageKey> = {
+  none: "hostSessionNoSnapshot", running: "hostSessionRunning", idle: "hostSessionIdle",
+  finished_turn: "hostSessionFinished", permission: "hostSessionPermission", error: "hostSessionError",
+  closed: "hostSessionClosed", initializing: "hostSessionStarting", unconfirmed: "hostSessionUnconfirmed", unknown: "hostSessionUnknown",
+};
+
+function connectionErrorText(error: ExplainedError): DisplayText {
+  const full = ({ message, hint }: { message: string; hint?: string }) => hint ? `${message} ${hint}` : message;
+  return error.translations ? { "zh-CN": full(error.translations["zh-CN"]), en: full(error.translations.en) } : full(error);
+}
+
 export function Agents({
   connections,
-  identities,
   tokens,
   onChange,
 }: {
   connections: ConnectionDto[];
-  identities: AgentIdentityDto[];
   tokens: TokenDto[];
   onChange: () => void;
 }) {
+  const t = useTranslator();
+  const language = useLanguage();
+  const id = useId();
   const [tab, setTab] = useState<"hosts" | "tokens">("hosts");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState(connections[0]?.id ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const op = usePending();
   const busy = op.pending;
-  const [creating, setCreating] = useState<"identity" | "token" | null>(null);
+  const [creating, setCreating] = useState(false);
+  const mainAction = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const current = connections.find((item) => item.id === selected) ?? connections[0];
   const liveTokens = tokens.filter((token) => !token.revokedAt);
+
+  useLayoutEffect(() => {
+    if (creating || !restoreFocus.current) return;
+    mainAction.current?.focus();
+    restoreFocus.current = false;
+  }, [creating]);
+
+  function showTab(next: typeof tab) {
+    if (next === tab) return;
+    setTab(next);
+    setAdding(false);
+    setCreating(false);
+    setError(null);
+  }
+
+  function beginForm(next: boolean) {
+    setError(null);
+    setCreating(next);
+  }
+
+  function closeForm() {
+    restoreFocus.current = true;
+    beginForm(false);
+  }
+
+  function changeAdding(next: boolean) {
+    setError(null);
+    setAdding(next);
+  }
 
   async function run(action: () => Promise<void>) {
     if (!op.begin()) return;
@@ -47,9 +98,7 @@ export function Agents({
       await action();
       onChange();
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : "操作失败";
-      const hint = err instanceof ApiError ? err.hint : "";
-      setError(hint ? `${message} ${hint}` : message);
+      setError(errorText(err));
       onChange();
     } finally {
       op.end();
@@ -57,29 +106,22 @@ export function Agents({
   }
 
   return (
-    <div className="stack page-wrap wide">
+    <div className="stack page-wrap wide hosts-page">
       <header className="page-head">
-        <div>
-          <h2>宿主机与令牌</h2>
-          <p>这里管的是 Paseo 宿主机连接，不是某一个角色。令牌决定 Agent 能做任务还是能管整张台子。</p>
-        </div>
-        <Button type="button" onClick={() => setAdding(true)}>+ 添加宿主机</Button>
+        <h2>{t("hostsAndTokens")}</h2>
+        {tab === "hosts" ? <Button ref={mainAction} type="button" onClick={() => changeAdding(true)}>+ {t("addHost")}</Button>
+          : !creating && <Button ref={mainAction} type="button" disabled={busy} onClick={() => beginForm(true)}>{t("newToken")}</Button>}
       </header>
-      <div className="tabs" role="tablist" aria-label="宿主机分区">
-        <button type="button" role="tab" aria-selected={tab === "hosts"} onClick={() => setTab("hosts")}>Paseo 宿主机 ({connections.length})</button>
-        <button type="button" role="tab" aria-selected={tab === "tokens"} onClick={() => setTab("tokens")}>访问令牌与身份 ({liveTokens.length})</button>
+      <div className="tabs" role="tablist" aria-label={t("hostsSections")}>
+        <button type="button" role="tab" id={`${id}-hosts`} aria-controls={`${id}-host-panel`} aria-selected={tab === "hosts"} onClick={() => showTab("hosts")}>{t("hostsTab", connections.length)}</button>
+        <button type="button" role="tab" id={`${id}-tokens`} aria-controls={`${id}-token-panel`} aria-selected={tab === "tokens"} onClick={() => showTab("tokens")}>{t("tokensTab", liveTokens.length)}</button>
       </div>
-      {error ? <p className="note bad">{error}</p> : null}
+      {error && !adding ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {tab === "hosts" ? (
-        <div className="master" role="tabpanel">
+        <div className={current ? "master" : undefined} role="tabpanel" id={`${id}-host-panel`} aria-labelledby={`${id}-hosts`}>
+          {!current ? <div className="panel empty"><p>{t("noHosts")}</p></div> : <>
           <section className="panel">
-            <h3>宿主机</h3>
-            {connections.length === 0 ? (
-              <div className="empty">
-                <h2>还没有宿主机</h2>
-                <p>点右上角「+ 添加宿主机」。本机填实际的 WebSocket。{SUGGESTED_DAEMON_URL} 只是官方文档里的建议。其他设备先启用 relay，再把配对链接粘贴过来。</p>
-              </div>
-            ) : connections.map((connection) => {
+            {connections.map((connection) => {
               const active = connection.agents.filter(isActiveSession).length;
               const fresh = connection.freshness === "live" ? "live" : connection.connection === "error" ? "error" : "stale";
               return (
@@ -87,146 +129,113 @@ export function Agents({
                   <div className="chips">
                     <span className="status-dot" data-kind={fresh} aria-hidden="true" />
                     <strong>{connection.name}</strong>
-                    <span className="chip">{connection.transport === "relay" ? "中继" : "本机"}</span>
-                    {connection.injectFolioMcp ? null : <span className="chip" data-kind="stale">未注入 MCP</span>}
-                    <span className="chip" data-kind={fresh}>{connection.retrying ? `重连中 #${connection.retryAttempt}` : connectionLabel(connection.connection)}</span>
+                    <span className="chip">{t(connection.transport === "relay" ? "relay" : "local")}</span>
+                    {connection.injectFolioMcp ? null : <span className="chip" data-kind="stale">{t("hostNotInjecting")}</span>}
+                    <span className="chip" data-kind={fresh}>{connection.retrying ? t("hostRetryAttempt", connection.retryAttempt) : t(connectionLabels[connection.connection])}</span>
                   </div>
-                  <div className="tiny">{connection.place}</div>
-                  <div className="tiny">活跃 {active} / 共 {connection.agents.length}</div>
+                  <div className="tiny">{display(connection.placeText ?? connection.place, language)}</div>
+                  <div className="tiny">{t("hostSessionCounts", active, connection.agents.length)}</div>
                 </button>
               );
             })}
           </section>
           <section className="panel">
-            {current ? <ConnectionDetail key={current.id} connection={current} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} /> : (
-              <div className="empty">
-                <h2>还没有可看的宿主机</h2>
-                <p>点「+ 添加宿主机」。连上之后，这里只显示守护进程返回的模型和目录。</p>
-              </div>
-            )}
+            <ConnectionDetail key={current.id} connection={current} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} />
           </section>
+          </>}
         </div>
       ) : (
-        <div className="stack" role="tabpanel">
-          <section className="panel">
-            <h3>访问令牌</h3>
-            <p className="tiny">task_worker 只读写分给自己的任务。admin 可以走 REST 和 HTTP MCP 管项目、模板、流程和事件。代过纯人工终审必须单独打开。</p>
-            {!creating && <Button type="button" variant="outline" onClick={() => setCreating("token")}>新建令牌</Button>}
-            {creating === "token" && <fieldset disabled={busy}><TokenForm identities={identities} busy={busy} onIssue={(body) => run(async () => {
-              const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify(body) });
-              setCreating(null);
+        <div className="stack" role="tabpanel" id={`${id}-token-panel`} aria-labelledby={`${id}-tokens`}>
+          <section className="panel stack">
+            {creating ? <TokenForm busy={busy} onCancel={closeForm} onIssue={(name) => run(async () => {
+              const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
+              setCreating(false);
               setSecret(issued.secret);
-            })} /><Button type="button" variant="ghost" onClick={() => setCreating(null)}>取消</Button></fieldset>}
-            {liveTokens.map((token) => (
+            })} /> : null}
+            {liveTokens.length === 0 ? <p className="muted">{t("noTokens")}</p> : liveTokens.map((token) => (
               <div key={token.id} className="plain-row token-row">
                 <div className="chips">
                   <strong>{token.name}</strong>
-                  <span className="chip" data-kind={token.scope === "admin" ? "in_progress" : "live"}>{token.scope === "admin" ? "admin" : "task_worker"}</span>
-                  {token.canApproveHumanStages ? <span className="chip" data-kind="awaiting_review">可代过人工终审</span> : null}
                   <span className="mono">{token.tokenPrefix}…</span>
-                  <span className="tiny">{formatWhen(token.createdAt)}</span>
+                  <span className="tiny">{formatWhen(token.createdAt, language)}</span>
                 </div>
-                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => run(async () => { await api.request(`/api/tokens/${token.id}`, { method: "DELETE" }); notify("令牌已吊销"); })}>吊销</Button>
+                <Button type="button" size="sm" variant="ghost" aria-label={t("revokeNamedToken", token.name)} disabled={busy} onClick={() => run(async () => { await api.request(`/api/tokens/${token.id}`, { method: "DELETE" }); notify(message("tokenRevoked")); })}>{t("revokeToken")}</Button>
               </div>
             ))}
           </section>
-          <details className="panel">
-            <summary>传统身份</summary>
-            <p className="tiny">身份只用来把任务分给一个名字，并作为令牌的持有者。它不是 Paseo 里的角色模板。</p>
-            {!creating && <Button type="button" variant="outline" onClick={() => setCreating("identity")}>新建身份</Button>}
-            {creating === "identity" && <fieldset disabled={busy}><IdentityForm onCreate={(displayName) => run(async () => {
-              await api.request("/api/identities", { method: "POST", body: JSON.stringify({ displayName }) });
-              setCreating(null); notify("身份已建立");
-            })} /><Button type="button" variant="ghost" onClick={() => setCreating(null)}>取消</Button></fieldset>}
-            {identities.length === 0 ? <p className="muted">还没有身份。</p> : identities.map((identity) => (
-              <div key={identity.id} className="plain-row">
-                <strong>{identity.displayName}</strong>
-                <span className="mono">{identity.agentKey}</span>
-              </div>
-            ))}
-          </details>
         </div>
       )}
-      <Dialog open={adding} onOpenChange={(next) => { if (!busy) setAdding(next); }} title="添加宿主机" description="本机填 WebSocket。其他设备粘贴中继配对链接。密码可空。">
-        {error && <p className="note bad">{error}</p>}
-        <fieldset disabled={busy}><ConnectionForm onCreate={(body) => run(async () => {
+      <Dialog open={adding} onOpenChange={(next) => { if (!busy) changeAdding(next); }} title={t("addHost")} className="hosts-dialog" onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        mainAction.current?.focus();
+      }}>
+        <div className="dialog-language"><LanguageSelect /></div>
+        {error && <p className="note bad" role="alert">{display(error, language)}</p>}
+        <ConnectionForm busy={busy} onCancel={() => changeAdding(false)} onCreate={(body) => run(async () => {
           const { autoConnect, ...payload } = body;
           const created = await api.request<{ connection: ConnectionDto }>("/api/connections", { method: "POST", body: JSON.stringify(payload) });
           setSelected(created.connection.id);
           setAdding(false);
-          notify("宿主机已添加");
+          notify(message("hostAdded"));
           if (autoConnect) {
             await api.request(`/api/connections/${created.connection.id}/watch`, { method: "POST", body: "{}" });
           }
-        })} /><Button type="button" variant="ghost" onClick={() => setAdding(false)}>取消</Button></fieldset>
+        })} />
       </Dialog>
-      <Dialog open={Boolean(secret)} onOpenChange={(open) => { if (!open) setSecret(null); }} title="令牌只显示这一次" description="交给对应的 Agent 或 CLI。Folio 不会把它存进浏览器。">
+      <Dialog open={Boolean(secret)} onOpenChange={(open) => { if (!open) setSecret(null); }} title={t("tokenShownOnce")} description={t("tokenSaveHint")} className="hosts-dialog" onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        mainAction.current?.focus();
+      }}>
+        <div className="dialog-language"><LanguageSelect /></div>
         <p className="secret">{secret}</p>
-        <Button type="button" onClick={() => { if (secret) void copyText(secret); }}>复制</Button>
+        <div className="form-actions">
+          <Button type="button" onClick={() => { if (secret) void copyText(secret); }}>{t("copy")}</Button>
+          <Button type="button" variant="ghost" onClick={() => setSecret(null)}>{t("closeDialog")}</Button>
+        </div>
       </Dialog>
     </div>
   );
 }
 
 function TokenForm({
-  identities,
   busy,
+  onCancel,
   onIssue,
 }: {
-  identities: AgentIdentityDto[];
   busy: boolean;
-  onIssue: (body: { agentKey: string; name: string; scope: "task_worker" | "admin"; canApproveHumanStages: boolean }) => void;
+  onCancel: () => void;
+  onIssue: (name: string) => void;
 }) {
-  const [agentKey, setAgentKey] = useState(identities[0]?.agentKey ?? "");
-  const [name, setName] = useState("工作令牌");
-  const [scope, setScope] = useState<"task_worker" | "admin">("task_worker");
-  const [canApprove, setCanApprove] = useState(false);
-  useEffect(() => {
-    if (!agentKey && identities[0]) setAgentKey(identities[0].agentKey);
-  }, [agentKey, identities]);
-  if (identities.length === 0) return <p className="tiny">先在下面的传统身份里建一个持有者，再签发令牌。</p>;
+  const t = useTranslator();
+  const id = useId();
+  const [nameDraft, setNameDraft] = useState<string>();
+  const name = nameDraft ?? t("tokenDefaultName");
   return (
     <form className="form-grid form-narrow" onSubmit={(event: FormEvent) => {
       event.preventDefault();
-      onIssue({ agentKey, name, scope, canApproveHumanStages: scope === "admin" && canApprove });
+      onIssue(name);
     }}>
-      <div className="split">
-        <Field label="持有身份">
-          <select value={agentKey} onChange={(event) => setAgentKey(event.target.value)}>
-            {identities.map((identity) => <option key={identity.agentKey} value={identity.agentKey}>{identity.displayName}</option>)}
-          </select>
-        </Field>
-        <Field label="令牌名"><input value={name} onChange={(event) => setName(event.target.value)} /></Field>
-      </div>
-      <Field label="作用域">
-        <select value={scope} onChange={(event) => setScope(event.target.value as "task_worker" | "admin")}>
-          <option value="task_worker">task_worker · 只读写自身任务</option>
-          <option value="admin">admin · 管家全功能，含 REST 与 HTTP MCP</option>
-        </select>
-      </Field>
-      {scope === "admin" ? (
-        <label className="tiny">
-          <input type="checkbox" checked={canApprove} onChange={(event) => setCanApprove(event.target.checked)} />
-          允许代过纯人工终审阶段。默认关闭。没打开时，admin 也不能代替人点过 human_only。
-        </label>
-      ) : null}
-      <Button type="submit" disabled={busy}>签发令牌</Button>
+      <fieldset className="form-grid" disabled={busy} aria-describedby={`${id}-risk`}>
+        <p className="note" id={`${id}-risk`}>{t("clientTokenRisk")}</p>
+        <ConstraintField label={t("tokenName")}><input autoFocus required maxLength={40} value={name} onChange={(event) => setNameDraft(event.target.value)} /></ConstraintField>
+        <FormActions submit={t("issueToken")} onCancel={onCancel} />
+      </fieldset>
     </form>
   );
 }
 
-function IdentityForm({ onCreate }: { onCreate: (displayName: string) => void }) {
-  const [displayName, setDisplayName] = useState("");
-  return (
-    <form className="form-grid form-narrow" onSubmit={(event: FormEvent) => { event.preventDefault(); onCreate(displayName); }}>
-      <Field label="新的身份"><input value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></Field>
-      <Button type="submit" variant="outline" size="sm">建立身份</Button>
-    </form>
-  );
+function FormActions({ submit, onCancel }: { submit: string; onCancel: () => void }) {
+  const t = useTranslator();
+  return <div className="form-actions">
+    <Button type="submit">{submit}</Button>
+    <Button type="button" variant="ghost" onClick={onCancel}>{t("cancel")}</Button>
+  </div>;
 }
 
-function ConnectionForm({ onCreate }: { onCreate: (body: { name: string; url: string; password?: string; autoConnect: boolean }) => void }) {
-  const [name, setName] = useState("一台 Paseo");
+function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel: () => void; onCreate: (body: { name: string; url: string; password?: string; autoConnect: boolean }) => void }) {
+  const t = useTranslator();
+  const [nameDraft, setNameDraft] = useState<string>();
+  const name = nameDraft ?? t("hostDefaultName");
   const [url, setUrl] = useState("");
   const [password, setPassword] = useState("");
   const [autoConnect, setAutoConnect] = useState(true);
@@ -234,18 +243,19 @@ function ConnectionForm({ onCreate }: { onCreate: (body: { name: string; url: st
     <form className="form-grid" onSubmit={(event: FormEvent) => {
       event.preventDefault();
       onCreate({ name, url, password: password || undefined, autoConnect });
-
     }}>
-      <Field label="名称"><input value={name} onChange={(event) => setName(event.target.value)} /></Field>
-      <Field label="守护进程密码，可空"><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" /></Field>
-      <Field label="本机地址或中继配对链接">
-        <textarea value={url} rows={3} onChange={(event) => setUrl(event.target.value)} placeholder={"本机：ws://127.0.0.1:6767/ws\n其他设备：粘贴配对链接"} />
-      </Field>
-      <label className="tiny">
-        <input type="checkbox" checked={autoConnect} onChange={(event) => setAutoConnect(event.target.checked)} />
-        添加后立即连接（断线自动退避重连，最长间隔 60 秒）
-      </label>
-      <Button type="submit" variant="outline">添加宿主机</Button>
+      <fieldset className="form-grid" disabled={busy}>
+        <Field label={t("name")}><input value={name} onChange={(event) => setNameDraft(event.target.value)} /></Field>
+        <Field label={t("hostEndpoint")}>
+          <textarea value={url} rows={3} onChange={(event) => setUrl(event.target.value)} placeholder={t("hostEndpointExample", SUGGESTED_DAEMON_URL)} />
+        </Field>
+        <Field label={t("hostPassword")}><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" /></Field>
+        <label className="choice">
+          <input type="checkbox" checked={autoConnect} onChange={(event) => setAutoConnect(event.target.checked)} />
+          {t("connectAfterAdding")}
+        </label>
+        <FormActions submit={t("addHost")} onCancel={onCancel} />
+      </fieldset>
     </form>
   );
 }
@@ -263,11 +273,14 @@ function ConnectionDetail({
   onDelete: () => void;
   onRefresh: () => void;
 }) {
-  const [result, setResult] = useState<string | null>(null);
+  const t = useTranslator();
+  const language = useLanguage();
+  const [result, setResult] = useState<{ ok: boolean; text: DisplayText } | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [inject, setInject] = useState(connection.injectFolioMcp);
   const [pending, setPending] = useState(false);
-  const [toggleError, setToggleError] = useState<string | null>(null);
+  const [toggleError, setToggleError] = useState<DisplayText | null>(null);
+  const injectHintId = useId();
   const catalogTicket = useRef(0);
   useEffect(() => {
     setInject(connection.injectFolioMcp);
@@ -284,13 +297,11 @@ function ConnectionDetail({
         body: JSON.stringify({ injectFolioMcp: next }),
       });
       setInject(saved.connection.injectFolioMcp);
-      notify("MCP 注入设置已保存");
+      notify(message("hostInjectSaved"));
       onRefresh();
     } catch (err) {
       setInject(previous);
-      const message = err instanceof ApiError ? err.message : "保存失败";
-      const hint = err instanceof ApiError && err.hint ? err.hint : "";
-      setToggleError(hint ? `${message} ${hint}` : message);
+      setToggleError(errorText(err));
     } finally {
       setPending(false);
     }
@@ -302,23 +313,25 @@ function ConnectionDetail({
         <div>
           <div className="chips">
             <strong className="host-name">{connection.name}</strong>
-            <span className="chip">{connection.transport === "relay" ? "中继" : "本机"}</span>
-            {inject ? null : <span className="chip" data-kind="stale">未注入 MCP</span>}
+            <span className="chip">{t(connection.transport === "relay" ? "relay" : "local")}</span>
+            {inject ? null : <span className="chip" data-kind="stale">{t("hostNotInjecting")}</span>}
             <span className="chip" data-kind={connection.freshness === "live" ? "live" : "stale"}>
-              {connection.freshness === "live" ? "在线" : connection.retrying ? `自动重连中（第 ${connection.retryAttempt} 次）` : connection.freshness === "stale" ? "离线快照" : "未连接"}
+              {connection.retrying && connection.freshness !== "live" ? t("hostRetryAttempt", connection.retryAttempt)
+                : t(connection.freshness === "live" ? "online" : connection.freshness === "stale" ? "hostStale" : "hostNotConnected")}
             </span>
           </div>
-          <p className="tiny break">{connection.place}</p>
+          <p className="tiny break">{display(connection.placeText ?? connection.place, language)}</p>
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" disabled={busy} onClick={() => onRun(async () => {
-            const tested = await api.request<{ ok: boolean; agentCount?: number; error?: { message: string; hint: string } }>(`/api/connections/${connection.id}/test`, { method: "POST" });
-            setResult(tested.ok ? `测试成功，读到 ${tested.agentCount ?? 0} 个会话。` : `${tested.error?.message ?? "测试失败"} ${tested.error?.hint ?? ""}`);
-          })}>测试连接</Button>
+            const tested = await api.request<{ ok: true; agentCount: number } | { ok: false; error: ExplainedError }>(`/api/connections/${connection.id}/test`, { method: "POST" });
+            setResult({ ok: tested.ok, text: tested.ok ? message("hostTestPassed", tested.agentCount)
+              : connectionErrorText(tested.error) });
+          })}>{t("hostTest")}</Button>
           {connection.watchEnabled ? (
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => onRun(() => api.request(`/api/connections/${connection.id}/unwatch`, { method: "POST" }).then(() => notify("已提交断开连接请求")))}>断开连接</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => onRun(() => api.request(`/api/connections/${connection.id}/unwatch`, { method: "POST" }).then(() => notify(message("hostDisconnectRequested"))))}>{t("hostDisconnect")}</Button>
           ) : (
-            <Button type="button" disabled={busy} onClick={() => onRun(() => api.request(`/api/connections/${connection.id}/watch`, { method: "POST" }).then(() => notify("已提交连接请求")))}>连接</Button>
+            <Button type="button" disabled={busy} onClick={() => onRun(() => api.request(`/api/connections/${connection.id}/watch`, { method: "POST" }).then(() => notify(message("hostConnectRequested"))))}>{t("hostConnect")}</Button>
           )}
           <Button type="button" variant="outline" disabled={busy} onClick={() => onRun(async () => {
             const ticket = catalogTicket.current + 1;
@@ -327,49 +340,51 @@ function ConnectionDetail({
             const payload = await api.request<Catalog>(`/api/connections/${connectionId}/catalog`);
             if (ticket !== catalogTicket.current || connection.id !== connectionId) return;
             setCatalog(payload);
-          })}>拉取模型与目录</Button>
+          })}>{t("hostFetchCatalog")}</Button>
         </div>
       </div>
       <label className="tiny choice">
         <input
           type="checkbox"
           checked={inject}
+          aria-describedby={!inject ? injectHintId : undefined}
           disabled={pending || busy}
           onChange={(event) => { void toggleInject(event.target.checked); }}
         />
-        新建阶段 Agent 时注入 Folio MCP
+        {t("hostInject")}
       </label>
-      <p className="tiny">只影响之后新建的阶段 Agent，已在跑的会话不变。关闭后 Agent 不能自己交付，需要人在 Folio 里通过或打回。</p>
-      {toggleError ? <p className="note bad">{toggleError}</p> : null}
-      {connection.lastError ? <p className="note bad">{connection.lastError.message} {connection.lastError.hint}</p> : null}
+      {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
+      {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
+      {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}
       {connection.retrying && connection.nextRetryAt ? (
-        <p className="note">连接异常，系统正在后台自动退避重连（最长间隔 60 秒）。下次尝试：{formatWhen(connection.nextRetryAt)}。点「断开连接」可停止重试。</p>
+        <p className="note">{t("hostRetryHint", formatWhen(connection.nextRetryAt, language))}</p>
       ) : null}
-      {result ? <p className="note">{result}</p> : null}
+      {result ? <p className={result.ok ? "note" : "note bad"} role={result.ok ? "status" : "alert"}>{display(result.text, language)}</p> : null}
       {catalog ? (
         <>
           <div className="section">
-            <h3>可用模型</h3>
+            <h3>{t("hostModels")}</h3>
             <ModelGroups providers={catalog.providers} />
           </div>
           <ProjectList projects={catalogProjects(catalog)} />
         </>
-      ) : <p className="tiny">还没有拉取。点「拉取模型与目录」读取这台宿主机返回的模型和目录。</p>}
+      ) : null}
       <SessionBoard agents={connection.agents} />
       <div className="danger-row">
-        <p className="tiny">删除只移除这台宿主机和它的连接配置。已经建立的任务不会被删掉。</p>
+        <p className="tiny">{t("hostDeleteHint")}</p>
         <Button type="button" variant="danger" disabled={busy} onClick={() => onRun(async () => {
           await api.request(`/api/connections/${connection.id}`, { method: "DELETE" });
-          notify("宿主机已删除");
+          notify(message("hostDeleted"));
           onDelete();
-        })}>删除宿主机</Button>
+        })}>{t("hostDelete")}</Button>
       </div>
     </div>
   );
 }
 
 function ModelGroups({ providers }: { providers: Catalog["providers"] }) {
-  if (providers.length === 0) return <p className="tiny">没有模型</p>;
+  const t = useTranslator();
+  if (providers.length === 0) return <p className="tiny">{t("hostNoModels")}</p>;
   return (
     <div className="model-groups">
       {providers.map((provider) => <ModelGroup key={provider.id} provider={provider} />)}
@@ -378,13 +393,14 @@ function ModelGroups({ providers }: { providers: Catalog["providers"] }) {
 }
 
 function ModelGroup({ provider }: { provider: Catalog["providers"][number] }) {
+  const t = useTranslator();
   const [open, setOpen] = useState(false);
   const models = provider.models;
   const shown = open || models.length <= 12 ? models : models.slice(0, 12);
   return (
     <div className="model-group">
       <strong>{provider.label || provider.id}</strong>
-      {models.length === 0 ? <p className="tiny">没有模型</p> : (
+      {models.length === 0 ? <p className="tiny">{t("hostNoModels")}</p> : (
         <div className="chip-grid">
           {shown.map((model) => {
             const label = model.label || model.id;
@@ -393,17 +409,18 @@ function ModelGroup({ provider }: { provider: Catalog["providers"][number] }) {
         </div>
       )}
       {models.length > 12 && !open ? (
-        <button type="button" className="linkish" onClick={() => setOpen(true)}>展开全部 {models.length} 个模型</button>
+        <button type="button" className="linkish" onClick={() => setOpen(true)}>{t("hostAllModels", models.length)}</button>
       ) : null}
     </div>
   );
 }
 
 function ProjectList({ projects }: { projects: CatalogProject[] }) {
+  const t = useTranslator();
   return (
     <div className="section">
-      <h3>已注册项目 ({projects.length})</h3>
-      {projects.length === 0 ? <p className="tiny">没有已注册项目</p> : (
+      <h3>{t("hostProjects", projects.length)}</h3>
+      {projects.length === 0 ? <p className="tiny">{t("hostNoProjects")}</p> : (
         <div className="path-list">
           {projects.map((project) => (
             <div key={project.id} className="path-row project-line" title={project.rootPath}>
@@ -422,6 +439,7 @@ function isActiveSession(agent: AgentViewDto): boolean {
 }
 
 function SessionBoard({ agents }: { agents: AgentViewDto[] }) {
+  const t = useTranslator();
   const activeCount = agents.filter(isActiveSession).length;
   const [scope, setScope] = useState<"active" | "all">(activeCount > 0 ? "active" : "all");
   const [expanded, setExpanded] = useState(false);
@@ -436,33 +454,35 @@ function SessionBoard({ agents }: { agents: AgentViewDto[] }) {
   const shown = truncate ? matched.slice(0, 8) : matched;
   return (
     <div className="section">
-      <h3>会话</h3>
+      <h3>{t("hostSessions")}</h3>
       <div className="toolbar">
-        <div className="seg" role="group" aria-label="会话范围">
-          <button type="button" aria-pressed={scope === "active"} onClick={() => setScope("active")}>活跃 ({activeCount})</button>
-          <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>全部 ({agents.length})</button>
+        <div className="seg" role="group" aria-label={t("hostSessionScope")}>
+          <button type="button" aria-pressed={scope === "active"} onClick={() => setScope("active")}>{t("hostActiveSessions", activeCount)}</button>
+          <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>{t("hostAllSessions", agents.length)}</button>
         </div>
-        <input className="session-search" aria-label="搜索会话" placeholder="标题、路径或模型" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input className="session-search" aria-label={t("hostSearchSessions")} placeholder={t("hostSessionSearchHint")} value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
-      {agents.length === 0 ? <p className="tiny">当前没有可展示的会话。</p> : null}
-      {agents.length > 0 && shown.length === 0 ? <p className="tiny">{scope === "active" && needle.length === 0 ? "当前没有活跃会话。" : "没有符合条件的会话。"}</p> : null}
-      {truncate ? <p className="tiny">当前没有活跃会话，已展示最近 8 条已关闭会话</p> : null}
+      {agents.length === 0 ? <p className="tiny">{t("hostNoSessions")}</p> : null}
+      {agents.length > 0 && shown.length === 0 ? <p className="tiny">{t(scope === "active" && needle.length === 0 ? "hostNoActiveSessions" : "hostNoMatchingSessions")}</p> : null}
+      {truncate ? <p className="tiny">{t("hostRecentClosedSessions", shown.length)}</p> : null}
       <div className="session-grid">
         {shown.map((agent) => {
           const title = agent.title || agent.id;
           const meta = [agent.provider, agent.model, agent.cwd].filter((item) => item && item.length > 0).join(" · ");
+          const execution = t(sessionLabels[agent.execution as ExecutionKind] ?? "hostSessionUnknown");
+          const label = agent.snapshot === "stale" && agent.execution !== "unconfirmed" ? t("hostSessionStale", execution) : execution;
           return (
             <article key={agent.id} className="session-card">
               <div className="session-top">
                 <strong className="clamp-2" title={title}>{title}</strong>
-                <span className="chip" data-kind={agent.snapshot === "live" ? "live" : "stale"} title={agent.label}>{agent.label}</span>
+                <span className="chip" data-kind={agent.snapshot === "live" ? "live" : "stale"}>{label}</span>
               </div>
               <div className="session-meta" title={meta}>{meta}</div>
             </article>
           );
         })}
       </div>
-      {truncate ? <button type="button" className="linkish" onClick={() => setExpanded(true)}>展开全部 {agents.length} 条</button> : null}
+      {truncate ? <button type="button" className="linkish" onClick={() => setExpanded(true)}>{t("hostExpandSessions", matched.length)}</button> : null}
     </div>
   );
 }

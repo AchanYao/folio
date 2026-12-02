@@ -8,6 +8,8 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 登录页和顶栏的「界面语言」可在简体中文与 English 之间切换，选择记在当前浏览器。总览、任务板、任务详情和新建表单随之切换，字段下方已经显示的校验提示也会更新。任务内容和已记录的活动保持原文，四个管理页的正文仍是中文。
 
+看板的「已完成」列显示当前筛选下的总数，最多预览最近完成的五条任务。点击「查看全部」可在列表里回查匹配的已完成任务，其他筛选条件保持不变。
+
 ## 一键安装与启动
 
 ### macOS、Linux 和 WSL2
@@ -18,7 +20,7 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和 `folioctl` 链接到 `~/.local/bin`。如果该目录不在 `PATH`，按提示执行 `export PATH=...`；安装器不会修改 shell 配置。重跑同一条命令即可升级或重装，不删除用户数据。站点正在运行时，用 `folio stop && folio start` 切换到新版本。
+安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 和兼容命令 `folioctl` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，安装器会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据。停止并重新启动运行中的站点即可切换版本。
 
 ### 原生 Windows（无需 WSL）
 
@@ -30,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只追加当前**用户**的 PATH，不改系统 PATH 或 shell 配置。从「开始」菜单新开终端，或复制安装器打印的 PowerShell / cmd 命令使当前终端立即生效。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。如果仍找不到命令，核对提示中的命令目录与 `where.exe folio` 的输出。
+发行版构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`）；命令 `folio.cmd` 和 `folioctl.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。安装器只在当前**用户**的 PATH 末尾追加目录，不改机器 PATH 或 shell 配置。从「开始」菜单新开终端；没有同名冲突时，也可按安装提示将目录追加到当前 PowerShell 或 cmd 的 PATH。可设置 `FOLIO_SKIP_USER_PATH=1` 跳过写入。
 
 日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义数据目录请使用当前用户专用的本地 NTFS 目录；站点 CLI 会拒绝不安全的 ACL，不会修改既有权限。重复运行安装命令即可升级或重装。正在运行的站点继续使用旧版本，执行 `folio stop`、`folio start` 后切换。数据库、登录口令、连接和附件均保留。
 
@@ -50,9 +52,57 @@ folio stop
 
 `folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用日常数据目录下 `owner-passphrase.txt` 内的口令登录。口令文件仅供用户读取（macOS/Linux 使用 `0600`；Windows 使用私有 ACL），终端只打印路径，不打印口令。站点未运行时，`folio status` 返回退出码 `1`。
 
+总览页的新手引导会帮助你在新建或已有项目中保存第一张任务，不需要配置 Agent 或启动流程。保存任务或点击 **跳过** 后，该浏览器不再显示引导。
+
 `folio stop` 通过私有本机套接字或已鉴权的 Windows 命名管道通知受管实例关闭。站点仍在启动或停止请求无响应时，命令会报错，不按 PID 强杀进程。可稍后重试，或查看输出中的日志路径。
 
 可用 `folio start --port 47322` 换端口，用 `--host` 选环回地址，或用 `--foreground`（`-f`）在前台运行并按 Ctrl+C 停止。`--port`、`--host`、`--data-dir` 分别优先于 `DESK_PORT`、`DESK_BIND`、`DESK_DATA_DIR`。设置 `FOLIO_HOME` 后，默认数据目录是 `$FOLIO_HOME/data`。若自定义数据目录，查看状态和停止时也要传同一个 `--data-dir`（或保持 `DESK_DATA_DIR` 不变）。每个数据目录只允许一个 CLI 管理的实例；另开实例需要其他目录和端口。端口被占用时，启动会报错，不会停止占用端口的服务。
+
+### 作为 Paseo 插件运行（可选）
+
+仓库根目录同时是一个 Paseo 插件。安装一次后，Folio 站点由 Paseo 守护进程托管：不用执行 `folio start`，不用另开终端，网页界面、登录、API 和数据库都保持不变。插件进入 `running` 时会在 `127.0.0.1:47321` 启动一个普通 Folio 进程，用实例响应头校验 `/health`，并且只在插件重载、停用、移除或守护进程退出时停止这一个进程。
+
+需要 Paseo 0.15.3 或更新版本、守护进程的 **Enable plugins** 开关（`<PASEO_HOME>/config.json` 根字段 `pluginsEnabled`），以及本仓库支持的 Node.js 版本。优先从受管 Git 源安装，让 Paseo 构建干净的检出：
+
+```bash
+paseo plugin install git:AchanYao/folio
+paseo plugin ls
+```
+
+清单会在暂存目录执行 `npm ci --include=dev` 和 `npm run build:paseo`。`build:paseo` 会构建前端并写入本次安装的标记，让运行中的插件只绑定自己的检出目录；受管更新在 Paseo 改写配置路径之前也会选中新目录。首次准备会构建 `better-sqlite3`；若没有可用的预编译包，请先安装 C++ 工具链和 Python 3。本地目录安装不会自动执行清单构建，需先手动准备：
+
+```bash
+cd /path/to/folio
+npm ci --include=dev
+npm run build:paseo
+paseo plugin install /path/to/folio
+```
+
+在侧边栏打开 **Folio**，点 **打开 Folio**，或使用 `paseo plugin logs folio` 打印的地址。日常数据默认在 `~/.folio/data`（设置 `FOLIO_HOME` 时为 `$FOLIO_HOME/data`），独立于受管插件目录，重载和更新都不会覆盖。首次启动会把登录口令写入该目录的 `owner-passphrase.txt`（权限 `0600`）；终端只打印路径，不打印口令。自定义数据目录必须是已存在的绝对路径；插件不会迁移或复制现有数据库。
+
+端口、数据目录和浏览器地址在 **Settings → Plugins → Folio** 中修改，保存后插件会重启自有进程。端口被占用时会明确报错，不会自动换端口；数据目录已被另一个 Folio 实例占用时，会因启动锁失败而不是共享同一数据库。插件运行期间不要对同一数据目录执行 `folio start`。可用 `folio status --data-dir <目录>` 查看插件托管的站点，但停止和重载请通过 Paseo，保证插件与进程状态一致。
+
+`127.0.0.1` 指守护进程所在机器，不是显示 Paseo 的设备。手机或远程 Paseo 客户端打不开默认地址。要在这些设备上访问，请为环回监听配置 HTTPS 反向代理，把代理主机名加入该 Folio 进程的 `DESK_ALLOWED_HOSTS`，再把 HTTPS 地址填入浏览器地址。Folio 的 Host 和 Origin 校验继续生效；插件不会监听公网，也不提供隧道。
+
+自动化场景可用 `FOLIO_PLUGIN_ROOT`、`FOLIO_PLUGIN_DATA_DIR`、`FOLIO_PLUGIN_PORT`、`FOLIO_PLUGIN_BROWSER_URL` 覆盖安装目录查找和已保存设置。上面的 CLI 与容器用法不变；`paseo plugin disable folio` 只停止插件托管的站点。
+
+### 上传和下载任务附件
+
+```text
+folio attachment upload tsk_example ./report.pdf
+folio attachment download tsk_example att_example -o ./report.pdf
+folio attachment --help
+```
+
+附件命令使用独立配置的 HTTP(S) 服务地址和令牌，不使用本机站点的数据目录或登录口令，无需运行 `folio start`。非阶段环境优先使用 `FOLIO_BASE_URL`、`FOLIO_TOKEN`，其次是 `DESK_URL`、`DESK_TOKEN`；缺失的字段从个人配置 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）读取，可用 `FOLIO_CONFIG_PATH` 指定文件。阶段已注入 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`；阶段没有注入令牌时，地址和令牌成对取自个人配置，忽略阶段地址和兼容环境变量。两套入口都不读 `mcp_servers.json`。
+
+上传成功后输出附件 JSON。`-o -` 将原始下载字节写到 stdout。省略 `-o` 时保存到当前目录，默认不覆盖同名文件，除非传入 `--force`。`folioctl upload` 和 `folioctl download` 仍是受支持的兼容入口；已有阶段、Skill 和脚本无需迁移。
+
+### 与另一套 `folio` 共存
+
+目标命令目录存在非本安装管理的同名入口时，安装器拒绝覆盖。请设置 `FOLIO_BIN_DIR` 指向独立目录后重装。如果 `PATH` 中有另一套 `folio`，安装器会列出冲突路径和本安装命令的完整路径。用完整路径可明确选择本安装；可用 `which -a folio`（macOS/Linux）、`Get-Command folio -All`（PowerShell）或 `where.exe folio`（cmd）核对当前命令解析。安装器不会重排已有 PATH 条目，也不会执行另一套同名命令。
+
+PyPI 的 `folio-cli` 同样使用 `~/.folio` 和 `FOLIO_HOME`。共存时请为两套工具分别指定数据目录：运行本站点时为 `start`、`status`、`stop` 一致传入 `--data-dir`，或在本站点的启动环境中单独设置 `DESK_DATA_DIR` / `FOLIO_HOME`。npm 的 `folio` 包名已被占用；本仓库保留 `private: true`，不发布到 npm。
 
 ## 先跑示例
 
@@ -68,6 +118,12 @@ npm run demo
 ```
 
 浏览器打开 <http://127.0.0.1:47321>。口令是 `demo-owner`。
+
+可从地址栏收藏或分享任一主页面或任务详情。有访问权限的人可以直开链接，登录或刷新后仍停留在目标页面。链接不包含任务板筛选条件或详情标签页。
+
+任务详情可直接阅读说明和验收标准：宽屏时在当前操作区旁，窄屏时在操作区下方。如需修改，打开「属性 → 编辑属性」。
+
+在任务详情的「关联」页用「被阻塞」选择前置任务，或从前置任务一侧用「阻塞」建立依赖。可指定等前置的某一阶段交付，也可等整单完成；两端都能修改解锁条件。看板和列表可「只看等前置」；打开任务即可看清还在等什么。建立依赖不会启动尚未启动的任务。
 
 - 数据在 `data/demo`，和 `data/desk` 分开
 - 顶栏红条：**示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
@@ -175,21 +231,29 @@ docker compose exec folio cat /data/owner-passphrase.txt
 
 ## 流程任务
 
+打回阈值、Paseo 归档、Agent 复用、worktree 和定时等待详见[流程模板规则](docs/workflow-templates.zh-CN.md)。
+
 在任务详情启动流程。纯人工阶段等人通过，定时阶段到期后继续。Agent 回合以 `idle` 结束且尚未交付时，流程会等待交付。可以继续对话，或由人通过或打回这个阶段。
 
-Agent 明确报告执行报错时，若未触发模型切换，阶段进入待交付，仍可在 Paseo 继续同一运行。启动中或运行中的代理与 Folio 断联时，Folio 保留原运行和并发槽，恢复连接后自动查证。查证前不能在 Folio 通过、验收、打回或重试；没有收到答复不等于远端已停止。
+Agent 明确报告执行报错时，若未触发模型切换，阶段进入待交付；会话可续时，直接在 Paseo 继续同一运行。产出需返工或无会话可续时，可写明原因打回当前或更早阶段。启动中或运行中的代理与 Folio 断联时，Folio 保留原运行、令牌和并发槽，原端点恢复连接后自动查证；断联期间不能通过、验收或打回，创建请求在途时也不能打回。在线对账仍无法确认是否已创建时，先在 Paseo 确认远端未启动，再打回重做。连接换址不会迁移或取代原运行；迟到的创建回执或新端点查无记录，均不会吊销原运行令牌或释放它所占的槽位。
 
 末段 Agent 交付时，`autoAdvance: true` 会自动结单，`autoAdvance: false` 会等人验收。末段纯人工阶段等人通过，末段定时阶段到期后自动结单。
 
-在流程模板设置「自动打回上限」（1–20，默认 3），可为 Agent 阶段指定一个更早的默认打回目标。建任务时快照两项设置，之后改模板不影响已有任务。任务详情显示共享次数：额度内最后一次自动打回仍放行，下一次才挂起等人。人工「打回重做」仍可选当前或更早的阶段，也计入总次数，但不受上限拦截。阶段切换不清零；只有结单或主动「重置打回次数」才清零。重置不会恢复挂起的运行。
+在流程模板设置「打回提示阈值」（1–20，默认 3）。发出 Agent 启动请求时，若整张任务的打回次数已达提示阈值，就会附上返工引导，即使宿主机关闭 Folio MCP 注入。「超限引导提示词（可选）」留空时使用内置英文引导。硬上限为提示阈值的两倍：达到硬上限的那次自动打回仍放行，再次收到可执行的自动打回请求才挂起等人。模板设置和 Agent 阶段可选的更早默认打回目标均在建任务时快照。人工「打回重做」仍可选当前或更早的阶段，也计入总次数，但不受拦截。只有结单或主动「重置打回次数」才清零；重置不会恢复挂起的运行。
 
-「活动与评论」中的评论和流程正文以 Markdown 显示。编辑评论时仍显示原文。原始 HTML 只显示为文字，图片不加载，只有 `http`、`https`、`mailto` 绝对链接可以点击。
+同一模板更新后，可在单张任务的「流程运行」里选择「迁移模板版本」，预览阶段变化和下一待执行阶段后再确认。确认不启动新运行；已交付的阶段不会重跑，原交付和运行仍可在历史中查看。仍有开放运行、任务已完成，或新版无法保留原已交付顺序时不能迁移。新版阶段需要复用旧 worktree 时不能更换宿主；显式指定的目录必须与 worktree 的创建目录一致，而不是与 Agent 的执行目录一致。如果旧记录无法证实创建目录，则不允许按显式目录迁移。仅修改或清空项目默认目录不影响复用原 worktree。只保存模板或取消预览都不会改变已有任务。
+
+「活动与评论」中的评论和流程正文以 Markdown 显示，支持管道表格；宽表格在正文内横向滚动。编辑评论时仍显示原文。原始 HTML 只显示为文字，图片不加载，只有 `http`、`https`、`mailto` 绝对链接可以点击。
 
 流程模板可独立开启「阶段交付后自动归档 Agent」和「流程完成后自动归档 Workspace」。两项默认关闭，已建任务保留创建时的设置。归档 Workspace 会一并收起其中的 Agent 和终端，受管 worktree 目录由 Paseo 移除。Folio 在归档前核对归属，并按 Paseo 公开 Agent 目录核对共用情况；发现共用、无法确认归属或无法完成核对时跳过（例如目录超过单次返回的 200 条上限）。
 
-核对后、归档请求发出前新启动的 Agent 仍可能被一并归档。Paseo 公开目录中看不到的 Agent（例如其 provider 不可用或被隐藏，或 Paseo 内部 Agent）无法核对，会随 Workspace 一并归档。移除的 worktree 中未提交的改动可能丢失。已完成任务打回到需要复用已归档 Workspace 的阶段时，请先在 Paseo 恢复该 Workspace，再重试阶段。
+「优先复用同阶段 Agent」是独立的模板开关，默认关闭。任务创建时保存该设置，只随主动模板迁移更新。任务重入同一 Agent 阶段时，Folio 向 Paseo 核实最近一次绑定的 Agent；兼容且可续用时沿用原会话。已归档或有待批权限的 Agent 不发续跑消息；确认原 Agent 不可用时新建，断联或投递结果未知时等待查证，不重复派发。
+
+核对后、归档请求发出前新启动的 Agent 仍可能被一并归档。Paseo 公开目录中看不到的 Agent（例如其 provider 不可用或被隐藏，或 Paseo 内部 Agent）无法核对，会随 Workspace 一并归档。移除的 worktree 中未提交的改动可能丢失。若打回已完成的任务需要复用已归档的 Workspace，请先在 Paseo 恢复该 Workspace，再打回。
 
 归档失败或结果未确认时，Folio 不会重试，可在 Paseo 手动归档。两项都开启且末段为 Agent 阶段时，只有 Paseo 确认末段 Agent 已归档，Folio 才会继续处理 Workspace 归档。
+
+Paseo 释放闲置的 Agent 进程但保留会话时，阶段会等待交付。在 Paseo 继续同一个 Agent，就能交付原阶段运行。阶段启动或执行途中与宿主机失联时，Folio 会保留运行，重连后自动查证。在线执行报错会保留诊断，等待人工处理；只有确认原会话不可用后，才会按实际原因显示失败和打回建议。
 
 没有流程的旧版关联派发：
 
@@ -203,15 +267,17 @@ Agent 明确报告执行报错时，若未触发模型切换，阶段进入待�
    - `timeout`：任务保持进行中。等待超时不会取消代理，也不会标完成
 5. 人在详情里点「验收通过」后，状态才是已完成。退回会回到进行中。已完成后编辑标题等属性不会重开任务；需要重开时，在「属性」中明确改选状态并保存。
 
+决定不做时，在任务详情点「关闭任务」并填写原因。「已关闭」不是「已完成」：流程不再推进，未满足的下游依赖不会自动解锁。原评论、附件和外链产物仍可查看，但不能删改；仍可追加补记。Folio 会吊销阶段令牌，但不会停止或归档外部 Paseo Agent。以后要做时，请新建并关联任务。
+
 连接失败时，页面上的说明对应：地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力、握手超时。能力错误会带上 SDK 抛出的原文。
 
 ## 代理怎么回报
 
-人在「宿主机」页建立身份并签发令牌。令牌只显示一次，前缀形如 `desk_`。它绑定那个身份，不看请求体里的 `role` 或 `status`。
+在「宿主机 → 令牌」填写名称即可签发客户端令牌（`desk_`）。客户端操作以令牌名署名。明文只显示一次；丢失令牌或不再信任该客户端时，可单独吊销。
 
-`task_worker` 可以列出分给自己的任务、记进度和产物、提交验收。不能把任务标成完成，不能验收，也看不到别人的任务。
+**仅签发给完全信任的客户端。** 每枚客户端令牌通过 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 获得全局管理权限，也可代过 `human_only` 纯人工阶段。令牌仍不能读取密钥、修改负责人鉴权，或验收、完成无流程任务。升级后原有客户端令牌无需重签即获得相同权限，已吊销的令牌不会恢复。
 
-`admin` 走 `/api/agent/v1/*` 和 `POST /api/agent/v1/mcp`，可以管项目、模板、任务流程、关联、连接和事件源。默认不能代过 `human_only`。签发时打开 `canApproveHumanStages` 才允许代过纯人工终审。密钥和口令仍然不回给令牌。
+仅 `admin` 可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`。必须传 `reason`；有流程的任务还必须传 `expectedRunId`（没有当前运行时显式传 `null`）。
 
 ```bash
 export DESK_URL=http://127.0.0.1:47321
@@ -223,7 +289,7 @@ npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://examp
 npm run desk -- tasks submit --id tsk_... --note "请验收"
 ```
 
-给别的本地代理用的 MCP 适配器是标准输入上的 JSON-RPC。它会向 Folio 要当前令牌的工具表：阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`，也不会公布必然失败的 `submit_for_review`。旧的 `task_worker` 身份在发现成功后仍追加 `list_my_tasks`、`post_progress`、`submit_for_review`；发现失败时才退回原来的四个旧工具。
+标准输入上的 JSON-RPC 适配器公布 Folio 返回的工具表。阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`。工具发现失败时，只有外部客户端令牌会退回原来的四个 REST 工具。
 
 ```bash
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
@@ -263,7 +329,7 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 这是单人、本机、环回地址上的工具。
 
 - 谁能读 `owner-passphrase.txt`，谁就能当这个主人
-- 谁能读代理令牌，谁就能以那个代理身份写它自己的任务
+- 拿到客户端令牌的人可管理 Folio 全局，并代过纯人工阶段
 - 浏览器只留 HttpOnly 会话 cookie。CSRF 令牌在登录后由内存持有。Paseo 密码和代理令牌不进 `localStorage`
 - 变更请求要带 `x-desk-csrf`，并且 `Origin` 必须和页面同一个主机
 - 应用默认拒绝监听非环回地址。容器模式只额外允许容器内的 `0.0.0.0`。请求的 Host 默认仍必须是环回；`DESK_ALLOWED_HOSTS` 可以点名放行隧道域名。守护进程端点也不能指到公网

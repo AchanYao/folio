@@ -220,9 +220,7 @@ describe("delay stage validation", () => {
       waitTimezone: null,
     });
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const secret = ((await token.json()) as { secret: string }).secret;
     const admin = await desk.app.request("http://localhost/api/agent/v1/templates", {
       method: "POST",
@@ -430,20 +428,7 @@ describe("delay stage engine", () => {
     expect((await load(desk, auth, taskId)).task.workflowState).toBe("waiting_timer");
     expect(desk.store.listRunTokens(delayRun!.id)[0]?.revoked_at).toBeNull();
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
-    const workerToken = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "执行", scope: "task_worker" });
-    const worker = ((await workerToken.json()) as { secret: string }).secret;
-    const workerDenied = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${worker}`, "content-type": "application/json" },
-      body: JSON.stringify({ summary: "工人越权" }),
-    });
-    expect(workerDenied.status).toBe(403);
-    expect((await load(desk, auth, taskId)).task.workflowState).toBe("waiting_timer");
-
-    const adminToken = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin", canApproveHumanStages: false });
+    const adminToken = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const admin = ((await adminToken.json()) as { secret: string }).secret;
     const approved = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/stages/${detail.stages[1]!.id}/approve`, {
       method: "POST",

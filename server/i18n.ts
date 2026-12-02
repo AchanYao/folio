@@ -1,4 +1,4 @@
-import type { ErrorTranslationsDto, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
+import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
 
 /**
  * Server-side localization for the human HTTP interface only.
@@ -25,18 +25,32 @@ export function requestLanguage(headerValue: string | undefined): RequestLanguag
 }
 
 export function errorBody(
-  input: { code: string; message: string; hint?: string },
+  input: { code: string; message: string; hint?: string; englishMessage?: string },
   request: RequestLanguage,
   external = false,
 ): LocalizedErrorBody {
   const chinese = { message: input.message, hint: input.hint };
   if (!request.explicit || external) return { code: input.code, ...chinese };
   const english: LocalizedTextDto = {
-    message: englishErrorMessage(input.message),
+    message: input.englishMessage ?? englishErrorMessage(input.message),
     hint: input.hint === undefined ? undefined : lookup(ERROR_HINT_EN, input.hint) ?? templatedHint(input.hint) ?? input.hint,
   };
   const translations = { "zh-CN": chinese, en: english };
   return { code: input.code, ...translations[request.language], translations };
+}
+
+/**
+ * Localizes an explained connection error (already scrubbed by the bridge) for
+ * the human interface, keeping both copies so a language switch needs no refetch.
+ */
+export function explainedErrorBody(input: ExplainedError, request: RequestLanguage): ExplainedError {
+  const body = errorBody(input, request);
+  return {
+    code: body.code,
+    message: body.message,
+    hint: body.hint ?? input.hint,
+    ...(body.translations ? { translations: body.translations } : {}),
+  };
 }
 
 export function englishErrorMessage(text: string): string {
@@ -55,7 +69,6 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "产物名称": "Artifact label",
   "代理": "Agent",
   "代理名称": "Agent name",
-  "代理身份": "Agent identity",
   "令牌名": "Token name",
   "会话": "Session",
   "候选模型": "Model candidate",
@@ -70,6 +83,7 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "幂等键": "Idempotency key",
   "思考档": "Thinking level",
   "打回原因": "Send-back reason",
+  "超限引导提示词": "Send-back guidance",
   "打回阶段": "Send-back stage",
   "提示词": "Prompt",
   "来源类型": "Source type",
@@ -149,9 +163,14 @@ function templatedHint(zh: string): string | null {
  * changed, so legacy clients, stored errors and agent responses stay as-is.
  */
 const ERROR_MESSAGE_EN: Record<string, string> = {
+  "任务已关闭。": "The task is already closed.",
+  "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
+  "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",
+  "请使用专用关闭操作。": "Use the dedicated close action.",
   "Folio 只接受环回地址或已允许的主机名。": "Folio only accepts loopback addresses or allowed hostnames.",
   "不认识的状态。": "Unknown status.",
-  "令牌范围只能是 task_worker 或 admin。": "Token scope can only be task_worker or admin.",
+  "客户端令牌只支持 admin 权限。": "Client tokens only support admin access.",
+  "客户端令牌必须能够代过纯人工阶段。": "Client tokens must be able to pass human-only stages on your behalf.",
   "任务不存在。": "Task not found.",
   "令牌无效或已吊销。": "The token is invalid or revoked.",
   "任务不能关联自己。": "A task cannot link to itself.",
@@ -161,7 +180,6 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "任务已经验收。": "The task has already been accepted.",
   "任务没有流程阶段。": "The task has no workflow stages.",
   "任务还没有进入阶段。": "The task has not entered a stage yet.",
-  "先建立代理身份，再签发令牌。令牌不能靠请求体自称是人。": "Create an agent identity before issuing a token. A token cannot claim to be a human in the request body.",
   "代理只能交付自己的阶段运行。": "An agent can only deliver its own stage run.",
   "代理不能交付定时等待阶段。": "An agent cannot deliver a timed-wait stage.",
   "代理不能交付纯人工阶段。": "An agent cannot deliver a human-only stage.",
@@ -170,11 +188,9 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "关联不存在。": "Link not found.",
   "口令不对。": "Incorrect passphrase.",
   "只接受 http(s) 链接，或本机路径。": "Only http(s) links or local paths are accepted.",
-  "只有 admin 令牌可以代过纯人工阶段。": "Only admin tokens can approve purely human stages.",
   "只有待验收的任务可以退回。": "Only tasks awaiting acceptance can be sent back.",
   "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。": "Only tasks awaiting acceptance can be accepted. A finished run does not complete the task automatically.",
   "只有人可以打回阶段。": "Only a human can send a stage back.",
-  "只有失败、待交付或受阻的阶段可以重试。": "Only failed, awaiting-delivery, or blocked stages can be retried.",
   "只有定时阶段可以设置等待时间。": "Only timed stages can set a wait.",
   "只有阻塞关联可以指定解锁阶段。": "Only blocking links can specify an unlock stage.",
   "只能打回到当前或更早的阶段。": "You can only send back to the current or an earlier stage.",
@@ -197,11 +213,12 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "定时阶段不能关闭自动推进。": "A timed stage cannot disable auto-advance.",
   "定时阶段不能配置模型或并行隔离。": "A timed stage cannot configure a model or parallel isolation.",
   "定时阶段必须且只能设置一种等待方式。": "A timed stage must set exactly one wait mode.",
-  "当前代理可能仍在远端运行，请显式确认远端未启动并传入 expectedRunId 与 expectedSpawnNonce 后再重建。": "The current agent may still be running remotely. Explicitly confirm the remote has not started, then pass expectedRunId and expectedSpawnNonce before rebuilding.",
+  "代理的对账状态已变化，请根据当前状态重新决定是否打回。": "The Agent's verification status changed. Check the current state before deciding whether to send it back.",
   "当前阶段和开放运行不一致。": "The current stage and the open run do not match.",
   "当前阶段未开启允许 Agent 编辑任务需求正文的权限。": "This stage does not allow the agent to edit the task requirement text.",
-  "当前阶段正在启动代理，请等待创建完成或目录对账，不可重复重试": "The current stage is starting an agent. Wait for creation or directory reconciliation; do not retry.",
-  "打回上限和默认打回目标请在流程模板配置，不支持在任务内修改。": "Configure send-back limits and the default send-back target in the workflow template; they cannot be changed per task.",
+  "当前阶段正在启动代理，请等待创建完成或目录对账后再打回。": "This stage is starting an Agent. Wait for creation or directory reconciliation before sending it back.",
+  "打回草稿的待对账状态需要是布尔值。": "The send-back draft's reconciliation status must be a boolean.",
+  "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。": "Configure the send-back guidance threshold, default send-back target, and guidance in the workflow template; they cannot be changed per task.",
   "打回原因不能为空。": "Send-back reason cannot be empty.",
   "打回原因太长。": "Send-back reason is too long.",
   "打回目标阶段不存在。": "Send-back target stage not found.",
@@ -210,6 +227,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "没有默认打回目标，必须指定更早的阶段。": "There is no default send-back target; specify an earlier stage.",
   "派发记录丢失。": "Dispatch record is missing.",
   "流程已经启动。": "The workflow has already started.",
+  "阶段运行已失败，请打回重做。": "Send the failed stage back to redo it.",
   "流程模板不存在。": "Workflow template not found.",
   "流程模板没有阶段，不能设为默认。": "The workflow template has no stages and cannot be set as default.",
   "流程模板没有阶段，不能用来建任务。": "The workflow template has no stages and cannot be used to create a task.",
@@ -218,13 +236,12 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "来源类型不能为空。": "Source type cannot be empty.",
   "缺少稳定的幂等键。重复点击必须带同一个键，才不会多发一次。": "Missing a stable idempotency key. Repeated clicks must use the same key so the prompt is not sent twice.",
   "缺少或错误的 CSRF 令牌。请刷新页面后再试。": "Missing or invalid CSRF token. Refresh the page and try again.",
-  "自动打回已达上限，任务已交给人工。当前令牌已失效。": "Automatic send-backs have reached the limit; the task is handed to a human. The current token is revoked.",
+  "自动打回已达硬上限，任务已交给人工。当前令牌已失效。": "Automatic send-backs have reached the hard limit; the task is handed to a human. The current token is revoked.",
   "至少需要提供一个要修改的字段（title、description 或 acceptanceCriteria）。": "Provide at least one field to change (title, description, or acceptanceCriteria).",
   "请传入当前运行节点 expectedRunId 以防止并发误操作。": "Pass the current run's expectedRunId to prevent concurrent mistakes.",
   "请先把这个 Paseo 会话关联到任务，再单独派发。关联本身不会发送提示。": "Link this Paseo session to the task before dispatching separately. Linking itself sends no prompt.",
   "请选择一个项目。": "Select a project.",
   "请求来源和 Folio 不是同一个地址。": "The request origin is not the same address as Folio.",
-  "负责人要选一个已存在的代理身份，不能只在请求里写一个角色。": "An owner must be an existing agent identity, not a role written only in the request.",
   "评论不存在。": "Comment not found.",
   "该附件存于旧存储后端，当前不可访问。": "This attachment is on the old storage backend and is currently inaccessible.",
   "还有未完成的阶段，不能验收。": "There are unfinished stages; the task cannot be accepted yet.",
@@ -235,6 +252,8 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "这次运行已经结束。": "This run has already ended.",
   "这条任务对这个会话已有尚未结束的派发，没有再次发送。": "This task already has an unfinished dispatch to this session; nothing was sent again.",
   "这条关联已经存在。": "This link already exists.",
+  "关联方向无效；只有阻塞关联支持反向添加。": "Invalid link direction. Only blocking links can be added in reverse.",
+  "无效的流程状态。": "Invalid workflow state.",
   "这条连接不是实时的。请先测试并开始观察，Folio 不会凭空填写代理状态，也不会发送。": "This connection is not live. Test it and start watching first; Folio will not invent agent state or send anything.",
   "连接不存在。": "Connection not found.",
   "链接里不能有控制字符。": "Links cannot contain control characters.",
@@ -289,7 +308,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "模板没有写上。": "No template was provided.",
   "每日时刻必须是 HH:mm。": "The daily time must be HH:mm.",
   "相对延时必须是 1 到 365 天的整数秒。": "Relative delay must be a whole number of seconds from 1 to 365 days.",
-  "自动打回上限必须是 1 到 20 的整数。": "Max automatic send-backs must be an integer from 1 to 20.",
+  "打回提示阈值必须是 1 到 20 的整数。": "The send-back guidance threshold must be an integer from 1 to 20.",
   "自动推进需要是布尔值。": "Auto-advance must be true or false.",
   "过期时间需要是 ISO-8601。": "The expiry must be ISO-8601.",
   "最大运行次数需要是正整数。": "Max runs must be a positive integer.",

@@ -2,7 +2,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import { redactSensitiveText } from "../redact.js";
 import type { PaseoBridge, WorkflowConnectionState } from "./bridge.js";
 import { commandFailureKind } from "./explain.js";
-import type { WaitReceipt } from "./official.js";
+import type { PromptTurn, WaitReceipt } from "./official.js";
 
 export type ObservationTarget = {
   runId: string;
@@ -13,14 +13,14 @@ export type ObservationTarget = {
 };
 
 export type ObservationTicket = ObservationTarget & { generation: number; check: number };
-type Failure = { ok: false; reason: string };
+type Failure = { ok: false; reason: string; unreachable: boolean };
 type Answer<T> = { ok: true; value: T } | Failure;
 export type CommandOutcome<T> = { kind: "accepted"; value: T } | { kind: "rejected" | "not_sent" | "unknown"; reason: string };
 export type WorkflowObservation =
   | { kind: "connection"; connectionId: string; generation: number; state: WorkflowConnectionState }
   | { kind: "directory"; connectionId: string; generation: number; agents: NormalizedAgent[]; first: boolean }
   | { kind: "wait"; ticket: ObservationTicket; serial: number; answer: Answer<WaitReceipt> }
-  | { kind: "check"; ticket: ObservationTicket; answer: Answer<NormalizedAgent | null> }
+  | { kind: "check"; ticket: ObservationTicket; answer: Answer<NormalizedAgent | null>; finish?: WaitReceipt }
   | { kind: "retry"; runId: string };
 
 type Link = WorkflowConnectionState & { generation: number };
@@ -132,7 +132,7 @@ export class WorkflowObservations {
       this.emit({ kind: "wait", ticket, serial, answer }));
   }
 
-  verify(target: ObservationTarget, supersede = false): Promise<void> {
+  verify(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
     if (this.closed || !this.ready(target.connectionId)) return Promise.resolve();
     const previous = this.checks.get(target.runId);
     const ticket = this.ticket(target);
@@ -143,7 +143,7 @@ export class WorkflowObservations {
     const check = { ticket, inFlight: true };
     this.checks.set(target.runId, check);
     return this.read(() => this.bridge.inspectLive(ticket.connectionId, ticket.agentId))
-      .then((answer) => this.emit({ kind: "check", ticket, answer }))
+      .then((answer) => this.emit({ kind: "check", ticket, answer, finish }))
       .finally(() => { check.inFlight = false; });
   }
 
@@ -160,18 +160,24 @@ export class WorkflowObservations {
     return this.readCurrent(connectionId, () => this.bridge.inspectLive(connectionId, agentId));
   }
 
+  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<Answer<string | null>> {
+    return this.readCurrent(connectionId, () => this.bridge.matchPromptTurn(connectionId, agentId, messageId, expected, endpointGeneration));
+  }
+
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<Answer<T>> {
     const { generation } = this.link(connectionId);
-    if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。" };
+    if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。", unreachable: true };
     const answer = await this.read(call);
-    return this.currentConnection(connectionId, generation) ? answer : { ok: false, reason: "查证期间连接已变化。" };
+    return this.currentConnection(connectionId, generation) ? answer
+      : { ok: false, reason: "查证期间连接已变化。", unreachable: !this.ready(connectionId) };
   }
 
   private async read<T>(call: () => Promise<T>): Promise<Answer<T>> {
     try {
       return { ok: true, value: await call() };
     } catch (error) {
-      return { ok: false, reason: this.safe(error instanceof Error ? error.message : "未收到 Paseo 答复。") };
+      return { ok: false, unreachable: commandFailureKind(error) !== "rejected",
+        reason: this.safe(error instanceof Error ? error.message : "未收到 Paseo 答复。") };
     }
   }
 

@@ -7,6 +7,7 @@ export function Dialog({
   title,
   description,
   children,
+  className,
   onOpenAutoFocus,
   onCloseAutoFocus,
 }: {
@@ -15,6 +16,7 @@ export function Dialog({
   title: string;
   description?: string;
   children: ReactNode;
+  className?: string;
   onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
@@ -22,7 +24,7 @@ export function Dialog({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
-        <DialogPrimitive.Content className="dialog-content" onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogPrimitive.Content {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
           <DialogPrimitive.Title className="dialog-title">{title}</DialogPrimitive.Title>
           {description ? <DialogPrimitive.Description className="dialog-desc">{description}</DialogPrimitive.Description> : null}
           {children}

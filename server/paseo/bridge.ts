@@ -7,7 +7,7 @@ import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
 import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, SwitchAgentModelOptions } from "./official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
@@ -460,9 +460,14 @@ export class PaseoBridge {
     agentId: string,
     text: string,
     options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
+    expectedEndpointGeneration?: number,
   ): Promise<void> {
-    const session = this.requireLive(connectionId);
+    const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     await session.send(agentId, text, options);
+  }
+
+  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null> {
+    return this.requireLiveEndpoint(connectionId, endpointGeneration).matchPromptTurn(agentId, messageId, expected);
   }
 
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
@@ -502,8 +507,9 @@ export class PaseoBridge {
     return this.requireLive(connectionId).getBranchSuggestions({ cwd, limit: 200 });
   }
 
-  async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions): Promise<void> {
-    await this.requireLive(connectionId).switchAgentModel(agentId, options);
+  async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void> {
+    const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    await session.switchAgentModel(agentId, options);
   }
 
   async listCatalog(connectionId: string): Promise<PaseoCatalog> {

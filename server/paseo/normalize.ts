@@ -14,6 +14,8 @@ export type RawAgentSnapshot = {
   title?: string | null;
   provider?: string;
   model?: string | null;
+  currentModeId?: string | null;
+  thinkingOptionId?: string | null;
   cwd?: string;
   status?: string;
   activeTurn?: { turnId?: string; startedAt?: string | null } | null;
@@ -25,6 +27,8 @@ export type RawAgentSnapshot = {
   updatedAt?: string;
   background?: boolean;
   workspaceId?: string | null;
+  persistence?: { sessionId?: string } | null;
+  providerUnavailable?: boolean;
   labels?: Record<string, string> | null;
   runtimeInfo?: { model?: string | null } | null;
 };
@@ -34,11 +38,15 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     ? (raw.status as NormalizedAgent["status"])
     : "unknown";
   const permissions = Array.isArray(raw.pendingPermissions) ? raw.pendingPermissions : [];
+  const resumable = raw.providerUnavailable === true || raw.persistence === null ? false
+    : raw.persistence === undefined ? undefined : Boolean(raw.persistence.sessionId?.trim());
   return {
     id: raw.id,
     title: raw.title ?? null,
     provider: raw.provider ?? "unknown",
     model: raw.model ?? raw.runtimeInfo?.model ?? null,
+    ...(raw.currentModeId === undefined ? {} : { modeId: raw.currentModeId }),
+    ...(raw.thinkingOptionId === undefined ? {} : { thinkingOptionId: raw.thinkingOptionId }),
     cwd: raw.cwd ?? "",
     status,
     activeTurn: raw.activeTurn?.turnId
@@ -60,6 +68,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
     background: Boolean(raw.background),
     workspaceId: raw.workspaceId ?? null,
+    ...(resumable === undefined ? {} : { resumable }),
     ...(raw.labels && typeof raw.labels === "object" ? { labels: { ...raw.labels } } : {}),
   };
 }

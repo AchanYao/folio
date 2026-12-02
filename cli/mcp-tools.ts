@@ -2,18 +2,6 @@ export type ToolEnv = { base: string; token: string; fetchImpl?: typeof fetch };
 
 const discoveredServerTools = new Map<string, Set<string>>();
 const toolDiscovery = new Map<string, "remote" | "legacy">();
-const ADMIN_DISCOVERY: Record<string, true> = {
-  get_inbox: true,
-  list_projects: true,
-  create_project: true,
-  update_project: true,
-  list_templates: true,
-  create_template: true,
-  update_template: true,
-  approve_stage: true,
-  reject_stage: true,
-  list_connections: true,
-};
 
 export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> {
   const legacy = tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
@@ -29,15 +17,7 @@ export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string;
     if (Array.isArray(listed) && listed.length > 0 && listed.every((tool) => typeof tool?.name === "string")) {
       discoveredServerTools.set(env.token, new Set(listed.map((tool) => tool.name)));
       toolDiscovery.set(env.token, "remote");
-      if (runToken) return listed;
-      const keepLegacy = !listed.some((tool) => ADMIN_DISCOVERY[tool.name] === true);
-      const head = tools.flatMap((tool) => {
-        const remote = listed.find((item) => item.name === tool.name);
-        if (remote) return [remote];
-        if (!keepLegacy) return [];
-        return [{ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }];
-      });
-      return [...head, ...listed.filter((tool) => !tools.some((item) => item.name === tool.name))];
+      return listed;
     }
   } catch {
     discoveredServerTools.delete(env.token);
@@ -61,12 +41,12 @@ export function toolEnvFromProcess(source: NodeJS.ProcessEnv = process.env): Too
 export const tools = [
   {
     name: "list_my_tasks",
-    description: "列出这个令牌所属代理被分配的任务。不能看到别人的任务，也不能验收。",
+    description: "从旧版 REST 接口列出当前令牌可见的任务。",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "post_progress",
-    description: "为自己的任务记下进度和下一步。不会把任务标成完成。",
+    description: "为任务记下进度和下一步。不会把任务标成完成。",
     inputSchema: {
       type: "object",
       properties: {
@@ -79,7 +59,7 @@ export const tools = [
   },
   {
     name: "add_artifact",
-    description: "为自己的任务加上产物链接。",
+    description: "为任务加上产物链接。",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, label: { type: "string" }, href: { type: "string" } },
@@ -88,7 +68,7 @@ export const tools = [
   },
   {
     name: "submit_for_review",
-    description: "把自己的任务提交给人验收。这不是完成。",
+    description: "把无流程任务提交给人验收。这不是完成。",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, note: { type: "string" } },
@@ -110,19 +90,21 @@ export const extendedTools = [
   { name: "update_project", description: "更新项目。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id"] } },
   { name: "list_templates", description: "列出流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
   { name: "reset_reject_count", description: "清零任务打回次数，不恢复已挂起的流程。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, reason: { type: "string" } }, required: ["taskId"] } },
-  { name: "create_template", description: "创建流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" }, stages: { type: "array" } }, required: ["name", "stages"] } },
-  { name: "update_template", description: "更新流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" } }, required: ["id"] } },
+  { name: "create_template", description: "创建流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { name: { type: "string" }, maxRejects: { type: "number", description: "打回提示阈值，硬上限为其两倍" }, rejectLimitPrompt: { type: ["string", "null"], description: "超限引导提示词，留空或 null 使用内置英文引导" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" }, stages: { type: "array" }, reuseStageAgent: { type: "boolean", description: "优先复用同阶段 Agent，默认关闭" } }, required: ["name", "stages"] } },
+  { name: "update_template", description: "更新流程模板。仅 admin 令牌。", inputSchema: { type: "object", properties: { id: { type: "string" }, maxRejects: { type: "number", description: "打回提示阈值，硬上限为其两倍" }, rejectLimitPrompt: { type: ["string", "null"], description: "超限引导提示词，省略保留，空白或 null 恢复内置英文引导" }, catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" }, reuseStageAgent: { type: "boolean", description: "优先复用同阶段 Agent，省略不变" } }, required: ["id"] } },
   { name: "list_tasks", description: "按条件列出任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, status: { type: "string" }, q: { type: "string" } } } },
   { name: "create_task", description: "创建任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { projectId: { type: "string" }, title: { type: "string" } }, required: ["projectId", "title"] } },
   { name: "update_task", description: "更新任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "close_task", description: "关闭任务但不标记完成。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, reason: { type: "string" }, expectedRunId: { type: ["string", "null"], description: "有流程任务必传，无运行时传 null" } }, required: ["taskId", "reason"] } },
   { name: "start_workflow", description: "启动任务流程。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
   { name: "approve_stage", description: "通过当前阶段。纯人工阶段需要令牌授权。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, summary: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "expectedRunId"] } },
   { name: "reject_stage", description: "打回阶段。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageId: { type: "string" }, reason: { type: "string" }, expectedRunId: { type: ["string", "null"] } }, required: ["taskId", "stageId", "reason", "expectedRunId"] } },
-  { name: "retry_stage", description: "重试当前阶段。仅 admin 令牌。待对账运行需 confirmUnreconciled、expectedRunId 与 expectedSpawnNonce。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, confirmUnreconciled: { type: "boolean" }, expectedRunId: { type: ["string", "null"] }, expectedSpawnNonce: { type: ["string", "null"] } }, required: ["taskId"] } },
   { name: "link_tasks", description: "关联两张任务。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, targetTaskId: { type: "string" }, relation: { type: "string" } }, required: ["taskId", "targetTaskId", "relation"] } },
   { name: "list_connections", description: "列出 Paseo 连接，不包含密码。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
   { name: "ingest_external_event", description: "投递一条标准化外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { externalKey: { type: "string" }, eventType: { type: "string" }, title: { type: "string" } }, required: ["externalKey", "eventType", "title"] } },
   { name: "list_external_events", description: "查看最近的外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { sourceId: { type: "string" }, status: { type: "string" }, limit: { type: "number" } } } },
+  { name: "preview_task_template_migration", description: "只读预览任务迁移到新版流程模板的阶段对照、策略变化与首个待执行阶段。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "migrate_task_template", description: "按预览令牌确认把单张任务迁移到新版流程模板。仅 admin 令牌。预览过期或不可迁移时拒绝。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, planToken: { type: "string" } }, required: ["taskId", "planToken"] } },
 ] as const;
 
 export async function callTool(name: string, args: Record<string, unknown>, env: ToolEnv): Promise<string> {

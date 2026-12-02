@@ -5,6 +5,7 @@ export const TASK_STATUSES = [
   "blocked",
   "awaiting_review",
   "done",
+  "closed",
 ] as const;
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -20,17 +21,16 @@ export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
 
-export type WorkflowState =
-  | "idle"
-  | "waiting_dependencies"
-  | "waiting_slot"
-  | "waiting_timer"
-  | "running"
-  | "waiting_human"
-  | "awaiting_delivery"
-  | "blocked"
-  | "completed"
-  | "failed";
+export const WORKFLOW_STATES = [
+  "idle", "waiting_dependencies", "waiting_slot", "waiting_timer", "running", "waiting_human",
+  "awaiting_delivery", "blocked", "completed", "closed", "failed",
+] as const;
+
+export type WorkflowState = (typeof WORKFLOW_STATES)[number];
+
+export function isWorkflowState(value: string): value is WorkflowState {
+  return (WORKFLOW_STATES as readonly string[]).includes(value);
+}
 
 export type StageKind = "agent" | "human_only" | "delay";
 
@@ -118,6 +118,8 @@ export type NormalizedAgent = {
   provider: string;
   model: string | null;
   cwd: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
   status: AgentLifecycle | "unknown";
   activeTurn: { turnId: string; startedAt: string | null } | null;
   pendingPermissions: Array<{
@@ -134,6 +136,8 @@ export type NormalizedAgent = {
   updatedAt: string;
   background: boolean;
   workspaceId: string | null;
+  /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
+  resumable?: boolean;
   labels?: Record<string, string>;
 };
 
@@ -171,13 +175,19 @@ export type TaskDto = {
   templateId: string | null;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
+  reuseStageAgent: boolean;
   currentStageId: string | null;
   currentRunId: string | null;
   workflowState: WorkflowState;
+  completedAt: string | null;
+  closedAt: string | null;
+  closedBy: string | null;
+  closeReason: string | null;
   externalRef: string | null;
   externalUrl: string;
   externalSourceId: string | null;
   maxRejects: number;
+  rejectLimitPrompt: string;
   autoRejectCount: number;
   autoRejectSourceStageId: string | null;
   currentStageName?: string | null;
@@ -185,6 +195,29 @@ export type TaskDto = {
   currentStagePosition?: number | null;
   stageCount?: number;
   linkCount?: number;
+  waitingOn?: Array<{ taskId: string; title: string; unlockStageName: string | null }>;
+};
+
+export type CloseRemoteNotice = {
+  hadActiveAgent: boolean;
+  agentId: string | null;
+  hostName: string | null;
+  remoteStopped: false;
+};
+
+export type BlockedDependent = {
+  taskId: string;
+  title: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+  unlockStageName: string | null;
+};
+
+export type CloseTaskResult = {
+  task: TaskDto;
+  canceledRunIds: string[];
+  remoteNotice: CloseRemoteNotice;
+  blockedDependents: BlockedDependent[];
 };
 
 export type AcceptanceAction =
@@ -280,8 +313,10 @@ export type WorkflowTemplateDto = {
   description: string;
   catalogConnectionId: string | null;
   maxRejects: number;
+  rejectLimitPrompt: string;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
+  reuseStageAgent: boolean;
   createdAt: string;
   updatedAt: string;
   stages: WorkflowStageDto[];
@@ -314,6 +349,8 @@ export type TaskStageDto = {
   updatedAt: string;
 };
 
+export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
+
 export type StageRunDto = {
   id: string;
   taskId: string;
@@ -333,6 +370,8 @@ export type StageRunDto = {
   deliveredBy: string | null;
   lastMessage: string | null;
   error: string | null;
+  paseoSessionFailure?: PaseoSessionFailure;
+  workspaceRestoreSuggested?: boolean;
   startedAt: string;
   finishedAt: string | null;
   updatedAt: string;
@@ -342,6 +381,42 @@ export type StageRunDto = {
   paseoUnreachableAt: string | null;
   paseoUnreachableReason: string | null;
   paseoWorkspaceId: string | null;
+};
+
+export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
+
+export type TaskTemplateMigrationPreview = {
+  canMigrate: boolean;
+  hasChanges: boolean;
+  planToken: string | null;
+  taskCategory: "unstarted" | "in_progress" | "completed";
+  blockingReasons: { code: string; message: string; messageByLanguage?: Record<FolioLanguage, string> }[];
+  stageDiff: {
+    action: "unchanged" | "updated" | "added" | "removed" | "reordered" | "ambiguous";
+    previous: (MigrationStage & { status: TaskStageStatus }) | null;
+    next: MigrationStage | null;
+    configurationChanged: boolean;
+    resultStatus: "delivered" | "pending" | "archived_history" | null;
+  }[];
+  nextStage: MigrationStage | null;
+  policyDiff: {
+    maxRejects: { before: number; after: number };
+    rejectLimitPrompt: { before: string; after: string };
+    archiveAgentOnStageDeliver: { before: boolean; after: boolean };
+    archiveWorkspaceOnWorkflowComplete: { before: boolean; after: boolean };
+    reuseStageAgent: { before: boolean; after: boolean };
+    autoRejectCount: { before: number; after: number };
+  };
+  affectedUnlockLinks: {
+    id: string;
+    targetTaskId: string;
+    targetTaskTitle: string;
+    previousStageName: string;
+    nextStageName: string | null;
+    compatible: boolean;
+  }[];
+  warnings: string[];
+  warningsByLanguage?: Record<FolioLanguage, string[]>;
 };
 
 export type CurrentWorkspaceDto = {
@@ -396,23 +471,19 @@ export type TaskLinkDto = {
   createdBy: string;
   createdAt: string;
   peer: TaskLinkPeerDto;
+  satisfied?: boolean;
+  sourceStages?: LinkStageDto[];
 };
 
-export type AgentIdentityDto = {
-  id: string;
-  agentKey: string;
-  displayName: string;
-  createdAt: string;
-};
+export type LinkStageDto = Pick<TaskStageDto, "id" | "name" | "position">;
 
 export type TokenDto = {
   id: string;
   name: string;
-  agentKey: string;
   tokenPrefix: string;
   createdAt: string;
   revokedAt: string | null;
-  scope: "task_worker" | "admin";
+  scope: "admin";
   canApproveHumanStages: boolean;
 };
 
@@ -466,7 +537,7 @@ export type ExternalEventDto = {
 export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
 export const SDK_PIN = "0.17.1";
 
-export type ExplainedError = { code: string; message: string; hint: string };
+export type ExplainedError = { code: string; message: string; hint: string; translations?: ErrorTranslationsDto };
 
 export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
@@ -492,6 +563,7 @@ export type ConnectionDto = {
   nextRetryAt: string | null;
   retryAttempt: number;
   lastError: ExplainedError | null;
+  placeText?: Record<FolioLanguage, string>;
   overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];
@@ -565,7 +637,7 @@ export type InboxItemDto = {
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
   detail: string;
   /** Present only for an explicit supported language header on `/api/inbox`. */
   detailByLanguage?: { "zh-CN": string; en: string };

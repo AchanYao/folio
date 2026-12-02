@@ -4,6 +4,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import { TASK_STATUSES } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -11,7 +12,7 @@ import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
-import { errorText, inboxBadge, taskStatusLabel } from "@/lib/labels";
+import { errorText, inboxBadge } from "@/lib/labels";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 
 const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
@@ -20,9 +21,10 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   needs_check: "openTheTaskToVerify",
   awaiting_review: "reviewTheDeliveryAndDecide",
   awaiting_delivery: "deliverApproveOrSendBack",
-  workflow_failed: "checkWhyItFailedAnd",
+  workflow_failed: "checkFailureThenSendBack",
   execution_error: "continueInPaseoOrApprove",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
+  upstream_closed: "resolveClosedDependency",
 };
 
 export function Overview({
@@ -32,6 +34,7 @@ export function Overview({
   onEditingChange,
   inbox,
   connections,
+  onboarding,
   onOpenTask,
   onOpenProject,
   onOpenStatus,
@@ -45,6 +48,7 @@ export function Overview({
   onEditingChange?: (editing: boolean) => void;
   inbox: InboxItemDto[];
   connections: ConnectionDto[];
+  onboarding?: { onCreate: (trigger: HTMLButtonElement) => void; onSkip: () => void };
   onOpenTask: (id: string) => void;
   onOpenProject: (id: string) => void;
   onOpenStatus: (status: string) => void;
@@ -71,12 +75,23 @@ export function Overview({
   const liveHosts = connections.filter((item) => item.freshness === "live").length;
   return (
     <div className="stack page-wrap">
+      {onboarding ? (
+        <section className="panel onboarding" aria-label={t("onboardingLabel")}>
+          <p aria-live="polite">{t(projects.length === 0 ? "onboardingProjectHint" : "onboardingTaskHint")}</p>
+          <div className="onboarding-actions">
+            <Button type="button" onClick={(event) => onboarding.onCreate(event.currentTarget)}>{t(projects.length === 0 ? "onboardingCreateProject" : "onboardingCreateTask")}</Button>
+            <Button type="button" variant="ghost" onClick={() => {
+              document.getElementById("overview-inbox-heading")?.focus();
+              onboarding.onSkip();
+            }}>{t("onboardingSkip")}</Button>
+          </div>
+        </section>
+      ) : null}
       <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
         <header className="inbox-head"><div><p className="console-label">{t("workOverview")}</p><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2></div><span className="chip">{t("items", inbox.length)}</span></header>
         {inbox.length === 0 ? (
           <div className="empty">
             <h2>{t("nothingNeedsYourDecisionRight")}</h2>
-            <p>{t("humanStagesBlockedTasksPermission")}</p>
           </div>
         ) : (
           inbox.map((item) => (
@@ -177,7 +192,6 @@ export function Overview({
             </div>
           ))
         )}
-        <p className="tiny">{t("statusIsNotHeartbeat", taskStatusLabel("in_progress", language))}</p>
       </section>
       <ProjectEditor
         project={editing}
@@ -313,7 +327,6 @@ function ProjectEditor({
       open={project !== null}
       onOpenChange={(open) => { if (!open) onClose(); }}
       title={t("editProject")}
-      description={t("newTasksInheritTheDefault")}
       onOpenAutoFocus={(event) => {
         if (!focusDeleteButton) return;
         event.preventDefault();
@@ -363,11 +376,11 @@ function ProjectEditor({
             worktreeBaseTouched.current = true;
             setWorktreeBase(value);
           }} />
-          <ConstraintField label={t("concurrencyLimit")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
+          <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
-            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="danger" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
+            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
           </div>
         </form>
       ) : null}
@@ -399,9 +412,10 @@ function DeleteProjectDialog({
     setError(null);
     setBusy(false);
   }, [project?.id]);
-  const taskTotal = project
-    ? project.counts.backlog + project.counts.ready + project.counts.in_progress + project.counts.blocked + project.counts.awaiting_review + project.counts.done
-    : 0;
+  let taskTotal = 0;
+  if (project) {
+    for (const status of TASK_STATUSES) taskTotal += project.counts[status];
+  }
   async function confirmDelete() {
     if (!project) return;
     const targetId = project.id;

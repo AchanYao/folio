@@ -89,10 +89,31 @@ test("the installed wrapper starts and stops from PATH when the release director
   await expect(fetch(url)).rejects.toThrow();
 }, 25_000);
 
+test("the persistent Windows v1 launcher dispatches both release-relative attachment entry points", async () => {
+  const install = path.join(base, "Folio #1");
+  const name = "release.0123456789abcdef0123456789abcdef";
+  const release = path.join(install, "releases", name);
+  mkdirSync(path.dirname(release), { recursive: true });
+  symlinkSync(root, release);
+  writeFileSync(path.join(install, "current"), name);
+  const launcher = path.join(base, "folio-launch.mjs");
+  const template = readFileSync(path.join(root, "cli/windows-launch.mjs"), "utf8");
+  writeFileSync(launcher, template.replace("__FOLIO_INSTALL_DIR_BASE64__", Buffer.from(install).toString("base64")));
+  const unified = await command(process.execPath, [launcher, "folio", "attachment", "upload", "--help"]);
+  expect(unified.code, unified.stderr).toBe(0);
+  expect(unified.stdout).toContain("folio attachment upload");
+  const legacy = await command(process.execPath, [launcher, "folioctl", "--help"]);
+  expect(legacy.code, legacy.stderr).toBe(0);
+  expect(legacy.stdout).toContain("folioctl upload");
+});
+
 test("starts from an empty working directory, reports health, and keeps login data across restart", async () => {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   Object.assign(env, { DESK_PORT: "bad", DESK_BIND: "0.0.0.0", DESK_DEV: "1" });
+  const attachmentConfig = path.join(base, "invalid-attachment-config.json");
+  writeFileSync(attachmentConfig, "not JSON");
+  Object.assign(env, { FOLIO_CONFIG_PATH: attachmentConfig, FOLIO_BASE_URL: "not a URL", DESK_URL: "http://127.0.0.1:1" });
   const first = await cli("start", "--port", String(port), "--host", "127.0.0.1");
   expect(first.code, first.stderr).toBe(0);
   expect(first.stdout).toContain(url);
@@ -116,6 +137,7 @@ test("starts from an empty working directory, reports health, and keeps login da
   expect(status.code).toBe(0);
   expect(status.stdout).toContain(url);
   expect(status.stdout).toMatch(/PID\s+\d+/);
+  Object.assign(env, { FOLIO_BASE_URL: "https://attachment.invalid", FOLIO_TOKEN: "attachment-fixture-token", DESK_TOKEN: "legacy-fixture-token" });
   const login = () => fetch(`${url}/api/auth/login`, {
     method: "POST", headers: { origin: url, "content-type": "application/json" },
     body: JSON.stringify({ passphrase }),

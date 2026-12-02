@@ -1,9 +1,11 @@
-import type { FolioLanguage, TaskStatus } from "@shared/types.js";
+import { rejectHardLimit } from "@shared/reject-policy.js";
+import type { FolioLanguage, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { StageKind, WorkflowState } from "@shared/types.js";
 import type { DeskStore, TaskRow } from "../db.js";
-import { humanAcceptanceAction } from "./workflow.js";
+import { closedUpstreamTasks, humanAcceptanceAction } from "./workflow.js";
+import { isTaskClosed } from "./task-closure.js";
 
-export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable";
+export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
 
 type LocalizedDetail = { "zh-CN": string; en: string };
 
@@ -12,12 +14,30 @@ const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
   en: "The agent stopped without delivering. Continue the conversation in Paseo, or approve or send back in Folio; it will not advance on its own.",
 };
 const EXECUTION_ERROR_HELP: LocalizedDetail = {
-  "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过、打回、重试。",
-  en: "Continue in Paseo, or approve, send back, or retry in Folio.",
+  "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过或打回。",
+  en: "Continue in Paseo, or approve or send back in Folio.",
+};
+const SESSION_FAILURE_DETAILS: Record<PaseoSessionFailure, LocalizedDetail> = {
+  archived: {
+    "zh-CN": "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
+    en: "The remote Agent was archived. Send back to the current or an earlier stage to start again.",
+  },
+  missing: {
+    "zh-CN": "远端代理已不存在，原会话不可继续。请打回当前或更早阶段重做。",
+    en: "The remote Agent no longer exists. Send back to the current or an earlier stage to start again.",
+  },
+  not_resumable: {
+    "zh-CN": "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
+    en: "The remote Agent closed with no resumable session or its provider is unavailable. Send back to the current or an earlier stage to start again.",
+  },
+  invalid_workspace: {
+    "zh-CN": "原运行所在工作区已归档或不存在，或其目录不可用。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
+    en: "The Workspace was archived or is missing, or its directory is unavailable. Restore it in Paseo or check the configuration, then send back.",
+  },
 };
 const PASEO_UNREACHABLE_DETAIL: LocalizedDetail = {
-  "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过、打回或重试。",
-  en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve, send back, or retry.",
+  "zh-CN": "与 Paseo 通信中断，运行保持，恢复后自动查证。期间不能通过或打回。",
+  en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve or send back.",
 };
 const FOLIO_OUTAGE_PREFIX = "与 Paseo 通信中断：";
 const OUTAGE_REASON_EN: Record<string, string> = {
@@ -61,6 +81,7 @@ export type InboxItem = {
 const RANK: Record<InboxReason, number> = {
   permission: 0,
   paseo_unreachable: 0,
+  upstream_closed: 0,
   blocked: 1,
   workflow_failed: 1,
   execution_error: 1,
@@ -82,13 +103,20 @@ type InboxCore = {
 export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItem[] {
   const items: InboxItem[] = [];
   for (const task of store.listTasks({})) {
-    if (task.status === "done") continue;
+    if (task.status === "done" || isTaskClosed(task)) continue;
     const dispatches = store.listDispatches(task.id);
     const currentRun = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
     const unreachable = currentRun != null
       && currentRun.paseo_unreachable_at != null
       && (currentRun.status === "starting" || currentRun.status === "running");
     const candidates: InboxCore[] = [];
+    if (task.workflow_state === "waiting_dependencies") {
+      const upstreams = closedUpstreamTasks(store, task.id);
+      if (upstreams.length > 0) candidates.push(item(task, "upstream_closed", {
+        "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
+        en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
+      }));
+    }
     if (unreachable) {
       const reason = currentRun.paseo_unreachable_reason;
       // The history field keeps its original wrapper; only the inbox wrapper changes.
@@ -117,20 +145,23 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       }));
     }
     if (task.workflow_state === "failed") {
-      candidates.push(item(task, "workflow_failed", {
-        "zh-CN": "流程失败，可以重试当前阶段。",
-        en: "The workflow failed. You can retry the current stage.",
+      const failure = currentRun?.paseo_session_failure;
+      const detail = failure ? SESSION_FAILURE_DETAILS[failure] : null;
+      candidates.push(item(task, "workflow_failed", detail ?? {
+        "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
+        en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
       }));
     }
+    const hardLimit = rejectHardLimit(task.max_rejects);
     const parked: LocalizedDetail | null = currentRun?.auto_reject_parked === 1
-      ? task.auto_reject_count >= task.max_rejects
+      ? task.auto_reject_count >= hardLimit
         ? {
-          "zh-CN": `自动打回已达上限（${task.auto_reject_count}/${task.max_rejects}），需要人工通过或打回。`,
-          en: `Automatic send-backs have reached the limit (${task.auto_reject_count}/${task.max_rejects}); a human must approve or send back.`,
+          "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${hardLimit}），需要人工通过或打回。`,
+          en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${hardLimit}); a human must approve or send back.`,
         }
         : {
-          "zh-CN": "此前因自动打回达到上限而挂起。仍需人工通过或打回。",
-          en: "Paused earlier because automatic send-backs reached the limit. A human still needs to approve or send back.",
+          "zh-CN": "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
+          en: "Previously paused at the automatic send-back limit; a human must still approve or send back.",
         }
       : null;
     const executionError = task.workflow_state === "awaiting_delivery"
@@ -167,8 +198,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
       candidates.push(item(task, "needs_check", {
-        "zh-CN": "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账（如确认未启动可点击重试）。",
-        en: "After a restart, the original agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation (click retry if you confirm it never started).",
+        "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
+        en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
       }));
     }
     if (task.status === "awaiting_review") {

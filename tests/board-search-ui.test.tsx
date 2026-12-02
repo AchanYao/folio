@@ -3,6 +3,7 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
+import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";
 import type { MetaDto, ProjectDto, TaskDto } from "../shared/types.js";
 
@@ -12,6 +13,8 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -41,8 +44,11 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     acceptanceCriteria: "",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-02T00:00:00.000Z",
+    completedAt: null,
+    closedAt: null, closedBy: null, closeReason: null,
     templateId: null,
     archiveAgentOnStageDeliver: false,
+    reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
     currentStageId: null,
     currentRunId: null,
@@ -52,6 +58,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     externalSourceId: null,
     autoRejectCount: 0,
     maxRejects: 3,
+    rejectLimitPrompt: "",
     autoRejectSourceStageId: null,
     currentStageName: "实现",
     currentStagePosition: 1,
@@ -73,24 +80,26 @@ function project(): ProjectDto {
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0 },
+    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
   };
 }
 
 function board(extra: {
   tasks?: TaskDto[];
   mode?: "board" | "list";
+  activeId?: string;
   projectId?: string;
   query?: string;
+  phase?: "error";
+  error?: string;
   onClearFilters?: () => void;
 } = {}) {
   return createElement(Board, {
     tasks: [task()],
     projects: [],
-    identities: [],
     projectId: "",
     status: "",
-    owner: "",
+    onlyWaiting: false,
     query: "",
     mode: "board",
     activeId: null,
@@ -98,8 +107,9 @@ function board(extra: {
     error: null,
     onProject: () => {},
     onStatus: () => {},
-    onOwner: () => {},
+    onOnlyWaiting: () => {},
     onMode: () => {},
+    onDoneHistory: () => {},
     onOpen: () => {},
     onClearQuery: () => {},
     onClearFilters: () => {},
@@ -136,6 +146,19 @@ async function tick(ms = 0) {
 }
 
 describe("dashboard resources", () => {
+  it("keeps the signed-in name out of the shared sidebar without leaving a footer", async () => {
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    mount(createElement(App));
+    await tick();
+
+    const rail = document.querySelector("aside.rail");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).not.toContain("阿婵");
+    expect(rail?.children).toHaveLength(2);
+    expect(rail?.firstElementChild?.matches(".brand")).toBe(true);
+    expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
+  });
+
   it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const delayed = defer();
@@ -201,7 +224,7 @@ describe("dashboard resources", () => {
       if (path === "/api/auth/logout") return Response.json({ ok: true });
       if (path === "/api/auth/login") {
         nextSession = true;
-        return Response.json({ humanName: "下一位", csrf: "new" });
+        return Response.json({ humanName: "Next Session", csrf: "new" });
       }
       return resourceResponse(path);
     });
@@ -215,13 +238,23 @@ describe("dashboard resources", () => {
     await act(async () => {
       document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    expect(document.body.textContent).toContain("下一位");
+    expect(document.querySelector("input[type=password]")).toBeNull();
+    const rail = document.querySelector("aside.rail");
+    expect(rail).not.toBeNull();
+    expect(rail?.textContent).not.toContain("Next Session");
     expect(document.body.textContent).not.toContain("旧会话项目");
     oldInbox.resolve();
+    await tick();
+    expect(document.querySelector("input[type=password]")).toBeNull();
     newProjects.resolve();
     await tick();
     expect(document.body.textContent).toContain("新会话项目");
     expect(document.querySelector("input[type=password]")).toBeNull();
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
+    });
+    expect(document.querySelector<HTMLInputElement>('input[name="ownerName"]')?.value).toBe("Next Session");
+    expect(document.querySelector<HTMLInputElement>('input[name="reviewerName"]')?.value).toBe("Next Session");
   });
 });
 
@@ -234,13 +267,165 @@ function resourceResponse(path: string) {
   return Response.json({ [field]: [] });
 }
 
+it("updates the overview empty states when the interface language changes", async () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+  mount(<App />);
+  await tick();
+  expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("当前没有待处理事项");
+  expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
+  expect(document.body.textContent).not.toContain("不表示某个代理的心跳");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("请先点击顶部「新建项目」创建项目，再在项目下创建任务。");
+  act(() => {
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("Nothing needs your attention right now");
+  expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
+  expect(document.body.textContent).not.toContain("not an Agent heartbeat");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("Create a project from the top bar first, then add tasks to it.");
+});
+
+it("distinguishes board failures, empty boards and no filter matches in both languages", () => {
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  const raw = "读取接口原文 · Raw server error";
+  mount(<LanguageProvider>
+    <LanguageSelect />
+    <div id="board-error">{board({ tasks: [], phase: "error", error: raw })}</div>
+    <div id="board-empty">{board({ tasks: [] })}</div>
+    <div id="board-filtered">{board({ tasks: [], query: "原文" })}</div>
+    <div id="board-lanes">{board()}</div>
+  </LanguageProvider>);
+  const expected = [
+    ["#board-error .empty h2", "任务列表读取失败", "Could not load tasks"],
+    ["#board-error .empty p", raw, raw],
+    ["#board-empty .empty p", "当前还没有任务。有项目后，可点击顶部「新建任务」创建。", "There are no tasks yet. Once you have a project, use New task in the top bar."],
+    ["#board-filtered .empty p", "没有符合当前筛选条件的任务。可清除筛选查看全部，或新建任务。", "No tasks match the current filters. Clear filters to view all tasks, or create a new one."],
+    ['#board-lanes [data-status="backlog"] > p', "尚未排入当前工作", "Not yet scheduled for current work"],
+    ['#board-lanes [data-status="blocked"] > p', "需要人工处理才能继续", "Needs human action to unblock"],
+    ['#board-lanes [data-status="awaiting_review"] > p', "等待人工验收后才算完成", "Waiting for human acceptance before completion"],
+  ];
+  for (const [selector, zh] of expected) expect(document.querySelector(selector)?.textContent).toBe(zh);
+  expect(document.querySelector("#board-lanes .page-head p")).toBeNull();
+  act(() => {
+    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  for (const [selector, , en] of expected) expect(document.querySelector(selector)?.textContent).toBe(en);
+  expect(document.querySelector("#board-lanes .page-head p")).toBeNull();
+});
+
 describe("board search and filters", () => {
+  it.each([0, 1, 5, 6, 44])("previews only the most recently completed tasks (%i total)", (total) => {
+    const done = Array.from({ length: total }, (_, i) => task({
+      id: `done-${i + 1}`, status: "done",
+      completedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+      updatedAt: i === 0 ? "2026-03-01T00:00:00.000Z" : new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+    }));
+    const closed = Array.from({ length: 6 }, (_, i) => task({ id: `closed-${i}`, status: "closed" }));
+    mount(board({ tasks: [...done, ...closed, task()] }));
+    const column = document.querySelector('.column[data-status="done"]')!;
+    expect(column.querySelector("header span")?.textContent).toBe(String(total));
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id")))
+      .toEqual(Array.from({ length: Math.min(total, 5) }, (_, i) => `done-${total - i}`));
+    expect(column.querySelector(".column-empty")?.textContent ?? null).toBe(total === 0 ? "没有任务" : null);
+    expect([...column.querySelectorAll("button:not(.task-card)")].map((button) => button.textContent))
+      .toEqual(total > 5 ? [`查看全部（还有 ${total - 5} 条）`] : []);
+    expect(document.querySelectorAll('.column[data-status="closed"] .task-card')).toHaveLength(6);
+  });
+
+  it("opens all matching Done tasks and restores list context and focus on either detail return path", async () => {
+    const done = Array.from({ length: 44 }, (_, i) => task({
+      id: `done-${i + 1}`, title: `历史 ${i + 1}`, status: "done", workflowState: "waiting_dependencies",
+      completedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    }));
+    const ready = task();
+    const other = task({ id: "other", title: "其他项目 历史", status: "done", projectId: "prj_2" });
+    const fetch = vi.fn(async (raw: string) => {
+      const { pathname, searchParams } = new URL(raw, window.location.origin);
+      if (pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (pathname === "/api/tasks") return Response.json({ tasks: [ready, ...done, other].filter((item) =>
+        (!searchParams.has("projectId") || item.projectId === searchParams.get("projectId")) &&
+        (!searchParams.has("status") || item.status === searchParams.get("status")) &&
+        (!searchParams.has("workflowState") || item.workflowState === searchParams.get("workflowState")) &&
+        item.title.includes(searchParams.get("q") ?? "")) });
+      if (pathname === "/api/tasks/done-1") return Response.json({ task: done[0], artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      return resourceResponse(pathname);
+    });
+    window.history.replaceState(null, "", "/tasks");
+    vi.stubGlobal("fetch", fetch);
+    mount(createElement(App));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>("input.search")!;
+    const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
+    const statusSelect = () => document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
+    const waiting = () => document.querySelector<HTMLButtonElement>(".waiting-filter")!;
+    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="done"] button:not(.task-card)');
+    const setSearch = async (value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await tick(300);
+    };
+    act(() => {
+      projectSelect.value = "prj_1";
+      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      waiting().click();
+    });
+    await setSearch("历史 1");
+    expect(document.querySelector('.column[data-status="done"] header span')?.textContent).toBe("11");
+    expect(overflow()?.textContent).toBe("查看全部（还有 6 条）");
+    await setSearch("历史 44");
+    expect(document.querySelectorAll('.column[data-status="done"] .task-card')).toHaveLength(1);
+    expect(overflow()).toBeNull();
+    await setSearch("历史");
+    expect(overflow()?.textContent).toBe("查看全部（还有 39 条）");
+    expect(document.querySelector('[data-task-id="done-1"]')).toBeNull();
+
+    const historyDepth = window.history.length;
+    act(() => overflow()?.click());
+    await tick();
+    const row = () => document.querySelector<HTMLElement>('tr[data-task-id="done-1"]');
+    const expectList = () => {
+      expect(window.location.pathname + window.location.search).toBe("/tasks");
+      expect(statusSelect().value).toBe("done");
+      expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
+      expect(waiting().getAttribute("aria-pressed")).toBe("true");
+      expect(input.value).toBe("历史");
+      expect(document.querySelectorAll(".list tbody tr")).toHaveLength(44);
+    };
+    expectList();
+    expect(window.history.length).toBe(historyDepth);
+    expect(document.activeElement?.textContent).toBe("列表");
+    for (const useBrowserBack of [false, true]) {
+      act(() => row()?.click());
+      await tick();
+      expect(window.location.pathname).toBe("/tasks/done-1");
+      act(() => {
+        if (useBrowserBack) window.history.back();
+        else [...document.querySelectorAll("button")].find((button) => button.textContent === "返回任务")?.click();
+      });
+      await tick();
+      expectList();
+      expect(document.activeElement).toBe(row());
+    }
+  });
+
   it("shows the project name once on a card", () => {
     mount(board());
     const card = document.querySelector(".task-card");
     expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
     expect(card?.textContent).toContain("修栏杆");
     expect(card?.textContent).toContain("先量尺寸");
+  });
+
+  it("marks only the selected board card as active", () => {
+    mount(board({ tasks: [task(), task({ id: "tsk_2", status: "done" })], activeId: "tsk_2" }));
+    const active = [...document.querySelectorAll(".task-card[data-active='true']")];
+    expect(active.map((card) => card.getAttribute("data-task-id"))).toEqual(["tsk_2"]);
   });
 
   it("shows the project name once in the list", () => {
@@ -277,7 +462,6 @@ describe("board search and filters", () => {
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });
       if (path.endsWith("/api/inbox")) return body({ items: [] });
       if (path.endsWith("/api/connections")) return body({ connections: [] });
-      if (path.endsWith("/api/identities")) return body({ identities: [] });
       if (path.endsWith("/api/tokens")) return body({ tokens: [] });
       if (path.endsWith("/api/templates")) return body({ templates: [] });
       if (path.endsWith("/api/tasks")) {
@@ -346,7 +530,6 @@ describe("board search and filters", () => {
       if (path.endsWith("/api/tasks")) return body({ tasks: [task()] });
       if (path.endsWith("/api/inbox")) return body({ items: [] });
       if (path.endsWith("/api/connections")) return body({ connections: [] });
-      if (path.endsWith("/api/identities")) return body({ identities: [] });
       if (path.endsWith("/api/tokens")) return body({ tokens: [] });
       if (path.endsWith("/api/templates")) return body({ templates: [] });
       if (path.includes("/api/tasks/")) return body({ task: task(), artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });

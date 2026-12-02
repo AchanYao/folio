@@ -1,6 +1,21 @@
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import type { Blockquote, ListItem, Root } from "mdast";
+import { gfmTable } from "micromark-extension-gfm-table";
+import type { ComponentPropsWithoutRef } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
+import type {} from "remark-parse"; // Augments unified's Data with the parser extension slots.
+import type { Processor } from "unified";
+import { useTranslator } from "@/lib/language";
+
+function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
+  const t = useTranslator();
+  return (
+    <div className="table-wrap activity-markdown-table" tabIndex={0} role="group" aria-label={t("markdownTable")}>
+      <table>{children}</table>
+    </div>
+  );
+}
 
 const components: Components = {
   h1: ({ children }) => <h4>{children}</h4>,
@@ -12,6 +27,7 @@ const components: Components = {
     ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
     : <>{children}</>,
   img: ({ alt }) => <>{alt}</>,
+  table: MarkdownTable,
 };
 
 function activityUrl(url: string): string | undefined {
@@ -23,6 +39,13 @@ function activityUrl(url: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function remarkGfmTable(this: Processor) {
+  const data = this.data();
+  // Only enable tables, not GFM autolinks, task lists, or other syntax.
+  (data.micromarkExtensions ??= []).push(gfmTable());
+  (data.fromMarkdownExtensions ??= []).push(gfmTableFromMarkdown());
 }
 
 function remarkLiteralHtmlBlocks() {
@@ -50,7 +73,7 @@ export function ActivityMarkdown({ body }: { body: string }) {
   return (
     <div className="activity-markdown">
       {/* Inline HTML uses the renderer's default literal handling; never enable rehype-raw. */}
-      <Markdown remarkPlugins={[remarkBreaks, remarkLiteralHtmlBlocks]} components={components} urlTransform={activityUrl}>{body}</Markdown>
+      <Markdown remarkPlugins={[remarkGfmTable, remarkBreaks, remarkLiteralHtmlBlocks]} components={components} urlTransform={activityUrl}>{body}</Markdown>
     </div>
   );
 }

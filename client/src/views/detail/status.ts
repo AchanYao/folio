@@ -1,0 +1,136 @@
+import { formatWhen } from "@/lib/format";
+import type { Translator } from "@/lib/language";
+import { LEGACY_WORKSPACE_RESTORE_SUFFIX, type Language, type MessageKey } from "@/lib/messages";
+import { rejectHardLimit } from "@shared/reject-policy";
+import type { PaseoSessionFailure, StageRunDto, TaskDto, TaskStageDto } from "@shared/types";
+
+const SESSION_FAILURE: Record<PaseoSessionFailure, MessageKey> = {
+  archived: "paseoSessionArchived",
+  missing: "paseoSessionMissing",
+  not_resumable: "paseoSessionNotResumable",
+  invalid_workspace: "paseoSessionInvalidWorkspace",
+};
+
+function errorReason(raw: string): MessageKey | null {
+  const text = raw.trim();
+  const line = text.split(/\r?\n/, 1)[0] ?? "";
+  const firstLine = line.trimEnd();
+  // These are stored diagnostics emitted by the engine, not UI copy.
+  if (/^(?:阶段缺少 Paseo 连接(?:、工作目录或模型)?|切换目标缺少模型)。?$/.test(firstLine)) return "detailMissingConfig";
+  if (/^阶段已经不在，无法对账这次运行。?$/.test(firstLine)) return "detailMissingStage";
+  if (/^找不到前序 worktree：/.test(firstLine)) return "detailMissingPriorWorkspace";
+  if (/^(?:Paseo )?连接端点已变更(?:[。，]|$)/.test(firstLine)) return "detailEndpointChanged";
+  if (/^阶段『.+』的 worktree 来源已变更。?$/.test(firstLine)) return "detailWorkspaceSourceChanged";
+  // Read only a diagnostic header or a complete known message. Words inside the
+  // payload (paths, command output, and context for other errors) aren't evidence.
+  const diagnostic = firstLine.replace(/^(?:Error:\s*)?(?:Provider:\s*)?/i, "");
+  // Paseo can return just the status code as the entire execution diagnostic.
+  const httpStatus = /^(?:HTTP(?:\/\d+(?:\.\d+)?)?|status code)\s*[:=]?\s+(\d{3})(?=$|\s|:)/i.exec(diagnostic)?.[1]
+    ?? (line === text && /^\d{3}$/.test(diagnostic) ? diagnostic : null);
+  if (httpStatus) {
+    if (httpStatus === "429" || httpStatus === "529") return "detailQuota";
+    if (httpStatus === "401" || httpStatus === "403") return "detailAuthRejected";
+    return null;
+  }
+  if (/^(?:(?:429|529)(?:\s*:\s*|\s+))?(?:insufficient_quota|quota exceeded|rate[ _-]limit(?:ed| exceeded)?|usage limit (?:reached|exceeded)|too many requests|(?:service )?overloaded)\.?$/i.test(diagnostic)) return "detailQuota";
+  if (/^(?:(?:401|403)(?:\s*:\s*|\s+))?(?:unauthorized|forbidden|auth failed|authentication (?:failed|required|rejected))\.?$/i.test(diagnostic)) return "detailAuthRejected";
+  if (/^(?:ECONNREFUSED|ETIMEDOUT|connection refused|(?:request |connection )?timed out)\.?$/i.test(diagnostic)
+    || /^connect (?:ECONNREFUSED|ETIMEDOUT)(?=\s|$)/i.test(diagnostic)) return "detailRequestTimedOut";
+  return null;
+}
+
+type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
+
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, language, t }: {
+  task: TaskDto;
+  stage: TaskStageDto | null;
+  run: StageRunDto | null;
+  latest: StageRunDto | undefined;
+  stageCount: number;
+  primary: MessageKey | null;
+  sendBack: boolean;
+  paseoUnreachable: boolean;
+  language: Language;
+  t: Translator;
+}): Decision {
+  const state = task.workflowState;
+  const action = (label: MessageKey, detail: MessageKey, next?: string): Decision => ({ label: t(label), detail: t(detail), next });
+  const sendBackLabel = stageCount ? "sendBack" : "returnForChanges";
+  const available = primary && sendBack ? `${t(primary)} / ${t(sendBackLabel)}` : primary ? t(primary) : sendBack ? t(sendBackLabel) : null;
+  const choose = available ? t("detailAvailableActions", available) : undefined;
+  if (state === "closed" || task.status === "closed") return action("closed", "closedHint");
+  if (!stageCount) {
+    if (task.status === "awaiting_review") {
+      return {
+        label: t("awaitingAcceptance"),
+        detail: task.reviewerName ? t("detailNamedReviewer", task.reviewerName) : t("detailPlainReview"),
+        next: choose,
+      };
+    }
+    return action("noWorkflow", "thisTaskHasNoWorkflow");
+  }
+  if (paseoUnreachable) return {
+    ...action("connectionInterrupted", "paseoUnreachableBanner"), outage: true, raw: run?.paseoUnreachableReason ?? undefined,
+  };
+  if (run?.unreconciled) return action("awaitingVerification", "unreconciledRunHelp", [
+    sendBack ? t("detailVerifiedSendBack") : "",
+    primary ? t("detailVerifiedApproval", t(primary)) : "",
+  ].filter(Boolean).join(" "));
+  if (state === "failed") {
+    const error = latest?.error ?? "";
+    const legacyRestore = task.archiveWorkspaceOnWorkflowComplete && latest?.status === "error"
+      && !latest.workspaceRestoreSuggested && error.endsWith(LEGACY_WORKSPACE_RESTORE_SUFFIX);
+    const raw = legacyRestore ? error.slice(0, -LEGACY_WORKSPACE_RESTORE_SUFFIX.length) : error;
+    const detected = errorReason(raw);
+    const cause = latest?.paseoSessionFailure;
+    // The engine also uses invalid_workspace for these specific reuse failures.
+    const workspaceReuseFailure = detected === "detailMissingPriorWorkspace" || detected === "detailEndpointChanged"
+      || detected === "detailWorkspaceSourceChanged";
+    const specific = !cause || (cause === "invalid_workspace" && workspaceReuseFailure) ? detected : null;
+    const reason = specific ?? (cause ? SESSION_FAILURE[cause] : raw.trim() ? "detailUnknownFailure" : "detailMissingDiagnostic");
+    const next = cause === "invalid_workspace" || (!cause && workspaceReuseFailure) ? "detailRestoreOrCheckWorkspace"
+      : reason === "detailMissingConfig" ? "detailFixConfigThenSendBack"
+      : reason === "detailQuota" ? "detailQuotaThenSendBack"
+      : reason === "detailAuthRejected" ? "detailAuthThenSendBack"
+      : reason === "detailRequestTimedOut" ? "detailConnectionThenSendBack"
+      : "detailSendBackAfterFailure";
+    // A restore suggestion can accompany an ordinary rejection. It is not a diagnosis.
+    const addRestoreAdvice = next !== "detailRestoreOrCheckWorkspace" && (legacyRestore || latest?.workspaceRestoreSuggested);
+    const guidance = sendBack ? t(next) + (addRestoreAdvice ? ` ${t("restoreWorkspaceBeforeSendBack")}` : "") : undefined;
+    return { ...action("workflowFailed", reason, guidance), raw, rawRunId: raw ? latest?.id : undefined };
+  }
+  if (run?.autoRejectParked) {
+    const hardLimit = rejectHardLimit(task.maxRejects);
+    return {
+      label: t("needsHuman"),
+      detail: task.autoRejectCount >= hardLimit
+        ? t("autoSendBackLimitReached", task.autoRejectCount, hardLimit) : t("parkedByAutoSendBackLimit"),
+      next: choose,
+    };
+  }
+  if (state === "waiting_timer" || run?.status === "waiting_timer") return {
+    label: t("timedWait"), detail: run?.wakeAt ? t("resumeAtTime", formatWhen(run.wakeAt, language, "absolute")) : t("timedWaitsArePartOf"),
+    next: primary === "skipWaitAdvance" ? t("detailSkipWaiting", t(primary)) : choose,
+  };
+  if (state === "awaiting_delivery" && run?.error?.trim()) return {
+    ...action("needsManualAction", errorReason(run.error) ?? "detailUnknownExecution"),
+    next: `${t("detailResumeExecution")}${choose ? ` ${choose}` : ""}`,
+    raw: run.error, rawRunId: run.id,
+  };
+  if (state === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) {
+    return action("awaitingDelivery", "awaitingDeliveryHelp", choose);
+  }
+  switch (state) {
+    case "idle": return action("notStarted", "startTheFirstStageWhen");
+    case "waiting_dependencies": return action("waitingOnDependencies193", "theWorkflowResumesWhenThe");
+    case "waiting_slot": return action("queued", "itResumesWhenASlot");
+    case "blocked": return action("blocked", "checkTheCurrentTurnAnd", choose);
+    case "waiting_human": return action("needsHuman", stage?.kind === "human_only" ? "detailHumanStage"
+      : stage?.status === "delivered" ? "detailReviewDelivery" : "detailManualConfirmation", choose);
+    case "completed": return action("completed", "reviewDeliveriesAndAttemptsFor", sendBack ? t("detailCompletedSendBack") : undefined);
+    case "running":
+      if (run?.status === "starting") return action("starting", "theAgentHasNotStarted");
+      if (run?.status === "running") return action("running", "theCurrentAttemptIsStill");
+      return action("awaitingConfirmation", "theCurrentAttemptHasNot");
+  }
+}

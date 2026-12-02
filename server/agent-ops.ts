@@ -4,6 +4,7 @@ import type { CommentRow, DeskStore, StageRunRow, TaskRow } from "./db.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
+import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { publishComment } from "./events/bus.js";
 import {
   presentArtifact,
@@ -27,14 +28,7 @@ const OPEN_RUN: Record<string, true> = {
 export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-  if (actor.kind === "run") {
-    if (actor.taskId !== task.id) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
-    return task;
-  }
-  if (actor.scope === "admin") return task;
-  if (task.owner_type !== "agent" || task.owner_agent_key !== actor.agentKey) {
-    throw new HttpError(403, "not_owner", "这个令牌只能读写分配给它的任务。请求体里的角色不会被采信。");
-  }
+  if (actor.kind === "run" && actor.taskId !== task.id) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
   return task;
 }
 
@@ -47,7 +41,6 @@ export function listVisibleTasks(
     const task = store.getTask(actor.taskId);
     return task ? [task] : [];
   }
-  if (actor.scope === "task_worker") return store.listTasks({ ownerType: "agent", ownerAgentKey: actor.agentKey });
   return store.listTasks(query);
 }
 
@@ -58,7 +51,7 @@ export function buildTaskContext(store: DeskStore, taskId: string) {
   const commentRows = store.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
-  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => runView(store, row, false));
+  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   return {
     task: presentTask(task),
     stages: store.listTaskStages(taskId).map(presentTaskStage),
@@ -183,6 +176,7 @@ export async function deliverForActor(
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  assertTaskNotClosed(task);
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw new HttpError(403, "forbidden", "阶段令牌只能交付自己的阶段运行。");
@@ -191,13 +185,6 @@ export async function deliverForActor(
   }
   const run = requested ? store.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
-  if (actor.scope === "task_worker") {
-    await engine.deliverStage(task.id, run.id, { kind: "agent", name: actor.name, stageRunId: run.id }, { summary, responseFinished });
-    return store.getTask(task.id) ?? task;
-  }
-  if (run.kind === "human_only" && !actor.canApproveHumanStages) {
-    throw new HttpError(403, "forbidden", "这个令牌不能代过纯人工阶段。");
-  }
   await engine.deliverStage(task.id, run.id, {
     kind: "agent",
     name: actor.name,

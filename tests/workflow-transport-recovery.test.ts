@@ -1,12 +1,16 @@
 import { mkdtemp, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import type { NormalizedAgent } from "@shared/types.js";
 import { hashToken } from "../server/crypto.js";
+import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import type { WaitReceipt } from "../server/paseo/official.js";
+import { openLiveSession, type DeskSession, type WaitReceipt } from "../server/paseo/official.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
@@ -114,12 +118,17 @@ class ControlledSession extends FakeSession {
   }
 }
 
-async function bootControlled(session: ControlledSession, dataDir?: string): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+async function bootControlled(session: ControlledSession, dataDir?: string, endpoints?: Record<string, ControlledSession>): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
   const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-recovery-"));
   const dir = dataDir ?? path.join(root, "desk");
   const desk = openDesk(
     { DESK_DEMO: "0", DESK_DATA_DIR: dir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
-    { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+    { opener: ({ url }) => {
+      if (!endpoints) return session;
+      const target = endpoints[url];
+      if (!target) throw new Error(`unexpected test endpoint: ${url}`);
+      return target;
+    }, waitTimeoutMs: 30, timerPollMs: 0 },
   );
   const passphrase = (await readFile(path.join(dir, "owner-passphrase.txt"), "utf8")).trim();
   const openedDesk = { ...desk, root, passphrase, session };
@@ -149,9 +158,9 @@ type Prepared = {
   stageId: string;
 };
 
-async function prepareAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"]): Promise<Prepared> {
+async function prepareAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"], url?: string): Promise<Prepared> {
   const auth = await login(desk.app, desk.passphrase);
-  const connectionId = await connect(desk, auth);
+  const connectionId = await connect(desk, auth, url);
   const projectId = await makeProject(desk, auth, connectionId, 1);
   const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0, providers)]);
   const taskId = await makeTask(desk, auth, projectId, templateId, "恢复回归");
@@ -160,8 +169,8 @@ async function prepareAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"]):
   return { desk, auth, connectionId, projectId, taskId, stageId };
 }
 
-async function startAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"]): Promise<Fixture> {
-  const prepared = await prepareAgentTask(desk, providers);
+async function startAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"], url?: string): Promise<Fixture> {
+  const prepared = await prepareAgentTask(desk, providers, url);
   const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
   expect(started.status).toBe(200);
   await until(() => desk.session.pendingWaitCount() > 0);
@@ -181,6 +190,7 @@ function snapshot(fixture: Fixture) {
   return {
     task: [task.status, task.workflow_state] as const,
     currentRunId: task.current_run_id,
+    agentId: run?.paseo_agent_id ?? null,
     run: run ? ([run.status, run.error] as const) : null,
     blocker: run?.paseo_unreachable_at ?? null,
     blockerReason: run?.paseo_unreachable_reason ?? null,
@@ -192,6 +202,15 @@ function snapshot(fixture: Fixture) {
     checks: fixture.desk.session.pendingCheckCount(),
     unreconciled: run?.unreconciled_nonce ?? null,
   };
+}
+
+function recoveryEvidence(fixture: Fixture, step: string, delivery: "eligible" | "blocked_409" | "delivered_200") {
+  const { desk, connectionId, taskId, runId } = fixture;
+  const state = snapshot(fixture);
+  const { phase, ready } = desk.bridge.workflowConnectionState(connectionId);
+  return { step, phase, ready, runId, currentRunId: state.currentRunId, agentId: state.agentId,
+    stage: desk.store.listTaskStages(taskId)[0]?.status, run: state.run?.[0], task: state.task,
+    originalTokenActive: state.tokens === 1 && state.originalRevoked === null, delivery, slots: state.slots, creates: state.creates };
 }
 
 async function disconnect(desk: Desk, connectionId: string): Promise<void> {
@@ -206,21 +225,104 @@ async function reconnect(desk: Desk, connectionId: string): Promise<void> {
   await tick();
 }
 
+it.each(["running", "paseo_unreachable", "awaiting_delivery"] as const)("direct close fences wait, directory and check receipts from %s", async (state) => {
+  const desk = await bootControlled(new ControlledSession());
+  const fixture = await startAgentTask(desk, ["omp/viate/grok-4.7", "omp/viate/gpt-5.3-codex"]);
+  const { taskId, runId, token, connectionId, auth } = fixture;
+  const remote = desk.session.agents[0]!;
+  if (state === "awaiting_delivery") {
+    desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+    await until(() => snapshot(fixture).run?.[0] === "awaiting_delivery");
+  } else {
+    desk.session.agents = [{ ...remote, status: "closed", resumable: true }];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() > 0);
+    if (state === "paseo_unreachable") {
+      await disconnect(desk, connectionId);
+      await until(() => snapshot(fixture).blocker !== null);
+    }
+  }
+  const old = desk.store.getStageRun(runId)!;
+  expect(old.status).toBe(state === "awaiting_delivery" ? "awaiting_delivery" : "running");
+  const response = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Vendor shipped it", expectedRunId: runId });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ canceledRunIds: [runId], remoteNotice: {
+    hadActiveAgent: true, agentId: remote.id, hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false,
+  } });
+  for (const [suffix, method] of [["/deliver", "POST"], ["/reject", "POST"], ["", "PATCH"]]) {
+    const res = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}${suffix}`, {
+      method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}",
+    });
+    expect(res.status, suffix).toBe(401);
+    expect(await res.json()).toMatchObject({ error: { code: "agent_auth" } });
+  }
+  while (desk.session.pendingWaitCount()) desk.session.resolveWait({ status: "error", error: "429 quota", lastMessage: null });
+  while (desk.session.pendingCheckCount()) desk.session.resolveCheck(null);
+  desk.session.agents = [{ ...remote, status: "idle" }];
+  desk.session.emitAgents();
+  if (state === "paseo_unreachable") await reconnect(desk, connectionId);
+  await flush();
+  expect(snapshot(fixture)).toMatchObject({ task: ["closed", "closed"], run: ["canceled", old.error], currentRunId: null,
+    blocker: null, tokens: 0, slots: 0, creates: 1 });
+  expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+  expect(desk.session.switches).toEqual([]);
+  expect(desk.session.archivedAgents).toEqual([]);
+  expect(desk.session.archivedWorkspaces).toEqual([]);
+  expect(buildInbox(desk.store)).toEqual([]);
+});
+
+it("direct close during create ACK releases the slot without waiting and survives restart", async () => {
+  const desk = await bootControlled(new ControlledSession());
+  const fixture = await prepareAgentTask(desk);
+  const { auth, taskId, projectId, connectionId } = fixture;
+  const ack = deferred<void>();
+  desk.session.createAck = ack;
+  const start = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+  await until(() => desk.session.creates.length === 1);
+  const runId = desk.store.getTask(taskId)!.current_run_id!;
+  const templateId = desk.store.getTask(taskId)!.template_id;
+  const nextId = await makeTask(desk, auth, projectId, templateId, "Queued work");
+  expect((await json(desk, auth, "POST", `/api/tasks/${nextId}/start`, {})).status).toBe(200);
+  expect(desk.store.getTask(nextId)?.workflow_state).toBe("waiting_slot");
+  const closed = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Not needed", expectedRunId: runId });
+  expect(closed.status).toBe(200);
+  expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
+    hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false } });
+  expect(desk.store.activeRunTokens(runId)).toEqual([]);
+  expect(desk.store.countRunningTasks(projectId, nextId)).toBe(0);
+  await until(() => desk.session.creates.length === 2);
+  ack.resolve();
+  expect((await start).status).toBe(200);
+  await flush();
+  expect(desk.store.getTask(taskId)).toMatchObject({ status: "closed", current_run_id: null });
+  expect(desk.store.getStageRun(runId)).toMatchObject({ status: "canceled", paseo_agent_id: null });
+  expect(desk.store.listActivity(taskId).map((row) => row.kind)).toContain("orphan_agent");
+  expect(desk.session.pendingWaitCount()).toBe(1); // only the queued task has a watcher
+  desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+  await flush();
+  await desk.close();
+  const reopened = await bootControlled(new ControlledSession(), path.join(desk.root, "desk"));
+  await reopened.engine.start();
+  expect(reopened.store.getTask(taskId)).toMatchObject({ status: "closed", workflow_state: "closed", close_reason: "Not needed" });
+  expect(reopened.store.listStageRuns(taskId)).toMatchObject([{ id: runId, status: "canceled" }]);
+  expect(reopened.store.activeRunTokens(runId)).toEqual([]);
+  expect(reopened.session.creates).toEqual([]);
+  expect(buildInbox(reopened.store).some((item) => item.taskId === taskId)).toBe(false);
+});
+
 async function detail(desk: Desk, auth: Auth, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<{
     task: { status: string; workflowState: string };
     acceptanceAction: { kind: string; expectedRunId: string | null } | null;
+    currentWorkspace: unknown;
     runs: Array<{ id: string; status: string; error: string | null }>;
   }>;
 }
 
 async function issueAdmin({ desk, auth }: Prepared): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "回归管理员" });
-  expect(identity.status).toBe(201);
-  const { identity: { agentKey } } = await identity.json() as { identity: { agentKey: string } };
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "回归管理员", scope: "admin", canApproveHumanStages: true });
+  const token = await json(desk, auth, "POST", "/api/tokens", { name: "回归管理员" });
   expect(token.status).toBe(201);
   return (await token.json() as { secret: string }).secret;
 }
@@ -232,7 +334,6 @@ async function assertRecoveryGate({ desk, auth, taskId, stageId, runId }: Fixtur
     ["accept", expected],
     [`stages/${stageId}/approve`, expected],
     [`stages/${stageId}/reject`, { ...expected, reason: "回归测试" }],
-    ["retry", expected],
   ] as const) {
     const prefix = `/api/tasks/${taskId}/${route}`;
     const human = await json(desk, auth, "POST", prefix, body);
@@ -248,6 +349,336 @@ async function assertRecoveryGate({ desk, auth, taskId, stageId, runId }: Fixtur
 }
 
 describe("Paseo workflow transport recovery", () => {
+  it.each(["idle", "running", "execution error"] as const)("keeps and resumes the original run after online closure from %s", async (before) => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const agent = desk.session.agents[0]!;
+    const started = recoveryEvidence(fixture, "online_running", "eligible");
+    const diagnostic = before === "execution error" ? "disk full [REDACTED]" : null;
+    if (before !== "running") {
+      desk.session.resolveWait({ status: diagnostic ? "error" : "idle", error: diagnostic ? `disk full ${fixture.token}` : null, lastMessage: null });
+      await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    }
+    const connected = () => expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+    connected();
+    const idle = recoveryEvidence(fixture, "online_idle", "eligible");
+    const sameRun = { currentRunId: fixture.runId, agentId: agent.id, blocker: null, blockerReason: null, tokens: 1, originalRevoked: null, creates: 1 };
+    const closed = { ...agent, status: "closed" as const, resumable: true };
+    desk.session.agents = [closed];
+    desk.session.emitAgents();
+    await flush();
+    if (before === "running") expect(desk.session.pendingCheckCount()).toBe(1);
+    if (desk.session.pendingCheckCount()) desk.session.resolveCheck(closed);
+    await flush();
+    connected();
+    expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["in_progress", "awaiting_delivery"], run: ["awaiting_delivery", diagnostic], slots: 0 });
+    expect(desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("闲置回收"))).toHaveLength(1);
+    expect(buildInbox(desk.store, "en").find((item) => item.taskId === fixture.taskId)?.reason).toBe(diagnostic ? "execution_error" : "awaiting_delivery");
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
+    const collected = recoveryEvidence(fixture, "online_collected", "eligible");
+
+    desk.session.agents = [{ ...closed, status: "running", activeTurn: { turnId: "resumed", startedAt: null } }];
+    desk.session.emitAgents();
+    await until(() => snapshot(fixture).task[1] === "running");
+    if (before === "running") {
+      // Old turn receipt must not park the resumed run or clear its wait.
+      desk.session.resolveWait({ status: "idle", error: null, lastMessage: "stale receipt" });
+      await flush();
+      expect(desk.store.getStageRun(fixture.runId)?.last_message).not.toBe("stale receipt");
+    }
+    connected();
+    expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["in_progress", "running"], run: ["running", null], slots: 1, waits: 1 });
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
+    const resumed = recoveryEvidence(fixture, "online_resumed", "eligible");
+    await assertMcpDelivery(fixture, "Resume and deliver");
+    expect(snapshot(fixture)).toMatchObject({ agentId: agent.id, task: ["done", "completed"], run: ["delivered", null], slots: 0, tokens: 0, creates: 1 });
+    expect(desk.store.listStageRuns(fixture.taskId).map((run) => run.id)).toEqual([fixture.runId]);
+    if (before === "idle") console.info(JSON.stringify({ regression: "online_recycle", steps: [started, idle, collected, resumed,
+      recoveryEvidence(fixture, "online_delivered", "delivered_200")] }));
+  });
+
+  it("records the first idle collection once across restarts and records a later collection after resuming", async () => {
+    const first = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(first);
+    const agent = first.session.agents[0]!;
+    const closed = { ...agent, status: "closed" as const, resumable: true };
+    const collections = (desk: Desk) => desk.store.listActivity(fixture.taskId).filter((row) => row.kind === "paseo_runtime_collected");
+    first.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+    await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    expect(collections(first)).toHaveLength(0);
+    first.session.agents = [closed];
+    first.session.emitAgents();
+    await until(() => first.session.pendingCheckCount() === 1);
+    first.session.resolveCheck(closed);
+    await until(() => collections(first).length === 1);
+
+    opened.splice(opened.findIndex((item) => item.root === first.root), 1);
+    await first.close();
+    const second = await bootControlled(new ControlledSession(), path.join(first.root, "desk"));
+    second.session.agents = [closed];
+    await second.engine.start();
+    await second.bridge.watch(fixture.connectionId);
+    await until(() => second.session.pendingCheckCount() === 1);
+    second.session.resolveCheck(closed);
+    await flush();
+    expect(collections(second)).toHaveLength(1);
+    expect(snapshot({ ...fixture, desk: second })).toMatchObject({ run: ["awaiting_delivery", null], slots: 0, tokens: 1, creates: 0 });
+
+    second.session.agents = [{ ...closed, status: "running", activeTurn: { turnId: "after-restart", startedAt: null } }];
+    second.session.emitAgents();
+    await until(() => snapshot({ ...fixture, desk: second }).run?.[0] === "running");
+    second.session.resolveWait({ status: "idle", error: null, lastMessage: null });
+    await until(() => snapshot({ ...fixture, desk: second }).task[1] === "awaiting_delivery");
+    second.session.agents = [closed];
+    second.session.emitAgents();
+    await until(() => second.session.pendingCheckCount() === 1);
+    second.session.resolveCheck(closed);
+    await until(() => collections(second).length === 2);
+    await assertMcpDelivery({ ...fixture, desk: second }, "Deliver after collecting again");
+    expect(first.session.creates.length + second.session.creates.length).toBe(1);
+  });
+
+  it("checks a missing directory row without revoking the original token when the host still has a resumable closed session", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const agent = desk.session.agents[0]!;
+    desk.session.agents = [];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({ run: ["running", null], blocker: null, slots: 1, tokens: 1 });
+    desk.session.resolveCheck({ ...agent, status: "closed", workspaceId: "workspace_legacy" });
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: fixture.runId, agentId: agent.id, task: ["in_progress", "awaiting_delivery"], blocker: null, slots: 0, tokens: 1, creates: 1 });
+    await assertMcpDelivery(fixture, "Deliver without a resident process");
+  });
+
+  it("does not report communication loss when the online daemon rejects a lookup", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    desk.session.agents = [];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    desk.session.rejectCheck(Object.assign(new Error("Agent metadata lookup timed out in daemon storage"), { name: "DaemonRpcError" }));
+    await flush();
+    expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+    expect(snapshot(fixture)).toMatchObject({ task: ["in_progress", "running"], run: ["running", null], blocker: null, slots: 1, tokens: 1, creates: 1 });
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(desk.session.checksInFlight[0]?.agentId).toBe(snapshot(fixture).agentId);
+    desk.session.resolveCheck(null);
+    await until(() => snapshot(fixture).task[1] === "failed");
+    expect(snapshot(fixture)).toMatchObject({ blocker: null, slots: 0, tokens: 0, creates: 1 });
+  });
+
+  it("rechecks a closed Agent when the directory subsequently reports it is no longer resumable", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const closed = { ...desk.session.agents[0]!, status: "closed" as const, resumable: true };
+    desk.session.agents = [closed];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    desk.session.resolveCheck(closed);
+    await until(() => snapshot(fixture).run?.[0] === "awaiting_delivery");
+
+    const unavailable = { ...closed, resumable: false };
+    desk.session.agents = [unavailable];
+    desk.session.emitAgents();
+    expect(desk.session.pendingCheckCount()).toBe(1);
+    expect(snapshot(fixture)).toMatchObject({ run: ["awaiting_delivery", null], blocker: null, slots: 0, tokens: 1 });
+    desk.session.resolveCheck(unavailable);
+    await until(() => snapshot(fixture).run?.[0] === "error");
+    expect(desk.store.getStageRun(fixture.runId)?.paseo_session_failure).toBe("not_resumable");
+    expect(snapshot(fixture)).toMatchObject({ blocker: null, slots: 0, tokens: 0, creates: 1 });
+  });
+
+  it("does not terminalize from a check snapshot older than the current directory", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const closed = { ...desk.session.agents[0]!, status: "closed" as const, resumable: true, updatedAt: "2030-01-01T00:00:02.000Z" };
+    desk.session.agents = [closed];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    desk.session.resolveCheck({ ...closed, resumable: false, updatedAt: "2030-01-01T00:00:01.000Z" });
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ run: ["running", null], blocker: null, slots: 1, tokens: 1 });
+    await until(() => desk.session.pendingCheckCount() === 1);
+    desk.session.resolveCheck(closed);
+    await until(() => snapshot(fixture).run?.[0] === "awaiting_delivery");
+    await assertMcpDelivery(fixture, "The current host still has the session");
+  });
+
+  it.each([
+    { reason: "已归档", en: "was archived", fields: { archivedAt: "2026-11-28T03:56:38.000Z" } },
+    { reason: "已不存在", en: "no longer exists", fields: null },
+    { reason: "无可用持久化会话", en: "no resumable session", fields: { status: "closed", resumable: false } },
+  ] as const)("fails with $reason only after authoritative confirmation on a reachable host", async ({ reason, en, fields }) => {
+    const desk = await bootControlled(new ControlledSession());
+    const fixture = await startAgentTask(desk);
+    const agent = desk.session.agents[0]!;
+    const answer = fields ? { ...agent, ...fields } : null;
+    desk.session.agents = answer ? [answer] : [];
+    desk.session.emitAgents();
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(snapshot(fixture)).toMatchObject({ run: ["running", null], blocker: null, slots: 1, tokens: 1 });
+    desk.session.resolveCheck(answer);
+    await flush();
+    expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+    expect(snapshot(fixture)).toMatchObject({
+      currentRunId: fixture.runId, agentId: agent.id, task: ["blocked", "failed"], run: ["error", expect.stringContaining(reason)],
+      blocker: null, blockerReason: null, slots: 0, tokens: 0, originalRevoked: expect.any(String), creates: 1,
+    });
+    expect(desk.store.getStageRun(fixture.runId)?.workspace_restore_suggested).toBe(0);
+    expect(buildInbox(desk.store, "en").find((item) => item.taskId === fixture.taskId)).toMatchObject({ reason: "workflow_failed", detail: expect.stringContaining(en) });
+    expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toBeNull();
+  });
+
+  it("keeps the original run on actual socket loss, then checks and delivers after reconnection", async () => {
+    const wire = createServer();
+    const sockets = new WebSocketServer({ server: wire });
+    const listen = async (port: number) => {
+      wire.listen(port, "127.0.0.1");
+      await once(wire, "listening");
+    };
+    const goOffline = async () => {
+      const closed = once(wire, "close");
+      wire.close();
+      for (const socket of sockets.clients) socket.terminate();
+      await closed;
+    };
+    sockets.on("connection", (socket) => socket.on("message", (data) => {
+      if (JSON.parse(String(data)).type === "hello") socket.send(JSON.stringify({ type: "session", message: {
+        type: "status", payload: { status: "server_info", protocolVersion: 1, serverId: "srv_recovery_fixture", features: { workspaceMultiplicity: true } },
+      } }));
+    }));
+    await listen(0);
+    const address = wire.address();
+    if (!address || typeof address === "string") throw new Error("missing TCP address");
+    const port = address.port;
+    const url = `ws://127.0.0.1:${port}/ws`;
+    // Keep daemon observations deterministic, but derive reachability from the real SDK socket for the configured URL.
+    const session = new class extends ControlledSession {
+      link: DeskSession | null = null;
+      override async connect() {
+        this.link = openLiveSession({ url, clientId: "folio-outage-test", connectTimeoutMs: 2000, reconnect: true });
+        await this.link.connect();
+      }
+      override async close() { await this.link?.close(); }
+      override getConnectionState() { return this.link?.getConnectionState() ?? { status: "idle" }; }
+    }();
+    try {
+      const desk = await bootControlled(session, undefined, { [url]: session });
+      const fixture = await startAgentTask(desk, undefined, url);
+      const agent = session.agents[0]!;
+      const sameRun = { currentRunId: fixture.runId, agentId: agent.id, tokens: 1, originalRevoked: null, creates: 1 };
+      const admin = await issueAdmin(fixture);
+      expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+      expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["in_progress", "running"], run: ["running", null], slots: 1 });
+      const online = recoveryEvidence(fixture, "connection_ready", "eligible");
+      await goOffline();
+      expect(wire.listening).toBe(false);
+      await until(() => session.getConnectionState().status !== "connected");
+      await desk.bridge.pollOnce(fixture.connectionId);
+      expect(desk.bridge.workflowConnectionState(fixture.connectionId).ready).toBe(false);
+      expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["blocked", "blocked"], run: ["running", null], blocker: expect.any(String), slots: 1 });
+      expect(buildInbox(desk.store).find((item) => item.taskId === fixture.taskId)).toMatchObject({ reason: "paseo_unreachable", detail: expect.stringContaining("通信中断") });
+      await assertRecoveryGate(fixture, admin);
+      const offline = recoveryEvidence(fixture, "offline", "blocked_409");
+
+      const closed = { ...agent, status: "closed" as const, resumable: true };
+      session.agents = [closed];
+      await listen(port);
+      await until(async () => {
+        await desk.bridge.pollOnce(fixture.connectionId);
+        return session.pendingCheckCount() === 1;
+      });
+      expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+      expect(session.checksInFlight[0]?.agentId).toBe(agent.id);
+      session.resolveCheck(closed);
+      await flush();
+      expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["in_progress", "awaiting_delivery"], run: ["awaiting_delivery", null], blocker: null, slots: 0 });
+      expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
+      const reconnected = recoveryEvidence(fixture, "reconnected_checked", "eligible");
+      await assertMcpDelivery(fixture, "Deliver after reconnect");
+      expect(snapshot(fixture)).toMatchObject({ agentId: agent.id, task: ["done", "completed"], run: ["delivered", null], slots: 0, tokens: 0, creates: 1 });
+      console.info(JSON.stringify({ regression: "actual_socket_loss", steps: [online, offline, reconnected,
+        recoveryEvidence(fixture, "reconnected_delivered", "delivered_200")] }));
+    } finally {
+      await session.close();
+      if (wire.listening) await goOffline();
+      sockets.close();
+    }
+  });
+
+  it("ignores an old generation create rejection and reconciles without resending", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const ack = deferred<void>();
+    desk.session.createAck = ack;
+    const starting = json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+    await until(() => desk.session.createAck === null);
+    const agent = desk.session.agents[0]!;
+    const created = desk.session.creates[0]!;
+    const fixture = { ...prepared, runId: desk.store.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const nonce = desk.store.getStageRun(fixture.runId)!.spawn_nonce;
+    try {
+      await disconnect(desk, prepared.connectionId);
+      await reconnect(desk, prepared.connectionId);
+      expect(desk.bridge.workflowConnectionState(prepared.connectionId)).toMatchObject({ phase: "connected", ready: true });
+      expect(snapshot(fixture)).toMatchObject({ currentRunId: fixture.runId, run: ["starting", null], agentId: null,
+        blocker: expect.any(String), slots: 1, tokens: 1, originalRevoked: null, creates: 1 });
+    } finally {
+      ack.reject(Object.assign(new Error("Workspace no longer available"), { name: "DaemonRpcError" }));
+      expect((await starting).status).toBe(200);
+    }
+    expect(desk.store.getStageRun(fixture.runId)?.spawn_nonce).toBe(nonce);
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: fixture.runId, run: ["starting", null], agentId: null,
+      task: ["blocked", "blocked"], blocker: expect.any(String),
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1 });
+    await until(() => desk.session.pendingCheckCount() === 1);
+    expect(desk.session.checksInFlight[0]?.agentId).toBe(agent.id);
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: fixture.runId, agentId: agent.id, run: ["starting", null],
+      slots: 1, tokens: 1, originalRevoked: null, creates: 1 });
+    desk.session.resolveCheck({ ...agent, status: "idle" });
+    await until(() => snapshot(fixture).run?.[0] === "awaiting_delivery");
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: fixture.runId, agentId: agent.id, task: ["in_progress", "awaiting_delivery"],
+      blocker: null, slots: 0, tokens: 1, originalRevoked: null, creates: 1 });
+    await assertMcpDelivery(fixture, "Deliver from the verified original Agent");
+    expect(snapshot(fixture)).toMatchObject({ agentId: agent.id, run: ["delivered", null], creates: 1 });
+  });
+
+  it("reject refuses to replace a starting run while createAgent is in flight", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, stageId } = prepared;
+    const admin = await issueAdmin({ ...prepared, desk });
+    const ack = deferred<void>();
+    desk.session.createAck = ack;
+    const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+    try {
+      await until(() => desk.session.creates.length === 1);
+      const runId = desk.store.getTask(taskId)!.current_run_id!;
+      const token = desk.session.creates[0]!.options.env!.FOLIO_TOKEN!;
+      const body = { reason: "再做一次", expectedRunId: runId, targetStageId: stageId };
+      const route = `/tasks/${taskId}/stages/${stageId}/reject`;
+      for (const response of await Promise.all([
+        json(desk, auth, "POST", `/api${route}`, body),
+        desk.app.request(`http://localhost/api/agent/v1${route}`, {
+          method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ])) {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: { code: "already_starting" } });
+      }
+      expect(snapshot({ ...prepared, desk, runId, token })).toMatchObject({
+        currentRunId: runId, run: ["starting", null], slots: 1, tokens: 1, originalRevoked: null, creates: 1,
+      });
+      expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+    } finally {
+      ack.resolve();
+      await starting;
+    }
+  });
+
   it("R1 null/closed then R2 idle after execution error: old read cannot terminalize the run", async () => {
     const desk = await bootControlled(new ControlledSession());
     const fixture = await startAgentTask(desk);
@@ -347,7 +778,6 @@ describe("Paseo workflow transport recovery", () => {
         reason: "不通过",
         expectedRunId: fixture.runId,
       }),
-      await json(desk, fixture.auth, "POST", `/api/tasks/${fixture.taskId}/retry`, { expectedRunId: fixture.runId }),
     ]) {
       expect(response.status).toBe(409);
       expect(((await response.json()) as { error: { code: string } }).error.code).toBe("paseo_unreachable");
@@ -459,13 +889,19 @@ describe("Paseo workflow transport recovery", () => {
     });
   });
 
-  it("execution error resumes the same run when the directory shows it running, without a new create", async () => {
+  it.each(["idle", "waiting_human", "error"] as const)("%s resumes the same run when the directory shows it running, without a new create", async (status) => {
     const desk = await bootControlled(new ControlledSession());
     const fixture = await startAgentTask(desk);
     const run = desk.store.getStageRun(fixture.runId)!;
 
-    desk.session.resolveWait({ status: "error", error: "disk full", lastMessage: null });
+    desk.session.resolveWait({ status: status === "error" ? "error" : "idle", error: status === "error" ? "disk full" : null, lastMessage: null });
     await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
+    if (status === "waiting_human") {
+      // Model a legacy agent run (not a human_only stage or an auto-reject park).
+      const updated_at = new Date().toISOString();
+      desk.store.updateStageRun(run.id, { status, updated_at });
+      desk.store.updateTask(fixture.taskId, { workflow_state: status, updated_at });
+    }
 
     desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running" })];
     desk.session.emitAgents();
@@ -473,6 +909,7 @@ describe("Paseo workflow transport recovery", () => {
 
     expect(snapshot(fixture)).toMatchObject({
       task: ["in_progress", "running"],
+      currentRunId: run.id,
       run: ["running", null],
       slots: 1,
       tokens: 1,
@@ -484,6 +921,7 @@ describe("Paseo workflow transport recovery", () => {
     desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
     await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
     expect(snapshot(fixture)).toMatchObject({ slots: 0, tokens: 1, creates: 1, waits: 0 });
+    expect(desk.store.listStageRuns(fixture.taskId)).toHaveLength(1);
   });
 
   it("lets the original token deliver during an outage and ignores the in-flight terminal check", async () => {
@@ -691,6 +1129,102 @@ describe("Paseo workflow transport recovery", () => {
     expect((await detail(desk, prepared.auth, prepared.taskId)).acceptanceAction?.expectedRunId).toBe(fixture.runId);
   });
 
+  it.each([
+    { scenario: "after disconnect", disconnectFirst: true },
+    { scenario: "without prior disconnect", disconnectFirst: false },
+    { scenario: "with an unverified error", disconnectFirst: true, replyError: new Error("unverified create response") },
+    { scenario: "with an unknown result", disconnectFirst: true, replyError: Object.assign(new Error("connection lost"), { outcome: "unknown" }) },
+    { scenario: "with a late not-sent classification", disconnectFirst: true, replyError: new Error("Transport not connected") },
+  ])("preserves an old-endpoint create across retarget $scenario", async ({ disconnectFirst, replyError }) => {
+    const old = new ControlledSession();
+    old.serverId = "srv_old";
+    old.createdWorkspaceId = "ws_old";
+    const next = new ControlledSession();
+    next.serverId = "srv_new";
+    next.createdWorkspaceId = "ws_new";
+    const nextUrl = "ws://127.0.0.1:6768/ws";
+    const desk = await bootControlled(old, undefined, { "ws://127.0.0.1:6767/ws": old, [nextUrl]: next });
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, connectionId } = prepared;
+    const ack = deferred<void>();
+    old.createAck = ack;
+    const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
+    await until(() => old.createAck === null);
+    const created = old.creates[0]!;
+    const fixture = { ...prepared, runId: desk.store.getTask(taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const original = desk.store.getStageRun(fixture.runId)!;
+    expect(original).toMatchObject({ connection_id: connectionId, paseo_endpoint_generation: 0, spawn_nonce: expect.any(String) });
+
+    const assertHeld = async (step: string, blocked: boolean) => {
+      const taskDetail = await detail(desk, auth, taskId);
+      const access = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, {
+        headers: { authorization: `Bearer ${fixture.token}` },
+      });
+      const run = desk.store.getStageRun(fixture.runId)!;
+      expect({
+        ...snapshot(fixture), access: access.status, newCreates: next.creates.length,
+        remoteStatus: old.agents.find((agent) => agent.id === created.agentId)?.status,
+        currentWorkspace: taskDetail.currentWorkspace,
+        binding: [run.spawn_nonce, run.paseo_endpoint_generation, run.paseo_agent_id, run.paseo_workspace_id],
+        finishedAt: run.finished_at,
+      }, step).toMatchObject({
+        task: blocked ? ["blocked", "blocked"] : ["in_progress", "running"],
+        currentRunId: fixture.runId, run: ["starting", null], blocker: blocked ? expect.any(String) : null,
+        slots: 1, tokens: 1, originalRevoked: null, creates: 1, waits: 0, checks: 0, unreconciled: null,
+        access: 200, newCreates: 0, remoteStatus: "running", currentWorkspace: null,
+        binding: [original.spawn_nonce, 0, null, null], finishedAt: null,
+      });
+      expect(desk.store.listActivity(taskId).some((row) => row.kind === "orphan_agent" || row.kind === "stage_failed")).toBe(false);
+    };
+
+    try {
+      await assertHeld("old daemon created a running agent; ACK held", false);
+      if (disconnectFirst) {
+        await disconnect(desk, connectionId);
+        await assertHeld("old daemon disconnected", true);
+      }
+      const patched = await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: nextUrl });
+      expect(patched.status).toBe(200);
+      expect(desk.store.getConnection(connectionId)).toMatchObject({ id: connectionId, url: nextUrl, endpoint_generation: 1 });
+      await assertHeld("retarget committed; ACK still held", true);
+    } finally {
+      if (replyError) ack.reject(replyError);
+      else ack.resolve();
+      expect((await starting).status).toBe(200);
+    }
+    await assertHeld("old create response processed", true);
+
+    expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
+    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_new");
+    expect(await desk.bridge.listAgentsLive(connectionId)).toEqual([]);
+    await desk.engine.reconcileAfterConnect();
+    await assertHeld("new daemon online with an empty directory; reconciliation complete", true);
+    expect(next.refreshCalls).toBe(0);
+    expect(old.refreshCalls).toBe(0);
+
+    // An explicit send-back cannot bypass the existing communication-loss gate.
+    const reject = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${prepared.stageId}/reject`, {
+      expectedRunId: fixture.runId, reason: "检查旧端点的运行",
+    });
+    expect(reject.status).toBe(409);
+    expect(await reject.json()).toMatchObject({ error: { code: "paseo_unreachable" } });
+    await assertHeld("human send-back refused while the old run cannot be verified", true);
+
+    // A separate task can use the edited connection while the original slot stays held.
+    const projectId = await makeProject(desk, auth, connectionId, 1);
+    const templateId = await makeTemplate(desk, auth, [stage("新端执行", "agent", 0, ["omp/viate/grok-4.7"])]);
+    const independent = await makeTask(desk, auth, projectId, templateId, "独立新运行");
+    expect((await json(desk, auth, "POST", `/api/tasks/${independent}/start`, {})).status).toBe(200);
+    expect(desk.store.listStageRuns(independent)[0]).toMatchObject({
+      connection_id: connectionId, paseo_endpoint_generation: 1, status: "running", paseo_workspace_id: "ws_new",
+    });
+    expect([old.creates.length, next.creates.length]).toEqual([1, 1]);
+    expect(desk.store.countRunningTasks(prepared.projectId)).toBe(1);
+
+    expect((await mcpDeliver(desk, fixture.token, "旧端完成")).result?.isError).not.toBe(true);
+    expect(snapshot(fixture)).toMatchObject({ task: ["done", "completed"], run: ["delivered", null], slots: 0, tokens: 0 });
+  });
+
   it("a create that left the process is claimed by spawn_nonce after reconnect and never resent", async () => {
     const desk = await bootControlled(new ControlledSession());
     const prepared = await prepareAgentTask(desk);
@@ -895,6 +1429,45 @@ describe("Paseo workflow transport recovery", () => {
     });
   });
 
+  it("refuses a stale unreconciled reject before the detail has polled the same-run adoption", async () => {
+    const desk = await bootControlled(new ControlledSession());
+    const prepared = await prepareAgentTask(desk);
+    const { auth, taskId, stageId } = prepared;
+    desk.session.createFailure = Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    const create = desk.session.creates[0]!;
+    const fixture = { ...prepared, runId, token: create.options.env?.FOLIO_TOKEN ?? "" };
+    desk.session.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
+    desk.session.emitAgents();
+    await until(() => Boolean(snapshot(fixture).unreconciled));
+    const draftDetail = await detail(desk, auth, taskId);
+    expect(draftDetail.runs).toMatchObject([{ id: runId, status: "starting", unreconciled: true }]);
+
+    desk.session.agents.push(sampleAgent({ id: "agt_late", status: "running", labels: create.options.labels }));
+    desk.session.emitAgents();
+    await until(() => desk.store.getStageRun(runId)?.status === "running");
+    const route = `/api/tasks/${taskId}/stages/${stageId}/reject`;
+    const stale = await json(desk, auth, "POST", route, {
+      expectedRunId: runId, expectedUnreconciled: true, reason: "已确认原会话未启动",
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "stale_reject_context" } });
+    expect(snapshot(fixture)).toMatchObject({
+      currentRunId: runId, run: ["running", null], tokens: 1, originalRevoked: null, creates: 1, slots: 1,
+    });
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+    expect(desk.store.listComments(taskId)).toEqual([]);
+
+    const current = await json(desk, auth, "POST", route, {
+      expectedRunId: runId, expectedUnreconciled: false, reason: "已查看当前运行，产出需要返工",
+    });
+    expect(current.status).toBe(200);
+    expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, creates: 2, slots: 1 });
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(1);
+  });
+
   it("a complete directory without the spawn nonce marks spawn_unreconciled and does not create again", async () => {
     const desk = await bootControlled(new ControlledSession());
     const prepared = await prepareAgentTask(desk);
@@ -916,8 +1489,7 @@ describe("Paseo workflow transport recovery", () => {
     desk.session.emitAgents();
     await until(() => snapshot(fixture).unreconciled === run.spawn_nonce);
 
-    // The connection is verified again, so the temporary blocked marker is gone; the
-    // starting run keeps its unreconciled nonce and can still be rebuilt after manual confirmation.
+    // Online again, with the original run and nonce still awaiting reconciliation.
     expect(snapshot(fixture)).toMatchObject({
       task: ["in_progress", "running"],
       run: ["starting", null],
@@ -930,16 +1502,38 @@ describe("Paseo workflow transport recovery", () => {
     });
     expect(desk.store.listActivity(prepared.taskId).some((row) => row.kind === "spawn_unreconciled")).toBe(true);
 
-    // An explicit human-confirmed rebuild remains reachable instead of being wedged by the marker.
-    const retry = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/retry`, { expectedRunId: run.id });
-    expect(retry.status).toBe(400);
-    expect(((await retry.json()) as { error: { code: string } }).error.code).toBe("confirm_unreconciled_required");
-    expect(snapshot(fixture)).toMatchObject({ creates: 1, unreconciled: run.spawn_nonce });
+    const inbox = await json(desk, prepared.auth, "GET", "/api/inbox");
+    expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ taskId: prepared.taskId, reason: "needs_check", detail: expect.stringContaining("如确认远端未启动，可打回重做") }),
+    ]) });
+    const route = `/api/tasks/${prepared.taskId}/stages/${prepared.stageId}/reject`;
+    const input = { reason: "已在 Paseo 确认远端未启动", expectedRunId: run.id };
+    expect((await json(desk, prepared.auth, "POST", route, input)).status).toBe(200);
+    expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, originalRevoked: expect.any(String), creates: 2, slots: 1 });
+    const replacement = desk.store.getTask(prepared.taskId)!.current_run_id!;
+    expect(replacement).not.toBe(run.id);
+    expect(desk.store.activeRunTokens(replacement)).toHaveLength(1);
+    expect(desk.store.getTask(prepared.taskId)?.auto_reject_count).toBe(1);
+    expect(desk.store.getStageRun(replacement)).toMatchObject({ attempt: 2, status: "running" });
+
+    const duplicate = await json(desk, prepared.auth, "POST", route, input);
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ error: { code: "stale_run" } });
+    const stale = await desk.app.request(`http://localhost/api/agent/v1/tasks/${prepared.taskId}/deliver`, {
+      method: "POST", headers: { authorization: `Bearer ${fixture.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ summary: "旧运行不能交付" }),
+    });
+    expect(stale.status).toBe(401);
+    desk.session.agents.push(sampleAgent({ id: "agt_late", status: "running", labels: desk.session.creates[0]!.options.labels }));
+    desk.session.emitAgents();
+    await flush();
+    expect(snapshot(fixture)).toMatchObject({ currentRunId: replacement, run: ["rejected", null], tokens: 0, creates: 2 });
+    expect(desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe("agt_late");
   });
 });
 
-async function connect(desk: Desk, auth: Auth): Promise<string> {
-  const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
+async function connect(desk: Desk, auth: Auth, url = "ws://127.0.0.1:6767/ws"): Promise<string> {
+  const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url });
   expect(created.status).toBe(201);
   const body = (await created.json()) as { connection: { id: string } };
   const watched = await json(desk, auth, "POST", `/api/connections/${body.connection.id}/watch`, {});
@@ -982,6 +1576,14 @@ async function mcpDeliver(desk: Desk, token: string, summary: string) {
   });
   expect(response.status).toBe(200);
   return response.json() as Promise<{ result?: { isError?: boolean; content?: Array<{ text?: string }> } }>;
+}
+
+async function assertMcpDelivery(fixture: Fixture, summary: string) {
+  const { desk, token, taskId } = fixture;
+  const { result } = await mcpDeliver(desk, token, summary);
+  expect(result?.isError).toBeUndefined();
+  const text = result?.content?.[0]?.text;
+  expect(JSON.parse(text ?? "null")).toMatchObject({ task: { id: taskId, status: "done", workflowState: "completed" } });
 }
 
 function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[]) {

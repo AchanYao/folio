@@ -12,6 +12,8 @@ const buttonVariants = cva(
         pine: "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] hover:opacity-90",
         outline: "border border-[hsl(var(--border))] bg-[hsl(var(--background))] hover:bg-[hsl(var(--accent))]",
         ghost: "hover:bg-[hsl(var(--accent))]",
+        quiet: "quiet-action text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))]",
+        "quiet-danger": "quiet-action text-[hsl(var(--destructive))] hover:bg-[hsl(var(--accent))]",
         danger: "bg-[hsl(var(--destructive))] text-[hsl(var(--destructive-foreground))] hover:opacity-90",
       },
       size: {

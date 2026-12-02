@@ -229,7 +229,10 @@ describe("project worktree base", () => {
     expect(session.creates[0]?.options.worktree?.base).toBe("origin/dev");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    const parked = desk.store.getTask(taskId)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
+      reason: "沿用工作区重新交付", expectedRunId: parked.current_run_id,
+    })).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_owner");
     expect(session.creates[1]?.options.worktree).toBeUndefined();
@@ -490,13 +493,7 @@ async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-  expect(identity.status).toBe(201);
-  const identityBody: unknown = await identity.json();
-  if (!identityBody || typeof identityBody !== "object" || !("identity" in identityBody)) throw new Error("missing identity");
-  const row = identityBody.identity;
-  if (!row || typeof row !== "object" || !("agentKey" in row) || typeof row.agentKey !== "string") throw new Error("missing identity");
-  const token = await json(desk, auth, "POST", "/api/tokens", { agentKey: row.agentKey, name: "管家", scope: "admin", canApproveHumanStages: false });
+  const token = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(token.status).toBe(201);
   const tokenBody: unknown = await token.json();
   if (!tokenBody || typeof tokenBody !== "object" || !("secret" in tokenBody) || typeof tokenBody.secret !== "string") throw new Error("missing token");

@@ -35,23 +35,17 @@ describe("mcp stdio", () => {
     expect(framed).toEqual([payload]);
     expect(encodeReply(payload, frames.replyMode).startsWith("Content-Length:")).toBe(true);
 
-    const worker: ToolEnv = {
+    const client: ToolEnv = {
       base: "http://folio.test",
-      token: "desk_worker",
+      token: "desk_client",
       fetchImpl: async () => Response.json({
         jsonrpc: "2.0",
         id: 1,
         result: { tools: [{ name: "get_task_context", inputSchema: { type: "object", properties: {} } }] },
       }),
     };
-    expect((await discoverTools(worker)).map((tool) => tool.name)).toEqual([
-      "list_my_tasks",
-      "post_progress",
-      "add_artifact",
-      "submit_for_review",
-      "get_task_context",
-    ]);
-    const down: ToolEnv = { base: "http://folio.test", token: "desk_worker", fetchImpl: async () => { throw new Error("down"); } };
+    expect((await discoverTools(client)).map((tool) => tool.name)).toEqual(["get_task_context"]);
+    const down: ToolEnv = { base: "http://folio.test", token: "desk_client", fetchImpl: async () => { throw new Error("down"); } };
     expect((await discoverTools(down)).map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
   });
 
@@ -94,14 +88,9 @@ describe("mcp stdio", () => {
     const taskId = ((await taskResponse.json()) as { task: { id: string } }).task.id;
     expect((await desk.app.request(`http://localhost/api/tasks/${taskId}/start`, authed(auth, { method: "POST", body: "{}" }))).status).toBe(200);
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const identity = await desk.app.request("http://localhost/api/identities", authed(auth, {
-      method: "POST",
-      body: JSON.stringify({ displayName: "管家" }),
-    }));
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
     const tokenResponse = await desk.app.request("http://localhost/api/tokens", authed(auth, {
       method: "POST",
-      body: JSON.stringify({ agentKey, name: "管家", scope: "admin", canApproveHumanStages: false }),
+      body: JSON.stringify({ name: "管家" }),
     }));
     const admin = ((await tokenResponse.json()) as { secret: string }).secret;
     const fetchImpl: typeof fetch = (input, init) => Promise.resolve(desk.app.request(input as string | URL | Request, init));

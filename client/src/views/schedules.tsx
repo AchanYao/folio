@@ -216,7 +216,6 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
       <div className="page-head">
         <div>
           <h2>定时任务</h2>
-          <p className="muted">真相源在各台 Paseo 宿主机。Folio 不另存调度状态，也不注入 MCP。</p>
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" onClick={() => void load().catch((err: unknown) => { setListPhase("error"); setError(explainError(err)); })}>刷新</Button>
@@ -234,7 +233,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
       </div>
       {problems.length > 0 ? (
         <div className="note bad" role="status">
-          {problems.map((host) => <p key={host.connectionId}>{host.connectionName}：{host.error || "没有返回定时任务。"}</p>)}
+          {problems.map((host) => <p key={host.connectionId}>{host.connectionName}：{host.error || "未能读取定时任务列表。"}</p>)}
         </div>
       ) : null}
       {refreshError ? <p className="note bad" role="status">刷新失败：{refreshError}</p> : null}
@@ -242,9 +241,9 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
       <div className="master">
         <div className="stack" aria-busy={listPhase === "loading"}>
           {listPhase === "loading" && schedules.length === 0 ? <p className="empty">正在读取定时任务…</p> : null}
-          {listPhase === "error" && schedules.length === 0 ? <p className="empty">定时任务列表没有读到。</p> : null}
+          {listPhase === "error" && schedules.length === 0 ? <p className="empty">定时任务列表读取失败。可点击「刷新」重试。</p> : null}
           {listPhase === "ready" && schedules.length === 0 ? (
-            <p className="empty">{problems.length > 0 ? "没有可展示的定时任务。上面的宿主机没有返回列表，这不是空成功。" : "还没有定时任务。"}</p>
+            <p className="empty">{problems.length > 0 ? "暂无可显示的定时任务。上方宿主机未能返回列表，不代表没有定时任务。" : "还没有定时任务。"}</p>
           ) : null}
           {schedules.map((item) => (
             <button
@@ -276,7 +275,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                     <span className="chip">{view.connectionName}</span>
                   </span>
                   {detailPhase === "loading" && !detailMatches ? <p className="muted">正在读取详情…</p> : null}
-                  {detailPhase === "error" ? <p className="note bad">{detailError || "详情没有读到，下面是列表里的摘要。"}</p> : null}
+                  {detailPhase === "error" ? <p className="note bad">详情读取失败，当前仅显示列表摘要。{detailError ? ` ${detailError}` : null}</p> : null}
                 </div>
                 <div className="detail-actions">
                   {view.status === "paused" ? (
@@ -290,7 +289,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   )}
                   <Button type="button" variant="outline" disabled={busy} onClick={() => ask("run-once")}>立即运行</Button>
                   <Button type="button" variant="outline" disabled={busy} onClick={() => { if (view) setEditor({ mode: "edit", target: view }); }}>编辑</Button>
-                  <Button type="button" variant="danger" disabled={busy} onClick={() => ask("delete")}>删除</Button>
+                  <Button type="button" variant="quiet-danger" size="sm" disabled={busy} onClick={() => ask("delete")}>删除</Button>
                 </div>
               </div>
               <section className="section">
@@ -301,7 +300,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   <span>目标</span><span className="break">{targetText(view.target)}</span>
                   <span>上限</span><span>{view.maxRuns ?? "不限"} · 过期 {view.expiresAt ? formatWhen(view.expiresAt) : "无"}</span>
                   <span>下次运行</span><span>{view.nextRunAt ? formatWhen(view.nextRunAt) : "未排期"}</span>
-                  <span>上次运行</span><span>{view.lastRunAt ? formatWhen(view.lastRunAt) : "还没跑过"}</span>
+                  <span>上次运行</span><span>{view.lastRunAt ? formatWhen(view.lastRunAt) : "尚未运行"}</span>
                 </div>
                 {view.target.type === "new-agent" && view.target.config.mcpServers ? (
                   <div>
@@ -317,9 +316,9 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   <h3>运行日志</h3>
                   <Button type="button" size="sm" variant="outline" disabled={!selected} onClick={() => { if (selected) refreshDetail(selected); }}>刷新日志</Button>
                 </div>
-                {logsPhase === "loading" ? <p className="muted">正在加载运行记录…</p> : null}
-                {logsPhase === "error" ? <p className="note bad">{logsError || "运行记录没有读到。"}</p> : null}
-                {logsPhase === "ready" && logsMatch?.length === 0 ? <p className="muted">还没有运行记录。</p> : null}
+                {logsPhase === "loading" ? <p className="muted">正在读取运行日志…</p> : null}
+                {logsPhase === "error" ? <p className="note bad">运行日志读取失败。可点击「刷新日志」重试。{logsError ? ` ${logsError}` : null}</p> : null}
+                {logsPhase === "ready" && logsMatch?.length === 0 ? <p className="muted">暂无运行日志。</p> : null}
                 {logsPhase === "ready" && logsMatch ? logsMatch.map((run) => (
                   <article key={run.id} className="run-card">
                     <span className="chips">
@@ -333,7 +332,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                 )) : null}
               </section>
             </>
-          ) : <p className="empty">{listPhase === "loading" ? "正在读取定时任务…" : "选一条定时任务查看配置和运行日志。"}</p>}
+          ) : <p className="empty">{listPhase === "loading" ? "正在读取定时任务…" : "选择列表中的定时任务查看配置和运行日志。"}</p>}
         </article>
       </div>
       {editor ? (
@@ -365,7 +364,9 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
           }}
         />
       ) : null}
-      <Dialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }} title={confirm?.action === "delete" ? "删除定时任务" : "立即运行"} description="请核对宿主机和任务，确认后才会发到那台 Paseo。">
+      <Dialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }} title={confirm?.action === "delete" ? "删除定时任务" : "立即运行"} description={confirm?.action === "delete"
+        ? "将从所选 Paseo 宿主机删除该定时任务，删除后无法恢复。"
+        : "将在所选 Paseo 宿主机上立即触发该任务执行一次，不修改定时触发规则。如已设置最大运行次数，本次执行会占用一次；用完后不再定时触发。"}>
         {confirm ? (
           <div className="form-grid">
             <p data-confirm-host>宿主机：{confirm.connectionName}</p>
@@ -486,7 +487,7 @@ function ScheduleForm({
         return;
       }
       if (!draft.connectionId) {
-        setError("先选择一台在线宿主机。");
+        setError("请选择一台在线宿主机。");
         return;
       }
       const saved = await api.request<{ schedule: ScheduleSummaryDto }>(`/api/connections/${draft.connectionId}/schedules`, { method: "POST", body: JSON.stringify(body) });
@@ -499,7 +500,9 @@ function ScheduleForm({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={mode === "edit" ? "编辑定时任务" : "新建定时任务"} description="只创建 Paseo new-agent 定时任务。不会写入 Folio MCP。">
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={mode === "edit" ? "编辑定时任务" : "新建定时任务"} description={mode === "edit"
+      ? "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。"
+      : "任务会写入所选 Paseo 宿主机。定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。"}>
       <form className="form-grid" onSubmit={(event) => void save(event)}>
         <Field label="宿主机" required>
           <select aria-label="目标宿主机" value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
@@ -588,8 +591,8 @@ function ScheduleForm({
                 <label className="tiny"><input type="checkbox" checked={draft.archiveOnFinish} onChange={(event) => setDraft({ ...draft, archiveOnFinish: event.target.checked })} /> 完成后自动归档</label>
               </>
             )}
-            <Field label="最大运行次数 maxRuns"><input value={draft.maxRuns} inputMode="numeric" onChange={(event) => setDraft({ ...draft, maxRuns: event.target.value })} /></Field>
-            <Field label="过期时间 expiresAt" hint="ISO-8601，例如 2026-12-01T09:00:00+08:00"><input value={draft.expiresAt} onChange={(event) => setDraft({ ...draft, expiresAt: event.target.value })} /></Field>
+            <Field label="最大运行次数"><input value={draft.maxRuns} inputMode="numeric" onChange={(event) => setDraft({ ...draft, maxRuns: event.target.value })} /></Field>
+            <Field label="过期时间" hint="ISO-8601，例如 2026-12-01T09:00:00+08:00"><input value={draft.expiresAt} onChange={(event) => setDraft({ ...draft, expiresAt: event.target.value })} /></Field>
             {mode === "create" ? <label className="tiny"><input type="checkbox" checked={draft.runOnCreate} onChange={(event) => setDraft({ ...draft, runOnCreate: event.target.checked })} /> 创建后立即运行</label> : null}
           </div>
         </details>

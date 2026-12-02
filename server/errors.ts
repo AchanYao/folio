@@ -4,6 +4,7 @@ export class HttpError extends Error {
     public code: string,
     message: string,
     public hint?: string,
+    public englishMessage?: string,
   ) {
     super(message);
     this.name = "HttpError";

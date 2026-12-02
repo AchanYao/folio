@@ -62,6 +62,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const done = desk.store.getTask(taskId);
     expect(done?.status).toBe("done");
     expect(done?.workflow_state).toBe("completed");
+    expect(done?.completed_at).toBe(desk.store.getStageRun(runId)?.finished_at);
+    expect(body.task).toMatchObject({ completedAt: done?.completed_at });
     expect(done?.current_run_id).toBeNull();
     expect(done?.current_stage_id).toBe(trial.stages[1]!.id);
     expect(desk.store.getTaskStage(trial.stages[1]!.id)?.status).toBe("delivered");
@@ -97,6 +99,21 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(mcpBody.task).toMatchObject({ id: mcpTask, status: "done", workflowState: "completed", currentRunId: null });
     expect(desk.store.getStageRun(mcpRun)?.delivery_summary).toBe("MCP 归档完成");
     expect(await inboxHas(desk, auth, mcpTask, "awaiting_review")).toBe(false);
+  });
+
+  it("clears the completion timestamp when a completed workflow is sent back", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "重开", null, 0);
+    const template = await makeTemplate(desk, auth, [stage("验收", "human_only", 0)]);
+    const id = await makeTask(desk, auth, project, "退回已完成流程", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const current = desk.store.getTask(id)!;
+    const stagePath = `/api/tasks/${id}/stages/${current.current_stage_id}`;
+    expect((await json(desk, auth, "POST", `${stagePath}/approve`, { summary: "验收", expectedRunId: current.current_run_id })).status).toBe(200);
+    expect(desk.store.getTask(id)).toMatchObject({ status: "done", completed_at: expect.any(String) });
+    expect((await json(desk, auth, "POST", `${stagePath}/reject`, { reason: "需要重做", expectedRunId: null })).status).toBe(200);
+    expect(desk.store.getTask(id)).toMatchObject({ status: "awaiting_review", completed_at: null });
   });
 
   it("completes agent-only flows, a trailing agent_human, and releases the next queued task", async () => {
@@ -236,25 +253,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await agent(desk, runToken, "POST", `/api/agent/v1/tasks/${middle}/deliver`, { summary: "代过" })).status).toBe(403);
     expect(desk.store.getTask(middle)?.status).not.toBe("done");
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "代管" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const limited = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "不能代过", scope: "admin", canApproveHumanStages: false });
-    const allowed = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "可以代过", scope: "admin", canApproveHumanStages: true });
-    const limitedSecret = ((await limited.json()) as { secret: string }).secret;
-    const allowedSecret = ((await allowed.json()) as { secret: string }).secret;
-    const worker = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" });
-    const workerSecret = ((await worker.json()) as { secret: string }).secret;
+    const client = await adminToken(desk, auth, "可代审客户端");
     const expected = desk.store.getTask(middle)?.current_run_id;
-    expect((await agent(desk, limitedSecret, "POST", `/api/agent/v1/tasks/${middle}/stages/${humanStage.id}/approve`, {
+    expect((await agent(desk, runToken, "POST", `/api/agent/v1/tasks/${middle}/stages/${humanStage.id}/approve`, {
       summary: "无权",
       expectedRunId: expected,
     })).status).toBe(403);
-    expect((await agent(desk, workerSecret, "POST", `/api/agent/v1/tasks/${middle}/deliver`, {
-      stageRunId: expected,
-      summary: "工人代过",
-    })).status).toBe(403);
     expect(desk.store.getTask(middle)?.status).not.toBe("done");
-    expect((await agent(desk, allowedSecret, "POST", `/api/agent/v1/tasks/${middle}/stages/${humanStage.id}/approve`, {
+    expect((await agent(desk, client, "POST", `/api/agent/v1/tasks/${middle}/stages/${humanStage.id}/approve`, {
       summary: "代过试用",
       expectedRunId: expected,
     })).status).toBe(200);
@@ -269,7 +275,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const finalStageId = final.stages[0]!.id;
     const finalRun = final.task.currentRunId;
     expect(final.acceptanceAction).toEqual({ kind: "approve_final_stage", stageId: finalStageId, expectedRunId: finalRun });
-    expect((await agent(desk, limitedSecret, "POST", `/api/agent/v1/tasks/${finalTask}/stages/${finalStageId}/approve`, {
+    expect((await agent(desk, bindRunToken(desk.store, finalRun!), "POST", `/api/agent/v1/tasks/${finalTask}/stages/${finalStageId}/approve`, {
       summary: "无权结单",
       expectedRunId: finalRun,
     })).status).toBe(403);
@@ -319,7 +325,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const adminTask = await makeTask(desk, auth, project, "管理员交付", adminAuto);
     expect((await json(desk, auth, "POST", `/api/tasks/${adminTask}/start`, {})).status).toBe(200);
     const adminRun = desk.store.getTask(adminTask)?.current_run_id ?? "";
-    const adminDeliver = await agent(desk, limitedSecret, "POST", `/api/agent/v1/tasks/${adminTask}/deliver`, {
+    const adminDeliver = await agent(desk, client, "POST", `/api/agent/v1/tasks/${adminTask}/deliver`, {
       stageRunId: adminRun,
       summary: "管理员交了",
     });
@@ -407,10 +413,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "permission")).toBe(false);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "进度" });
-    const agentKey = stringField(objectField(await identity.json(), "identity"), "agentKey");
-    expect(agentKey).not.toBe("");
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const secret = stringField(await minted.json(), "secret");
     expect(secret).not.toBe("");
     const late = await agent(desk, secret, "POST", `/api/agent/v1/tasks/${taskId}/progress`, { note: "太晚" });
@@ -746,20 +749,24 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const project = await makeProject(desk, auth, "无流程", null, 0);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "记录员" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "记录员", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "记录员" });
     const secret = ((await minted.json()) as { secret: string }).secret;
     const plain = await makeTask(desk, auth, project, "普通任务", null);
     expect((await load(desk, auth, plain)).acceptanceAction).toBeNull();
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
     const submitted = await agent(desk, secret, "POST", `/api/agent/v1/tasks/${plain}/submit`, { note: "请看" });
     expect(submitted.status).toBe(200);
     expect(desk.store.getTask(plain)?.status).toBe("awaiting_review");
     expect(desk.store.getTask(plain)?.status).not.toBe("done");
     expect((await load(desk, auth, plain)).acceptanceAction).toEqual({ kind: "accept_task", stageId: null, expectedRunId: null });
     expect((await json(desk, auth, "POST", `/api/tasks/${plain}/accept`, {})).status).toBe(200);
-    expect(desk.store.getTask(plain)?.status).toBe("done");
+    const plainDone = desk.store.getTask(plain)!;
+    expect(plainDone).toMatchObject({ status: "done", completed_at: plainDone.updated_at });
+    const edit = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { title: "更新标题", completedAt: "1900-01-01T00:00:00.000Z" });
+    expect(edit.status).toBe(200);
+    expect(await edit.json()).toMatchObject({ task: { title: "更新标题", completedAt: plainDone.updated_at } });
+    const reopen = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { status: "ready" });
+    expect(reopen.status).toBe(200);
+    expect(await reopen.json()).toMatchObject({ task: { status: "ready", completedAt: null } });
 
     const connectionId = await connect(desk, auth);
     const flowProject = await makeProject(desk, auth, "历史", connectionId, 0);
@@ -1473,16 +1480,22 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     });
     const reworkToken = bindRunToken(desk.store, reworkRun, "开发再来");
     expect((await agent(desk, reworkToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "再交给审查" })).status).toBe(200);
+    const secondReview = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const secondReviewToken = bindRunToken(desk.store, secondReview, "审查二次打回");
+    expect((await agent(desk, secondReviewToken, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "第 2 次仍可打回" })).status).toBe(200);
+    const secondRework = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const secondReworkToken = bindRunToken(desk.store, secondRework, "开发第三轮");
+    expect((await agent(desk, secondReworkToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "第三轮交付" })).status).toBe(200);
     const parkedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
     expect(desk.store.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
       current_stage_id: reviewStage.id,
       current_run_id: parkedRun,
-      auto_reject_count: 1,
+      auto_reject_count: 2,
     });
 
-    const limited = await adminToken(desk, auth, "不能代过");
+    const admin = await adminToken(desk, auth, "外部客户端");
     const again = bindRunToken(desk.store, parkedRun, "审查再打回");
     const blocked = await agent(desk, again, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "还是不行" });
     expect(blocked.status).toBe(409);
@@ -1492,7 +1505,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "waiting_human",
       current_stage_id: reviewStage.id,
       current_run_id: parkedRun,
-      auto_reject_count: 1,
+      auto_reject_count: 2,
     });
     expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", auto_reject_parked: 1 });
     expect(desk.store.getTaskStage(reviewStage.id)?.status).toBe("active");
@@ -1504,11 +1517,11 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const stop = onFolioEvent((event) => {
       if (event.taskId === taskId) events.push(event.type);
     });
-    const delivered = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, {
+    const delivered = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, {
       stageRunId: parkedRun,
       summary: "受阻不该结单",
     });
-    const approved = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewStage.id}/approve`, {
+    const approved = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewStage.id}/approve`, {
       summary: "受阻不该批准",
       expectedRunId: parkedRun,
     });
@@ -1542,7 +1555,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const stopAfter = onFolioEvent((event) => {
       if (event.taskId === taskId) eventsAfter.push(event.type);
     });
-    const finished = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewStage.id}/approve`, {
+    const finished = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewStage.id}/approve`, {
       summary: "解除后完成",
       expectedRunId: parkedRun,
     });
@@ -1636,7 +1649,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
   });
 
-  it("keeps a human block through a run failure so retry and start cannot finish it", async () => {
+  it("keeps a human block through a run failure and send-back, and refuses start on the failed run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -1644,7 +1657,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const connectionId = await connect(desk, auth);
     const project = await makeProject(desk, auth, "失败仍受阻", connectionId, 0);
     const templateId = await makeTemplate(desk, auth, [stage("归档", "agent_auto", 0)]);
-    const limited = await adminToken(desk, auth, "不能代过");
+    const admin = await adminToken(desk, auth, "外部客户端");
 
     async function blockThenFail(title: string): Promise<{ taskId: string; failedRun: string; stageId: string }> {
       const taskId = await makeTask(desk, auth, project, title, templateId);
@@ -1666,8 +1679,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       return { taskId, failedRun, stageId: desk.store.listTaskStages(taskId)[0]!.id };
     }
 
-    const human = await blockThenFail("人重试");
-    const adminTask = await blockThenFail("管理员重试");
+    const human = await blockThenFail("人打回");
+    const adminTask = await blockThenFail("管理员打回");
     const restarted = await blockThenFail("失败后启动");
     const plainId = await makeTask(desk, auth, project, "纯失败", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${plainId}/start`, {})).status).toBe(200);
@@ -1679,8 +1692,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     expect(session.pendingWaitCount()).toBe(0);
 
-    const retried = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/retry`, {});
-    expect(retried.status).toBe(200);
+    const rejected = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/stages/${human.stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: human.failedRun,
+    });
+    expect(rejected.status).toBe(200);
     const humanRun = desk.store.getTask(human.taskId)?.current_run_id ?? "";
     expect(humanRun).not.toBe("");
     expect(humanRun).not.toBe(human.failedRun);
@@ -1701,8 +1716,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.getStageRun(humanRun)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.listActivity(human.taskId).some((row) => row.kind === "accepted" || row.kind === "human_unblocked")).toBe(false);
 
-    const adminRetried = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/retry`, {});
-    expect(adminRetried.status).toBe(200);
+    const adminRejected = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/stages/${adminTask.stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: adminTask.failedRun,
+    });
+    expect(adminRejected.status).toBe(200);
     const adminRun = desk.store.getTask(adminTask.taskId)?.current_run_id ?? "";
     expect(adminRun).not.toBe("");
     expect(adminRun).not.toBe(adminTask.failedRun);
@@ -1711,7 +1728,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: adminRun,
     });
-    const approved = await agent(desk, limited, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/stages/${adminTask.stageId}/approve`, {
+    const approved = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/stages/${adminTask.stageId}/approve`, {
       summary: "受阻不该批准",
       expectedRunId: adminRun,
     });
@@ -1722,20 +1739,17 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.listActivity(adminTask.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const restart = await json(desk, auth, "POST", `/api/tasks/${restarted.taskId}/start`, {});
-    expect(restart.status).toBe(200);
-    const startRun = desk.store.getTask(restarted.taskId)?.current_run_id ?? "";
-    expect(startRun).not.toBe("");
-    expect(startRun).not.toBe(restarted.failedRun);
+    expect(restart.status).toBe(409);
+    expect(await errorCode(restart)).toBe("send_back_required");
     expect(desk.store.getTask(restarted.taskId)).toMatchObject({
       status: "blocked",
-      workflow_state: "running",
-      current_run_id: startRun,
+      workflow_state: "failed",
+      current_run_id: restarted.failedRun,
+      auto_reject_count: 0,
     });
-    const startToken = bindRunToken(desk.store, startRun, "归档");
-    const startDenied = await agent(desk, startToken, "POST", `/api/agent/v1/tasks/${restarted.taskId}/deliver`, { summary: "启动不该结单" });
-    expect(startDenied.status).toBe(409);
-    expect(await errorCode(startDenied)).toBe("workflow_blocked");
-    expect(desk.store.getTask(restarted.taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: startRun });
+    expect(desk.store.getStageRun(restarted.failedRun)?.status).toBe("error");
+    expect(desk.store.listStageRuns(restarted.taskId)).toHaveLength(1);
+    expect(desk.store.humanBlockMarked(restarted.taskId)).toBe(true);
     expect(desk.store.listActivity(restarted.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${human.taskId}`, { status: "in_progress" });
@@ -1750,8 +1764,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.listActivity(human.taskId).some((row) => row.kind === "accepted")).toBe(true);
     expect(await inboxHas(desk, auth, human.taskId, "awaiting_review")).toBe(false);
 
-    const plainRetry = await json(desk, auth, "POST", `/api/tasks/${plainId}/retry`, {});
-    expect(plainRetry.status).toBe(200);
+    const plainReject = await json(desk, auth, "POST", `/api/tasks/${plainId}/stages/${desk.store.getStageRun(plainFailed)!.task_stage_id}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: plainFailed,
+    });
+    expect(plainReject.status).toBe(200);
     const plainRun = desk.store.getTask(plainId)?.current_run_id ?? "";
     expect(plainRun).not.toBe(plainFailed);
     expect(desk.store.getTask(plainId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: plainRun });
@@ -2116,15 +2132,8 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
 }
 
 async function adminToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
-  const identity = await json(desk, auth, "POST", "/api/identities", { displayName: name });
-  expect(identity.status).toBe(201);
-  const agentKey = stringField(objectField(await identity.json(), "identity"), "agentKey");
-  expect(agentKey).not.toBe("");
   const minted = await json(desk, auth, "POST", "/api/tokens", {
-    agentKey,
     name,
-    scope: "admin",
-    canApproveHumanStages: false,
   });
   expect(minted.status).toBe(201);
   const secret = stringField(await minted.json(), "secret");

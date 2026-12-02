@@ -47,13 +47,8 @@ describe("external events", () => {
     expect(JSON.stringify(rows)).not.toContain("jira-secret-once");
     expect(desk.secrets.getEventSecret(createdBody.source.id)).toBe("jira-secret-once");
 
-    const identity = await human(desk, auth, "POST", "/api/identities", { displayName: "同步器" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
     const tokenResponse = await human(desk, auth, "POST", "/api/tokens", {
-      agentKey,
       name: "同步器",
-      scope: "admin",
-      canApproveHumanStages: false,
     });
     const token = ((await tokenResponse.json()) as { secret: string }).secret;
     const github = await agent(desk, token, "POST", "/api/agent/v1/event-sources", { name: "GitHub", sourceType: "github" });
@@ -214,12 +209,8 @@ describe("external events", () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
     const project = await makeProject(desk, auth, "待办", null);
-    const identity = await human(desk, auth, "POST", "/api/identities", { displayName: "整理员" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
     const token = ((await human(desk, auth, "POST", "/api/tokens", {
-      agentKey,
       name: "整理员",
-      scope: "admin",
     })).json()) as Promise<{ secret: string }>;
     const secret = (await token).secret;
     const source = await agent(desk, secret, "POST", "/api/agent/v1/event-sources", {

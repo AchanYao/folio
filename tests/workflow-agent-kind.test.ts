@@ -605,7 +605,7 @@ describe("unified agent stage", () => {
     const reviewRun = review.runs.find((run) => run.status === "running");
     const reviewStage = review.stages.find((item) => item.name === "审查");
     if (!reviewRun || !reviewStage) throw new Error("missing review");
-    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1, max_rejects = 1 WHERE id = ?").run(taskId);
+    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 2, max_rejects = 1 WHERE id = ?").run(taskId);
     desk.store.db.prepare("UPDATE task_stages SET default_reject_position = 0 WHERE id = ?").run(reviewStage.id);
     const token = desk.store.activeRunTokens(reviewRun.id)[0];
     if (!token) throw new Error("missing review token");
@@ -909,9 +909,7 @@ describe("unified agent stage", () => {
     });
     expect(human.status).toBe(201);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管理", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const secret = ((await token.json()) as { secret: string }).secret;
     for (const kind of ["agent_auto", "agent_human"]) {
       const mcp = await mcpCall(desk, secret, { name: `MCP-${kind}`, stages: [{ name: "开发", kind, position: 0 }] });

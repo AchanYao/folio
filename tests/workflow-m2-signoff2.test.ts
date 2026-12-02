@@ -370,7 +370,7 @@ describe("workflow M2 signoff probes", () => {
     }
   });
 
-  it("does not rebuild a missing switch target until a human retries", async () => {
+  it("does not recreate a missing switch target; an explicit reject starts a new attempt from candidate zero", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -415,15 +415,16 @@ describe("workflow M2 signoff probes", () => {
       expect(JSON.parse(saved?.pending_switch_json ?? "{}").targetCandidateIndex).toBe(1);
       expect(session.creates.filter((item) => item.options.provider === "omp/first")).toHaveLength(1);
       expect(session.creates.filter((item) => item.options.provider === "codex/second")).toHaveLength(0);
-      const current = desk.store.getStageRun(runId);
-      await engine.retryStage(taskId, { kind: "human", name: "验收人" }, {
-        confirmUnreconciled: true,
-        expectedRunId: current?.id,
-        expectedSpawnNonce: current?.spawn_nonce,
+      await engine.rejectStage(taskId, saved!.task_stage_id, { kind: "human", name: "验收人" }, {
+        reason: "核实候选代理未启动，打回重做",
+        expectedRunId: runId,
       });
-      await until(() => desk.store.getStageRun(runId)?.candidate_index === 1 && desk.store.getStageRun(runId)?.status === "running");
-      expect(session.creates.at(-1)?.options.provider).toBe("codex/second");
-      expect(desk.store.getStageRun(runId)?.provider).toBe("codex/second");
+      const replacement = desk.store.getTask(taskId)!.current_run_id!;
+      expect(replacement).not.toBe(runId);
+      expect(desk.store.getStageRun(runId)?.status).toBe("rejected");
+      expect(session.creates.at(-1)?.options.provider).toBe("omp/first");
+      expect(desk.store.getStageRun(replacement)).toMatchObject({ status: "running", candidate_index: 0, provider: "omp/first" });
+      expect(session.creates).toHaveLength(2);
     } finally {
       releaseHung();
       await engine.close();
@@ -582,15 +583,11 @@ describe("workflow M2 signoff probes", () => {
     const taskId = await makeTask(desk, auth, project, "阶段令牌", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
     expect(minted.status).toBe(201);
     const deskToken = ((await minted.json()) as { secret: string }).secret;
     expect(deskToken.startsWith("desk_")).toBe(true);
     const owned = await makeTask(desk, auth, project, "工人的任务", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${owned}`, { ownerType: "agent", ownerName: "工人", ownerAgentKey: agentKey })).status).toBe(200);
     const server = serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -742,7 +739,7 @@ describe("workflow M2 signoff probes", () => {
     }
   });
 
-  it("rotates nonce and token, and reuses the workspace, when a human retries a directory miss at the pending candidate", async () => {
+  it("rotates the run, nonce and token, and reuses the workspace when a human rejects after a directory miss", async () => {
     const hidden = await bootHiddenReplacement(true);
     const list = hidden.session.listAgents.bind(hidden.session);
     const originalToken = hidden.requests[0]?.env?.FOLIO_TOKEN ?? "";
@@ -761,41 +758,44 @@ describe("workflow M2 signoff probes", () => {
       expect(hidden.requests).toHaveLength(1);
       expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("starting");
       expect(hidden.desk.store.findRunTokenByHash(hashToken(originalToken))?.revoked_at ?? null).toBeNull();
-      const current = hidden.desk.store.getStageRun(hidden.runId);
-      await engine.retryStage(hidden.taskId, { kind: "human", name: "验收人" }, {
-        confirmUnreconciled: true,
-        expectedRunId: current?.id,
-        expectedSpawnNonce: current?.spawn_nonce,
+      const current = hidden.desk.store.getStageRun(hidden.runId)!;
+      await engine.rejectStage(hidden.taskId, current.task_stage_id, { kind: "human", name: "验收人" }, {
+        reason: "核实远端后打回重做",
+        expectedRunId: current.id,
       });
-      await until(() => hidden.requests.length >= 2 && hidden.desk.store.getStageRun(hidden.runId)?.status === "running");
+      const replacement = hidden.desk.store.getTask(hidden.taskId)!.current_run_id!;
+      expect(replacement).not.toBe(hidden.runId);
+      expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("rejected");
+      await until(() => hidden.requests.length >= 2 && hidden.desk.store.getStageRun(replacement)?.status === "running");
       const first = hidden.requests[0];
       const latest = hidden.requests[1];
       const nonce = latest?.labels?.["folio.spawn_nonce"] ?? "";
       expect(hidden.requests).toHaveLength(2);
-      expect(latest?.idempotencyKey).toBe(`${hidden.runId}:${nonce}`);
+      expect(latest?.idempotencyKey).toBe(`${replacement}:${nonce}`);
       expect(latest?.idempotencyKey).not.toBe(first?.idempotencyKey);
       expect(nonce).not.toBe(first?.labels?.["folio.spawn_nonce"]);
-      expect(latest?.provider).toBe("codex/second");
+      expect(latest?.provider).toBe("omp/first");
       expect(first?.worktree).toBeUndefined();
       expect(latest?.worktree).toBeUndefined();
       expect(first?.workspaceId).toBe("workspace_1");
       expect(latest?.workspaceId).toBe("workspace_1");
-      expect(hidden.desk.store.getStageRun(hidden.runId)?.paseo_agent_id).not.toBe(hidden.hiddenId);
-      expect(hidden.desk.store.getStageRun(hidden.runId)?.candidate_index).toBe(1);
-      expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
+      expect(hidden.desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe(hidden.hiddenId);
+      expect(hidden.desk.store.getStageRun(replacement)?.candidate_index).toBe(0);
+      expect(hidden.desk.store.getStageRun(replacement)?.spawn_nonce).toBe(nonce);
       expect(hidden.desk.store.findRunTokenByHash(hashToken(originalToken))).toBeNull();
-      expect(hidden.desk.store.activeRunTokens(hidden.runId)).toHaveLength(1);
+      expect(hidden.desk.store.activeRunTokens(hidden.runId)).toHaveLength(0);
+      expect(hidden.desk.store.activeRunTokens(replacement)).toHaveLength(1);
       expect(hidden.desk.store.findRunTokenByHash(hashToken(latest?.env?.FOLIO_TOKEN ?? ""))?.revoked_at ?? null).toBeNull();
       const stale = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
         method: "POST",
         headers: { authorization: `Bearer ${originalToken}`, "content-type": "application/json" },
-        body: JSON.stringify({ summary: "人工重试前的旧令牌" }),
+        body: JSON.stringify({ summary: "打回前的旧令牌" }),
       });
       expect(stale.status).toBe(401);
       const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
         method: "POST",
         headers: { authorization: `Bearer ${latest?.env?.FOLIO_TOKEN ?? ""}`, "content-type": "application/json" },
-        body: JSON.stringify({ summary: "人工重试后的新代次" }),
+        body: JSON.stringify({ summary: "打回后的新尝试" }),
       });
       expect(delivered.status).toBe(200);
     } finally {
@@ -833,7 +833,6 @@ describe("workflow M2 signoff probes", () => {
       error: null,
       created_at: "2001-01-01T00:00:00.000Z",
     });
-    await desk.engine.close();
     const create = session.createAgent.bind(session);
     let releaseFirst = () => {};
     const firstGate = new Promise<void>((resolve) => {
@@ -845,9 +844,9 @@ describe("workflow M2 signoff probes", () => {
       await firstGate;
       return agent;
     };
-    const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
-      await engine.start();
+      // The HTTP route and the event launcher must use the same live engine.
+      await desk.engine.reconcileAfterConnect();
       await until(() => session.creates.length === 1);
       expect(desk.store.getExternalEvent("evt_i6_phase")?.start_status).toBe("launching");
       const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
@@ -865,7 +864,6 @@ describe("workflow M2 signoff probes", () => {
       expect(event?.error ?? null).toBeNull();
     } finally {
       releaseFirst();
-      await engine.close();
     }
   });
 
@@ -873,14 +871,10 @@ describe("workflow M2 signoff probes", () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
     const project = await makeProject(desk, auth, "不确定写入", null, 0);
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    expect(identity.status).toBe(201);
-    const agentKey = requiredString(objectField(await identity.json(), "identity"), "agentKey");
-    const minted = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" });
+    const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
     expect(minted.status).toBe(201);
     const token = requiredString(await minted.json(), "secret");
     const taskId = await makeTask(desk, auth, project, "网关 504", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerName: "工人", ownerAgentKey: agentKey })).status).toBe(200);
     const invoke = async (env: ToolEnv, method: string, params?: unknown) => {
       let reply = "{}";
       await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), (value) => {
@@ -909,14 +903,10 @@ describe("workflow M2 signoff probes", () => {
     expect(artifact.result?.isError).toBe(true);
     expect(desk.store.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
 
-    const legacyIdentity = await json(desk, auth, "POST", "/api/identities", { displayName: "降级工人" });
-    expect(legacyIdentity.status).toBe(201);
-    const legacyKey = requiredString(objectField(await legacyIdentity.json(), "identity"), "agentKey");
-    const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { agentKey: legacyKey, name: "降级工人", scope: "task_worker" });
+    const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { name: "降级工人" });
     expect(legacyMinted.status).toBe(201);
     const legacyToken = requiredString(await legacyMinted.json(), "secret");
     const legacyTask = await makeTask(desk, auth, project, "目录 503", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${legacyTask}`, { ownerType: "agent", ownerName: "降级工人", ownerAgentKey: legacyKey })).status).toBe(200);
     const down: ToolEnv = {
       base: "http://localhost",
       token: legacyToken,
@@ -933,7 +923,7 @@ describe("workflow M2 signoff probes", () => {
     expect(desk.store.listArtifacts(legacyTask).filter((row) => row.label === "降级一次")).toHaveLength(1);
   });
 
-  it("refuses to retry a fresh attempt while its createAgent receipt is still pending", async () => {
+  it("refuses a second reject while the fresh attempt's createAgent receipt is still pending", async () => {
     const hidden = await bootHiddenReplacement(false);
     const list = hidden.session.listAgents.bind(hidden.session);
     let reads = 0;
@@ -988,7 +978,9 @@ describe("workflow M2 signoff probes", () => {
       expect(freshRun?.status).toBe("starting");
       expect(freshRun?.unreconciled_nonce ?? null).toBeNull();
       expect(freshId).not.toBe(hidden.runId);
-      await expect(engine.retryStage(hidden.taskId, { kind: "human", name: "验收人" })).rejects.toMatchObject({
+      await expect(engine.rejectStage(hidden.taskId, stageId, { kind: "human", name: "验收人" }, {
+        reason: "创建仍在途，不应被替换", expectedRunId: freshId,
+      })).rejects.toMatchObject({
         status: 409,
         code: "already_starting",
       });
@@ -1013,7 +1005,7 @@ describe("workflow M2 signoff probes", () => {
     }
   });
 
-  it("requires a bound confirmation before rebuilding an unreconciled starting run", async () => {
+  it("requires a reason and current run to reject an unreconciled starting run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -1039,27 +1031,28 @@ describe("workflow M2 signoff probes", () => {
     });
     session.agents = [];
     const before = session.creates.length;
-    const denied = await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {});
+    const stageId = desk.store.getStageRun(runId)!.task_stage_id;
+    const route = `/api/tasks/${taskId}/stages/${stageId}/reject`;
+    const denied = await json(desk, auth, "POST", route, { expectedRunId: runId, reason: " " });
     expect(denied.status).toBe(400);
-    expect(await errorCode(denied)).toBe("confirm_unreconciled_required");
+    expect(await errorCode(denied)).toBe("bad_field");
     expect(session.creates).toHaveLength(before);
     expect(desk.store.getStageRun(runId)?.status).toBe("starting");
     expect(desk.store.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
-    const stale = await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {
-      confirmUnreconciled: true,
-      expectedRunId: runId,
-      expectedSpawnNonce: `${nonce}x`,
+    const stale = await json(desk, auth, "POST", route, {
+      reason: "旧运行需要重做",
+      expectedRunId: `${runId}x`,
     });
     expect(stale.status).toBe(409);
     expect(await errorCode(stale)).toBe("stale_run");
     expect(session.creates).toHaveLength(before);
     expect(desk.store.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
-    const rebuilt = await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {
-      confirmUnreconciled: true,
+    const rejected = await json(desk, auth, "POST", route, {
+      reason: "确认远端未启动，打回重做",
       expectedRunId: runId,
-      expectedSpawnNonce: nonce,
     });
-    expect(rebuilt.status).toBe(200);
+    expect(rejected.status).toBe(200);
+    expect(desk.store.getStageRun(runId)?.status).toBe("rejected");
     await until(() => session.creates.length === before + 1);
     const newToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     expect(newToken).not.toBe("");
@@ -1077,7 +1070,7 @@ describe("workflow M2 signoff probes", () => {
     const again = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
       method: "POST",
       headers: { authorization: `Bearer ${newToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ summary: "确认重建后的新令牌" }),
+      body: JSON.stringify({ summary: "打回重做后的新令牌" }),
     });
     expect(again.status).toBe(200);
     expect(session.creates).toHaveLength(before + 1);

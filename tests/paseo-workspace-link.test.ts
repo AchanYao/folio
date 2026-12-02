@@ -135,10 +135,7 @@ describe("current paseo workspace", () => {
     expect(detail.currentWorkspace?.url).not.toContain("ws://");
     expect(detail.currentWorkspace?.url).not.toContain("daemon-secret-HIDE");
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    expect(identity.status).toBe(201);
-    const agentKey = fieldFrom(await identity.json(), "identity", "agentKey");
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
     expect(token.status).toBe(201);
     const secret = fieldFrom(await token.json(), "secret", "secret");
     const agentDetail = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}`, {
@@ -304,7 +301,7 @@ describe("current paseo workspace", () => {
     expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_new", stageRunId: runId });
   });
 
-  it("points a retry at the new run and not the parked run", async () => {
+  it("points a same-stage reject at the new run and not the parked run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.serverId = "srv_test";
@@ -322,7 +319,10 @@ describe("current paseo workspace", () => {
     expect((await load(desk, auth, taskId)).currentWorkspace?.workspaceId).toBe("ws_1");
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_retry";
-    const retrying = json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {});
+    const stageId = desk.store.getStageRun(parkedRun)!.task_stage_id;
+    const rejecting = json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
+      reason: "交付需要重做", expectedRunId: parkedRun,
+    });
     await until(async () => {
       const detail = await load(desk, auth, taskId);
       const run = detail.runs.find((item) => item.id === detail.task.currentRunId);
@@ -330,7 +330,7 @@ describe("current paseo workspace", () => {
     });
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
     release();
-    expect((await retrying).status).toBe(200);
+    expect((await rejecting).status).toBe(200);
     const after = await load(desk, auth, taskId);
     expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_retry", stageRunId: after.task.currentRunId });
     expect(after.currentWorkspace?.stageRunId).not.toBe(parkedRun);
@@ -555,7 +555,9 @@ describe("current paseo workspace", () => {
     expect(desk.store.getStageRun(runId)?.paseo_agent_id ?? null).toBeNull();
     expect(desk.store.getStageRun(runId)?.paseo_workspace_id).toBe("ws_anchor");
     session.failCreate = null;
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.getStageRun(runId)!.task_stage_id}/reject`, {
+      reason: "恢复执行环境后重做", expectedRunId: runId,
+    })).status).toBe(200);
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_anchor");
     expect(session.creates[1]?.options.worktree).toBeUndefined();

@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import path from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { StageRunDto, TaskDto, WorkflowTemplateDto } from "../shared/types.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
@@ -181,10 +181,13 @@ describe("workflow Paseo archive policy", () => {
     f.session.failCreate = new Error(message);
     const response = await f.request("POST", `/api/tasks/${id}/stages/${run.task_stage_id}/reject`, { reason: "需要复核", expectedRunId: null });
     expect(response.status).toBe(200);
-    expect(f.run(id)).toMatchObject({ status: "error", error: `${message}\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。` });
+    expect(f.run(id)).toMatchObject({ status: "error", error: message, workspace_restore_suggested: 1,
+      paseo_session_failure: "invalid_workspace", paseo_unreachable_at: null });
+    expect(f.store.activeRunTokens(f.run(id).id)).toHaveLength(0);
+    expect(f.store.countRunningTasks(f.store.getTask(id)!.project_id)).toBe(0);
   });
 
-  it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and retries in the same Workspace", async (target) => {
+  it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and sends back in the same Workspace", async (target) => {
     const f = await setup();
     const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true }), agentStage()], false, true);
     const { id } = await f.task(templateId);
@@ -216,14 +219,16 @@ describe("workflow Paseo archive policy", () => {
     expect(response.status).toBe(200);
     expect(f.store.getTask(id)?.workflow_state).toBe("failed");
     expect(f.run(id)).toMatchObject({ status: "error", task_stage_id: targetStageId,
-      error: expect.stringMatching(/Workspace [^ ]+ (?:not found|has no available directory)\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段/) });
+      error: `Workspace ${workspaceId} ${target === "owner" ? "not found" : "has no available directory"}`, workspace_restore_suggested: 1 });
     expect(attempts).toEqual([workspaceId]);
-    await f.engine.retryStage(id, human);
-    expect(f.run(id)).toMatchObject({ status: "error", error: expect.stringContaining("先在 Paseo 恢复") });
+    const sendBack = (reason: string) => f.request("POST", `/api/tasks/${id}/stages/${targetStageId}/reject`, { reason, expectedRunId: f.run(id).id });
+    expect((await sendBack("复核恢复前仍不可启动")).status).toBe(200);
+    expect(f.run(id)).toMatchObject({ status: "error", task_stage_id: targetStageId, workspace_restore_suggested: 1 });
     restored = true;
-    await f.engine.retryStage(id, human);
+    expect((await sendBack("已在 Paseo 恢复 Workspace，重新复核")).status).toBe(200);
     expect(f.run(id)).toMatchObject({ status: "running", task_stage_id: targetStageId, paseo_workspace_id: workspaceId });
     expect(attempts).toEqual([workspaceId, workspaceId, workspaceId]);
+    expect(f.store.getTask(id)?.auto_reject_count).toBe(3);
 
     if (target === "owner") await f.deliver(id);
     await f.deliver(id);
@@ -427,8 +432,13 @@ describe("workflow Paseo archive policy", () => {
     };
     await f.deliver(id);
     expect(f.store.getTask(id)?.workflow_state).toBe("failed");
-    expect(f.run(id)).toMatchObject({ status: "error", error: "Paseo 启动拒绝 [REDACTED]"
-      + (enabled ? "\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。" : "") });
+    const failed = f.run(id);
+    expect(failed).toMatchObject({ status: "error", error: "Paseo 启动拒绝 [REDACTED]", workspace_restore_suggested: enabled ? 1 : 0 });
+    const detail = await f.request("GET", `/api/tasks/${id}`);
+    expect(detail.status).toBe(200);
+    const { runs } = await detail.json() as { runs: StageRunDto[] };
+    expect(runs.find((run) => run.id === failed.id)).toMatchObject({ error: "Paseo 启动拒绝 [REDACTED]" });
+    expect(runs.find((run) => run.id === failed.id)?.workspaceRestoreSuggested).toBe(enabled ? true : undefined);
     expect(tries).toEqual([owner.paseo_workspace_id]);
   });
 
@@ -509,8 +519,8 @@ describe("workflow Paseo archive policy", () => {
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.session.archivedWorkspaces).toEqual([]);
     if (outcome !== "awaiting_delivery") return;
-    await f.engine.retryStage(id, human);
-    expect(f.store.getStageRun(run.id)?.status).toBe("canceled");
+    await f.engine.rejectStage(id, run.task_stage_id, human, { reason: "产出需返工", expectedRunId: run.id });
+    expect(f.store.getStageRun(run.id)?.status).toBe("rejected");
     await f.bridge.drain();
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.session.archivedWorkspaces).toEqual([]);
@@ -646,6 +656,97 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual(["observed-owner"]);
   });
+
+  it("discards a delivery archive inspect that returns after direct close", async () => {
+    const f = await setup();
+    f.session.createdWorkspaceId = null;
+    const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true, autoAdvance: true }), humanStage], true, true);
+    const { id } = await f.task(templateId);
+    await f.engine.startWorkflow(id, human);
+    const first = f.run(id);
+    expect(first.paseo_workspace_id).toBeNull();
+
+    const requested = gate();
+    const receipt = gate();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    vi.spyOn(f.session, "refreshAgent").mockImplementation(async (agentId) => {
+      expect(agentId).toBe(first.paseo_agent_id);
+      requested.release();
+      await receipt.promise;
+      return refresh(agentId);
+    });
+    f.session.revealWorkspaceId = "late-archive-workspace";
+    const delivery = f.deliver(id);
+    try {
+      await requested.promise;
+      const current = f.run(id);
+      expect(current.status).toBe("waiting_human");
+      expect(f.session.archivedAgents).toEqual([]);
+      const response = await f.request("POST", `/api/tasks/${id}/close`, { reason: "No longer needed", expectedRunId: current.id });
+      expect(response.status).toBe(200);
+      const history = f.store.listStageRuns(id);
+      const activity = f.store.listActivity(id);
+      expect(history.find((run) => run.id === first.id)).toMatchObject({ status: "delivered", paseo_workspace_id: null });
+      expect(history.find((run) => run.id === current.id)?.status).toBe("canceled");
+
+      receipt.release();
+      await delivery;
+      await f.bridge.drain();
+      expect.soft(f.store.listStageRuns(id)).toEqual(history);
+      expect.soft(f.store.listActivity(id)).toEqual(activity);
+      expect.soft(f.session.archivedAgents).toEqual([]);
+      expect(f.session.archivedWorkspaces).toEqual([]);
+      expect(f.session.creates).toHaveLength(1);
+      expect(f.store.getTask(id)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
+    } finally {
+      receipt.release();
+      await delivery;
+      await f.bridge.drain();
+    }
+  });
+
+  it("discards a workspace reuse inspect that returns after direct close", async () => {
+    const f = await setup();
+    f.session.createdWorkspaceId = null;
+    const { id: templateId } = await f.template([agentStage({ isolateWorkspace: true, autoAdvance: true }), agentStage()], false, false);
+    const { id } = await f.task(templateId);
+    await f.engine.startWorkflow(id, human);
+    const first = f.run(id);
+    expect(first.paseo_workspace_id).toBeNull();
+
+    const requested = gate();
+    const receipt = gate();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    vi.spyOn(f.session, "refreshAgent").mockImplementation(async (agentId) => {
+      expect(agentId).toBe(first.paseo_agent_id);
+      requested.release();
+      await receipt.promise;
+      return refresh(agentId);
+    });
+    f.session.revealWorkspaceId = "late-owner-workspace";
+    const delivery = f.deliver(id);
+    try {
+      await requested.promise;
+      const second = f.run(id);
+      expect(second).toMatchObject({ status: "starting", paseo_agent_id: null });
+      expect(second.id).not.toBe(first.id);
+      const response = await f.request("POST", `/api/tasks/${id}/close`, { reason: "No longer needed", expectedRunId: second.id });
+      expect(response.status).toBe(200);
+      const history = f.store.listStageRuns(id);
+      expect(history).toHaveLength(2);
+      expect(history.find((run) => run.id === first.id)).toMatchObject({ status: "delivered", paseo_workspace_id: null });
+      expect(history.find((run) => run.id === second.id)?.status).toBe("canceled");
+
+      receipt.release();
+      await delivery;
+      expect(f.store.listStageRuns(id)).toEqual(history);
+      expect(f.store.getTask(id)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
+      expect(f.session.creates).toHaveLength(1);
+    } finally {
+      receipt.release();
+      await delivery;
+    }
+  });
 });
 
 describe("workflow template archive settings", () => {
@@ -658,7 +759,7 @@ describe("workflow template archive settings", () => {
     await f.deliver(task.id);
     await f.bridge.drain();
     for (const table of ["workflow_templates", "tasks"]) {
-      for (const column of ["archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete"]) {
+      for (const column of ["archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"]) {
         f.store.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
       }
     }
@@ -666,7 +767,7 @@ describe("workflow template archive settings", () => {
     for (let i = 0; i < 2; i += 1) {
       const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
       try {
-        const off = { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 0 };
+        const off = { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 0 };
         expect(reopened.getWorkflowTemplate(template.id)).toMatchObject(off);
         expect(reopened.getTask(task.id)).toMatchObject(off);
         expect(reopened.getStageRun(run.id)).toMatchObject({ workspace_created_by_folio: 0, workspace_creation_nonce: null, paseo_workspace_id: run.paseo_workspace_id });
@@ -678,9 +779,8 @@ describe("workflow template archive settings", () => {
 
   it.each(["human REST", "Admin REST", "Admin MCP"])("validates, persists and snapshots independent flags via %s", async (surface) => {
     const f = await setup();
-    const flags = (a: boolean, w: boolean) => ({ archiveAgentOnStageDeliver: a, archiveWorkspaceOnWorkflowComplete: w });
-    const { identity } = await (await f.request("POST", "/api/identities", { displayName: "管家" })).json();
-    const { secret: token } = await (await f.request("POST", "/api/tokens", { agentKey: identity.agentKey, name: "管家", scope: "admin" })).json();
+    const flags = (a: boolean, w: boolean, reuse = false) => ({ archiveAgentOnStageDeliver: a, archiveWorkspaceOnWorkflowComplete: w, reuseStageAgent: reuse });
+    const { secret: token } = await (await f.request("POST", "/api/tokens", { name: "管家" })).json();
     async function templateRequest(id: string | undefined, body: Record<string, unknown>) {
       const method = id ? "PATCH" : "POST";
       const suffix = id ? `/${id}` : "";
@@ -696,10 +796,10 @@ describe("workflow template archive settings", () => {
     }
     const created = (await templateRequest(undefined, { name: "配置", stages: [humanStage] })).template;
     expect(created).toMatchObject(flags(false, false));
-    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: true })).template).toMatchObject(flags(true, false));
+    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: true, reuseStageAgent: true })).template).toMatchObject(flags(true, false, true));
     const before = await f.task(created.id);
-    expect((await templateRequest(created.id, { archiveWorkspaceOnWorkflowComplete: true })).template).toMatchObject(flags(true, true));
-    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: false })).template).toMatchObject(flags(false, true));
+    expect((await templateRequest(created.id, { archiveWorkspaceOnWorkflowComplete: true })).template).toMatchObject(flags(true, true, true));
+    expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: false, reuseStageAgent: false })).template).toMatchObject(flags(false, true));
     const after = await f.task(created.id);
     for (const invalid of [null, "true", 1, ""]) {
       for (const field of Object.keys(flags(false, false))) {
@@ -708,7 +808,7 @@ describe("workflow template archive settings", () => {
       }
     }
     expect((await f.request("DELETE", `/api/templates/${created.id}`)).status).toBe(200);
-    expect((await (await f.request("GET", `/api/tasks/${before.id}`)).json()).task).toMatchObject(flags(true, false));
+    expect((await (await f.request("GET", `/api/tasks/${before.id}`)).json()).task).toMatchObject(flags(true, false, true));
     expect((await (await f.request("GET", `/api/tasks/${after.id}`)).json()).task).toMatchObject(flags(false, true));
     expect(await f.task(null)).toMatchObject(flags(false, false));
   });

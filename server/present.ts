@@ -40,6 +40,7 @@ import type {
   WorkflowStageRow,
   WorkflowTemplateRow,
 } from "./db.js";
+import { isUnreconciledRun } from "./db.js";
 
 export function presentTask(row: TaskRow): TaskDto {
   return {
@@ -60,13 +61,19 @@ export function presentTask(row: TaskRow): TaskDto {
     templateId: row.template_id,
     archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
     archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
+    reuseStageAgent: row.reuse_stage_agent === 1,
     currentStageId: row.current_stage_id,
     currentRunId: row.current_run_id,
     workflowState: row.workflow_state,
+    completedAt: row.completed_at,
+    closedAt: row.closed_at,
+    closedBy: row.closed_by,
+    closeReason: row.close_reason,
     externalRef: row.external_ref,
     externalUrl: row.external_url,
     externalSourceId: row.external_source_id,
     maxRejects: row.max_rejects,
+    rejectLimitPrompt: row.reject_limit_prompt,
     autoRejectCount: row.auto_reject_count,
     autoRejectSourceStageId: null,
   };
@@ -149,8 +156,10 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
     description: row.description,
     catalogConnectionId: row.catalog_connection_id,
     maxRejects: row.max_rejects,
+    rejectLimitPrompt: row.reject_limit_prompt,
     archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
     archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
+    reuseStageAgent: row.reuse_stage_agent === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     stages: store.listWorkflowStages(row.id).map(presentWorkflowStage),
@@ -233,11 +242,13 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     deliveredBy: row.delivered_by,
     lastMessage: row.last_message,
     error: row.error,
+    ...(row.paseo_session_failure ? { paseoSessionFailure: row.paseo_session_failure } : {}),
+    ...(row.workspace_restore_suggested === 1 ? { workspaceRestoreSuggested: true } : {}),
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     updatedAt: row.updated_at,
     spawnNonce: row.spawn_nonce,
-    unreconciled: row.status === "starting" && row.unreconciled_nonce != null && row.unreconciled_nonce === row.spawn_nonce,
+    unreconciled: isUnreconciledRun(row),
     autoRejectParked: row.auto_reject_parked === 1,
     paseoUnreachableAt: row.paseo_unreachable_at ?? null,
     paseoUnreachableReason: row.paseo_unreachable_reason ?? null,
@@ -299,16 +310,14 @@ export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: stri
 }
 
 export function presentToken(row: TokenRow): TokenDto {
-  const scope = row.scope === "admin" ? "admin" : "task_worker";
   return {
     id: row.id,
     name: row.name,
-    agentKey: row.agent_key,
     tokenPrefix: row.token_prefix,
     createdAt: row.created_at,
     revokedAt: row.revoked_at,
-    scope,
-    canApproveHumanStages: scope === "admin" && row.can_approve_human_stages === 1,
+    scope: row.scope,
+    canApproveHumanStages: row.can_approve_human_stages === 1,
   };
 }
 

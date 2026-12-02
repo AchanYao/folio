@@ -1,7 +1,8 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
@@ -10,24 +11,32 @@ import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/l
 
 export function Pipeline({
   stages,
+  archivedStages = [],
   runs,
   currentStageId,
   currentRunId,
   featuredErrorRunId,
   autoRejectCount,
+  reuseStageAgent,
   maxRejects,
   onResetRejectCount,
   resetPending,
   onSavePolicy,
   currentLabel,
+  migrationAction,
+  readOnly = false,
 }: {
   currentLabel?: string;
+  migrationAction?: ReactNode;
+  readOnly?: boolean;
   stages: TaskStageDto[];
+  archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
   currentStageId: string | null;
   currentRunId: string | null;
   featuredErrorRunId?: string | null;
   autoRejectCount: number;
+  reuseStageAgent: boolean;
   maxRejects: number;
   onResetRejectCount: () => Promise<void>;
   resetPending?: boolean;
@@ -37,11 +46,12 @@ export function Pipeline({
   const t = useTranslator();
   const [openId, setOpenId] = useState<string | null>(currentStageId ?? stages[0]?.id ?? null);
   const open = stages.find((stage) => stage.id === openId) ?? stages.find((stage) => stage.id === currentStageId) ?? stages[0];
-  if (!open) return null;
+  if (!open) return migrationAction ?? null;
   const attempts = runs.filter((run) => run.taskStageId === open.id).sort((a, b) => b.attempt - a.attempt);
   const latest = attempts[0];
   const current = open.id === currentStageId;
-  const featured = current ? attempts.find((run) => run.id === currentRunId && run.id !== featuredErrorRunId) : latest;
+  const featured = current ? attempts.find((run) => run.id === currentRunId) : latest;
+  const featuredText = featured && ((featured.id !== featuredErrorRunId && featured.error) || featured.deliverySummary || featured.lastMessage);
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   return (
@@ -49,8 +59,13 @@ export function Pipeline({
       <header className="console-top pipeline-top">
         <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span></div>
         <div className="chips">
-          <span className="tiny" aria-live="polite">{t("sendBacksUsed", autoRejectCount, maxRejects)}</span>
-          {autoRejectCount > 0 && <Button type="button" variant="outline" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
+          <span className="tiny" aria-live="polite">
+            {t("sendBacksUsed", autoRejectCount, maxRejects, rejectHardLimit(maxRejects))}
+            {autoRejectCount >= maxRejects && <span className="block">{t("sendBackGuidanceActive")}</span>}
+          </span>
+          {reuseStageAgent ? <span className="tiny">{t("stageAgentReuseStatus", t("stageAgentReuseOn"))}</span> : null}
+          {!readOnly && autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
+          {migrationAction}
         </div>
       </header>
       <div className="console-grid">
@@ -59,7 +74,7 @@ export function Pipeline({
           {stages.map((stage) => (
             <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}${stage.id === currentStageId ? t("currentStage322") : ""}`} onClick={() => setOpenId(stage.id)}>
               <span className="stage-index" aria-hidden="true">{stage.status === "delivered" ? "✓" : number(stage.position + 1)}</span>
-              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}{stage.id === currentStageId ? t("currentStage322") : ""}</small></span>
+              <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}</small></span>
             </button>
           ))}
         </nav>
@@ -68,29 +83,57 @@ export function Pipeline({
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status}>
             <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}</div>
-            {featured && <><p className="break">{featured.error || featured.deliverySummary || featured.lastMessage}</p><details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featured.error || featured.deliverySummary || featured.lastMessage} /></details></>}
+            {featured && <>
+              {featuredText && <p className="break">{featuredText}</p>}
+              <details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} /></details>
+            </>}
           </div>}
           <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
             {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
-            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} omit={run.id === featuredErrorRunId ? run.error : null} /></details>)}
+            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
           </div>
-          {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} />}
+          {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
         </article>
       </div>
+      {archivedStages.length > 0 && (
+        <section className="console-block archived-stage-history" aria-label={t("archivedStageHistory")}>
+          <header><h4>{t("archivedStageHistory")}</h4><small>{t("stageCount", archivedStages.length)}</small></header>
+          <p className="tiny">{t("archivedStageHistoryHelp")}</p>
+          {archivedStages.map((stage) => {
+            const attempts = runs.filter((run) => run.taskStageId === stage.id).sort((a, b) => b.attempt - a.attempt);
+            return (
+              <details className="history-run" key={stage.id}>
+                <summary>
+                  <strong className="break">{t("previousWorkflowStage", stage.name)}</strong>&#x3000;
+                  <span className="tiny">{t("archivedStageState", attempts.length, stageStatusLabel(stage.status, language))}</span>
+                </summary>
+                {attempts.length === 0
+                  ? <p className="tiny">{t("archivedStageNoRuns")}</p>
+                  : attempts.map((run) => (
+                    <details className="history-run" key={run.id}>
+                      <summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></summary>
+                      <RunInfo run={run} />
+                    </details>
+                  ))}
+              </details>
+            );
+          })}
+        </section>
+      )}
     </section>
   );
 }
 
 function number(value: number) { return String(value).padStart(2, "0"); }
 
-function RunInfo({ run, omit }: { run: StageRunDto; omit?: string | null }) {
+function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   return <div className="run-info">
     <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button>}</span></div>
     {run.wakeAt && <p>{t("scheduledWakeTime", formatWhen(run.wakeAt, language), formatWhen(run.wakeAt, language, "absolute"))}</p>}
     {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
-    {[...new Set([run.deliverySummary, run.lastMessage, run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
+    {[...new Set([run.deliverySummary, run.lastMessage, errorShownAbove ? null : run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
   </div>;
 }
 
@@ -98,11 +141,11 @@ type PolicyProps = {
   stage: TaskStageDto;
   onSave: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
 };
-function PolicySection({target, ...props}: PolicyProps & {target?: string}) {
+function PolicySection({target, readOnly, ...props}: PolicyProps & {target?: string; readOnly: boolean}) {
   const t = useTranslator();
   const [editing, setEditing] = useState(false);
-  return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
-    {editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
+  return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!readOnly && !editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
+    {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
   </section>;
 }
 

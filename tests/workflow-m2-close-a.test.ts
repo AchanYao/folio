@@ -63,9 +63,7 @@ describe("workflow M2 close A", () => {
     const patched = await json(desk, auth, "PATCH", `/api/tasks/${doneId}`, { status: "in_progress" });
     expect(patched.status).toBe(409);
     expect((await load(desk, auth, doneId)).task.status).toBe("done");
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "看板" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const token = await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "看板", scope: "admin" });
+    const token = await json(desk, auth, "POST", "/api/tokens", { name: "看板" });
     const secret = ((await token.json()) as { secret: string }).secret;
     const adminPatch = await desk.app.request(`http://localhost/api/agent/v1/tasks/${doneId}`, {
       method: "PATCH",
@@ -76,7 +74,7 @@ describe("workflow M2 close A", () => {
     expect((await load(desk, auth, doneId)).task.workflowState).toBe("completed");
   });
 
-  it("rejects an in-flight rotated run token and still revokes it when retry hits a new dependency", async () => {
+  it("rejects in-flight writes with a rotated token and revokes the current token when reject hits a new dependency", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-token-"));
@@ -143,7 +141,7 @@ describe("workflow M2 close A", () => {
 
     const upstream = await makeTask(desk, auth, project, "上游", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/links`, { targetTaskId: upstream, relation: "blocks" })).status).toBe(201);
-    // The link above blocks upstream on this task. Retry needs a new unmet block pointing at this task.
+    // The link above blocks upstream on this task. Reopening needs a new unmet block pointing at this task.
     const blocker = await makeTask(desk, auth, project, "新上游", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${blocker}/links`, { targetTaskId: taskId, relation: "blocks" })).status).toBe(201);
     session.releaseWait({ status: "idle", error: null, lastMessage: "停" });
@@ -151,10 +149,12 @@ describe("workflow M2 close A", () => {
     const before = await load(desk, auth, taskId);
     const live = before.runs.find((run) => run.status === "running" || run.status === "awaiting_delivery" || run.status === "error");
     const liveToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/retry`, {})).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${before.stages[0]!.id}/reject`, {
+      reason: "打回后等前置", expectedRunId: live?.id,
+    })).status).toBe(200);
     const after = await load(desk, auth, taskId);
     expect(after.task.workflowState).toBe("waiting_dependencies");
-    expect(after.runs.find((run) => run.id === live?.id)?.status).toBe("canceled");
+    expect(after.runs.find((run) => run.id === live?.id)?.status).toBe("rejected");
     const tokenRow = desk.store.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(liveToken)) as { revoked_at: string | null };
     expect(tokenRow.revoked_at).toBeTruthy();
   });
@@ -204,15 +204,20 @@ describe("workflow M2 close A", () => {
     const rejectedId = await makeTask(desk, auth, project, "打回", single);
     const rejectStart = json(desk, auth, "POST", `/api/tasks/${rejectedId}/start`, {});
     await until(async () => (await load(desk, auth, rejectedId)).runs.length === 1);
-    const stageId = (await load(desk, auth, rejectedId)).stages[0]!.id;
-    const rejecting = json(desk, auth, "POST", `/api/tasks/${rejectedId}/stages/${stageId}/reject`, {
+    const startingDetail = await load(desk, auth, rejectedId);
+    const stageId = startingDetail.stages[0]!.id;
+    const rejectBody = {
       reason: "重来",
-      expectedRunId: desk.store.getTask(rejectedId)?.current_run_id,
-    });
-    await until(async () => (await load(desk, auth, rejectedId)).runs.length === 2);
+      expectedRunId: startingDetail.runs[0]!.id,
+    };
+    const rejectPath = `/api/tasks/${rejectedId}/stages/${stageId}/reject`;
+    const refused = await json(desk, auth, "POST", rejectPath, rejectBody);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "already_starting" } });
+    expect((await load(desk, auth, rejectedId)).runs).toHaveLength(1);
     releaseReject();
-    expect((await rejecting).status).toBe(200);
-    await rejectStart;
+    expect((await rejectStart).status).toBe(200);
+    expect((await json(desk, auth, "POST", rejectPath, rejectBody)).status).toBe(200);
     await until(async () => (await load(desk, auth, rejectedId)).task.workflowState === "running");
     const rejected = await load(desk, auth, rejectedId);
     expect(rejected.runs[0]?.status).toBe("rejected");
@@ -243,16 +248,15 @@ describe("workflow M2 close A", () => {
       await engine2.start();
       await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
       expect(session2.creates).toHaveLength(0);
-      const pending = desk.store.getStageRun(desk.store.getTask(taskId)?.current_run_id ?? "");
-      await engine2.retryStage(taskId, { kind: "human", name: "人" }, {
-        confirmUnreconciled: true,
-        expectedRunId: pending?.id,
-        expectedSpawnNonce: pending?.spawn_nonce,
+      const pending = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
+      await engine2.rejectStage(taskId, pending.task_stage_id, { kind: "human", name: "人" }, {
+        reason: "确认远端未启动，打回第二阶段",
+        expectedRunId: pending.id,
       });
       await until(() => session2.creates.length === 1);
       const detail = await load(desk, auth, taskId);
       const revived = detail.runs.find((run) => run.status === "running" || run.status === "starting");
-      expect(detail.runs.find((run) => run.id !== first.id && run.status === "canceled")).toBeTruthy();
+      expect(detail.runs.find((run) => run.id === pending.id)?.status).toBe("rejected");
       expect(revived?.id).not.toBe(first.id);
       expect(session2.creates[0]?.options.idempotencyKey).toBe(`${revived?.id}:${session2.creates[0]?.options.labels?.["folio.spawn_nonce"]}`);
       expect(detail.task.workflowState).toBe("running");
@@ -264,7 +268,7 @@ describe("workflow M2 close A", () => {
     }
   });
 
-  it("waits out a slow restore and rebuilds or adopts a starting run", async () => {
+  it("waits out a slow restore and allows reject or adoption of an unreconciled run", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -309,7 +313,7 @@ describe("workflow M2 close A", () => {
     const missingTemplate = await makeTemplate(missingDesk, missingAuth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const missingTask = await makeTask(missingDesk, missingAuth, missingProject, "没有远端", missingTemplate);
     expect((await json(missingDesk, missingAuth, "POST", `/api/tasks/${missingTask}/start`, {})).status).toBe(200);
-    const missingRun = (await load(missingDesk, missingAuth, missingTask)).runs[0]!;
+    const missingRun = missingDesk.store.listStageRuns(missingTask)[0]!;
     const missingToken = missing.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     await missingDesk.engine.close();
     missingDesk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(missingRun.id);
@@ -324,15 +328,13 @@ describe("workflow M2 close A", () => {
       expect(blank.creates).toHaveLength(0);
       expect(missingDesk.store.getStageRun(missingRun.id)?.status).toBe("starting");
       expect(missingDesk.store.findRunTokenByHash(hashToken(missingToken))?.revoked_at ?? null).toBeNull();
-      const pending = missingDesk.store.getStageRun(missingDesk.store.getTask(missingTask)?.current_run_id ?? "");
-      await blankEngine.retryStage(missingTask, { kind: "human", name: "人" }, {
-        confirmUnreconciled: true,
-        expectedRunId: pending?.id,
-        expectedSpawnNonce: pending?.spawn_nonce,
+      await blankEngine.rejectStage(missingTask, missingRun.task_stage_id, { kind: "human", name: "人" }, {
+        reason: "确认远端未启动，打回当前阶段",
+        expectedRunId: missingRun.id,
       });
       await until(() => blank.creates.length === 1);
       const detail = await load(missingDesk, missingAuth, missingTask);
-      expect(detail.runs.find((run) => run.id === missingRun.id)?.status).toBe("canceled");
+      expect(detail.runs.find((run) => run.id === missingRun.id)?.status).toBe("rejected");
       const revived = detail.runs.find((run) => run.status === "running");
       expect(revived?.id).not.toBe(missingRun.id);
       expect(blank.creates[0]?.options.idempotencyKey).toBe(`${revived?.id}:${blank.creates[0]?.options.labels?.["folio.spawn_nonce"]}`);
@@ -509,7 +511,9 @@ describe("workflow M2 close A", () => {
     const firstRun = (await load(versionDesk, versionAuth, runTask)).runs[0]!.id;
     versionSession.releaseWait({ status: "error", error: "boom", lastMessage: null });
     await until(async () => (await load(versionDesk, versionAuth, runTask)).task.workflowState === "awaiting_delivery");
-    expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/retry`, {})).status).toBe(200);
+    expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${versionDesk.store.getStageRun(firstRun)!.task_stage_id}/reject`, {
+      reason: "原尝试失败，重新交付", expectedRunId: firstRun,
+    })).status).toBe(200);
     const current = versionDesk.store.getTask(runTask)?.current_run_id ?? "";
     expect(current).not.toBe(firstRun);
     const stale = await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${(await load(versionDesk, versionAuth, runTask)).stages[0]!.id}/reject`, {

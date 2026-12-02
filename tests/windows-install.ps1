@@ -95,6 +95,7 @@ $env:FOLIO_HOME = Join-Path $root 'home'
 $env:DESK_DATA_DIR = Join-Path $env:FOLIO_HOME 'data'
 $env:DESK_BIND = '127.0.0.1'
 $env:DESK_DEMO = '0'
+Remove-Item Env:FOLIO_TASK_ID, Env:FOLIO_STAGE_RUN_ID -ErrorAction SilentlyContinue
 $env:FOLIO_SKIP_USER_PATH = if ($VerifyUserPath) { '0' } else { '1' }
 $env:FOLIO_SKIP_PASEO_SETUP = '1'
 $env:PASEO_HOME = Join-Path $root 'paseo-home'
@@ -122,7 +123,12 @@ try {
   Assert-Folio ($LASTEXITCODE -eq 0) 'Could not archive the source snapshot.'
   [IO.File]::WriteAllText((Join-Path $root 'serve.cjs'), @'
 const { createServer } = require('node:http');
+const { createHash } = require('node:crypto');
 const { createReadStream, writeFileSync } = require('node:fs');
+const bytes = Buffer.from([0, 0x80, 0xff, 13, 10, 0]);
+const attachment = { id: 'att_fixture', filename: 'upload #1.bin', sizeBytes: bytes.length,
+  sha256: createHash('sha256').update(bytes).digest('hex') };
+writeFileSync('attachment.bin', bytes);
 const server = createServer((req, res) => {
   if (req.url === '/install.ps1') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -130,6 +136,19 @@ const server = createServer((req, res) => {
   } else if (req.url === '/source.tar.gz') {
     res.setHeader('Content-Type', 'application/gzip');
     createReadStream('source.tar.gz').pipe(res);
+  } else if (req.url.startsWith('/api/agent/v1/tasks/tsk_fixture/attachments')) {
+    if (req.headers.authorization !== 'Bearer isolated-windows-fixture') return res.writeHead(401).end();
+    if (req.method === 'POST' && req.url.endsWith('/attachments')) {
+      const body = [];
+      req.on('data', chunk => body.push(chunk));
+      req.on('end', () => {
+        const multipart = Buffer.concat(body);
+        if (!multipart.includes(bytes) || !multipart.includes('filename="upload #1.bin"')) return res.writeHead(400).end();
+        res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ attachment }));
+      });
+    } else if (req.method === 'GET' && req.url.endsWith('/att_fixture')) {
+      res.writeHead(200, { 'Content-Length': bytes.length, 'Content-Type': 'application/octet-stream' }).end(bytes);
+    } else res.writeHead(404).end();
   } else { res.writeHead(404).end(); }
 });
 server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.address().port)));
@@ -143,13 +162,91 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $occupied = Start-LoopbackListener
   $env:DESK_PORT = $occupied.LocalEndpoint.Port.ToString()
   $origin = 'http://127.0.0.1:' + $env:DESK_PORT
-  Invoke-FolioInstall
-  $env:Path = $env:FOLIO_BIN_DIR + ';' + $env:Path
+  $scriptBin = Join-Path $root '%FOLIO_TEST_PATH_REF%'
+  $outsideBin = Join-Path $root 'external commands'
+  [void][IO.Directory]::CreateDirectory($scriptBin)
+  [void][IO.Directory]::CreateDirectory($outsideBin)
+  [void][IO.Directory]::CreateDirectory($env:FOLIO_BIN_DIR)
+  $externalScript = Join-Path $scriptBin 'folio.ps1'
+  $external = Join-Path $outsideBin 'folio.cmd'
+  $marker = Join-Path $outside 'unknown-folio-ran'
+  $foreignBody = "@echo off`r`n>unknown-folio-ran echo executed`r`n"
+  [IO.File]::WriteAllText($externalScript, 'Set-Content -LiteralPath unknown-folio-ran -Value executed')
+  [IO.File]::WriteAllText($external, $foreignBody)
+  $externalScriptHash = (Get-FileHash -LiteralPath $externalScript).Hash
+  $externalHash = (Get-FileHash -LiteralPath $external).Hash
+  $pathOriginal = $env:Path
+  $pathExtOriginal = $env:PATHEXT
+  $env:FOLIO_TEST_PATH_REF = 'missing expanded directory'
+  $env:PATHEXT = '.COM;.EXE;.BAT;.CMD'
+  $env:Path = "$scriptBin;$outsideBin;$pathOriginal"
+  $pathWithConflict = $env:Path
+  $resolvedPowerShell = (Get-Command folio -CommandType ExternalScript,Application -ErrorAction Stop).Source
+  $resolvedCmd = & (Join-Path $env:SystemRoot 'System32\where.exe') '$PATH:folio' | Select-Object -First 1
+  Assert-Folio ($resolvedPowerShell -eq $externalScript -and $resolvedCmd -eq $external) 'The two shells did not resolve the expected distinct fixture paths.'
+  $profileExists = Test-Path -LiteralPath $PROFILE.CurrentUserCurrentHost
+  $profileHash = if ($profileExists) { (Get-FileHash -LiteralPath $PROFILE.CurrentUserCurrentHost).Hash }
+  $current = Join-Path $env:FOLIO_INSTALL_DIR 'current'
+  foreach ($name in @('folio.cmd', 'folio.exe', 'folio.ps1', 'folioctl.bat')) {
+    $target = Join-Path $env:FOLIO_BIN_DIR $name
+    [IO.File]::WriteAllText($target, $foreignBody)
+    $hash = (Get-FileHash -LiteralPath $target).Hash
+    $failure = $null
+    try { Invoke-FolioInstall | Out-Null } catch { $failure = $_.Exception.Message }
+    Assert-Folio ($failure -and $failure.Contains($target) -and $failure.Contains('FOLIO_BIN_DIR')) "Missing collision diagnostic for $target."
+    Assert-Folio ((Get-FileHash -LiteralPath $target).Hash -eq $hash) 'Installer modified a conflicting target file.'
+    Assert-Folio (-not (Test-Path -LiteralPath $current) -and -not (Test-Path -LiteralPath $marker)) 'Installer published or executed a conflict.'
+    Remove-Item -LiteralPath $target
+  }
+  $launcher = Join-Path $env:FOLIO_BIN_DIR 'folio-launch.mjs'
+  $binding = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:FOLIO_INSTALL_DIR))
+  $launcherBody = [IO.File]::ReadAllText((Join-Path $staged 'cli\windows-launch.mjs')).Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
+  [IO.File]::WriteAllText($launcher, "// Folio-managed Windows launcher v1: $binding`r`n" + $launcherBody, [Text.Encoding]::Unicode)
+  $encodingHash = (Get-FileHash -LiteralPath $launcher).Hash
+  $failure = $null
+  try { Invoke-FolioInstall | Out-Null } catch { $failure = $_.Exception.Message }
+  Assert-Folio ($failure -and $failure.Contains($launcher) -and $failure.Contains('FOLIO_BIN_DIR')) 'Installer accepted the UTF-16LE launcher with a valid v1 body.'
+  Assert-Folio ((Get-FileHash -LiteralPath $launcher).Hash -eq $encodingHash -and -not (Test-Path -LiteralPath $current)) 'Installer modified the UTF-16LE launcher or published current.'
+  Remove-Item -LiteralPath $launcher
+  $installOutput = Invoke-FolioInstall *>&1 | Out-String -Width 4096
+  Assert-Folio ($installOutput.Contains("(PowerShell filesystem search): $externalScript.") -and
+    $installOutput.Contains("(Cmd filesystem search): $external.") -and $installOutput.Contains((Join-Path $env:FOLIO_BIN_DIR 'folio.cmd')) -and
+    $installOutput.Contains('FOLIO_BIN_DIR') -and $installOutput -notmatch '\(this session\).*PATH') 'PATH collision guidance is missing or offers a PATH rewrite.'
+  Assert-Folio ($pathWithConflict -ceq $env:Path -and $machinePathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'Machine')) 'Installer modified process/machine PATH.'
+  Assert-Folio ((Get-FileHash -LiteralPath $externalScript).Hash -eq $externalScriptHash -and
+    (Get-FileHash -LiteralPath $external).Hash -eq $externalHash -and -not (Test-Path -LiteralPath $marker)) 'Installer modified or ran an external command.'
+  Assert-Folio ($profileExists -eq (Test-Path -LiteralPath $PROFILE.CurrentUserCurrentHost)) 'Installer changed profile presence.'
+  if ($profileExists) { Assert-Folio ($profileHash -eq (Get-FileHash -LiteralPath $PROFILE.CurrentUserCurrentHost).Hash) 'Installer modified a shell profile.' }
+  $env:Path = "$env:FOLIO_BIN_DIR;$pathOriginal"
+  $env:PATHEXT = $pathExtOriginal
   if (-not $VerifyUserPath) {
     Assert-Folio ($pathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'User')) 'User PATH changed with the skip flag.'
   }
   folioctl --help | Out-Null
   Assert-Folio ($LASTEXITCODE -eq 0) 'The installed folioctl wrapper failed.'
+  $mainHelp = folio --help | Out-String
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $mainHelp.Contains('folio attachment upload')) 'PowerShell help did not list the unified attachment command.'
+  $attachmentHelp = & $env:ComSpec /d /c 'folio attachment --help' | Out-String
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $attachmentHelp.Contains('folio attachment download')) 'cmd attachment help failed.'
+
+  $env:FOLIO_BASE_URL = $fixtureOrigin
+  $env:FOLIO_TOKEN = 'isolated-windows-fixture'
+  $uploadSource = Join-Path $outside 'upload #1.bin'
+  Copy-Item -LiteralPath (Join-Path $root 'attachment.bin') -Destination $uploadSource
+  $inputHash = (Get-FileHash -LiteralPath $uploadSource).Hash
+  $upload = folio attachment upload tsk_fixture 'upload #1.bin' | ConvertFrom-Json
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'PowerShell attachment upload failed.'
+  $upload = & $env:ComSpec /d /c 'folio attachment upload tsk_fixture "upload #1.bin"' | ConvertFrom-Json
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'cmd attachment upload failed.'
+  folio attachment download tsk_fixture att_fixture -o powershell.bin | Out-Null
+  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'powershell.bin').Hash -eq $inputHash) 'PowerShell attachment download failed.'
+  & $env:ComSpec /d /c 'folio attachment download tsk_fixture att_fixture -o - > cmd.bin'
+  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'cmd.bin').Hash -eq $inputHash) 'cmd attachment stdout changed the bytes.'
+  $upload = folioctl upload tsk_fixture 'upload #1.bin' | ConvertFrom-Json
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'Compatibility upload failed.'
+  & $env:ComSpec /d /c 'folioctl download tsk_fixture att_fixture -o - > legacy.bin'
+  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'legacy.bin').Hash -eq $inputHash) 'Compatibility download failed.'
+  Assert-Folio (-not (Test-Path -LiteralPath $env:DESK_DATA_DIR)) 'Attachment operations created a local data directory.'
 
   try {
     $message = & $env:ComSpec /d /c 'folio start 2>&1' | Out-String
@@ -168,10 +265,14 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $passfile = Join-Path $env:DESK_DATA_DIR 'owner-passphrase.txt'
   $ownerHash = (Get-FileHash -LiteralPath $passfile).Hash
   $null = Connect-Folio $origin $passfile
-  $current = Join-Path $env:FOLIO_INSTALL_DIR 'current'
   $oldRelease = [IO.File]::ReadAllText($current)
+  $launcher = Join-Path $env:FOLIO_BIN_DIR 'folio-launch.mjs'
+  $launcherHash = (Get-FileHash -LiteralPath $launcher).Hash
   Invoke-FolioInstall
   Assert-Folio ($oldRelease -ne [IO.File]::ReadAllText($current)) 'Successful reinstall did not switch the pointer.'
+  Assert-Folio ($launcherHash -eq (Get-FileHash -LiteralPath $launcher).Hash) 'Reinstall replaced the persistent v1 launcher.'
+  $attachmentHelp = folio attachment --help | Out-String
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $attachmentHelp.Contains('folio attachment upload')) 'Persisted v1 launcher did not dispatch the updated attachment command.'
   folio status
   Assert-Folio ($LASTEXITCODE -eq 0) 'Reinstall disrupted the original running release.'
   & $env:ComSpec /d /c 'folio stop'

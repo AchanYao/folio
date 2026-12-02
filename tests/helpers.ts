@@ -8,7 +8,7 @@ import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
 import { hashToken, newId } from "../server/crypto.js";
 import type { DeskSession } from "../server/paseo/official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -107,6 +107,20 @@ export class FakeSession implements DeskSession {
 
   pendingWaitCount(): number {
     return this.waiters.length;
+  }
+
+  submittedPrompts: Array<{ agentId: string; clientMessageId: string; turnId?: string }> = [];
+
+  async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
+    const agent = await this.refreshAgent(agentId);
+    if (!agent || agent.archivedAt) return null;
+    const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
+    if (expected.kind === "active") return agent.status === "running" && agent.activeTurn?.turnId === expected.turnId
+      && prompts.some((prompt) => prompt.clientMessageId === messageId && prompt.turnId === expected.turnId) ? expected.turnId : null;
+    const latest = prompts.at(-1);
+    return agent.status === expected.snapshot.status && agent.updatedAt === expected.snapshot.updatedAt && agent.lastError === expected.snapshot.lastError
+      && latest?.clientMessageId === messageId && latest.turnId && latest.turnId !== expected.previousTurnId
+      && (!agent.activeTurn || agent.activeTurn.turnId === latest.turnId) ? latest.turnId : null;
   }
 
   async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" }): Promise<void> {

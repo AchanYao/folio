@@ -35,8 +35,9 @@ describe("agent reject policy", () => {
       ],
     });
     expect(created.status).toBe(201);
-    const template = (await created.json()) as { template: { id: string; maxRejects: number; stages: PolicyStage[] } };
+    const template = (await created.json()) as { template: { id: string; maxRejects: number; rejectLimitPrompt: string; stages: PolicyStage[] } };
     expect(template.template.maxRejects).toBe(3);
+    expect(template.template.rejectLimitPrompt).toBe("");
     expect(template.template.stages.map(policyOf)).toEqual([
       { defaultRejectPosition: null },
       { defaultRejectPosition: null },
@@ -44,6 +45,7 @@ describe("agent reject policy", () => {
     expect(template.template.stages.every((item) => !Object.hasOwn(item, "allowAgentReject"))).toBe(true);
     const saved = await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, {
       maxRejects: 5,
+      rejectLimitPrompt: "  先确认导出约束。\nKeep this line.  ",
       stages: [
         stage("开发", "agent", 0),
         { ...stage("审查", "agent", 1), allowAgentReject: false, maxRejects: "ignored", defaultRejectPosition: 0 },
@@ -53,6 +55,7 @@ describe("agent reject policy", () => {
     const savedTemplate = ((await saved.json()) as typeof template).template;
     const next = savedTemplate.stages;
     expect(savedTemplate.maxRejects).toBe(5);
+    expect(savedTemplate.rejectLimitPrompt).toBe("先确认导出约束。\nKeep this line.");
     expect(policyOf(next[1]!)).toEqual({ defaultRejectPosition: 0 });
     expect(next[1]).not.toHaveProperty("maxRejects");
     expect(next.every((item) => !Object.hasOwn(item, "allowAgentReject"))).toBe(true);
@@ -77,16 +80,144 @@ describe("agent reject policy", () => {
     expect(late.status).toBe(400);
     const again = await (await desk.app.request(`http://localhost/api/templates/${template.template.id}`, authed(auth))).json() as typeof template;
     expect(again.template.maxRejects).toBe(5);
+    for (const rejectLimitPrompt of [false, 13, [], "x".repeat(4001)]) {
+      const rejected = await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, { maxRejects: 20, rejectLimitPrompt });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ error: { code: "bad_field" } });
+      expect(desk.store.getWorkflowTemplate(template.template.id)?.max_rejects).toBe(5);
+    }
     expect(again.template.stages.map((item) => item.id)).toEqual(before);
     expect(policyOf(again.template.stages[1]!)).toEqual({ defaultRejectPosition: 0 });
     const project = await makeProject(desk, auth, "快照", catalogConnectionFor(desk.store));
     const existing = await makeTask(desk, auth, project, "已有快照", template.template.id);
     expect((await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, { maxRejects: 20 })).status).toBe(200);
+    expect(await (await json(desk, auth, "GET", `/api/templates/${template.template.id}`)).json()).toMatchObject({ template: { rejectLimitPrompt: "先确认导出约束。\nKeep this line." } });
+    expect((await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, { rejectLimitPrompt: null })).status).toBe(200);
     const fresh = await makeTask(desk, auth, project, "新快照", template.template.id);
     expect(await (await json(desk, auth, "GET", `/api/tasks/${existing}`)).json()).toMatchObject({
-      task: { maxRejects: 5, autoRejectCount: 0 }, stages: [{ defaultRejectPosition: null }, { defaultRejectPosition: 0 }],
+      task: { maxRejects: 5, autoRejectCount: 0, rejectLimitPrompt: "先确认导出约束。\nKeep this line." }, stages: [{ defaultRejectPosition: null }, { defaultRejectPosition: 0 }],
     });
-    expect(desk.store.getTask(fresh)).toMatchObject({ max_rejects: 20 });
+    expect(desk.store.getTask(fresh)).toMatchObject({ max_rejects: 20, reject_limit_prompt: "" });
+  });
+
+  it("uses the custom snapshot after human send-backs on a host without Folio MCP", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { injectFolioMcp: false })).status).toBe(200);
+    const project = await makeProject(desk, auth, "无 MCP", connectionId);
+    const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0)], 2);
+    const custom = "对齐范围。\nKeep this wording,  including spaces.";
+    expect((await json(desk, auth, "PATCH", `/api/templates/${templateId}`, { rejectLimitPrompt: custom })).status).toBe(200);
+    const taskId = await makeTask(desk, auth, project, "自定义引导", templateId);
+    expect((await json(desk, auth, "PATCH", `/api/templates/${templateId}`, { rejectLimitPrompt: "不应影响旧任务" })).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    for (const count of [1, 2]) {
+      const task = desk.store.getTask(taskId)!;
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${task.current_stage_id}/reject`, { reason: "人工打回", expectedRunId: task.current_run_id })).status).toBe(200);
+      expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(count);
+    }
+    const options = session.creates.at(-1)?.options;
+    expect(options?.mcpServers).toBeUndefined();
+    expect(options?.env?.FOLIO_TOKEN).toBeUndefined();
+    expect(options?.prompt).toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
+    expect(options?.prompt).toMatch(/2.*2.*4/);
+    expect(options?.prompt).toContain(custom);
+    expect(options?.prompt).not.toContain("acceptance criteria");
+    expect(options?.prompt).not.toContain("不应影响旧任务");
+  });
+
+  it.each([true, false])("uses the current reject count after workspace lookup (reset during lookup: %s)", async (reset) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "复用工作区", connectionId);
+    const templateId = await makeTemplate(desk, auth, [
+      { ...stage("开发", "agent", 0), isolateWorkspace: true },
+      stage("审查", "agent", 1),
+    ], 1);
+    const taskId = await makeTask(desk, auth, project, "启动期间重置", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const initial = desk.store.getTask(taskId)!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${initial.current_stage_id}/reject`, {
+      reason: "人工打回", expectedRunId: initial.current_run_id,
+    })).status).toBe(200);
+    const task = desk.store.getTask(taskId)!;
+    expect(task.auto_reject_count).toBe(1);
+    const devRun = desk.store.getStageRun(task.current_run_id!)!;
+    const workspaceId = devRun.paseo_workspace_id;
+    expect(workspaceId).toBeTruthy();
+    // Simulate an older run whose workspace binding is only available from Paseo.
+    desk.store.updateStageRun(devRun.id, { paseo_workspace_id: null, updated_at: devRun.updated_at });
+
+    const gate = Promise.withResolvers<void>();
+    session.refreshGate = gate.promise;
+    const refreshCalls = session.refreshCalls;
+    const creates = session.creates.length;
+    const delivery = desk.engine.deliverStage(taskId, devRun.id, { kind: "agent", name: "开发", stageRunId: devRun.id }, { summary: "交给审查" });
+    let reviewRunId: string | null;
+    try {
+      await untilMicrotask(() => session.refreshCalls > refreshCalls);
+      reviewRunId = desk.store.getTask(taskId)!.current_run_id;
+      expect(reviewRunId).not.toBe(devRun.id);
+      expect(desk.store.getStageRun(reviewRunId!)?.status).toBe("starting");
+      expect(session.creates).toHaveLength(creates);
+      if (reset) {
+        const runIds = desk.store.listStageRuns(taskId).map((run) => run.id);
+        expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/reject-count/reset`, {})).status).toBe(200);
+        expect(desk.store.getTask(taskId)).toMatchObject({ auto_reject_count: 0, current_run_id: reviewRunId });
+        expect(desk.store.getStageRun(reviewRunId!)?.status).toBe("starting");
+        expect(desk.store.listStageRuns(taskId).map((run) => run.id)).toEqual(runIds);
+        expect(session.creates).toHaveLength(creates);
+      }
+    } finally {
+      gate.resolve();
+      await delivery;
+    }
+
+    expect(session.creates).toHaveLength(creates + 1);
+    const options = session.creates.at(-1)!.options;
+    expect(options.labels?.["folio.run_id"]).toBe(reviewRunId);
+    expect(options.workspaceId).toBe(workspaceId);
+    const marker = "[IMPORTANT — REJECT THRESHOLD REACHED]";
+    if (reset) {
+      expect(options.prompt).not.toContain(marker);
+      expect(options.prompt).toContain("本任务已打回 0 次");
+    } else {
+      expect(options.prompt).toContain(marker);
+      expect(options.prompt).toContain("sent back 1 times (guidance threshold: 1; hard limit: 2)");
+      expect(options.prompt).toContain("本任务已打回 1 次");
+    }
+  });
+
+  it("sets and clears the guide through both admin template transports", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const credentials = await json(desk, auth, "POST", "/api/tokens", { name: "管理模板" });
+    expect(credentials.status).toBe(201);
+    const { secret: admin } = await credentials.json() as { secret: string };
+    const stages = [{ name: "验收", kind: "human_only", position: 0 }];
+    const url = "/api/agent/v1/templates";
+    const created = await agent(desk, admin, "POST", url, { name: "REST 引导", stages, rejectLimitPrompt: null });
+    expect(created.status).toBe(201);
+    const { template } = await created.json() as { template: { id: string; rejectLimitPrompt: string } };
+    expect(template.rejectLimitPrompt).toBe("");
+    const callUpdate = (arguments_: Record<string, unknown>) => mcp(desk, admin, "tools/call", { name: "update_template", arguments: { id: template.id, ...arguments_ } });
+    expect(toolStatus(await callUpdate({ rejectLimitPrompt: "  要核对的文字  " }))).toBe(200);
+    expect(toolStatus(await callUpdate({ name: "不能保存", rejectLimitPrompt: "x".repeat(4001) }))).toBe(400);
+    expect(await (await agent(desk, admin, "GET", `${url}/${template.id}`)).json()).toMatchObject({ template: { name: "REST 引导", rejectLimitPrompt: "要核对的文字" } });
+    expect((await agent(desk, admin, "PATCH", `${url}/${template.id}`, { rejectLimitPrompt: "" })).status).toBe(200);
+    expect(await (await agent(desk, admin, "GET", `${url}/${template.id}`)).json()).toMatchObject({ template: { rejectLimitPrompt: "" } });
+    const boundary = "x".repeat(4000);
+    const mcpTemplate = await mcp(desk, admin, "tools/call", {
+      name: "create_template", arguments: { name: "MCP 引导", stages, rejectLimitPrompt: ` ${boundary} ` },
+    });
+    expect(toolStatus(mcpTemplate)).toBe(200);
+    expect(desk.store.listWorkflowTemplates().find((row) => row.name === "MCP 引导")?.reject_limit_prompt).toBe(boundary);
   });
 
   it("lets a review run token reject to development and revokes the old bearer", async () => {
@@ -156,7 +287,7 @@ describe("agent reject policy", () => {
     await desk.engine.deliverStage(taskId, devRun, { kind: "agent", name: "开发实现 #1", stageRunId: devRun }, { summary: "交给审查" });
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     const review = desk.store.listTaskStages(taskId).find((item) => item.position === 1);
-    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1 WHERE id = ?").run(taskId);
+    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 2 WHERE id = ?").run(taskId);
     const creates = session.creates.length;
     const stagesBefore = desk.store.listTaskStages(taskId).map((item) => `${item.id}:${item.status}`).join("|");
     const blocked = await mcp(desk, token, "tools/call", {
@@ -167,7 +298,7 @@ describe("agent reject policy", () => {
     expect(JSON.stringify(blocked.result)).toContain("auto_reject_limit");
     expect(session.creates).toHaveLength(creates);
     expect(desk.store.listTaskStages(taskId).map((item) => `${item.id}:${item.status}`).join("|")).toBe(stagesBefore);
-    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(1);
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(2);
     expect(desk.store.getTask(taskId)?.workflow_state).toBe("waiting_human");
     expect(desk.store.getTask(taskId)?.current_stage_id).toBe(review?.id);
     const parked = desk.store.getStageRun(desk.store.getTask(taskId)?.current_run_id ?? "");
@@ -178,13 +309,13 @@ describe("agent reject policy", () => {
     });
     expect(dead.status).toBe(401);
     const inbox = buildInbox(desk.store).find((item) => item.taskId === taskId);
-    expect(inbox?.detail).toContain("自动打回已达上限");
-    expect(inbox?.detail).toContain("1/1");
+    expect(inbox?.detail).toContain("自动打回已达硬上限（2/2）");
     const resetPath = `/api/tasks/${taskId}/reject-count/reset`;
     expect((await json(desk, auth, "POST", resetPath, { reason: "已协调" })).status).toBe(200);
     expect(desk.store.getTask(taskId)).toMatchObject({ auto_reject_count: 0, current_run_id: parked?.id, workflow_state: "waiting_human" });
     expect(desk.store.getStageRun(parked?.id ?? "")).toMatchObject({ status: "waiting_human", auto_reject_parked: 1 });
     expect(session.creates).toHaveLength(creates);
+    expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.detail).toBe("此前因自动打回达到上限而挂起，仍需人工通过或打回。");
     expect((await json(desk, auth, "POST", resetPath, {})).status).toBe(200);
     expect(desk.store.listActivity(taskId).filter((item) => item.kind === "reject_count_reset")).toMatchObject([
       { actor_type: "human", body: expect.stringContaining("已协调") },
@@ -209,7 +340,7 @@ describe("agent reject policy", () => {
     const first = humanDesk.store.getTask(humanTask)?.current_run_id ?? "";
     await humanDesk.engine.deliverStage(humanTask, first, { kind: "agent", name: "开发实现 #1", stageRunId: first }, { summary: "过" });
     const humanToken = human.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    humanDesk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1 WHERE id = ?").run(humanTask);
+    humanDesk.store.db.prepare("UPDATE tasks SET auto_reject_count = 2 WHERE id = ?").run(humanTask);
     const humanCreates = human.creates.length;
     expect(toolStatus(await mcp(humanDesk, humanToken, "tools/call", {
       name: "reject_stage",
@@ -240,7 +371,7 @@ describe("agent reject policy", () => {
     const devRun = desk.store.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, devRun, { kind: "agent", name: "开发实现 #1", stageRunId: devRun }, { summary: "交给审查" });
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 1 WHERE id = ?").run(taskId);
+    desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 2 WHERE id = ?").run(taskId);
     expect(session.pendingWaitCount()).toBe(2);
     session.releaseWait({ status: "idle", error: null, lastMessage: "开发已交付" });
     await flushMicrotasks();
@@ -270,11 +401,11 @@ describe("agent reject policy", () => {
     expect(parked?.last_message).toBeNull();
     expect(task?.workflow_state).toBe("waiting_human");
     expect(task?.status).toBe("awaiting_review");
-    expect(task?.auto_reject_count).toBe(1);
+    expect(task?.auto_reject_count).toBe(2);
     expect(desk.store.listActivity(taskId).some((item) => item.kind === "stage_failed")).toBe(false);
     expect(session.creates).toHaveLength(creates);
     const inbox = buildInbox(desk.store).find((item) => item.taskId === taskId);
-    expect(inbox?.detail).toContain("自动打回已达上限");
+    expect(inbox?.detail).toContain("自动打回已达硬上限（2/2）");
     const dead = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -300,6 +431,8 @@ describe("agent reject policy", () => {
     const devId = stages().find((item) => item.position === 1)?.id ?? "";
     const reviewId = stages().find((item) => item.position === 2)?.id ?? "";
     const tokenFor = () => session.creates.filter((item) => item.options.env?.FOLIO_TASK_ID === taskId).at(-1)?.options.env?.FOLIO_TOKEN ?? "";
+    const prompt = () => session.creates.at(-1)?.options.prompt ?? "";
+    const marker = "[IMPORTANT — REJECT THRESHOLD REACHED]";
     const deliverCurrent = async (name: string, summary: string) => {
       const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
       await desk.engine.deliverStage(taskId, runId, { kind: "agent", name, stageRunId: runId }, { summary });
@@ -313,6 +446,7 @@ describe("agent reject policy", () => {
     expect(first.result?.isError).not.toBe(true);
     expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(1);
     expect(desk.store.getTask(taskId)?.auto_reject_source_stage_id).toBeNull();
+    expect(prompt()).not.toContain(marker);
     const inner = await mcp(desk, tokenFor(), "tools/call", {
       name: "reject_stage",
       arguments: { reason: "开发打回设计", targetStageId: designId },
@@ -320,12 +454,28 @@ describe("agent reject policy", () => {
     expect(inner.result?.isError).not.toBe(true);
     expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(2);
     expect(desk.store.getTask(taskId)?.auto_reject_source_stage_id).toBeNull();
+    expect(prompt()).toContain(marker);
+    expect(prompt()).toMatch(/2.*2.*4/);
+    expect(prompt()).toContain("acceptance criteria");
+    expect(prompt().indexOf(marker)).toBeLessThan(prompt().indexOf("<task-history"));
     await deliverCurrent("方案设计 #2", "设计再交");
     expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(2);
     expect(desk.store.getTask(taskId)?.auto_reject_source_stage_id).toBeNull();
     await deliverCurrent("开发实现 #2", "开发再交");
     expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(2);
     expect(desk.store.getTask(taskId)?.auto_reject_source_stage_id).toBeNull();
+    expect(prompt()).toContain(marker);
+    for (const count of [3, 4]) {
+      const sentBack = await mcp(desk, tokenFor(), "tools/call", {
+        name: "reject_stage",
+        arguments: { reason: `第 ${count} 次打回`, targetStageId: devId },
+      });
+      expect(toolStatus(sentBack)).toBe(200);
+      expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(count);
+      expect(prompt()).toContain(marker);
+      await deliverCurrent("开发实现", "开发再交");
+      expect(prompt()).toContain(marker);
+    }
     const againToken = tokenFor();
     const creates = session.creates.length;
     const stageSnap = stages().map((item) => `${item.id}:${item.status}`).join("|");
@@ -336,18 +486,26 @@ describe("agent reject policy", () => {
     expect(toolStatus(parked)).toBe(409);
     expect(session.creates).toHaveLength(creates);
     expect(stages().map((item) => `${item.id}:${item.status}`).join("|")).toBe(stageSnap);
-    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(2);
+    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(4);
     expect(desk.store.getTask(taskId)?.auto_reject_source_stage_id).toBeNull();
     expect(desk.store.getTask(taskId)?.workflow_state).toBe("waiting_human");
     expect(desk.store.getTask(taskId)?.current_stage_id).toBe(reviewId);
     const run = desk.store.getStageRun(desk.store.getTask(taskId)?.current_run_id ?? "");
     expect(run?.status).toBe("waiting_human");
     expect(run?.auto_reject_parked).toBe(1);
-    expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.detail).toContain("自动打回已达上限");
+    expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.detail).toContain("自动打回已达硬上限（4/4）");
+    expect(desk.store.listComments(taskId).at(-1)?.body).toContain("4/4");
+    expect(desk.store.listActivity(taskId).find((item) => item.kind === "auto_reject_limited")?.body).toContain("4/4");
     const dead = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, {
       headers: { authorization: `Bearer ${againToken}` },
     });
     expect(dead.status).toBe(401);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/reject-count/reset`, {})).status).toBe(200);
+    expect(session.creates).toHaveLength(creates);
+    expect(desk.store.getTask(taskId)).toMatchObject({ auto_reject_count: 0, current_run_id: run?.id, workflow_state: "waiting_human" });
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${reviewId}/reject`, { reason: "确认后重做", targetStageId: devId, expectedRunId: run?.id })).status).toBe(200);
+    expect(session.creates).toHaveLength(creates + 1);
+    expect(prompt()).not.toContain(marker);
   });
 
   it("blocks illegal targets and foreign tokens, ignores a leftover switch, and clears only on the agreed events", async () => {
@@ -387,7 +545,7 @@ describe("agent reject policy", () => {
     expect((listed.result?.tools ?? []).map((tool) => tool.name)).toContain("reject_stage");
     const policyPath = `/api/tasks/${taskId}/stages/${reviewId}`;
     const original = desk.store.getTaskStage(reviewId);
-    for (const patch of [{}, { allowAgentReject: false }, { maxRejects: 5, allowAgentEditTask: true }, { defaultRejectPosition: 0, allowAgentEditTask: true }]) {
+    for (const patch of [{}, { allowAgentReject: false }, { maxRejects: 5, allowAgentEditTask: true }, { defaultRejectPosition: 0, allowAgentEditTask: true }, { rejectLimitPrompt: null, allowAgentEditTask: true }]) {
       const rejected = await json(desk, auth, "PATCH", policyPath, patch);
       expect(rejected.status).toBe(400);
       expect(await rejected.json()).toMatchObject({ error: { code: "bad_field" } });
@@ -405,12 +563,7 @@ describe("agent reject policy", () => {
       headers: { authorization: `Bearer ${token}` },
     })).status).toBe(200);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "工人" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const worker = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "工人", scope: "task_worker" })).json()) as { secret: string }).secret;
-    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" })).json()) as { secret: string }).secret;
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { ownerType: "agent", ownerAgentKey: agentKey })).status).toBe(200);
-    expect((await agent(desk, worker, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "工人打回", targetStageId: devId })).status).toBe(403);
+    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { name: "管家" })).json()) as { secret: string }).secret;
     expect((await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/reject`, { reason: "管家打回", targetStageId: devId })).status).toBe(403);
     expect((await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/stages/${reviewId}/reject`, {
       reason: "走管理口",
@@ -422,7 +575,7 @@ describe("agent reject policy", () => {
     expect(edited.status).toBe(200);
     expect(await edited.json()).toMatchObject({ stage: { allowAgentEditTask: true, defaultRejectPosition: null } });
     const resetPath = `/api/agent/v1/tasks/${taskId}/reject-count/reset`;
-    for (const scoped of [token, worker]) {
+    for (const scoped of [token]) {
       expect((await mcp(desk, scoped, "tools/list", {})).result?.tools?.map((tool) => tool.name)).not.toContain("reset_reject_count");
       expect(toolStatus(await mcp(desk, scoped, "tools/call", { name: "reset_reject_count", arguments: { taskId } }))).toBe(403);
       expect((await agent(desk, scoped, "POST", resetPath, {})).status).toBe(403);
@@ -460,7 +613,7 @@ describe("agent reject policy", () => {
     const auto = () => mcp(desk, session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "", "tools/call", {
       name: "reject_stage", arguments: { reason: "自动打回开发", targetStageId: humanDevId },
     });
-    for (const used of [1, 2]) {
+    for (const used of [1, 2, 3, 4]) {
       expect((await manual()).status).toBe(200);
       expect(desk.store.getTask(humanTask)).toMatchObject({ auto_reject_count: used, current_stage_id: humanReview });
     }
@@ -468,7 +621,7 @@ describe("agent reject policy", () => {
     const firstParkedRun = desk.store.getTask(humanTask)?.current_run_id ?? "";
     expect((await manual()).status).toBe(200);
     expect(desk.store.getStageRun(firstParkedRun)).toMatchObject({ status: "rejected", auto_reject_parked: 0 });
-    expect(desk.store.getTask(humanTask)).toMatchObject({ auto_reject_count: 3, workflow_state: "running" });
+    expect(desk.store.getTask(humanTask)).toMatchObject({ auto_reject_count: 5, workflow_state: "running" });
     expect(toolStatus(await auto())).toBe(409);
     const creates = session.creates.length;
     const runs = desk.store.listStageRuns(humanTask);
@@ -604,11 +757,13 @@ describe("agent reject policy", () => {
       ["human_only", null],
       ["delay", 1],
     ]);
-    const parked = { max_rejects: 20, auto_reject_count: 2, auto_reject_source_stage_id: null, workflow_state: "waiting_human", status: "awaiting_review", current_run_id: "run_parked" };
+    const parked = { max_rejects: 20, reject_limit_prompt: "", auto_reject_count: 2, auto_reject_source_stage_id: null, workflow_state: "waiting_human", status: "awaiting_review", current_run_id: "run_parked" };
     expect(store.getTask("tsk_old")).toMatchObject(parked);
+    expect(store.getWorkflowTemplate("tpl_old")).toMatchObject({ reject_limit_prompt: "" });
     store.close();
     const again = new DeskStore(file);
     expect(again.getTask("tsk_old")).toMatchObject(parked);
+    expect(buildInbox(again).find((item) => item.taskId === "tsk_old")?.detail).toBe("此前因自动打回达到上限而挂起，仍需人工通过或打回。");
     expect(again.listStageRuns("tsk_old")).toMatchObject([{ id: "run_parked", status: "waiting_human", auto_reject_parked: 1 }]);
     expect(columnNames(again, "task_stages")).not.toContain("allow_agent_reject");
     again.close();
@@ -696,9 +851,7 @@ describe("agent reject policy", () => {
     expect(detail.status).toBe(200);
     expect(detailBody.stages.every((item) => !Object.hasOwn(item, "allowAgentReject"))).toBe(true);
 
-    const identity = await json(desk, auth, "POST", "/api/identities", { displayName: "管家" });
-    const agentKey = ((await identity.json()) as { identity: { agentKey: string } }).identity.agentKey;
-    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { agentKey, name: "管家", scope: "admin" })).json()) as { secret: string }).secret;
+    const admin = ((await (await json(desk, auth, "POST", "/api/tokens", { name: "管家" })).json()) as { secret: string }).secret;
     const adminTools = await mcp(desk, admin, "tools/list", {});
     const createTool = (adminTools.result?.tools ?? []).find((tool) => tool.name === "create_template");
     expect(JSON.stringify(createTool)).not.toContain("allowAgentReject");

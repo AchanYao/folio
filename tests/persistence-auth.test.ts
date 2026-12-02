@@ -45,24 +45,18 @@ describe("persistence and human-only acceptance", () => {
       method: "POST",
       body: JSON.stringify({ name: "验收", summary: "" }),
     })));
-    const identity = await json<{ identity: { agentKey: string } }>(desk.app.request("http://localhost/api/identities", authed(auth, {
-      method: "POST",
-      body: JSON.stringify({ displayName: "记录员" }),
-    })));
     const task = await json<{ task: { id: string; status: string } }>(desk.app.request("http://localhost/api/tasks", authed(auth, {
       method: "POST",
       body: JSON.stringify({
         projectId: project.project.id,
         title: "写验收标准",
-        ownerType: "agent",
-        ownerAgentKey: identity.identity.agentKey,
         acceptanceCriteria: "人点通过",
         status: "ready",
       }),
     })));
     const issued = await json<{ secret: string }>(desk.app.request("http://localhost/api/tokens", authed(auth, {
       method: "POST",
-      body: JSON.stringify({ agentKey: identity.identity.agentKey, name: "记录员" }),
+      body: JSON.stringify({ name: "记录员" }),
     })));
     const agentHeaders = { authorization: `Bearer ${issued.secret}`, "content-type": "application/json" };
     const progress = await desk.app.request(`http://localhost/api/agent/v1/tasks/${task.task.id}/progress`, {
@@ -100,17 +94,14 @@ describe("persistence and human-only acceptance", () => {
     expect(human.status).toBe(200);
     const accepted = (await human.json()) as { task: { status: string } };
     expect(accepted.task.status).toBe("done");
-    const other = await json<{ identity: { agentKey: string } }>(desk.app.request("http://localhost/api/identities", authed(auth, {
-      method: "POST",
-      body: JSON.stringify({ displayName: "旁观者" }),
-    })));
     const otherToken = await json<{ secret: string }>(desk.app.request("http://localhost/api/tokens", authed(auth, {
       method: "POST",
-      body: JSON.stringify({ agentKey: other.identity.agentKey, name: "旁观者" }),
+      body: JSON.stringify({ name: "旁观者" }),
     })));
-    const foreign = await desk.app.request("http://localhost/api/agent/v1/tasks", { headers: { authorization: `Bearer ${otherToken.secret}` } });
-    const foreignBody = (await foreign.json()) as { tasks: unknown[] };
-    expect(foreignBody.tasks).toEqual([]);
+    const globalList = await desk.app.request("http://localhost/api/agent/v1/tasks", { headers: { authorization: `Bearer ${otherToken.secret}` } });
+    expect(globalList.status).toBe(200);
+    const globalBody = (await globalList.json()) as { tasks: unknown[] };
+    expect(globalBody.tasks).toEqual([expect.objectContaining({ id: task.task.id, status: "done" })]);
   });
 
   it("requires the owner session and csrf, and hides connection secrets", async () => {
