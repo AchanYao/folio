@@ -84,6 +84,8 @@ const messages = {
   archivedStageState: ["迁移时：{1} · 已归档 · {0} 次运行", "At migration: {1} · Archived · {0} runs", "At migration: {1} · Archived · {0} run"],
   archivedStageNoRuns: ["暂无运行记录。", "No runs yet."],
   interfaceLanguage: ["界面语言", "Language"],
+  switchToDarkMode: ["切换到深色模式", "Switch to dark mode"],
+  switchToLightMode: ["切换到明亮模式", "Switch to light mode"],
   boardSearchResultCount: [" {0} 条", " ({0})"],
   ready: ["可开始", "Ready"],
   done: ["已完成", "Done"],

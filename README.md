@@ -8,6 +8,8 @@ It is not a chat window and it is not a model runner. It does not approve tool p
 
 After signing in, use **Language** in the workspace top bar to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, and Hosts and tokens page follow this choice. Task content and recorded activity stay in their original language. The Workflow templates, External events, and Schedules pages still have Chinese body text. Labels quoted below use the Simplified Chinese interface.
 
+After signing in, use the moon or sun button next to **Language** to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
+
 The board shows the five most recently completed tasks in **Done**, with a count of all matches. **View all** opens the matching Done tasks in List view without clearing your other filters.
 
 ## Install and run Folio

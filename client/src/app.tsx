@@ -14,6 +14,7 @@ import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
 import { pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
@@ -42,7 +43,7 @@ function taskListKey(query: string, projectId: string, status: string, onlyWaiti
 }
 
 export function App() {
-  return <LanguageProvider><SessionGate /></LanguageProvider>;
+  return <LanguageProvider><ThemeProvider><SessionGate /></ThemeProvider></LanguageProvider>;
 }
 
 function SessionGate() {
@@ -512,6 +513,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
               ) : null}
             </div>
             <LanguageSelect />
+            <ThemeToggle />
             <div className="topbar-actions">
               <Button type="button" variant="outline" onClick={() => setCreating("project")}>{t("newProject")}</Button>
               <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>{t("newTask")}</Button>

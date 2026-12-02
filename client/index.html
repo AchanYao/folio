@@ -3,6 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      // Resolve before first paint; keep the rules in sync with src/lib/theme.tsx.
+      (() => {
+        let saved;
+        try { saved = localStorage.getItem("folio.theme"); } catch { /* Storage is optional. */ }
+        const theme = saved === "light" || saved === "dark"
+          ? saved
+          : window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.style.colorScheme = theme;
+      })();
+    </script>
     <title>Folio</title>
     <link
       rel="icon"
