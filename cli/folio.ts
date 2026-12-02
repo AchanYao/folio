@@ -25,13 +25,12 @@ const help = `用法：
   folio attachment upload <taskId> <filePath> [--filename <name>] [--mime <type>]
   folio attachment download <taskId> <attachmentId> [-o|--output <path>] [--force]
   folio attachment --help
-兼容入口：folioctl upload / download
 
   folio --version`;
 
 async function main(): Promise<number> {
   const [command, ...args] = process.argv.slice(2);
-  if (command === "attachment") return runAttachmentCommand(args, "folio attachment");
+  if (command === "attachment") return runAttachmentCommand(args);
   if (!command || ["help", "--help", "-h"].includes(command) || args.includes("--help") || args.includes("-h")) {
     console.log(help);
     return 0;

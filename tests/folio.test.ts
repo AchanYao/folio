@@ -89,7 +89,7 @@ test("the installed wrapper starts and stops from PATH when the release director
   await expect(fetch(url)).rejects.toThrow();
 }, 25_000);
 
-test("the persistent Windows v1 launcher dispatches both release-relative attachment entry points", async () => {
+test("the Windows launcher dispatches folio and rejects the retired command", async () => {
   const install = path.join(base, "Folio #1");
   const name = "release.0123456789abcdef0123456789abcdef";
   const release = path.join(install, "releases", name);
@@ -103,8 +103,24 @@ test("the persistent Windows v1 launcher dispatches both release-relative attach
   expect(unified.code, unified.stderr).toBe(0);
   expect(unified.stdout).toContain("folio attachment upload");
   const legacy = await command(process.execPath, [launcher, "folioctl", "--help"]);
-  expect(legacy.code, legacy.stderr).toBe(0);
-  expect(legacy.stdout).toContain("folioctl upload");
+  expect(legacy.code).toBe(1);
+  expect(legacy.stdout).toBe("");
+  const help = await cli("--help");
+  expect(help.stdout).not.toContain("folioctl");
+});
+
+test("the npm package exposes only folio and ships no independent attachment launcher", async () => {
+  const pack = await exec("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root });
+  const [artifact] = JSON.parse(pack.stdout) as [{ files: Array<{ path: string }> }];
+  const files = artifact.files.map((file) => file.path);
+  expect(files).toContain("cli/folio");
+  expect(files).not.toContain("cli/folioctl");
+  expect(files).not.toContain("cli/folioctl.mjs");
+  const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
+  expect(manifest.bin).toEqual({ folio: "./cli/folio" });
+  expect(lock.packages[""].bin).toEqual({ folio: "cli/folio" });
+  expect(manifest.scripts).not.toHaveProperty("folioctl");
 });
 
 test("starts from an empty working directory, reports health, and keeps login data across restart", async () => {
