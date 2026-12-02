@@ -1,0 +1,59 @@
+# Workflow template rules
+
+[简体中文](workflow-templates.zh-CN.md) · [Back to Workflow tasks](../README.md#workflow-tasks)
+
+A task takes a snapshot of its template when created. Saving a template does not update existing tasks; use explicit template migration where available.
+
+- [Send-back limits and guidance](#send-back)
+- [Paseo auto-archive](#auto-archive)
+- [Reusing a stage Agent](#reuse-stage-agent)
+- [Workspace isolation](#workspace-isolation)
+- [Delay stages](#delay)
+
+<a name="send-back"></a>
+
+## Send-back limits and guidance
+
+- **Guidance threshold:** Set a whole number from 1 to 20 (default: 3). The task shares one count across stages. Manual send-backs increment it but are not blocked by either limit; a person can send work back to the current or an earlier stage. An Agent stage can specify an earlier default target.
+- **Guidance:** At or above the threshold, Folio includes guidance in the prompt for each subsequent Agent stage launch, even when the host does not inject Folio MCP. You can enter up to 4,000 characters after trimming. Leave it blank for the built-in English guidance, which asks the Agent to review the cause of rework and resolve upstream disagreements rather than repeat the same approach.
+- **Hard limit:** Twice the threshold. For example, with a threshold of 3, the request that brings the count to 6 still goes through. The next valid automatic send-back is blocked and the workflow pauses for a person to approve or send it back. The blocked request does not increment the count.
+- **Reset:** Only completing the task or explicitly resetting its send-back count clears the count. Resetting alone does not resume a paused workflow.
+
+<a name="auto-archive"></a>
+
+## Paseo auto-archive
+
+The two options are independent and off by default. Archival runs after delivery or completion and does not undo either if Paseo cannot confirm it.
+
+- **Archive Agent after stage delivery:** Archives only the Paseo Agent for the run that just delivered successfully. It does not archive failed, rejected, canceled, or still-undelivered runs, or earlier attempts. It does not prevent subsequent stages from starting or reusing the Workspace.
+- **Archive Workspace on workflow completion:** Only after the entire workflow completes, Folio considers the Paseo Workspaces it created for that task. It archives each eligible Workspace with its Agents and terminals. Paseo removes managed worktree directories when no active references remain; uncommitted changes there may be lost. It does not delete a regular local checkout directory.
+- **Sharing and ownership checks:** Folio verifies creation and ownership for each Workspace, checks other Folio tasks for shared use, then checks Paseo's public directory of unarchived Agents (including background Agents). It skips the Workspace if it finds an Agent belonging to someone else (including an unlabelled Agent), cannot confirm ownership or sharing, or the host is offline or its endpoint changed. The directory check needs one complete response of at most 200 entries; Folio skips archival rather than combining multiple pages.
+- **Limits of the check:** Agents missing from the public directory (for example, Agents with unavailable or hidden providers, or internal Agents) cannot be checked and are archived with the Workspace. An Agent started after the sharing check but before the archive request may also be archived.
+- **Both options on:** If the final stage is an Agent stage, Folio proceeds with Workspace archival only if that final Agent's archival is confirmed; otherwise it skips Workspace archival. If the final stage is human-only or a delay, the Agent prerequisite does not apply.
+- **Failure and recovery:** Folio does not retry failed or unconfirmed archive requests. Check in Paseo and archive manually if needed. If sending a completed task back requires reusing an archived Workspace, restore it in Paseo before sending the task back. Folio does not restore it or silently substitute another worktree.
+
+<a name="reuse-stage-agent"></a>
+
+## Reusing a stage Agent
+
+- **When it applies:** This option is off by default. On re-entry to an Agent stage of the same task, Folio checks the last Agent bound to that stage. If it is compatible and resumable, Folio continues that session with the latest task context. It does not reuse an Agent from another task or stage.
+- **When Folio creates an Agent:** On the first run, if the original Agent is confirmed missing, archived, not resumable, or has pending permissions, or if its host, endpoint, Workspace, directory, provider family or MCP setup is incompatible. Folio also falls back to creating an Agent if the online host explicitly rejects a model change or the continuation message. Folio does not resume a known archived Agent or clear its pending permissions.
+- **When Folio waits:** A disconnected host, unknown Agent state, or uncertain delivery of a continuation message does not justify creating a replacement. Folio waits for verification rather than dispatching a second Agent. If a send still cannot be confirmed after reconnecting, check the session in Paseo before sending the stage back.
+- **With auto-archive:** The options can be enabled together. An Agent archived after delivery will not be reused, but an unarchived Agent may still qualify (for example, if it was sent back without delivering).
+
+<a name="workspace-isolation"></a>
+
+## Reusing a worktree across stages
+
+- **In the template editor:** Folio previews groups of Agent stages using the host override and directory entered for each stage. The template is not tied to a project, so a blank field is grouped separately from an explicit value.
+- **At runtime:** Folio fills in a blank host or directory from the task project's current defaults, then groups Agent stages by the resolved host and directory. Both layers trim directory whitespace and remove trailing `/` except for the root `/`.
+- **When groups merge:** If two stages use the same host, one leaves its directory blank, and the other enters that project's default directory explicitly, the editor shows separate groups but the stages share a group at runtime. The first Agent stage in that group with **Parallel isolation** enabled creates the worktree; later Agent stages in the group inherit it even if they also enabled isolation. Earlier stages do not inherit it. To keep the preview and runtime grouping aligned, use the same settings for those stages: either leave the fields blank consistently or enter the same values explicitly.
+- **If the worktree cannot be reused:** The run waits if Folio cannot verify the original worktree because the host is offline or unverified, and fails if the worktree is confirmed missing. Folio does not fall back to the project directory or create a second worktree.
+
+<a name="delay"></a>
+
+## Configuring a delay stage
+
+- **Relative delay:** A positive whole number of seconds, minutes, hours, or days, measured from entry into the stage.
+- **Absolute time:** Enter an ISO timestamp with `Z` or a numeric UTC offset, or fill it from the browser's local time. If daylight saving time skips the selected local time, choose another time or enter the ISO timestamp directly. If it occurs twice, choose an offset before the form writes the timestamp.
+- **Daily time:** Enter `HH:mm` and a time zone such as `America/New_York`. The stage waits for the next future occurrence in that zone. A skipped local time moves the wait to the next day with a match; when the local time occurs twice, Folio uses the earliest occurrence that is still in the future.

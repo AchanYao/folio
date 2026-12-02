@@ -203,6 +203,8 @@ The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start
 
 ## Workflow tasks
 
+See the [workflow template rules](docs/workflow-templates.md) for send-back limits, Paseo archival, Agent reuse, worktrees, and delay stages.
+
 Start the workflow from the task detail. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
 
 A reported execution error also waits for delivery unless model failover applies. Continue in the same Paseo session if it can still run. If the work needs redoing or there is no session to continue, reject to the current or an earlier stage and give a reason. If Folio loses contact while the agent is starting or running, it keeps the run, its token and its concurrency slot and checks the same agent when the original endpoint reconnects. You cannot approve or reject during the outage, or reject while agent creation is in flight. If the online directory still cannot confirm creation, verify in Paseo that the agent did not start before rejecting to rerun. Editing a connection to point at a different endpoint does not move or replace the existing run. A late create reply or a missing entry on the new host does not revoke the original run token or free its slot.

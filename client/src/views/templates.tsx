@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
 import { translate, type Language } from "@/lib/messages";
@@ -56,9 +57,49 @@ type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "a
 type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string; catalogConnectionId: string; stages: StageDraft[] };
 
 const ARCHIVE_OPTIONS = [
-  { key: "archiveAgentOnStageDeliver", label: "阶段交付后自动归档 Agent", hint: "阶段成功交付后归档本次运行的 Paseo Agent，不影响后续阶段启动与 Workspace 复用。" },
-  { key: "archiveWorkspaceOnWorkflowComplete", label: "流程完成后自动归档 Workspace", hint: "整条流程完成后归档本任务新建的 Paseo Workspace，连同其中的 Agent 和终端一并收起；worktree 目录由 Paseo 移除。归档前按 Paseo 列表核对共用情况，发现他人的 Agent 或无法确认时跳过。Paseo 列表中看不到的 Agent（如 provider 已卸载或隐藏）无法核对，会被一并收起。打回时如需复用已归档的 Workspace，请先在 Paseo 恢复。" },
+  { key: "archiveAgentOnStageDeliver", label: "templateArchiveAgent", hint: "templateArchiveAgentHint" },
+  { key: "archiveWorkspaceOnWorkflowComplete", label: "templateArchiveWorkspace", hint: "templateArchiveWorkspaceHint" },
 ] as const;
+
+const DOC_LINK_TEXT = {
+  "send-back": "templateSendBackDocs",
+  "auto-archive": "templateArchiveDocs",
+  "reuse-stage-agent": "templateReuseDocs",
+  "workspace-isolation": "templateWorkspaceDocs",
+  delay: "templateDelayDocs",
+} as const;
+
+function TemplateDocsLink({ language, section }: { language: Language; section?: WorkflowDocsSection }) {
+  return (
+    <a className="tiny whitespace-nowrap underline underline-offset-2" lang={language} href={workflowTemplateDocsUrl(language, section)} target="_blank" rel="noopener noreferrer">
+      {translate(language, section ? DOC_LINK_TEXT[section] : "templateRulesDocs")} <span aria-hidden="true">↗</span>
+    </a>
+  );
+}
+
+function PolicyOption({ id, label, checked, onChange, hint, interaction, language, section }: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  hint: string;
+  interaction?: string;
+  language: Language;
+  section: WorkflowDocsSection;
+}) {
+  return (
+    <div className="min-w-0" lang={language}>
+      <label className="template-archive-option">
+        <input type="checkbox" checked={checked} aria-labelledby={`${id}-label`} aria-describedby={checked ? `${id}-hint` : undefined}
+          onChange={(event) => onChange(event.target.checked)} />
+        <span id={`${id}-label`}>{label}</span>
+      </label>
+      {checked ? <small id={`${id}-hint`} className="tiny block ps-5">
+        {hint}{interaction ? ` ${interaction}` : null}{" "}<TemplateDocsLink language={language} section={section} />
+      </small> : null}
+    </div>
+  );
+}
 
 let draftSeq = 0;
 function nextKey(): string {
@@ -138,7 +179,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
       <div className="master">
         <section className="panel">
           <h3>模板</h3>
-          {templates.length === 0 ? <p className="tiny">还没有模板。可以生成标准研发流程，或从空白新建。</p> : templates.map((item) => (
+          {templates.length === 0 ? <p className="tiny">{editor ? "还没有模板" : "还没有模板。可以生成标准研发流程，或从空白新建。"}</p> : templates.map((item) => (
             <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
               <div className="row-title">{item.name}</div>
               <div className="tiny">{item.stages.length} 个阶段</div>
@@ -206,7 +247,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
               <strong>{translate(policyLanguage, "sendBackGuidance")}</strong>
               <p className="break muted">{selected.rejectLimitPrompt || translate(policyLanguage, "sendBackDefaultGuidance")}</p>
             </div>
-            <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => label).join(" · ") || "不自动归档"}</p>
+            <p className="tiny" lang={policyLanguage}>{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => translate(policyLanguage, label)).join(" · ") || translate(policyLanguage, "templateArchiveOff")}</p>
             <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "stageAgentReuseStatus",
               translate(policyLanguage, selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
             <h3>流程阶段 · {selected.stages.length}</h3>
@@ -349,44 +390,37 @@ function TemplateForm({
   }
   return (
     <form className="form-grid template-editor" noValidate onSubmit={submit}>
+      <div className="flex justify-end"><TemplateDocsLink language={policyLanguage} /></div>
       <div className="split template-head">
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
         <Field label="说明"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
       </div>
       <div className="form-grid" lang={policyLanguage}>
-        <Field label={translate(policyLanguage, "sendBackThreshold")} hint={thresholdHint}>
-          <input aria-label={translate(policyLanguage, "sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
-        </Field>
+        <div className="flex flex-wrap items-end gap-x-2 gap-y-1">
+          <Field label={translate(policyLanguage, "sendBackThreshold")} hint={thresholdHint}>
+            <input aria-label={translate(policyLanguage, "sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
+          </Field>
+          <TemplateDocsLink language={policyLanguage} section="send-back" />
+        </div>
         <Field label={translate(policyLanguage, "sendBackGuidance")}>
           <textarea aria-label={translate(policyLanguage, "sendBackGuidance")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={translate(policyLanguage, "sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
         </Field>
       </div>
-      <fieldset className="template-archive">
-        <legend className="tiny">Paseo 自动归档</legend>
+      <fieldset className="template-archive" lang={policyLanguage}>
+        <legend className="tiny">{translate(policyLanguage, "templateArchiveTitle")}</legend>
         <div className="split">
           {ARCHIVE_OPTIONS.map(({ key, label, hint }) => (
-            <label className="template-archive-option" key={key}>
-              <input type="checkbox" checked={editor[key]} aria-labelledby={`${key}-label`} aria-describedby={editor[key] ? `${key}-hint archive-retry-hint` : undefined}
-                onChange={(event) => onChange({ ...editor, [key]: event.target.checked })} />
-              <span id={`${key}-label`}>{label}</span>
-              {editor[key] ? <small className="tiny" id={`${key}-hint`}>
-                {hint}{archivesBoth && key === "archiveWorkspaceOnWorkflowComplete" ? "末段 Agent 归档失败或未确认时，跳过本次 Workspace 归档。" : null}
-              </small> : null}
-            </label>
+            <PolicyOption key={key} id={key} label={translate(policyLanguage, label)} checked={editor[key]}
+              onChange={(checked) => onChange((current) => current && { ...current, [key]: checked })}
+              hint={translate(policyLanguage, hint)} language={policyLanguage} section="auto-archive"
+              interaction={archivesBoth && key === "archiveWorkspaceOnWorkflowComplete" ? translate(policyLanguage, "templateArchiveBothHint") : undefined} />
           ))}
         </div>
-        {editor.archiveAgentOnStageDeliver || editor.archiveWorkspaceOnWorkflowComplete ? (
-          <p className="tiny" id="archive-retry-hint">归档失败或未确认时不重试，可在 Paseo 手动归档。</p>
-        ) : null}
       </fieldset>
-      <label className="template-archive-option" lang={policyLanguage}>
-        <input type="checkbox" checked={editor.reuseStageAgent} aria-labelledby="reuse-stage-agent-label" aria-describedby={editor.reuseStageAgent ? "reuse-stage-agent-hint" : undefined}
-          onChange={(event) => onChange({ ...editor, reuseStageAgent: event.target.checked })} />
-        <span id="reuse-stage-agent-label">{translate(policyLanguage, "reuseStageAgent")}</span>
-        {editor.reuseStageAgent ? <small className="tiny" id="reuse-stage-agent-hint">
-          {translate(policyLanguage, "reuseStageAgentHint")}{editor.archiveAgentOnStageDeliver ? ` ${translate(policyLanguage, "reuseStageAgentArchiveHint")}` : null}
-        </small> : null}
-      </label>
+      <PolicyOption id="reuse-stage-agent" label={translate(policyLanguage, "reuseStageAgent")} checked={editor.reuseStageAgent}
+        onChange={(checked) => onChange((current) => current && { ...current, reuseStageAgent: checked })}
+        hint={translate(policyLanguage, "reuseStageAgentHint")} language={policyLanguage} section="reuse-stage-agent"
+        interaction={editor.archiveAgentOnStageDeliver ? translate(policyLanguage, "reuseStageAgentArchiveHint") : undefined} />
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
           <span>选择宿主机以加载模型列表</span>
@@ -394,7 +428,6 @@ function TemplateForm({
             {catalogSelectedId === "" ? <option value="">请选择宿主机</option> : null}
             {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
-          {catalogSelectedId === "" ? <span className="pool-host-hint">该模板还未保存加载模型列表的宿主机，请选择后保存。</span> : null}
         </label>
       ) : null}
       {validationError && <p className="note bad" role="alert" lang={typeof validationError === "string" ? undefined : policyLanguage}>
@@ -415,6 +448,7 @@ function TemplateForm({
           key={stage.key}
           index={index}
           stage={stage}
+          policyLanguage={policyLanguage}
           followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || `阶段 ${(roles.get(index)?.ownerPosition ?? index) + 1}`) : null}
           connections={connections}
           catalogConnectionId={editor.catalogConnectionId}
@@ -446,7 +480,7 @@ function TemplateForm({
       <div className="detail-actions">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>
         <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>
-        {catalogBlocked ? <span className="tiny">{connections.length === 0 ? "先在宿主机页添加连接" : "先选择加载模型列表的宿主机"}</span> : null}
+        {catalogBlocked ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, connections.length === 0 ? "templateAddHost" : "templateChooseHost")}</span> : null}
         <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
         <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
       </div>
@@ -457,6 +491,7 @@ function TemplateForm({
 function StageEditor({
   index,
   stage,
+  policyLanguage,
   followerName,
   connections,
   catalogConnectionId,
@@ -472,6 +507,7 @@ function StageEditor({
 }: {
   index: number;
   stage: StageDraft;
+  policyLanguage: Language;
   followerName: string | null;
   connections: ConnectionDto[];
   catalogConnectionId: string;
@@ -519,7 +555,7 @@ function StageEditor({
             <div className="pool-head">
               <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
               <div className="pool-tools">
-                {stage.connectionId ? <span className="tiny">使用本阶段覆写的宿主机</span> : null}
+                {stage.connectionId ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateHostOverridden")}</span> : null}
                 {activeConnectionId && !catalog ? (
                   <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : "拉取可用模型"}</Button>
                 ) : null}
@@ -580,9 +616,9 @@ function StageEditor({
                 <input value={stage.cwd} placeholder="沿用项目默认目录" onChange={(event) => onChange({ cwd: event.target.value })} />
               </Field>
               <label className="tiny"><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> 并行隔离（独立 worktree 启动）</label>
-              {followerName ? <p className="tiny">沿用「{followerName}」在本项目的 worktree</p> : null}
+              {followerName ? <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateWorktreeInherited", followerName)} <TemplateDocsLink language={policyLanguage} section="workspace-isolation" /></p> : null}
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
-              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）</label>
+              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文</label>
               <Field label="默认打回目标">
                 <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
                   <option value="">不指定</option>
@@ -594,7 +630,7 @@ function StageEditor({
         </>
       ) : null}
       {stage.kind === "delay" ? (
-        <DelayFields stage={stage} onChange={onChange} />
+        <DelayFields stage={stage} onChange={onChange} policyLanguage={policyLanguage} />
       ) : null}
     </fieldset>
   );
@@ -697,8 +733,10 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
   return `高级设置（已覆写：${tags.join(" · ")}）`;
 }
 
-function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void }) {
-  const [localHint, setLocalHint] = useState<{ tone: "bad" | "warn"; text: string } | null>(null);
+type LocalTimeIssue = "templateInvalidLocalTime" | "templateLocalTimeGap" | "templateLocalTimeOverlap";
+
+function DelayFields({ stage, onChange, policyLanguage }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void; policyLanguage: Language }) {
+  const [localHint, setLocalHint] = useState<LocalTimeIssue | null>(null);
   const [offsetChoices, setOffsetChoices] = useState<Array<{ offset: string; iso: string }>>([]);
   function clearLocal() {
     setLocalHint(null);
@@ -727,12 +765,12 @@ function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch:
           <Field label="等待至的 ISO 时间" required>
             <input value={stage.waitUntil} onChange={(event) => { clearLocal(); onChange({ waitUntil: event.target.value, waitUntilEdited: true }); }} placeholder="2026-12-01T09:00:45.123+08:00" />
           </Field>
-          <Field label="用本地时间填充，会改写上面的 ISO">
+          <Field label={translate(policyLanguage, "templateFillIsoFromLocal")}>
             <input type="datetime-local" step={1} onChange={(event) => {
               const parsed = localDateTimeToIso(event.target.value);
               if (!parsed.ok) {
                 setOffsetChoices(parsed.choices ?? []);
-                setLocalHint({ tone: parsed.choices?.length ? "warn" : "bad", text: parsed.error });
+                setLocalHint(parsed.error);
                 return;
               }
               setOffsetChoices([]);
@@ -740,7 +778,9 @@ function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch:
               setLocalHint(null);
             }} />
           </Field>
-          {localHint ? <p className={localHint.tone === "bad" ? "note bad" : "note"}>{localHint.text}</p> : null}
+          {localHint ? <p lang={policyLanguage} className={offsetChoices.length ? "note" : "note bad"}>
+            {translate(policyLanguage, localHint)} <TemplateDocsLink language={policyLanguage} section="delay" />
+          </p> : null}
           {offsetChoices.length > 0 ? (
             <div className="detail-actions">
               {offsetChoices.map((choice) => (
@@ -966,9 +1006,9 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
   };
 }
 
-function localDateTimeToIso(value: string): { ok: true; iso: string } | { ok: false; error: string; choices?: Array<{ offset: string; iso: string }> } {
+function localDateTimeToIso(value: string): { ok: true; iso: string } | { ok: false; error: LocalTimeIssue; choices?: Array<{ offset: string; iso: string }> } {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?/.exec(value);
-  if (!match?.[1] || !match[2] || !match[3] || !match[4] || !match[5]) return { ok: false, error: "无法解析本地时间。" };
+  if (!match?.[1] || !match[2] || !match[3] || !match[4] || !match[5]) return { ok: false, error: "templateInvalidLocalTime" };
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -978,7 +1018,7 @@ function localDateTimeToIso(value: string): { ok: true; iso: string } | { ok: fa
   const fraction = match[7] ?? "";
   const ms = fraction ? Number(fraction.padEnd(3, "0")) : 0;
   const anchor = new Date(year, month - 1, day, hour, minute, second, ms);
-  if (Number.isNaN(anchor.getTime())) return { ok: false, error: "无法解析本地时间。" };
+  if (Number.isNaN(anchor.getTime())) return { ok: false, error: "templateInvalidLocalTime" };
   const seen = new Set<string>();
   const zoneOffsets = new Set<number>();
   for (let delta = -180; delta <= 180; delta += 15) {
@@ -1007,11 +1047,11 @@ function localDateTimeToIso(value: string): { ok: true; iso: string } | { ok: fa
   }
   found.sort((left, right) => left.at - right.at || left.offset.localeCompare(right.offset));
   const only = found[0];
-  if (!only) return { ok: false, error: "该本地时间因夏令时跳变不存在，请重新选择或直接填写带时区的 ISO 时间" };
+  if (!only) return { ok: false, error: "templateLocalTimeGap" };
   if (found.length === 1) return { ok: true, iso: only.iso };
   return {
     ok: false,
-    error: `该时刻处于夏令时重叠，请选择偏移后再写入。可选 ${found.map((item) => item.offset).join(" 或 ")}。确认前不会写入。`,
+    error: "templateLocalTimeOverlap",
     choices: found.map((item) => ({ offset: item.offset, iso: item.iso })),
   };
 }

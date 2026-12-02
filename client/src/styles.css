@@ -596,9 +596,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .template-archive legend { padding: 0; margin-bottom: 6px; }
 .template-archive-option { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: start; column-gap: 8px; font-size: 13px; cursor: pointer; }
 .template-archive-option input { margin-top: 3px; }
-.template-archive-option small { grid-column: 2; }
 .pool-host select { width: auto; max-width: min(220px, 100%); }
-.pool-host-hint { flex: 1 0 100%; min-width: 0; }
 .candidate-head, .candidate-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
