@@ -253,7 +253,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
-      const nextStatus: TaskStatus = task.status === "backlog" || task.status === "ready" ? "in_progress" : task.status;
+      const nextStatus: TaskStatus = task.status === "backlog" ? "in_progress" : task.status;
       opts.store.updateTask(task.id, {
         status: nextStatus,
         ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),

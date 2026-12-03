@@ -400,7 +400,7 @@ describe("blocker record removal", () => {
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
     const project = await makeProject(desk, auth, "旧派发", null);
     const taskId = await makeTask(desk, auth, project, "失败详情", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "ready" })).status).toBe(200);
+    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "backlog" })).status).toBe(200);
     const linked = await json(desk, auth, "POST", `/api/tasks/${taskId}/associations`, {
       connectionId,
       agentId: "agent_1",
