@@ -33,8 +33,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
+    const changed = root.dataset.theme !== theme;
+    if (changed) root.dataset.themeChanging = "";
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
+    if (changed) {
+      // Commit the palette with zero-duration transitions before restoring interaction motion.
+      void root.offsetWidth;
+      delete root.dataset.themeChanging;
+    }
   }, [theme]);
 
   function choose(next: Theme) {

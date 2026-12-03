@@ -118,7 +118,7 @@ export function Agents({
       </div>
       {error && !adding ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {tab === "hosts" ? (
-        <div className={current ? "master" : undefined} role="tabpanel" id={`${id}-host-panel`} aria-labelledby={`${id}-hosts`}>
+        <div key="hosts" className={current ? "view-entry master" : "view-entry"} role="tabpanel" id={`${id}-host-panel`} aria-labelledby={`${id}-hosts`}>
           {!current ? <div className="panel empty"><p>{t("noHosts")}</p></div> : <>
           <section className="panel">
             {connections.map((connection) => {
@@ -145,7 +145,7 @@ export function Agents({
           </>}
         </div>
       ) : (
-        <div className="stack" role="tabpanel" id={`${id}-token-panel`} aria-labelledby={`${id}-tokens`}>
+        <div key="tokens" className="view-entry stack" role="tabpanel" id={`${id}-token-panel`} aria-labelledby={`${id}-tokens`}>
           <section className="panel stack">
             {creating ? <TokenForm busy={busy} onCancel={closeForm} onIssue={(name) => run(async () => {
               const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
