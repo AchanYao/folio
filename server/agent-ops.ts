@@ -3,6 +3,7 @@ import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import type { CommentRow, DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
 import { rejectLimitGuidance } from "./domain/reject-guidance.js";
+import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
@@ -94,6 +95,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
   }));
   const attachmentsTotal = store.countAttachments(task.id);
+  const inject = !run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0;
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
@@ -131,12 +133,15 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       canEditTask,
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
       editGuidance: canEditTask ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically." : null,
+      ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     historySummary: store.taskHistoryCounts(task.id),
+    evidenceSummary: evidenceSummary(store, task.id),
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
+      ...(inject ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
       attachments: "Download raw bytes directly from the configured Folio service with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
         + "For this task: GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. "
         + "With a stage token, download from a directly linked task: GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId} (put this stage's task ID first). "
@@ -156,7 +161,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   };
 }
 
-function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: string) {
+function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
   const commentRows = store.listComments(taskId);
@@ -173,7 +178,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     attachments: store.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
     artifacts: store.listArtifacts(taskId).map(presentArtifact),
     links: store.listTaskLinks(taskId)
-      .filter((row) => !linkedFrom || row.source_task_id === linkedFrom || row.target_task_id === linkedFrom)
+      .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
       .map((row) => {
         const link = presentTaskLink(store, row, taskId);
         if (linkedFrom) return link; // Do not embed more task details in a one-hop view.
@@ -197,7 +202,11 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
       sourceName: source?.name ?? null,
     },
   };
-  if (full) return context;
+  if (full) {
+    if (linkedFrom && !linkedFrom.allowEvidence) return context;
+    const evidences = listEvidence(store, taskId);
+    return { ...context, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
+  }
   const current = runRows.find(({ id }) => id === task.current_run_id);
   const currentRun = current ? { id: current.id, status: current.status, taskStageId: current.task_stage_id } : null;
   return boundTaskContext();
@@ -224,7 +233,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     const linkTotal = context.links.length;
     const readMore = {
       full: linkedFrom
-        ? { tool: "get_linked_task", taskId: linkedFrom, linkedTaskId: task.id, mode: "full" }
+        ? { tool: "get_linked_task", taskId: linkedFrom.taskId, linkedTaskId: task.id, mode: "full" }
         : { tool: "get_task_context", taskId: task.id, mode: "full" },
       comments: "get_task_comments: commentId for original text; beforeId=commentsMeta.nextBeforeId, or omit beforeId when null.",
       runs: "get_stage_runs: runId for original text; beforeId=runsMeta.nextBeforeId, or omit beforeId when null. De-duplicate the pinned current run by id.",
@@ -387,7 +396,7 @@ export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: s
   if (mode !== undefined && mode !== "full") throw new HttpError(400, "bad_field", "mode 必须是 full。");
   const task = store.getTask(linkedTaskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-  return buildTaskContext(store, task, mode === "full", taskId);
+  return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
 
 export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown) {
@@ -409,6 +418,25 @@ export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: stri
   });
   publishComment(row);
   return row;
+}
+
+export function addEvidenceForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {
+  return store.transaction(() => {
+    const task = requireTaskAccess(store, taskId, actor);
+    assertTaskNotClosed(task);
+    if (actor.kind === "run") {
+      assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+      if (body.stageRunId !== undefined && body.stageRunId !== actor.stageRunId) {
+        throw new HttpError(403, "forbidden", "阶段令牌只能为自己的阶段运行提交证据。");
+      }
+      return { evidence: insertEvidence(store, task, actor.name, actor.stageRunId, body, knownSecrets) };
+    }
+    if (body.stageRunId !== undefined && (typeof body.stageRunId !== "string" || !body.stageRunId.trim() || body.stageRunId.length > 80)) {
+      throw new HttpError(400, "bad_field", "证据字段 stageRunId 不合法。");
+    }
+    const runId = typeof body.stageRunId === "string" ? body.stageRunId.trim() : null;
+    return { evidence: insertEvidence(store, task, actor.name, runId, body, knownSecrets) };
+  });
 }
 
 export async function deliverForActor(

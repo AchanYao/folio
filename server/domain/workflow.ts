@@ -74,6 +74,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ] as const;
 
@@ -673,7 +674,8 @@ export class WorkflowEngine {
         this.advanceTurnGeneration(run.id);
       }
       this.store.insertComment(comment);
-      this.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}`);
+      this.store.resetAcceptanceChecks(taskId);
+      this.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}`, now);
       this.store.resetTaskStagesFrom(taskId, target.position, now);
       const reopening = workflowAlreadyDone(freshTask);
       this.store.updateTask(taskId, {
@@ -777,7 +779,8 @@ export class WorkflowEngine {
       });
       this.advanceTurnGeneration(freshRun.id);
       this.store.insertComment(comment);
-      this.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`);
+      this.store.resetAcceptanceChecks(task.id);
+      this.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`, now);
       this.store.updateTask(task.id, {
         auto_reject_count: freshTask.auto_reject_count + 1,
         updated_at: now,

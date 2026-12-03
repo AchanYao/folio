@@ -22,6 +22,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
@@ -185,7 +186,7 @@ describe("inject folio mcp", () => {
         const row = desk.store.getTask(taskId)!;
         desk.store.updateTask(taskId, { auto_reject_count: row.max_rejects, updated_at: row.updated_at });
       }
-      let baseline, fullBaseline;
+      let baseline, fullBaseline, defaultBaseline;
       for (const bearer of [token!, admin]) {
         for (const language of ["zh-CN", "en"]) {
           const rest = async (mode?: string) => {
@@ -207,14 +208,17 @@ describe("inject folio mcp", () => {
           baseline ??= context;
           expect(context).toEqual(baseline);
           expect(await mcp("stage")).toEqual(baseline);
-          const full = await rest();
+          const full = await rest("full");
           fullBaseline ??= full;
           expect(full).toEqual(fullBaseline);
           expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
           expect(full).not.toHaveProperty("readMore");
-          expect(await rest("full")).toEqual(full);
           expect(await mcp("full")).toEqual(full);
-          expect(await mcp()).toEqual(full);
+          const bounded = await rest();
+          defaultBaseline ??= bounded;
+          expect(bounded).toEqual(defaultBaseline);
+          expect(bounded).toMatchObject({ contextMeta: { mode: "default", budgetBytes: 48 * 1024 }, readMore: { full: { mode: "full", taskId } } });
+          expect(await mcp()).toEqual(bounded);
         }
       }
 
@@ -230,7 +234,9 @@ describe("inject folio mcp", () => {
       expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
       expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}");
       expect(readMore.attachments).toMatch(/no Folio CLI or local site.*encode each ID as a path segment/i);
-      const fixedGuidance = [rules.modeGuidance, rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, readMore.attachments];
+      expect(rules.evidenceGuidance).toContain("add_evidence");
+      expect(readMore.evidences).toContain("mode=full");
+      const fixedGuidance = [rules.modeGuidance, rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, rules.evidenceGuidance, readMore.attachments, readMore.evidences];
       if (position === 0) {
         expect(rules.rejectGuidance).toContain("no earlier stage");
         expect(rules.rejectLimitGuidance).toBeNull();
@@ -1136,6 +1142,7 @@ function assertNotInjected(
   expect(packed).not.toContain("folio_run_");
   expect(packed).not.toContain("mcpServers");
   expect(options?.prompt).not.toContain("deliver_stage");
+  expect(options?.prompt).not.toContain("add_evidence");
   expect(options?.prompt).not.toContain("MCP folio");
   expect(options?.prompt).not.toContain("/api/agent/v1/");
   expect(options?.prompt).not.toContain("reject_stage");

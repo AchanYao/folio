@@ -27,6 +27,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 

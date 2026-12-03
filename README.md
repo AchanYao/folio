@@ -319,6 +319,12 @@ Omitting `mode` returns a view capped at 48 KiB, with omission counts and a `rea
 
 A stage with `promptTemplateTruncated: true` has a preview or, under tight budgets, no `promptTemplate` at all. `promptTemplateLength` is the original length in UTF-16 code units; follow `readMore.full` to read the original.
 
+Before delivery, an agent can report what it actually verified using `add_evidence` or `POST /api/agent/v1/tasks/:id/evidences`. Provide a `kind` (`diff`, `check`, `review`, or `note`) and `title`, and optionally a result, summary, command, changed files, links to this task’s artifacts or attachments, or checklist coverage by item key or one-based index. A stage token binds evidence to its own open run. The compact first read returns counts; fetch the entries with `GET /api/agent/v1/tasks/:id/evidences` or the full context.
+
+Evidence keeps the item key, number, result, and note from submission. `criteriaRefs[].currentItemKey` identifies a confirmed match on the current checklist. It is `null` for historical or unconfirmed links; those references stay visible for audit but do not count as current coverage.
+
+In task details, only a signed-in human can tick the acceptance checklist. Checks do not change the original criteria text. A send-back clears the checks and moves earlier evidence into history. If someone sends the task back or edits the criteria while you are checking, reload and review the current list before checking again. An edit preserves checks only where the original row can be identified; indistinguishable duplicate rows may need to be checked again. Missing or failed evidence and unchecked items are reminders, not conditions for approval or send-back.
+
 ## External events
 
 Create an event source on 「外部事件」. The webhook address on the page is the browser origin (`window.location.origin`), not `FOLIO_AGENT_BASE_URL`. The secret is shown once:

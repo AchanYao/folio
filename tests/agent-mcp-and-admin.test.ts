@@ -33,6 +33,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 
@@ -768,6 +769,7 @@ describe("agent mcp and admin", () => {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],
       add_artifact: ["label", "href"],
+      add_evidence: ["taskId", "kind", "title"],
       create_project: ["name"],
       create_template: ["name", "stages"],
       create_task: ["projectId", "title"],

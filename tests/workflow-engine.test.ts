@@ -99,6 +99,7 @@ describe("workflow engine", () => {
       "get_linked_task",
       "add_comment",
       "add_artifact",
+      "add_evidence",
       "deliver_stage",
     ]);
     expect(first?.worktree).toBeUndefined();

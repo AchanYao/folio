@@ -3,13 +3,15 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { ResourceError, notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowTemplateDto } from "@shared/types";
+import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
+import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen, newIdempotencyKey } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
+import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "./detail/acceptance";
 import { CloseTaskDialog, type ClosePreview } from "./detail/close-task";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
@@ -21,6 +23,9 @@ import { detailStatus } from "./detail/status";
 type DetailPayload = {
   task: TaskDto;
   acceptanceAction: AcceptanceAction | null;
+  acceptanceChecklist?: AcceptanceChecklistItemDto[];
+  acceptanceChecklistRevision?: number;
+  evidencePack?: EvidencePackDto;
   artifacts: ArtifactDto[];
   activity: ActivityDto[];
   associations: AssociationDto[];
@@ -187,6 +192,21 @@ export function TaskDetail({
 
   const workflow = usePending();
   const closeOperation = usePending();
+  const checkOperation = usePending();
+  async function checkItem(itemKey: string, checked: boolean, expectedRevision: number) {
+    if (!checkOperation.begin()) return;
+    try {
+      await api.request(`/api/tasks/${encodeURIComponent(taskId)}/acceptance-checks/${encodeURIComponent(itemKey)}`, {
+        method: "PUT", body: JSON.stringify({ checked, expectedRevision }),
+      });
+      if (!await refreshDetail(false)) notify(message("stateReloadFailed"));
+    } catch (err) {
+      notify(errorText(err));
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409) && !await refreshDetail(false)) {
+        notify(message("stateReloadFailed"));
+      }
+    } finally { checkOperation.end(); }
+  }
   async function submitClose(reason: string) {
     if (!closeDraft || !closeOperation.begin()) return;
     pendingHandoff.current = null;
@@ -304,11 +324,11 @@ export function TaskDetail({
     finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
-  const bodyFields = [
-    ["description", task.description],
-    ["acceptanceCriteria", task.acceptanceCriteria],
-  ] as const;
-  const visibleBodyFields = bodyFields.filter(([, text]) => text.trim());
+  const items = data.acceptanceChecklist ?? parseAcceptanceChecklist(task.acceptanceCriteria).map((item) => ({
+    ...item, checked: false, checkedBy: null, checkedAt: null, latestEvidenceStatus: null,
+  }));
+  const evidenceWarningVisible = !closed && !paseoUnreachable && Boolean(primary || approval || acceptance || showReject || rejectPlain);
+  const checklistRevision = data.acceptanceChecklistRevision;
   return (
     <div className="detail detail-page page-wrap">
       <header className="task-detail-heading">
@@ -358,6 +378,7 @@ export function TaskDetail({
             {posting && <p role="status">{t("submitting")}</p>}
             {error && <p className="note bad" role="alert">{display(error, language)}</p>}
             {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
+            {evidenceWarningVisible && data.evidencePack && <EvidenceWarning pack={data.evidencePack} items={items} />}
             {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
               <WorkflowBar
                 key={autoClosing ? `${task.currentStageId}:${task.currentRunId}:${paseoUnreachable}` : "standard"}
@@ -415,12 +436,12 @@ export function TaskDetail({
             </div>
           ) : null}
         </div>
-        {visibleBodyFields.length > 0 && <section className="task-detail-body">
-          {visibleBodyFields.map(([label, text]) => <div key={label}>
-            <h3>{t(label)}</h3>
-            <p className="break">{text}</p>
-          </div>)}
-        </section>}
+        {(task.description.trim() || items.length > 0) && <div className="task-detail-body">
+          {task.description.trim() && <div><h3>{t("description")}</h3><p className="break">{task.description}</p></div>}
+          <AcceptanceChecklist items={items} readOnly={closed || checklistRevision === undefined}
+            pending={checkOperation.pending || workflow.pending || closeOperation.pending}
+            onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
+        </div>}
       </div>
       {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
         onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
@@ -434,6 +455,9 @@ export function TaskDetail({
           </div>
         </section>
       ) : null}
+      {data.evidencePack && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
+        showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
+        runs={data.runs} stages={[...stages, ...data.archivedStages ?? []]} artifacts={data.artifacts} attachments={data.attachments} />}
       <Pipeline
         stages={stages}
         reuseStageAgent={task.reuseStageAgent}

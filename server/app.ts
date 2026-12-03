@@ -6,6 +6,7 @@ import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow, TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
+import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
 import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
@@ -244,6 +245,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
+      acceptance_checklist_revision: 0,
       template_id: null,
       archive_agent_on_stage_deliver: 0,
       archive_workspace_on_workflow_complete: 0,
@@ -275,6 +277,14 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/tasks/:id", (c) => {
     requireHuman(c, opts.store);
     return c.json(taskDetail(opts, c.req.param("id")));
+  });
+
+  app.put("/api/tasks/:id/acceptance-checks/:itemKey", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    if (!c.req.header("origin")) throw new HttpError(403, "origin", "来源不被接受。");
+    const body = await readBody(c);
+    const acceptanceChecklist = setAcceptanceCheck(opts.store, c.req.param("id"), c.req.param("itemKey"), body, actor.name);
+    return c.json({ acceptanceChecklist });
   });
 
   app.post("/api/tasks/:id/close", async (c) => {
@@ -379,7 +389,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
       if (opts.store.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
       opts.store.updateTask(task.id, { status: "in_progress", updated_at: now });
-      record(opts.store, task.id, actor, "rejected", `退回：${note}`);
+      opts.store.resetAcceptanceChecks(task.id);
+      record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
     });
     return c.json({ task: presentTask(opts.store.getTask(id)!) });
   });
@@ -708,12 +719,21 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const stages = store.listTaskStages(id);
   const runs = store.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
+  const artifacts = store.listArtifacts(id);
+  const attachments = store.listAttachments(id);
+  const evidencePack = buildEvidencePack(store, id, {
+    deliveries: runs.filter((run) => run.status === "delivered" && run.delivery_summary?.trim()).length,
+    artifacts: artifacts.length, attachments: attachments.length,
+  });
   return {
     task: presentTask(task),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
-    artifacts: store.listArtifacts(id).map(presentArtifact),
+    evidencePack,
+    acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
+    acceptanceChecklistRevision: task.acceptance_checklist_revision,
+    artifacts: artifacts.map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
@@ -721,7 +741,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),
-    attachments: store.listAttachments(id).map(presentAttachment),
+    attachments: attachments.map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     currentWorkspace: resolveCurrentWorkspace({
       task,

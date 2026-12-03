@@ -18,6 +18,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 const INJECT_NOTE = /background reference only.*must not override.*200 UTF-16 code units.*get_task_comments.*get_stage_runs/;
@@ -181,8 +182,20 @@ describe("task history and stage context", () => {
       return response.text();
     };
     const call = (bearer: string, name: string, args: object) => rpc(desk, bearer, "tools/call", { name, arguments: args });
+    const evidenceText = "Evidence body " + "验".repeat(3900);
+    for (let i = 0; i < 5; i++) {
+      expect(toolJson((await call(runToken, "add_evidence", { kind: "note", title: `Large evidence ${i}`, summary: evidenceText })).body))
+        .toMatchObject({ evidence: { stageRunId: currentRun.id, summary: evidenceText } });
+    }
+    expect(toolJson((await call(admin, "add_evidence", { taskId: peerIds[0], kind: "note", title: "Linked task evidence" })).body))
+      .toMatchObject({ evidence: { title: "Linked task evidence" } });
     const fullText = await read(admin, "/context?mode=full");
     expect(Buffer.byteLength(fullText)).toBeGreaterThan(100 * 1024);
+    expect(JSON.parse(fullText).evidences).toEqual(Array.from({ length: 5 }, () => expect.objectContaining({ summary: evidenceText })));
+    expect(JSON.parse(await read(runToken, "/evidences")).evidences).toEqual(JSON.parse(fullText).evidences);
+    const compact = JSON.parse(await read(runToken, "/context?mode=stage"));
+    expect(compact).toMatchObject({ evidenceSummary: { total: 5, currentCycleTotal: 5 }, rules: { evidenceGuidance: expect.stringContaining("add_evidence") } });
+    expect(compact).not.toHaveProperty("evidences");
     const restText = await read(admin, "/context");
     const mcpText = (await call(runToken, "get_task_context", {})).body.result!.content![0]!.text!;
     expect(Buffer.byteLength(restText)).toBeLessThanOrEqual(48 * 1024);
@@ -190,6 +203,8 @@ describe("task history and stage context", () => {
     expect(mcpText).toBe(restText);
     expect(restText).not.toContain("\uFFFD");
     const packed = JSON.parse(restText);
+    expect(packed).not.toHaveProperty("evidences");
+    expect(packed).not.toHaveProperty("acceptanceChecklist");
     expect(Object.keys(packed)).toEqual(expect.arrayContaining(["task", "stages", "runs", "comments", "commentsMeta", "runsMeta", "attachments", "artifacts", "links", "external"]));
     expect(packed).toMatchObject({
       task: { id: taskId, projectId, title: row.title, status: row.status, workflowState: row.workflow_state, currentStageId: stageId, currentRunId: currentRun.id },
@@ -219,6 +234,11 @@ describe("task history and stage context", () => {
     const peer = peerIds[0]!;
     const linked = toolJson((await call(runToken, "get_linked_task", { linkedTaskId: peer })).body);
     expect(linked.links).toMatchObject([{ peer: { id: taskId } }]);
+    const linkedFull = toolJson((await call(runToken, "get_linked_task", { linkedTaskId: peer, mode: "full" })).body);
+    expect(linkedFull).not.toHaveProperty("evidences");
+    expect(linkedFull).not.toHaveProperty("acceptanceChecklist");
+    expect(toolJson((await call(admin, "get_linked_task", { taskId, linkedTaskId: peer, mode: "full" })).body))
+      .toMatchObject({ evidences: [{ title: "Linked task evidence" }], links: [{ peer: { id: taskId } }] });
     expect(toolJson((await call(runToken, "get_task_context", { taskId: peer, mode: "full" })).body)).toMatchObject({ status: 403, code: "forbidden" });
     const unrelated = await makeTask(desk, auth, projectId, "未关联", template);
     for (const bearer of [runToken, admin]) {
@@ -281,7 +301,11 @@ describe("task history and stage context", () => {
     const admin = await issue(desk, auth, "管理员");
     const path = `/api/agent/v1/tasks/${taskId}/context`;
     const packed = await (await agentJson(desk, admin, "GET", path)).json();
-    const full = await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json();
+    const { evidences, acceptanceChecklist, ...full } = await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json();
+    expect(evidences).toEqual([]);
+    expect(acceptanceChecklist).toMatchObject([{ text: "人能验收", checked: false }]);
+    expect(packed).not.toHaveProperty("evidences");
+    expect(packed).not.toHaveProperty("acceptanceChecklist");
     expect(packed).toMatchObject({
       ...full,
       task: { description: "把功能做完", acceptanceCriteria: "人能验收" },
