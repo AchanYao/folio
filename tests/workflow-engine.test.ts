@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -570,7 +570,9 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function startSingle(desk: OpenedDesk, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {

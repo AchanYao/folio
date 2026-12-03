@@ -9,7 +9,7 @@ import { DeskStore } from "../server/db.js";
 import { computeStageWakeAt, WorkflowEngine } from "../server/domain/workflow.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -755,7 +755,9 @@ async function makeTask(
     templateId,
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {

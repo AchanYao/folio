@@ -235,7 +235,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args);
-  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args))) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args.templateId)) };
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
   }
@@ -413,18 +413,19 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，默认 3，硬上限为其两倍"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符，留空或 null 使用内置英文引导"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，默认关闭"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，默认关闭") }, ["name", "stages"]),
   update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，硬上限为其两倍；仅影响新任务"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符；省略保留，空白或 null 恢复内置英文引导；仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成后归档专属 Workspace，省略不变"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，省略不变") }),
   list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
-  create_task: schema("创建任务。仅 admin。autoStart 为 true 且任务已有阶段快照时立刻启动流程。", {
+  create_task: schema("创建任务。仅 admin。流程快照在启动时绑定。", {
     projectId: field("string", "项目"),
     title: field("string", "标题"),
     description: field("string", "说明，0 到 20000 字"),
     ownerName: field("string", "负责人"),
-    templateId: field("string", "模板 id。省略时用项目默认模板"),
+    templateId: field(["string", "null"], "拟用模板 id。省略或留空时，启动时跟随项目默认"),
     acceptanceCriteria: field("string", "验收标准，0 到 4000 字"),
     nextAction: field("string", "下一步，0 到 500 字"),
-    autoStart: field("boolean", "为 true 时，任务已有阶段快照则立即启动流程；没有阶段则 started 为 false"),
+    autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
   }, ["projectId", "title"]),
   update_task: schema("更新任务。仅 admin。", {
     taskId: field("string", "任务 id"),
+    templateId: field(["string", "null"], "仅未绑定的待启动任务可修改。留空时，启动时跟随项目默认"),
     title: field("string", "标题"),
     description: field("string", "说明"),
     projectId: field("string", "所属项目"),
@@ -434,7 +435,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     nextAction: field("string", "下一步"),
     acceptanceCriteria: field("string", "验收标准"),
   }, ["taskId"]),
-  start_workflow: schema("启动任务流程。仅 admin。", { taskId: field("string", "任务 id") }, ["taskId"]),
+  start_workflow: schema("绑定并启动任务流程。仅 admin。", {
+    taskId: field("string", "任务 id"), templateId: field("string", "可覆盖未绑定任务的模板偏好与项目默认"),
+  }, ["taskId"]),
   close_task: schema("关闭不再需要做的任务，保留历史而不标记完成。仅 admin。", {
     taskId: field("string", "任务 id"), reason: field("string", "关闭原因，去首尾空白后 1–4000 字符"),
     expectedRunId: field(["string", "null"], "有流程任务必传当前运行 id，无运行时传 null"),

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -83,6 +83,7 @@ describe("agent edit task content", () => {
     const connectionId = await connect(desk, auth);
     const projectId = await makeProject(desk, auth, connectionId);
     const taskId = await makeTask(desk, auth, projectId, "深拷贝", template.template.id, "原说明", "原验收");
+    bindTaskSnapshot(desk.store, taskId, template.template.id);
     expect(desk.store.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
     expect((await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, {
       stages: [stage("评审", 0), stage("开发", 1)],

@@ -8,7 +8,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { CommentRow, StageRunRow } from "../server/db.js";
 import { buildTaskHistoryXml } from "../server/domain/task-history.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 const STAGE_TOOLS = [
@@ -1201,7 +1201,9 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function issue(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {

@@ -1344,8 +1344,9 @@ export class DeskStore {
     this.db
       .prepare(
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
-         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
-         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?,
+         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, current_stage_id = ?,
+         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
+         archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
          completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -1359,11 +1360,17 @@ export class DeskStore {
         next.reviewer_name,
         next.next_action,
         next.acceptance_criteria,
+        next.template_id,
         next.current_stage_id,
         next.workflow_state,
         next.current_run_id ?? null,
         next.auto_reject_count ?? 0,
         next.auto_reject_source_stage_id ?? null,
+        next.max_rejects,
+        next.reject_limit_prompt,
+        next.archive_agent_on_stage_deliver,
+        next.archive_workspace_on_workflow_complete,
+        next.reuse_stage_agent,
         next.status === "done" ? next.completed_at : null,
         next.closed_at,
         next.closed_by,
@@ -1874,25 +1881,38 @@ export class DeskStore {
   }
 
   insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
-    const tx = this.db.transaction(() => {
-      const template = templateId ? this.getWorkflowTemplate(templateId) : null;
-      if (templateId && !template) this.clearProjectDefaultTemplate(templateId);
-      const stages = template ? this.listWorkflowStages(template.id) : [];
-      if (template && stages.length === 0) {
-        throw new HttpError(400, "empty_template", "流程模板没有阶段，不能用来建任务。");
-      }
-      this.insertTask({
-        ...row,
-        template_id: template?.id ?? null,
-        max_rejects: template?.max_rejects ?? 3,
-        reject_limit_prompt: template?.reject_limit_prompt ?? "",
-        archive_agent_on_stage_deliver: template?.archive_agent_on_stage_deliver ?? 0,
-        archive_workspace_on_workflow_complete: template?.archive_workspace_on_workflow_complete ?? 0,
-        reuse_stage_agent: template?.reuse_stage_agent ?? 0,
-      });
-      this.insertTaskStageSnapshot(row.id, stages, row.created_at, row.updated_at);
+    this.transaction(() => {
+      this.insertTask(row);
+      if (templateId) this.bindTaskTemplate(row.id, templateId, row.updated_at);
     });
-    tx();
+  }
+
+  // The caller owns an IMMEDIATE transaction and has checked for an existing snapshot.
+  bindTaskTemplate(taskId: string, templateId: string, timestamp: string): void {
+    const { template, stages } = this.requireTaskTemplate(templateId);
+    this.updateTask(taskId, {
+      template_id: template.id,
+      max_rejects: template.max_rejects,
+      reject_limit_prompt: template.reject_limit_prompt,
+      archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
+      archive_workspace_on_workflow_complete: template.archive_workspace_on_workflow_complete,
+      reuse_stage_agent: template.reuse_stage_agent,
+      updated_at: timestamp,
+    });
+    this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp);
+  }
+
+  requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {
+    const template = this.getWorkflowTemplate(id);
+    if (!template) {
+      throw new HttpError(400, "bad_template", "流程模板不存在或已删除，请重新选择。", undefined,
+        "The workflow template does not exist or was deleted. Choose another template.");
+    }
+    const stages = this.listWorkflowStages(id);
+    if (!stages.length) {
+      throw new HttpError(400, "empty_template", "流程模板没有可用阶段。", undefined, "The workflow template has no available stages.");
+    }
+    return { template, stages };
   }
 
   private insertTaskStageSnapshot(

@@ -86,11 +86,13 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
   if (isTaskClosed(task)) block("migration_task_closed", copy("任务已关闭，不能迁移流程模板。", "This task is closed and cannot migrate workflow templates."));
   else if (completed) block("migration_task_completed", copy("已完成任务不能直接迁移。可先打回重开并等到安全切换点，或新建任务。",
     "Completed tasks cannot migrate directly. Send the task back and reach a safe stopping point, or create a new task."));
-  else {
+  else if (!previous.length) {
+    block("migration_not_bound", copy("任务尚未绑定流程，启动时将直接使用最新模板。", "This task has no workflow snapshot yet. Starting it uses the latest template."));
+  } else {
     const unsafe = unsafeState(task, runs, unstarted, queued, lastDelivered, previous.length);
     if (unsafe) block("migration_unsafe_state", unsafe);
   }
-  if (!template || next.length === 0) {
+  if (previous.length > 0 && (!template || next.length === 0)) {
     block("migration_template_unavailable", !task.template_id ? copy("任务没有绑定流程模板。", "This task has no workflow template.")
       : !template ? copy("原流程模板已删除。", "The original workflow template was deleted.")
         : copy("原流程模板没有可用阶段。", "The original workflow template has no stages."));

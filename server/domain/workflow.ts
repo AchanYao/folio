@@ -363,19 +363,44 @@ export class WorkflowEngine {
     return this.now().toISOString();
   }
 
-  async startWorkflow(taskId: string, actor: WorkflowActor): Promise<void> {
-    const task = this.requireTask(taskId);
-    assertTaskNotClosed(task);
-    if (this.store.listTaskStages(taskId).length === 0) {
-      throw new HttpError(400, "no_stages", "任务没有流程阶段。");
+  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean }): Promise<void> {
+    if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
+      throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
     }
-    if (task.workflow_state === "failed") {
-      throw new HttpError(409, "send_back_required", "阶段运行已失败，请打回重做。");
-    }
-    if (task.workflow_state !== "idle") {
-      throw new HttpError(409, "workflow_busy", "流程已经启动。");
-    }
-    await this.launch(taskId, actor);
+    const prepared = this.store.transaction(() => {
+      const task = this.requireTask(taskId);
+      assertTaskNotClosed(task);
+      if (workflowAlreadyDone(task)) {
+        throw new HttpError(409, "already_done", "任务已经验收。", undefined, "This task is already complete.");
+      }
+      const hasSnapshot = this.store.taskHasStages(taskId);
+      const override = options?.templateId;
+      if (hasSnapshot && override && override !== task.template_id) {
+        throw new HttpError(409, "already_bound", "任务已绑定流程，不能通过启动更换模板。", undefined,
+          "This task already has a workflow snapshot and cannot switch templates at start.");
+      }
+      if (task.workflow_state === "failed") {
+        throw new HttpError(409, "send_back_required", "阶段运行已失败，请打回重做。");
+      }
+      if (task.workflow_state !== "idle") {
+        throw new HttpError(409, "workflow_busy", "流程已经启动。", undefined, "The workflow has already started.");
+      }
+      if (!hasSnapshot) {
+        const templateId = override || task.template_id || this.store.getProject(task.project_id)?.default_template_id;
+        if (!templateId) {
+          throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
+        }
+        this.store.bindTaskTemplate(taskId, templateId, this.stamp());
+      }
+      const unmet = this.unmetBlocks(taskId);
+      if (unmet.length > 0) {
+        this.markWaiting(task, unmet, task.current_stage_id ?? undefined);
+        return null;
+      }
+      const stage = this.pendingStage(task);
+      return stage ? this.prepareStageInTx(taskId, stage.id, actor) : null;
+    });
+    await this.settleStageEntry(taskId, prepared, options?.deferRemote);
   }
 
   async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; responseFinished?: Promise<boolean> }): Promise<void> {
@@ -777,6 +802,9 @@ export class WorkflowEngine {
     actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
     body: Record<string, unknown>,
   ): Promise<{ task: TaskDto; changedFields: string[]; revisionCommentId: string }> {
+    if (Object.hasOwn(body, "templateId")) {
+      throw new HttpError(403, "forbidden", "阶段令牌不能修改流程模板。", undefined, "Stage tokens cannot change the workflow template.");
+    }
     this.assertRunCanEditContent(actor);
     const parsed = parseRunContentEdit(body);
     const current = this.store.getTask(actor.taskId);
@@ -938,15 +966,15 @@ export class WorkflowEngine {
         this.store.setExternalEventStart(row.id, outcome.status, outcome.error);
         continue;
       }
-      if (this.store.listTaskStages(task.id).length === 0) {
-        this.store.setExternalEventStart(row.id, "skipped_no_template", null);
-        continue;
-      }
       try {
-        await this.launch(task.id, { kind: "system", name: "Folio" }, { deferRemote: true });
+        await this.startWorkflow(task.id, { kind: "system", name: "Folio" }, { deferRemote: true });
         const outcome = this.externalStartOutcome(task.id);
         this.store.setExternalEventStart(row.id, outcome.status, outcome.error);
       } catch (error) {
+        if (error instanceof HttpError && error.code === "no_template") {
+          this.store.setExternalEventStart(row.id, "skipped_no_template", null);
+          continue;
+        }
         const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。", this.bridge.knownSecrets());
         this.store.setExternalEventStart(row.id, "failed", reason);
       }
@@ -1064,6 +1092,10 @@ export class WorkflowEngine {
 
   private async enterStage(taskId: string, taskStageId: string, actor: WorkflowActor, options?: StageEnterOptions): Promise<void> {
     const prepared = this.prepareStage(taskId, taskStageId, actor, options);
+    await this.settleStageEntry(taskId, prepared, options?.deferRemote);
+  }
+
+  private async settleStageEntry(taskId: string, prepared: StageMaterial | null, deferRemote?: boolean): Promise<void> {
     if (!prepared) return;
     if (prepared.kind === "delay") {
       this.settleLaunchingExternalEvents(taskId, "started");
@@ -1082,7 +1114,7 @@ export class WorkflowEngine {
       return;
     }
     if (prepared.kind === "queued") return;
-    await this.startPreparedAgent(prepared.run, prepared.token, options?.deferRemote);
+    await this.startPreparedAgent(prepared.run, prepared.token, deferRemote);
   }
 
   private async startPreparedAgent(run: StageRunRow, token: string, deferRemote?: boolean): Promise<void> {

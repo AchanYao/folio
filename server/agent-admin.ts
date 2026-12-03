@@ -8,7 +8,7 @@ import { HttpError } from "./errors.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { isTaskLinkDuplicate, maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, templateIdForNewTask, unlockOf } from "./workflow-api.js";
+import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 export type AdminOptions = {
@@ -132,7 +132,6 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
   if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
   const status = body.status ? parseStatus(body.status) : "backlog";
   const now = new Date().toISOString();
-  const templateId = templateIdForNewTask(store, project.default_template_id, body.templateId);
   const row: TaskRow = {
     id: newId("tsk"),
     project_id: project.id,
@@ -145,7 +144,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-    template_id: templateId,
+    template_id: null,
     archive_agent_on_stage_deliver: 0,
     archive_workspace_on_workflow_complete: 0,
     reuse_stage_agent: 0,
@@ -167,7 +166,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     created_at: now,
     updated_at: now,
   };
-  store.insertTaskWithTemplate(row, templateId);
+  store.transaction(() => store.insertTask({ ...row, template_id: taskTemplatePreference(store, body.templateId) }));
   record(store, row.id, actor, "created", "建立了任务。");
   store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
   return store.getTask(row.id) ?? row;
@@ -178,11 +177,12 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     throw new HttpError(400, "bad_field", "自动启动需要是布尔值。");
   }
   const task = createTask(opts.store, actor, body);
-  if (body.autoStart !== true || !opts.store.taskHasStages(task.id)) return { task, started: false };
+  if (body.autoStart !== true) return { task, started: false };
   try {
     await startTask(opts, actor, task.id);
   } catch (error) {
     const latest = opts.store.getTask(task.id) ?? task;
+    if (error instanceof HttpError && error.code === "no_template") return { task: latest, started: false };
     return { task: latest, started: false, startError: startFailureText(opts, error) };
   }
   const latest = opts.store.getTask(task.id) ?? task;
@@ -200,6 +200,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
   let previousProjectId = "";
   const saved = store.transaction(() => {
     const current = requireTask(store, id);
+    const templatePatch = taskTemplatePreferencePatch(store, current, body);
     assertTaskNotClosed(current);
     if (body.status !== undefined) parseStatus(body.status);
     previousProjectId = current.project_id;
@@ -215,6 +216,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
       throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
     }
     store.updateTask(current.id, {
+      ...templatePatch,
       ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
@@ -247,9 +249,9 @@ export async function deleteTask(opts: AdminOptions, id: string): Promise<void> 
   await opts.engine.drainWaitingSlots(projectId);
 }
 
-export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string): Promise<TaskRow> {
+export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, templateId?: unknown): Promise<TaskRow> {
   const task = requireTask(opts.store, taskId);
-  await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true });
+  await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { templateId: optionalTaskTemplateId(templateId) });
   return opts.store.getTask(task.id) ?? task;
 }
 

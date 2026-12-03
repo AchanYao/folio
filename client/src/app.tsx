@@ -1,6 +1,6 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
-import { Feedback, notify } from "@/components/ui/feedback";
+import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
@@ -147,7 +147,8 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
-  const needsTemplates = creating !== null || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
+  const needsTemplates = creating !== null || (view === "board" && Boolean(taskId))
+    || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
@@ -557,6 +558,8 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                 taskId={taskId}
                 projects={projects}
                 connections={connections}
+                templates={templates}
+                templateResource={templateResource}
                 revision={revision}
                 onChanged={() => setRevision((value) => value + 1)}
                 onClose={closeTask}
@@ -632,13 +635,6 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   );
 }
 
-function ResourceError({ label, resource }: { label: string; resource: { error: DisplayText | null; retry: () => void } }) {
-  const language = useLanguage();
-  const t = useTranslator();
-  if (!resource.error) return null;
-  return <p className="note bad" role="status">{t("resourceLoadFailed", label, display(resource.error, language))}<button type="button" className="linkish" onClick={resource.retry}>{t("retry")}</button></p>;
-}
-
 function NavButton({ current, icon, label, short = label, count, onClick }: { current: boolean; icon: ReactNode; label: string; short?: string; count?: number; onClick: () => void }) {
   return (
     <button type="button" className="nav-btn" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
@@ -678,7 +674,7 @@ function CreateDialog({
   const [templateId, setTemplateId] = useState("");
   const [startNow, setStartNow] = useState(false);
   const startHintId = useId();
-  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdTask, setCreatedTask] = useState<Pick<TaskDto, "id" | "templateId"> | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [projectConnection, setProjectConnection] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -722,9 +718,9 @@ function CreateDialog({
     opened.current = "task";
     const first = projects[0]?.id ?? "";
     setProjectChoice(first);
-    setTemplateId(projects.find((item) => item.id === first)?.defaultTemplateId ?? "");
+    setTemplateId("");
     setStartNow(false);
-    setCreatedId(null);
+    setCreatedTask(null);
     setError(null);
     setSubmitting(false);
   }, [kind, projects]);
@@ -754,9 +750,15 @@ function CreateDialog({
         onCreated({ project });
         return;
       }
-      if (createdId) {
-        await api.request(`/api/tasks/${createdId}/start`, { method: "POST", body: "{}" });
-        onCreated({ taskId: createdId });
+      const startBody = JSON.stringify(templateId ? { templateId } : {});
+      if (createdTask) {
+        const path = `/api/tasks/${createdTask.id}`;
+        if (!templateId && createdTask.templateId) {
+          await api.request(path, { method: "PATCH", body: JSON.stringify({ templateId: null }) });
+          setCreatedTask({ id: createdTask.id, templateId: null });
+        }
+        await api.request(`${path}/start`, { method: "POST", body: startBody });
+        onCreated({ taskId: createdTask.id });
         return;
       }
       const created = await api.request<{ task: TaskDto }>("/api/tasks", {
@@ -771,11 +773,11 @@ function CreateDialog({
         }),
       });
       if (created.task.id) onTaskSaved();
-      if (startNow && templateId) {
+      if (startNow && (templateId || chosen?.defaultTemplateId)) {
         try {
-          await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: "{}" });
+          await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: startBody });
         } catch (err) {
-          setCreatedId(created.task.id);
+          setCreatedTask({ id: created.task.id, templateId: created.task.templateId });
           onRefresh();
           setError(wrapMessage("taskCreatedWithoutStarting", errorText(err)));
           return;
@@ -790,6 +792,8 @@ function CreateDialog({
   }
 
   const chosen = projects.find((item) => item.id === projectChoice);
+  const defaultTemplate = templates.find((item) => item.id === chosen?.defaultTemplateId);
+  const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <form className="form-grid" onSubmit={submit}>
@@ -835,25 +839,25 @@ function CreateDialog({
         ) : (
           <>
             <Field label={t("project")}>
-              <select value={projectChoice} onChange={(event) => {
+              <select aria-label={t("project")} value={projectChoice} disabled={Boolean(createdTask)} onChange={(event) => {
                 const next = event.target.value;
                 setProjectChoice(next);
-                setTemplateId(projects.find((item) => item.id === next)?.defaultTemplateId ?? "");
+                setTemplateId("");
               }}>
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </Field>
             <Field label={t("workflowTemplate")}>
-              <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-                <option value="">{t("noWorkflowTemplate")}</option>
-                {templateId && !templates.some((item) => item.id === templateId) ? (
-                  <option value={templateId}>{templateResource.loaded ? t("theProjectSDefaultTemplate") : t("loadingTheProjectSDefault")}</option>
-                ) : null}
+              <select aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+                <option value="">{chosen?.defaultTemplateId
+                  ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
+                  : t("noTemplatePreference")}</option>
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <label className="tiny"><input type="checkbox" checked={startNow && canStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
+            {!startNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
             <Field label={t("nextStep")}><input name="nextAction" /></Field>
@@ -862,8 +866,8 @@ function CreateDialog({
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
-          <Button type="submit" disabled={submitting}>{createdId ? t("retryStartingWorkflow") : t("save")}</Button>
-          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdId })}>{t("openTask")}</Button> : null}
+          <Button type="submit" disabled={submitting}>{createdTask ? t("retryStartingWorkflow") : t("save")}</Button>
+          {createdTask ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdTask.id })}>{t("openTask")}</Button> : null}
         </div>
       </form>
     </Dialog>
