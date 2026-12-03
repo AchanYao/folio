@@ -245,6 +245,8 @@ The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start
 
 ## Workflow tasks
 
+New tasks default to Backlog. Existing Ready tasks are moved to Backlog when the database opens, without starting their workflows. REST and Admin MCP callers that used `status: "ready"` must use `"backlog"` instead (or omit the status on creation); the retired value returns `400 bad_status`.
+
 See the [workflow template rules](docs/workflow-templates.md) for send-back limits, Paseo archival, Agent reuse, worktrees, and delay stages.
 
 Start the workflow from the task detail. Folio snapshots the selected template at startup, even if the task then waits on a dependency or concurrency slot. Before startup, a task can specify a template or follow its current project's default. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.

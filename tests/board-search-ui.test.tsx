@@ -42,7 +42,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     projectName: "北窗",
     title: "修栏杆",
     description: "",
-    status: "ready",
+    status: "backlog",
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,
@@ -87,7 +87,7 @@ function project(): ProjectDto {
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
+    counts: { backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
   };
 }
 
@@ -147,6 +147,27 @@ function defer(): { promise: Promise<void>; resolve: () => void } {
   });
   return { promise, resolve };
 }
+
+it.each(["zh-CN", "en"] as const)("renders the six task lanes and filters in %s", async (language) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mount(createElement(LanguageProvider, null, createElement(LanguageSelect), board()));
+  const select = document.querySelector<HTMLSelectElement>("select[aria-label='界面语言']")!;
+  await act(async () => {
+    select.value = language;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const labels = language === "en"
+    ? ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"]
+    : ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"];
+  const lanes = [...document.querySelectorAll(".board .column")];
+  expect(lanes.map((lane) => lane.getAttribute("aria-label"))).toEqual(labels);
+  expect(lanes.map((lane) => lane.querySelector("header span")?.textContent)).toEqual(["1", "0", "0", "0", "0", "0"]);
+  expect(lanes.map((lane) => lane.querySelectorAll(".task-card").length)).toEqual([1, 0, 0, 0, 0, 0]);
+  expect([...document.querySelectorAll(".column-empty")].map((node) => node.textContent))
+    .toEqual(Array(5).fill(language === "en" ? "No tasks" : "没有任务"));
+  expect([...document.querySelectorAll(`select[aria-label='${language === "en" ? "Status" : "状态"}'] option`)]
+    .slice(1).map((option) => option.textContent)).toEqual(labels);
+});
 
 async function tick(ms = 0) {
   await act(async () => {
@@ -474,12 +495,12 @@ describe("board search and filters", () => {
       id: `done-${i + 1}`, title: `历史 ${i + 1}`, status: "done", workflowState: "waiting_dependencies",
       completedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
     }));
-    const ready = task();
+    const backlog = task();
     const other = task({ id: "other", title: "其他项目 历史", status: "done", projectId: "prj_2" });
     const fetch = vi.fn(async (raw: string) => {
       const { pathname, searchParams } = new URL(raw, window.location.origin);
       if (pathname === "/api/projects") return Response.json({ projects: [project()] });
-      if (pathname === "/api/tasks") return Response.json({ tasks: [ready, ...done, other].filter((item) =>
+      if (pathname === "/api/tasks") return Response.json({ tasks: [backlog, ...done, other].filter((item) =>
         (!searchParams.has("projectId") || item.projectId === searchParams.get("projectId")) &&
         (!searchParams.has("status") || item.status === searchParams.get("status")) &&
         (!searchParams.has("workflowState") || item.workflowState === searchParams.get("workflowState")) &&

@@ -17,10 +17,10 @@ const workflow: Record<WorkflowState, MessageKey> = {
 };
 
 const task: Record<TaskStatus, MessageKey> = {
-  backlog: "backlog", ready: "ready", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
+  backlog: "backlog", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
 };
 const hints: Record<TaskStatus, MessageKey> = {
-  backlog: "backlogHint", ready: "readyHint", in_progress: "inProgressHint", blocked: "blockedHint",
+  backlog: "backlogHint", in_progress: "inProgressHint", blocked: "blockedHint",
   awaiting_review: "awaitingAcceptanceHint", done: "doneHint", closed: "closedHint",
 };
 const stageKind: Record<StageKind, MessageKey> = { agent: "agent", human_only: "humanOnly", delay: "timedWait" };

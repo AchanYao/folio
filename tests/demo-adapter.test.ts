@@ -26,6 +26,7 @@ describe("demo isolation", () => {
     const demo = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
     expect(live.store.listProjects()).toEqual([]);
     expect(demo.store.listProjects().map((project) => project.name)).toContain("示例 · 对外账号");
+    expect(demo.store.listTasks({ q: "给受信任的客户端签发管理令牌" })).toMatchObject([{ status: "backlog" }]);
     expect(live.store.listProjects()).toEqual([]);
     expect(demo.demo).toBe(true);
     const auth = await login(demo.app, "demo-owner");

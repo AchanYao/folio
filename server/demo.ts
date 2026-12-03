@@ -90,7 +90,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     project_id: desk,
     title: "给受信任的客户端签发管理令牌",
     description: "命名客户端令牌可管理全局并代过纯人工阶段，操作以令牌名署名。",
-    status: "ready",
+    status: "backlog",
     owner_type: "human",
     owner_name: "记录员",
     owner_agent_key: null,

@@ -83,7 +83,7 @@ describe("persistence and human-only acceptance", () => {
         projectId: project.project.id,
         title: "写验收标准",
         acceptanceCriteria: "人点通过",
-        status: "ready",
+        status: "backlog",
       }),
     })));
     const issued = await json<{ secret: string }>(desk.app.request("http://localhost/api/tokens", authed(auth, {
