@@ -13,7 +13,7 @@ import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./hel
 
 const DELIVERY_DETAIL = "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。";
 const PARK_ACTIVITY = "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。";
-const MODE_LINE = "请独立完成本阶段，结束时在回复末尾写清交付摘要。";
+const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 const CLARIFY_PROMPT = "先在 Paseo 里和人确认需求口径，达成一致后再交付。";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -912,9 +912,9 @@ describe("unified agent stage", () => {
     await startAgent(onDesk, onAuth, on, ["omp/viate/grok-4.7"]);
     const onOptions = on.creates[0]!.options;
     const onPrompt = onOptions.prompt;
-    expect(onPrompt).not.toContain(MODE_LINE);
+    expect(onPrompt).not.toMatch(MODE_LINE);
     const onRead = await onDesk.app.request(`http://localhost/api/agent/v1/tasks/${onOptions.env!.FOLIO_TASK_ID}/context?mode=stage`, { headers: { authorization: `Bearer ${onOptions.env!.FOLIO_TOKEN}` } });
-    expect(await onRead.json()).toMatchObject({ currentStage: { kind: "agent" }, rules: { modeGuidance: MODE_LINE, deliveryGuidance: expect.stringContaining("deliver_stage") } });
+    expect(await onRead.json()).toMatchObject({ currentStage: { kind: "agent" }, rules: { modeGuidance: expect.stringMatching(MODE_LINE), deliveryGuidance: expect.stringContaining("deliver_stage") } });
     expect(onPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(onPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
 
@@ -930,6 +930,8 @@ describe("unified agent stage", () => {
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
     expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
+    expect(offPrompt).toMatch(/First read.*get_task_context, mode: "stage"/);
+    expect(offPrompt).not.toMatch(/\p{Script=Han}/u);
     expect(offPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(offPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
     expect(offPrompt).not.toContain("deliver_stage");

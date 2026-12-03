@@ -116,9 +116,9 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
-      modeGuidance: "请独立完成本阶段，结束时在回复末尾写清交付摘要。",
+      modeGuidance: "Complete this stage independently and end your reply with a clear delivery summary.",
       deliverableStatuses: Object.keys(OPEN_RUN),
-      deliveryGuidance: "工作完成后调用 deliver_stage，附交付摘要。stageRunId 可省略，也可填本次运行 ID，不要使用旧运行 ID。仅当前开放运行可交付；纯人工阶段需要授权。",
+      deliveryGuidance: "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization.",
       canReject,
       defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultReject.name, position: defaultReject.position } : null,
       autoRejectCount: task.auto_reject_count,
@@ -126,21 +126,21 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       hardRejectLimit: rejectHardLimit(task.max_rejects),
       rejectLimitGuidance: rejectLimitGuidance(task, true, canReject) || null,
       rejectGuidance: canReject
-        ? `阶段令牌可调用 reject_stage 并填写 reason，只能打回更早阶段。${defaultReject ? `省略 targetStageId 会打到「${defaultReject.name}」。` : "必须填写 targetStageId。"}达到硬上限后再自动打回会被拒绝并交给人。管理员打回需带当前 stageId 和 expectedRunId。`
-        : "阶段令牌不能打回，因为没有更早的阶段。",
+        ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
+        : "A stage token cannot send this task back because there is no earlier stage.",
       canEditTask,
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
-      editGuidance: canEditTask ? "本阶段允许持当前阶段令牌调用 update_task 编辑需求正文，必须填写 reason，变更将自动留痕。" : null,
+      editGuidance: canEditTask ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically." : null,
     },
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     historySummary: store.taskHistoryCounts(task.id),
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
-      attachments: "从已配置的 Folio 服务直接下载原始字节，携带 Authorization: Bearer <token>，不需要 Folio CLI 或本机站点。"
-        + "本任务：GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}。"
-        + "用阶段令牌读取一跳关联任务：GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}（本阶段任务 ID 在前）。"
-        + "各 ID 按路径段编码；完整附件列表可按需读取全量上下文。",
+      attachments: "Download raw bytes directly from the configured Folio service with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
+        + "For this task: GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. "
+        + "With a stage token, download from a directly linked task: GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId} (put this stage's task ID first). "
+        + "Encode each ID as a path segment. Read the full context if you need the complete attachment list.",
     },
     attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
     artifacts: store.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
