@@ -61,18 +61,7 @@ describe("unified agent stage", () => {
     const inbox = await inboxItems(desk, auth);
     const item = inbox.find((entry) => entry.taskId === first);
     expect(item).toMatchObject({ reason: "awaiting_delivery", detail: DELIVERY_DETAIL, stageKind: "agent" });
-    expect(inboxBadge({
-      taskId: first,
-      title: "先跑",
-      projectName: "单槽",
-      status: "in_progress",
-      reason: "awaiting_delivery",
-      detail: DELIVERY_DETAIL,
-      updatedAt: detail.task.workflowState,
-      stageKind: "agent",
-      stageName: "开发",
-      workflowState: "awaiting_delivery",
-    })).toBe("待补交付");
+    expect(inboxBadge({ reason: "awaiting_delivery", stageKind: "agent" })).toBe("待补交付");
   });
 
   it("resumes a parked agent, ignores a plain idle snapshot, and drains again on the next idle", async () => {
@@ -832,18 +821,7 @@ describe("unified agent stage", () => {
       reason: "awaiting_delivery",
       detail: DELIVERY_DETAIL,
     });
-    expect(inboxBadge({
-      taskId,
-      title: "旧人机",
-      projectName: "遗留",
-      status: "awaiting_review",
-      reason: "awaiting_delivery",
-      detail: DELIVERY_DETAIL,
-      updatedAt: "t",
-      stageKind: "agent",
-      stageName: "澄清",
-      workflowState: "waiting_human",
-    })).toBe("待补交付");
+    expect(inboxBadge({ reason: "awaiting_delivery", stageKind: "agent" })).toBe("待补交付");
 
     const firstAgent = session.agents[0];
     if (!firstAgent) throw new Error("missing agent");

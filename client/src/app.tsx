@@ -27,6 +27,7 @@ import { Templates } from "./views/templates";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 const onboardingStorageKey = "folio.onboarding.v1";
+const inboxHeadingHash = "#overview-inbox-heading";
 type OnboardingResult = "completed" | "skipped";
 type CreateResult = { project: ProjectDto } | { taskId: string };
 
@@ -179,12 +180,18 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
 
-  function navigate(nextView: View, nextTaskId: string | null = null) {
+  function navigate(nextView: View, nextTaskId: string | null = null, hash = "") {
     const current = parsePagePath(window.location.pathname);
-    if (current.view === nextView && current.taskId === nextTaskId) return;
-    window.history.pushState(null, "", pagePath(nextView, nextTaskId));
+    if (current.view === nextView && current.taskId === nextTaskId && (!hash || window.location.hash === hash)) return;
+    window.history.pushState(null, "", `${pagePath(nextView, nextTaskId)}${hash}`);
     setRoute(parsePagePath(window.location.pathname));
   }
+
+  useEffect(() => {
+    if (route.view === "overview" && window.location.hash === inboxHeadingHash) {
+      contentRef.current?.querySelector<HTMLElement>(inboxHeadingHash)?.focus();
+    }
+  }, [route]);
 
   useEffect(() => {
     if (query.trim() === debouncedQuery.trim()) return;
@@ -570,6 +577,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                 projectId={projectId}
                 status={status}
                 onlyWaiting={onlyWaiting}
+                inboxCount={inboxCount}
                 query={query}
                 mode={mode}
                 activeId={taskId}
@@ -578,6 +586,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                 onProject={setProjectId}
                 onStatus={setStatus}
                 onOnlyWaiting={setOnlyWaiting}
+                onOpenInbox={() => { navigate("overview", null, inboxHeadingHash); setSearchOpen(false); }}
                 onMode={setMode}
                 onDoneHistory={showDoneHistory}
                 onOpen={openTask}

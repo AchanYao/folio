@@ -14,6 +14,7 @@ export function Board({
   projectId,
   status,
   onlyWaiting,
+  inboxCount,
   query,
   mode,
   activeId,
@@ -22,6 +23,7 @@ export function Board({
   onProject,
   onStatus,
   onOnlyWaiting,
+  onOpenInbox,
   onMode,
   onDoneHistory,
   onOpen,
@@ -34,6 +36,7 @@ export function Board({
   projectId: string;
   status: string;
   onlyWaiting: boolean;
+  inboxCount: number;
   query: string;
   mode: "board" | "list";
   activeId: string | null;
@@ -42,6 +45,7 @@ export function Board({
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
+  onOpenInbox: () => void;
   onMode: (mode: "board" | "list") => void;
   onDoneHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
@@ -76,6 +80,7 @@ export function Board({
       <div className="toolbar">
         <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
           aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
+        {inboxCount > 0 ? <Button type="button" className="quiet-action" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
         <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
