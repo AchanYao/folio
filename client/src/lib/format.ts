@@ -1,5 +1,9 @@
 import { translate, type Language } from "./messages";
 
+export function quoteTitle(title: string, language: Language): string {
+  return language === "en" ? `“${title}”` : `「${title}」`;
+}
+
 export function formatWhen(iso: string, language: Language = "zh-CN", mode: "relative" | "absolute" = "relative"): string {
   const time = Date.parse(iso);
   if (Number.isNaN(time)) return iso;

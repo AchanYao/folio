@@ -12,7 +12,7 @@ import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
-import { translate, type Language } from "@/lib/messages";
+import { message, translate, type Language } from "@/lib/messages";
 import {
   catalogConnectionPatch,
   clearRejectedCatalog,
@@ -202,7 +202,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
             const seeded = await api.request<{ template: WorkflowTemplateDto }>("/api/templates/seed-defaults", { method: "POST", body: "{}" });
             onChanged?.();
             await load(seeded.template.id);
-            notify("标准研发模板已就绪");
+            notify(message("standardTemplateReady"));
           })}>一键生成标准研发 5 阶段</Button>
           <Button ref={importButton} type="button" variant="outline" disabled={busy || Boolean(editor?.importReview)} onClick={() => setDialog("import")}>导入模板</Button>
           <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>新建模板</Button>
@@ -240,7 +240,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                     : await api.request<{ template: WorkflowTemplateDto }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
                   setTemplates((current) => upsertTemplate(current, saved.template));
                   onChanged?.();
-                  notify(snapshot.importReview ? "已导入为新模板" : snapshot.id ? "模板已保存" : "模板已创建");
+                  notify(snapshot.importReview ? "已导入为新模板" : message(snapshot.id ? "templateSaved" : "templateCreated"));
                   if (sessionRef.current === request.session) {
                     beforeImport.current = null;
                     setSelectedId(saved.template.id);
@@ -277,7 +277,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                 await api.request(`/api/templates/${editor.id}`, { method: "DELETE" });
                 onChanged?.();
                 selectEditor(null);
-                notify("模板已删除");
+                notify(message("templateDeleted"));
                 await load();
               })}
             />

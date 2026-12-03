@@ -10,6 +10,7 @@ import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
+import { message, type LocalizedText } from "@/lib/messages";
 
 type Catalog = ModelCatalog & {
   projects?: CatalogProject[];
@@ -171,7 +172,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
     setSelected({ connectionId: item.connectionId, id: item.id });
   }
 
-  async function commit(write: () => Promise<void>, success: string, refresh: () => Promise<void>) {
+  async function commit(write: () => Promise<void>, success: LocalizedText, refresh: () => Promise<void>) {
     setBusy(true);
     setError(null);
     setRefreshError(null);
@@ -281,11 +282,11 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   {view.status === "paused" ? (
                     <Button type="button" variant="outline" disabled={busy} onClick={() => void commit(async () => {
                       await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/resume`, { method: "POST", body: "{}" });
-                    }, "已恢复。", () => refreshAfterWrite(selected))}>恢复</Button>
+                    }, message("scheduleResumed"), () => refreshAfterWrite(selected))}>恢复</Button>
                   ) : (
                     <Button type="button" variant="outline" disabled={busy || view.status === "completed"} onClick={() => void commit(async () => {
                       await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/pause`, { method: "POST", body: "{}" });
-                    }, "已暂停。", () => refreshAfterWrite(selected))}>暂停</Button>
+                    }, message("schedulePaused"), () => refreshAfterWrite(selected))}>暂停</Button>
                   )}
                   <Button type="button" variant="outline" disabled={busy} onClick={() => ask("run-once")}>立即运行</Button>
                   <Button type="button" variant="outline" disabled={busy} onClick={() => { if (view) setEditor({ mode: "edit", target: view }); }}>编辑</Button>
@@ -344,7 +345,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
           onClose={() => setEditor(null)}
           onSaved={async (connectionId, id) => {
             setEditor(null);
-            notify("定时任务已保存");
+            notify(message("scheduleSaved"));
             setError(null);
             setRefreshError(null);
             const same = selectedRef.current?.connectionId === connectionId && selectedRef.current.id === id;
@@ -381,7 +382,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                     return;
                   }
                   await api.request(`/api/connections/${target.connectionId}/schedules/${target.scheduleId}/run-once`, { method: "POST", body: "{}" });
-                }, target.action === "delete" ? "已删除。" : "已触发立即运行。", async () => {
+                }, message(target.action === "delete" ? "scheduleDeleted" : "scheduleRunTriggered"), async () => {
                   setConfirm(null);
                   if (target.action === "delete") {
                     if (selectedRef.current?.connectionId === target.connectionId && selectedRef.current.id === target.scheduleId) {

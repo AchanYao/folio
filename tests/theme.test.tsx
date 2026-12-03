@@ -213,18 +213,20 @@ it.each([
   const html = readFileSync(new FileURL("../client/index.html", import.meta.url), "utf8");
   const page = new DOMParser().parseFromString(html, "text/html");
   const storage = {
-    getItem: (name: string) => {
-      expect(name).toBe(key);
+    getItem: vi.fn((name: string) => {
+      if (name !== key) return null;
       if (saved === "throws") throw new Error("Unavailable");
       return saved;
-    },
+    }),
     setItem: vi.fn(),
   };
   const window = { matchMedia: dark === undefined ? undefined : () => ({ matches: dark }), localStorage: storage };
+  const navigator = { languages: ["en-US"], language: "en-US" };
   for (const script of page.head.querySelectorAll("script:not([src]):not([type=module])")) {
-    runInNewContext(script.textContent ?? "", { document: page, localStorage: storage, window });
+    runInNewContext(script.textContent ?? "", { document: page, localStorage: storage, navigator, window });
   }
   expect(page.documentElement.dataset.theme).toBe(expected);
   expect(page.documentElement.style.colorScheme).toBe(expected);
+  expect(storage.getItem).toHaveBeenCalledWith(key);
   expect(storage.setItem).not.toHaveBeenCalled();
 });

@@ -11,7 +11,7 @@ import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
-import { englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
+import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
@@ -708,7 +708,12 @@ function mountClient(app: Hono<AppEnv>, clientDir: string): void {
       return c.body(readFileSync(file), 200, { "content-type": contentType(file) });
     }
     const index = path.join(root, "index.html");
-    if (!existsSync(index)) return c.text("还没有构建前端。先运行 npm run build，或用 npm run dev。", 503);
+    if (!existsSync(index)) {
+      const language = browserLanguage(c.req.header("Accept-Language"));
+      const message = language === "zh-CN" ? "还没有构建前端。先运行 npm run build，或用 npm run dev。"
+        : "The front end has not been built. Run npm run build first, or use npm run dev.";
+      return c.text(message, 503, { "Content-Language": language, Vary: "Accept-Language" });
+    }
     return c.html(readFileSync(index, "utf8"));
   });
 }
