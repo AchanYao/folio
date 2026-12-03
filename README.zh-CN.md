@@ -192,7 +192,7 @@ Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: tr
 | 数据 | `data/demo` | `data/desk` 或 `DESK_DATA_DIR` |
 | 口令 | 固定 `demo-owner` | `owner-passphrase.txt`，每台机器一份 |
 | 页面 | 红条，代理目录为空 | 没有红条 |
-| 守护进程 | 不连接，也不会伪造会话 | 你自己的 Paseo。本仓库开发时没有连上你的守护进程 |
+| 守护进程 | 不连接，也不会伪造会话 | 连接你自己的 Paseo 守护进程 |
 
 本机直连的文档建议端点是 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，以及 `@getpaseo/client@0.17.1` 的说明）。端口和密码以那台机器为准。官方客户端的启动方式是 `npx @getpaseo/cli`。
 
@@ -212,6 +212,8 @@ Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: tr
    - 执行：`running` 且有 `activeTurn` 才是正在执行。断线后原先的 running 变成「执行未确认」，不是心跳正常
 
 公开的 `PaseoClient` 不返回守护进程版本。连上只表示和 `@getpaseo/client@0.17.1` 的握手通过，不表示已经核对过你安装的 Paseo 版本。
+
+连接失败时，页面会区分地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力和握手超时。如果 SDK 报告缺少能力或要求更新宿主，页面会显示经过脱敏的 SDK 错误原文片段。
 
 断线后 SDK 的 `reconnect.enabled` 会重连，成功后再拉一次目录。正在等待的回合如果丢了结果，记成「结果未知」，不会自动重发。进程重启时，没确认的派发同样改成未知。
 
@@ -283,8 +285,6 @@ Paseo 释放闲置的 Agent 进程但保留会话时，阶段会等待交付。�
 
 决定不做时，在任务详情点「关闭任务」并填写原因。「已关闭」不是「已完成」：流程不再推进，未满足的下游依赖不会自动解锁。原评论、附件和外链产物仍可查看，但不能删改；仍可追加补记。Folio 会吊销阶段令牌，但不会停止或归档外部 Paseo Agent。以后要做时，请新建并关联任务。
 
-连接失败时，页面上的说明对应：地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力、握手超时。能力错误会带上 SDK 抛出的原文。
-
 ## 代理怎么回报
 
 在「宿主机 → 令牌」填写名称即可签发客户端令牌（`desk_`）。客户端操作以令牌名署名。明文只显示一次；丢失令牌或不再信任该客户端时，可单独吊销。
@@ -309,7 +309,7 @@ npm run desk -- tasks submit --id tsk_... --note "请验收"
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 ```
 
-阶段执行用一次性的 `folio_run_` 令牌打 HTTP MCP。管理用 `desk_` 的 admin 令牌打同一条 `POST /api/agent/v1/mcp`。这不表示某个外部产品已经接上。
+宿主机开启 Folio MCP 注入时，Folio 会为阶段 Agent 配置 HTTP MCP 和一次性的 `folio_run_` 令牌。外部客户端不会默认接入；如需管理，请为客户端配置 `desk_` 管理员令牌，调用同一个 `POST /api/agent/v1/mcp` 端点。
 
 新建阶段 Agent 从任务 ID 开始，用 `get_task_context` 的 `mode: "stage"`（或 `GET /api/agent/v1/tasks/:id/context?mode=stage`）首读完整任务要求、阶段说明、交付规则和本轮打回或换模型交接，不带历史预览。MCP 中阶段令牌可省略 `taskId`，只能指定自己的 `runId`；即使宿主机未注入 Folio MCP，预配的 admin 令牌也能按任务 ID 首读并交付。
 
@@ -391,11 +391,9 @@ SQLite 文件是 `data/desk/desk.sqlite`（示例模式是 `data/demo/desk.sqlit
 
 ## 已知缺口
 
-- 没有对着一个真实 Paseo 守护进程跑过端到端。连上之后如果 SDK 要求更新宿主，页面会给出原文
-- 公开客户端拿不到守护进程版本
 - 回合输出只保存 `waitForFinish` 的 `lastMessage`，不是完整时间线
 - 刷新时看到空闲、发送前对方刚好开跑，这次仍可能以 `steer` 送出。忙的判断发生在发送前的 `refresh`
 - 目录超过约一千条会话时会截断，并应在 Paseo 里归档不再使用的会话
-- 没有组织、账单、自动编排或第二个模型调用
+- Folio 不提供组织或计费功能，也不自行调用模型
 
 参与改动见 [CONTRIBUTING.md](CONTRIBUTING.md)。
