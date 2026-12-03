@@ -59,3 +59,11 @@ The two options are independent and off by default. Archival runs after delivery
 - **Relative delay:** A positive whole number of seconds, minutes, hours, or days, measured from entry into the stage.
 - **Absolute time:** Enter an ISO timestamp with `Z` or a numeric UTC offset, or fill it from the browser's local time. If daylight saving time skips the selected local time, choose another time or enter the ISO timestamp directly. If it occurs twice, choose an offset before the form writes the timestamp.
 - **Daily time:** Enter `HH:mm` and a time zone such as `America/New_York`. The stage waits for the next future occurrence in that zone. A skipped local time moves the wait to the next day with a match; when the local time occurs twice, Folio uses the earliest occurrence that is still in the future.
+
+## Sharing a template between instances
+
+1. Select a saved template and choose **导出模板** (Export template) to download a `.json` file or copy its JSON. Review the template description, stage prompts, and send-back guidance before sharing: Folio exports this text as written and does not redact it. Credentials, host bindings, working directories, and task records are excluded as structured fields.
+2. In the destination instance, choose **导入模板** (Import template) and select the local file or paste the JSON (up to 1 MiB). For a template with Agent stages, explicitly choose a model catalog host. Review model candidates and reconfigure local host or directory overrides as needed. If removing source bindings merges isolated worktrees, the review identifies affected stages so you can restore separate isolation with local bindings.
+3. Choose **确认导入并保存** (Confirm import and save) to create a new template. An existing template with the same name is not overwritten. Cancelling saves nothing, and importing never changes tasks or starts a workflow. Select the imported template when creating a task; the task takes its snapshot when you start the workflow.
+
+The 1 MiB limit applies to the exchange JSON, not the local settings added during review. Only `folio.workflow-template` version 1 is supported. Cross-version compatibility is not guaranteed.

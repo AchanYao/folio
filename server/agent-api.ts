@@ -39,7 +39,7 @@ import { hashToken, newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
 import { readExplained } from "./paseo/explain.js";
-import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
 import { buildInbox } from "./domain/inbox.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
@@ -59,7 +59,7 @@ import {
   presentTemplate,
 } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
-import { SUGGESTED_DAEMON_URL } from "@shared/types.js";
+import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/types.js";
 import { AttachmentStorageError } from "./storage/attachments.js";
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment } from "./workflow-api.js";

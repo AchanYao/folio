@@ -1,7 +1,8 @@
 import type { Context, Hono } from "hono";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
-import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { MAX_JSON_BYTES } from "@shared/types.js";
+import { readJsonObject } from "./http-body.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ScheduleCreateInput, ScheduleUpdateInput } from "./paseo/schedule-session.js";
 import { splitProviderModel } from "./paseo/schedule-session.js";

@@ -2,9 +2,10 @@ import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
-import { FOLIO_LANGUAGE_HEADER, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
-import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
+import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
+import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
 import type { AttachmentRow } from "./db.js";
@@ -12,7 +13,7 @@ import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
-import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { readBoundedBody, readJsonObject } from "./http-body.js";
 import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
@@ -38,6 +39,9 @@ import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js
 type Human = { kind: "human"; name: string };
 
 const MAX_MODEL_CANDIDATES = 16;
+// Drafts add local bindings and, when editing, stage IDs to the portable content.
+const MAX_TEMPLATE_DRAFT_BYTES = 2 * MAX_JSON_BYTES;
+const TEMPLATE_DRAFT_SIZE_ERROR = "模板草稿 JSON 不能超过 2 MiB。";
 
 function linkStages(store: DeskStore, taskId: string): LinkStageDto[] {
   return store.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
@@ -70,9 +74,33 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ template: presentTemplate(opts.store, row), created: seeded.created }, seeded.created ? 201 : 200);
   });
 
+  // Both share actions require the same CSRF and same-origin checks as template writes.
+  app.post("/api/templates/:id/export", (c) => {
+    rejectRunShare(c);
+    human(c);
+    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+    const json = JSON.stringify(exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString()));
+    if (Buffer.byteLength(json) > MAX_JSON_BYTES) throw new HttpError(413, "too_large", "导出 JSON 超过 1 MiB。请缩短模板内容后重试。");
+    return c.body(json, 200, { "Content-Type": "application/json; charset=utf-8" });
+  });
+
+  app.post("/api/templates/import/preview", async (c) => {
+    rejectRunShare(c);
+    human(c);
+    const bytes = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "模板 JSON 不能超过 1 MiB。");
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new HttpError(400, "bad_json", "模板内容不是合法的 UTF-8 JSON。");
+    }
+    return c.json(previewTemplateImport(value));
+  });
+
   app.post("/api/templates", async (c) => {
     human(c);
-    const body = await readJson(c);
+    const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const now = new Date().toISOString();
     const id = newId("tpl");
     const stages = parseStages(body.stages);
@@ -109,7 +137,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.patch("/api/templates/:id", async (c) => {
     human(c);
     const id = c.req.param("id");
-    const body = await readJson(c);
+    const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const current = opts.store.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
     const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
@@ -442,6 +470,103 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   return task;
 }
 
+function rejectRunShare(c: { req: { header(name: string): string | undefined } }): void {
+  if (/^Bearer\s+folio_run_/i.test(c.req.header("authorization") ?? "")) {
+    throw new HttpError(403, "forbidden", "阶段令牌不能导入或导出流程模板。");
+  }
+}
+
+const SHARE_TEMPLATE_FIELDS = ["name", "description", "maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent", "stages"];
+const SHARE_STAGE_FIELDS = ["position", "name", "kind", "promptTemplate", "defaultRejectPosition", "allowAgentEditTask"];
+const SHARE_AGENT_FIELDS = ["autoAdvance", "isolateWorkspace", "modelCandidates"];
+
+function shareObject(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_template_share", `${label}必须是 JSON 对象。`);
+  return value as Record<string, unknown>;
+}
+
+function shareFields(record: Record<string, unknown>, label: string, required: readonly string[], optional: readonly string[] = []): void {
+  for (const key of required) {
+    if (!Object.hasOwn(record, key)) throw new HttpError(400, "bad_template_share", `${label}缺少字段 ${key}。`);
+  }
+  if (Object.keys(record).some((key) => !required.includes(key) && !optional.includes(key))) {
+    throw new HttpError(400, "bad_template_share", `${label}含有不支持或不可移植的字段。请使用 Folio 导出的模板 JSON。`);
+  }
+}
+
+function shareText(value: unknown, label: string, min: number, max: number): void {
+  if (typeof value === "string" && value.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
+  text(value, label, min, max);
+}
+
+function previewTemplateImport(value: unknown): TemplateImportPreview {
+  const envelope = shareObject(value, "模板交换包");
+  if (envelope.format !== TEMPLATE_SHARE_FORMAT) throw new HttpError(400, "bad_template_format", "不是 Folio 流程模板交换格式。");
+  if (envelope.schemaVersion !== 1) throw new HttpError(400, "bad_template_version", "不支持此模板格式版本；当前仅支持版本 1。");
+  shareFields(envelope, "模板交换包", ["format", "schemaVersion", "template"], ["exportedAt"]);
+  if (Object.hasOwn(envelope, "exportedAt")) canonicalWaitUntil(envelope.exportedAt, "导出时间");
+  const template = shareObject(envelope.template, "模板");
+  shareFields(template, "模板", SHARE_TEMPLATE_FIELDS);
+  shareText(template.name, "模板名", 1, 80);
+  shareText(template.description, "模板说明", 0, 2000);
+  maxRejectsOf(template.maxRejects);
+  shareText(template.rejectLimitPrompt, "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
+  parseWorkflowFlag(template, "archiveAgentOnStageDeliver");
+  parseWorkflowFlag(template, "archiveWorkspaceOnWorkflowComplete");
+  parseWorkflowFlag(template, "reuseStageAgent");
+  if (!Array.isArray(template.stages) || template.stages.length < 1 || template.stages.length > 30) {
+    throw new HttpError(400, "bad_stages", "模板必须包含 1 到 30 个阶段。");
+  }
+  const stages = template.stages.map((value, position) => {
+    const label = `阶段 ${position + 1}`;
+    const stage = shareObject(value, label);
+    if (stage.position !== position) throw new HttpError(400, "bad_position", "阶段必须按位置从 0 连续排列。");
+    const kind = stageKindOf(typeof stage.kind === "string" ? stage.kind : "");
+    shareText(stage.name, `${label}的名称`, 1, 80);
+    shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
+    if (kind === "agent") {
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints"]);
+      if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
+        throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
+      }
+      for (const value of stage.modelCandidates) {
+        const candidate = shareObject(value, `${label}的候选模型`);
+        shareFields(candidate, `${label}的候选模型`, ["provider", "modeId", "thinkingOptionId"]);
+        shareText(candidate.provider, "候选模型", 1, 200);
+        if (candidate.modeId !== null) shareText(candidate.modeId, "模式", 0, 2000);
+        if (candidate.thinkingOptionId !== null) shareText(candidate.thinkingOptionId, "思考档位", 0, 2000);
+      }
+      if (Object.hasOwn(stage, "rebindHints")) {
+        const hints = shareObject(stage.rebindHints, `${label}的重绑提示`);
+        shareFields(hints, `${label}的重绑提示`, [], ["hadConnectionOverride", "hadCwdOverride"]);
+        if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
+      }
+    } else if (kind === "delay") {
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"]);
+      if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
+        throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
+      }
+      if (typeof stage.waitTimezone === "string" && /^[+-]/.test(stage.waitTimezone.trim())) {
+        throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
+      }
+    } else {
+      shareFields(stage, label, SHARE_STAGE_FIELDS);
+    }
+    // Validate before normalization so an invalid isolation value cannot be discarded.
+    const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
+    return { stage, position, kind, isolateWorkspace: isolation, connectionId: null, cwd: null };
+  });
+  const isolationReducedPositions: number[] = [];
+  const normalized = normalizeIsolation(stages).map((item) => {
+    if (item.kind !== "agent") return item.stage;
+    if (stages[item.position]?.isolateWorkspace && !item.isolateWorkspace) isolationReducedPositions.push(item.position);
+    return { ...item.stage, isolateWorkspace: item.isolateWorkspace };
+  });
+  parseStages(normalized);
+  // The strict envelope/field checks precede the same value validation used on save.
+  return { template: { ...template, stages: normalized } as PortableTemplate, isolationReducedPositions };
+}
+
 export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "bad_stages", "阶段需要是非空列表。");
   if (value.length > 30) throw new HttpError(400, "bad_stages", "阶段太多。");
@@ -684,10 +809,11 @@ function ianaZoneOf(value: unknown): string {
   return zone;
 }
 
-function canonicalWaitUntil(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+function canonicalWaitUntil(value: unknown, label = "固定时间点"): string {
+  const message = `${label}必须是带时区的 ISO-8601。`;
+  if (typeof value !== "string") throw new HttpError(400, "bad_field", message);
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-](\d{2}):(\d{2}))$/.exec(value.trim());
-  if (!match) throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+  if (!match) throw new HttpError(400, "bad_field", message);
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -697,14 +823,14 @@ function canonicalWaitUntil(value: unknown): string {
   const fraction = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
   const zone = match[8] ?? "";
   if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
-    throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    throw new HttpError(400, "bad_field", message);
   }
   let offsetMinutes = 0;
   if (zone !== "Z") {
     const sign = zone.startsWith("-") ? -1 : 1;
     const zoneHour = Number(match[9]);
     const zoneMinute = Number(match[10]);
-    if (zoneHour > 23 || zoneMinute > 59) throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    if (zoneHour > 23 || zoneMinute > 59) throw new HttpError(400, "bad_field", message);
     offsetMinutes = sign * (zoneHour * 60 + zoneMinute);
   }
   const utc = Date.UTC(year, month - 1, day, hour, minute, second, fraction) - offsetMinutes * 60_000;
@@ -717,7 +843,7 @@ function canonicalWaitUntil(value: unknown): string {
     civil.getUTCMinutes() !== minute ||
     civil.getUTCSeconds() !== second
   ) {
-    throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    throw new HttpError(400, "bad_field", message);
   }
   return new Date(utc).toISOString();
 }
