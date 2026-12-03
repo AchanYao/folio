@@ -11,7 +11,7 @@ import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { openLiveSession, type DeskSession, type WaitReceipt } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -1607,7 +1607,9 @@ async function makeTask(desk: Desk, auth: Auth, projectId: string, templateId: s
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 function json(desk: Desk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {

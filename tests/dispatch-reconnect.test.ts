@@ -33,6 +33,29 @@ describe("dispatch and reconnect", () => {
     expect(task.status).toBe("awaiting_review");
   });
 
+  it("does not send a legacy dispatch if workflow binding wins while looking up the Agent", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    desk.session.agents = [sampleAgent()];
+    const ready = await prepare(desk);
+    const template = await json<{ template: { id: string } }>(desk.app.request("http://localhost/api/templates", authed(ready.auth, {
+      method: "POST",
+      body: JSON.stringify({ name: "人工流程", stages: [{ name: "验收", kind: "human_only" }] }),
+    })));
+    vi.spyOn(desk.bridge, "inspect").mockImplementationOnce(async () => {
+      const start = await desk.app.request(`http://localhost/api/tasks/${ready.taskId}/start`, authed(ready.auth, {
+        method: "POST", body: JSON.stringify({ templateId: template.template.id }),
+      }));
+      expect(start.status).toBe(200);
+      return sampleAgent();
+    });
+    const refused = await dispatch(desk, ready, "idem_bind_01", false);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "workflow_managed" } });
+    expect(desk.session.sends).toHaveLength(0);
+    expect((await detailOf(desk, ready)).dispatches).toEqual([]);
+  });
+
   it("does not send to a busy or permission-blocked agent", async () => {
     const desk = await boot();
     opened.push(desk);

@@ -2,7 +2,7 @@
 
 [简体中文](workflow-templates.zh-CN.md) · [Back to Workflow tasks](../README.md#workflow-tasks)
 
-A task takes a snapshot of its template when created. Saving a template does not update existing tasks; use explicit template migration where available.
+A task takes a snapshot of its workflow template when you start the workflow, even if it then waits for a dependency or a concurrency slot. You can choose a template before starting or use the current project's default. Saving or deleting a template does not change an existing snapshot; use explicit template migration where available.
 
 In the migration preview, expand **Stage prompt changed** on a matched stage to compare the original and updated prompts before confirming. An empty prompt is labeled **No stage prompt**. Confirming updates only this task's snapshot. Future runs use the new prompt, including when you send the task back to a delivered stage; migration itself does not rerun it.
 

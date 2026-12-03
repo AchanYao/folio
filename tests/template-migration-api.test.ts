@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/types.js";
 import { callTool, extendedTools } from "../cli/mcp-tools.js";
 import type { OpenedDesk } from "../server/open.js";
-import { FakeSession, authed, bindRunToken, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
+import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Desk = OpenedDesk & { root: string; passphrase: string; session: FakeSession; auth: Auth };
@@ -547,6 +547,7 @@ async function createTask(desk: Desk, projectId: string, title: string, template
   const response = await humanJson(desk, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   const body = await responseJson<{ task: TaskBody }>(response);
+  bindTaskSnapshot(desk.store, body.task.id, templateId);
   return body.task;
 }
 

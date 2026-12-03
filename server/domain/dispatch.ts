@@ -81,6 +81,10 @@ async function runDispatch(input: {
   const afterInspect = input.store.getTask(task.id);
   if (!afterInspect) throw new HttpError(404, "not_found", "任务不存在。");
   assertTaskNotClosed(afterInspect);
+  if (afterInspect.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
+  if (input.store.taskHasStages(afterInspect.id)) {
+    throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
+  }
   if (!agent) throw new HttpError(404, "agent_missing", "实时目录里没有这个会话。没有发送。");
 
   const gate = gateDispatch(agent, input.allowInterrupt);

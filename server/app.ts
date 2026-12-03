@@ -23,7 +23,7 @@ import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./
 import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { mountWorkflowApi, presentHumanTaskLink, templateIdForNewTask } from "./workflow-api.js";
+import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 
 const COOKIE = "folio_session";
@@ -232,7 +232,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
     const status = body.status ? parseStatus(body.status, "patch") : "backlog";
     const now = new Date().toISOString();
-    const templateId = templateIdForNewTask(opts.store, project.default_template_id, body.templateId);
     const row: TaskRow = {
       id: newId("tsk"),
       project_id: project.id,
@@ -245,7 +244,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-      template_id: templateId,
+      template_id: null,
       archive_agent_on_stage_deliver: 0,
       archive_workspace_on_workflow_complete: 0,
       reuse_stage_agent: 0,
@@ -267,7 +266,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertTaskWithTemplate(row, templateId);
+    opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId) }));
     record(opts.store, row.id, actor, "created", "建立了任务。");
     opts.store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
     return c.json({ task: presentTask(opts.store.getTask(row.id)!) }, 201);
@@ -294,6 +293,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const now = new Date().toISOString();
     opts.store.transaction(() => {
       const current = requireTask(opts.store, id);
+      const templatePatch = taskTemplatePreferencePatch(opts.store, current, body);
       assertTaskNotClosed(current);
       if (body.status !== undefined) parseStatus(body.status, "patch");
       previousProject = current.project_id;
@@ -309,6 +309,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
         throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
       }
       opts.store.updateTask(current.id, {
+        ...templatePatch,
         ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
         ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
         ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
@@ -348,11 +349,16 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       await opts.engine.acceptTask(task.id, { kind: "human", name: actor.name }, expectedRunId);
       return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
     }
-    if (!canAcceptUnstagedTask(task)) {
-      throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
-    }
     const now = new Date().toISOString();
     opts.store.transaction(() => {
+      const fresh = requireTask(opts.store, task.id);
+      assertTaskNotClosed(fresh);
+      if (opts.store.taskHasStages(fresh.id)) {
+        throw new HttpError(409, "workflow_managed", "有流程的任务请按当前阶段验收。", undefined, "Accept this task through its current workflow stage.");
+      }
+      if (!canAcceptUnstagedTask(fresh)) {
+        throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
+      }
       opts.store.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
     });
