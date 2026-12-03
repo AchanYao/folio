@@ -13,6 +13,7 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  vi.restoreAllMocks();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
@@ -26,6 +27,12 @@ function mount(node: ReactElement) {
   act(() => {
     view?.render(node);
   });
+}
+
+function sidebarToggle(label = "收起侧栏") {
+  const toggle = document.querySelector<HTMLButtonElement>(`.rail button[aria-label="${label}"]`);
+  if (!toggle) throw new Error(`Missing sidebar control: ${label}`);
+  return toggle;
 }
 
 function task(partial: Partial<TaskDto> = {}): TaskDto {
@@ -161,6 +168,103 @@ describe("dashboard resources", () => {
     expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
   });
 
+  it("keeps all six destinations named, hinted and selectable when the sidebar is collapsed", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    vi.stubGlobal("fetch", async (path: string) => {
+      const { pathname } = new URL(path, window.location.origin);
+      if (pathname === "/api/event-sources") return Response.json({ sources: [] });
+      if (pathname === "/api/schedules") return Response.json({ hosts: [] });
+      return resourceResponse(pathname);
+    });
+    mount(<App />);
+    await tick();
+
+    const destinations = [
+      ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/templates", "流程模板", "Workflow templates"],
+      ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"], ["/hosts", "宿主机", "Hosts"],
+    ] as const;
+    const toggle = sidebarToggle();
+    const nav = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(nav?.matches(".rail nav")).toBe(true);
+    expect(toggle.type).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const expectLinks = (language: 1 | 2) => {
+      const links = [...nav!.querySelectorAll<HTMLButtonElement>("button[aria-label]")];
+      expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(destinations.map((row) => row[language]));
+      expect(links.map((link) => link.title)).toEqual(destinations.map((row) => row[language]));
+    };
+    expectLinks(1);
+
+    toggle.focus();
+    act(() => toggle.click());
+    expect(sidebarToggle("展开侧栏")).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    for (const [path, label] of destinations) {
+      clickNav(label);
+      await tick();
+      expect(window.location.pathname).toBe(path);
+      expect([...nav!.querySelectorAll('[aria-current="page"][aria-label]')].map((node) => node.getAttribute("aria-label"))).toEqual([label]);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    }
+
+    act(() => {
+      const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+      select.value = "en";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(sidebarToggle("Expand sidebar")).toBe(toggle);
+    expectLinks(2);
+    act(() => toggle.click());
+    expect(sidebarToggle("Collapse sidebar").getAttribute("aria-expanded")).toBe("true");
+    expectLinks(2);
+  });
+
+  it("defaults to expanded for an invalid sidebar preference and restores either explicit choice", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    localStorage.setItem("folio.sidebar-collapsed", "invalid");
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    const reload = async () => {
+      act(() => view?.unmount());
+      document.body.replaceChildren();
+      mount(<App />);
+      await tick();
+    };
+    await reload();
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem("folio.sidebar-collapsed")).toBe("invalid");
+    act(() => sidebarToggle().click());
+    await reload();
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
+    act(() => sidebarToggle("展开侧栏").click());
+    await reload();
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("still switches the sidebar both ways when storage reads and writes throw", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    const getItem = localStorage.getItem.bind(localStorage);
+    const setItem = localStorage.setItem.bind(localStorage);
+    const read = vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
+      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
+      return getItem(key);
+    });
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
+      setItem(key, value);
+    });
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    mount(<App />);
+    await tick();
+    expect(read).toHaveBeenCalledWith("folio.sidebar-collapsed");
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    act(() => sidebarToggle().click());
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
+    act(() => sidebarToggle("展开侧栏").click());
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(write.mock.calls.map(([key]) => key)).toEqual(["folio.sidebar-collapsed", "folio.sidebar-collapsed"]);
+  });
+
   it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const delayed = defer();
@@ -246,16 +350,20 @@ describe("dashboard resources", () => {
     mount(createElement(App));
     await tick();
     expect(document.body.textContent).toContain("旧会话项目");
+    act(() => sidebarToggle().click());
     await act(async () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "退出")?.click();
     });
     expect(document.querySelector("input[type=password]")).toBeTruthy();
+    expect(document.querySelector("aside.rail")).toBeNull();
+    expect(document.querySelector('button[aria-label="展开侧栏"]')).toBeNull();
     await act(async () => {
       document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(document.querySelector("input[type=password]")).toBeNull();
     const rail = document.querySelector("aside.rail");
     expect(rail).not.toBeNull();
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
     expect(rail?.textContent).not.toContain("Next Session");
     expect(document.body.textContent).not.toContain("旧会话项目");
     oldInbox.resolve();
@@ -425,6 +533,12 @@ describe("board search and filters", () => {
     expectList();
     expect(window.history.length).toBe(historyDepth);
     expect(document.activeElement?.textContent).toBe("列表");
+    const requestsBeforeCollapse = fetch.mock.calls.length;
+    act(() => sidebarToggle().click());
+    expectList();
+    act(() => sidebarToggle("展开侧栏").click());
+    expectList();
+    expect(fetch.mock.calls).toHaveLength(requestsBeforeCollapse);
     for (const useBrowserBack of [false, true]) {
       act(() => row()?.click());
       await tick();

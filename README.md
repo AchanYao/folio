@@ -10,6 +10,8 @@ After signing in, use **Language** in the workspace top bar to choose English or
 
 After signing in, use the moon or sun button next to **Language** to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
 
+On desktop, use the button next to **Folio** to collapse the sidebar into icons or expand it again. Your browser remembers the choice, even after signing out. On smaller screens, the bottom navigation stays the same.
+
 The board shows the five most recently completed tasks in **Done**, with a count of all matches. **View all** opens the matching Done tasks in List view without clearing your other filters.
 
 ## Install and run Folio

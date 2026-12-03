@@ -128,6 +128,8 @@ const messages = {
   tasks: ["任务", "Tasks"],
   manage: ["管理", "Manage"],
   mainNavigation: ["主导航", "Main navigation"],
+  collapseSidebar: ["收起侧栏", "Collapse sidebar"],
+  expandSidebar: ["展开侧栏", "Expand sidebar"],
   searchTasks: ["搜索任务、说明、项目", "Search tasks, descriptions, or projects"],
   searchPlaceholder: ["搜索任务、说明、项目", "Search task text or projects"],
   clearSearch: ["清除搜索", "Clear search"],
