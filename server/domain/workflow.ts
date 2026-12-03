@@ -2987,6 +2987,7 @@ export class WorkflowEngine {
     cwd: string,
   ): CreateAgentOptions {
     const task = this.requireTask(run.task_id);
+    const normalizedTitle = task.title.replace(/\r\n|[\r\n\u2028\u2029]/g, " ").trim();
     const project = this.store.getProject(task.project_id);
     const inject = this.injectsFolioMcp(connectionId);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
@@ -3004,7 +3005,7 @@ export class WorkflowEngine {
       provider: selected.provider,
       cwd,
       title: truncateUtf16(`[${shortTaskId(task.id)}] ${stage.name} - ${task.title}`, TITLE_UNITS),
-      prompt: `Task ${task.id}. First read this task's compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.`,
+      prompt: `Task ID: ${task.id}\nTitle: ${normalizedTitle}\n\nFirst read this task's compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.`,
       modeId: selected.modeId ?? null,
       thinkingOptionId: selected.thinkingOptionId ?? null,
       idempotencyKey: `${run.id}:${nonce}`,
