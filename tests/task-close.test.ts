@@ -6,7 +6,7 @@ import { DeskStore } from "../server/db.js";
 import { ingestFromBody } from "../server/domain/events.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { presentTask } from "../server/present.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -49,6 +49,7 @@ it("closes idle, scoped, and unstaged work without implementation, acceptance or
   const f = await fixture();
   const tpl = await f.template([human, { ...agent, name: "Implement" }]);
   const idle = await f.task("Idle", tpl);
+  bindTaskSnapshot(f.store, idle, tpl);
   const scoped = await f.task("Scope only", tpl);
   const plain = await f.task("Unstaged", undefined, "awaiting_review");
   await f.post(`/tasks/${scoped}/start`, {});

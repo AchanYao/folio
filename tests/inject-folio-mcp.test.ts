@@ -12,7 +12,7 @@ import { WorkflowEngine } from "../server/domain/workflow.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { extendedTools, tools as cliTools } from "../cli/mcp-tools.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 const STAGE_TOOLS = [
@@ -1154,7 +1154,9 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function issue(

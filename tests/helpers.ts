@@ -437,3 +437,10 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
   });
   return token;
 }
+
+// Legacy fixture: §43 creates tasks without a snapshot, so tests that need a bound-but-idle
+// task (migration flows, direct stage/run manipulation) bind the snapshot explicitly here,
+// reproducing the pre-§43 create-time copy.
+export function bindTaskSnapshot(store: DeskStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
+  store.transaction(() => store.bindTaskTemplate(taskId, templateId, now));
+}

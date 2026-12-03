@@ -727,6 +727,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 }
 @media (max-width: 540px) {
   .migration-prompt-values { grid-template-columns: minmax(0, 1fr); }
+  .workflow-controls .form-grid.start-workflow { grid-template-columns:minmax(0, 1fr); }
 }
 .migration-actions { justify-content: flex-end; flex-shrink: 0; border-top: 1px solid hsl(var(--border)); margin-top: 12px; padding-top: 10px; }
 .agent-grid { display: grid; gap: 8px; }
@@ -953,6 +954,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .workflow-controls { min-width:0; border:0; padding:0; }
 .workflow-controls .section:not(:empty) { margin-top:4px; justify-items:start; }
 .workflow-controls .form-grid { width:min(100%, 560px); min-width:0; }
+.workflow-controls .form-grid.start-workflow { grid-template-columns:minmax(0, 1fr) auto; align-items:end; }
+.workflow-controls .start-workflow > .note { grid-column:1 / -1; }
 .workflow-controls button { max-width:100%; height:auto; min-height:32px; padding-block:5px; white-space:normal; }
 .workflow-controls .workflow-summary { min-height:0; }
 .workflow-intervention { width:min(100%, 560px); border-inline-start:1px solid hsl(var(--border)); padding-inline-start:10px; }

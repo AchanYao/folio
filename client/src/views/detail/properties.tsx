@@ -11,6 +11,7 @@ import {
   type ProjectDto,
   type TaskDto,
   type TaskStageDto,
+  type WorkflowTemplateDto,
 } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -22,6 +23,8 @@ export function PropertiesPanel({
   stages,
   projects,
   connections,
+  templates = [],
+  templatesReady = true,
   associations,
   dispatches,
   idempotencyKey,
@@ -31,6 +34,8 @@ export function PropertiesPanel({
   stages: TaskStageDto[];
   projects: ProjectDto[];
   connections: ConnectionDto[];
+  templates?: WorkflowTemplateDto[];
+  templatesReady?: boolean;
   associations: AssociationDto[];
   dispatches: DispatchDto[];
   idempotencyKey: string;
@@ -42,8 +47,16 @@ export function PropertiesPanel({
   const op = usePending();
   const [editing, setEditing] = useState(false);
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
+  const [templateEdit, setTemplateEdit] = useState<string | null>(null);
   const closed = task.status === "closed" || task.workflowState === "closed";
   const locked = stages.length > 0 && (task.status === "done" || task.workflowState === "completed");
+  const unboundEditable = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
+  const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
+  const defaultTemplate = templates.find((item) => item.id === projectDefaultTemplateId);
+  const knownTemplate = templateEdit ?? task.templateId ?? "";
+  const preferenceLabel = task.templateId
+    ? templates.find((item) => item.id === task.templateId)?.name ?? (templatesReady ? t("deletedTemplateOption") : task.templateId)
+    : t("followProjectDefaultShort");
   const liveAgents = connections.flatMap((connection) =>
     connection.freshness === "live" ? connection.agents.map((agent) => ({ connection, agent })) : [],
   );
@@ -62,6 +75,7 @@ export function PropertiesPanel({
       acceptanceCriteria: form.get("acceptanceCriteria"),
     };
     if (!locked && statusEdit && statusEdit !== task.status) body.status = statusEdit;
+    if (unboundEditable && templateEdit !== null) body.templateId = templateEdit || null;
     if (!op.begin()) return;
     setError(null);
     try {
@@ -110,14 +124,24 @@ export function PropertiesPanel({
             </Field>
           )}
         </div>
+        {unboundEditable ? <Field label={t("workflowTemplate")}>
+          <select name="templateId" aria-label={t("workflowTemplate")} value={knownTemplate} disabled={!templatesReady} onChange={(event) => setTemplateEdit(event.target.value)}>
+            <option value="">{projectDefaultTemplateId
+              ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
+              : t("noTemplatePreference")}</option>
+            {task.templateId && !templates.some((item) => item.id === task.templateId)
+              ? <option value={task.templateId} disabled>{preferenceLabel}</option> : null}
+            {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
+          </select>
+        </Field> : null}
         <Field label={t("owner")}><input name="ownerName" defaultValue={task.ownerName} maxLength={40} /></Field>
         <Field label={t("reviewer")}><input name="reviewerName" defaultValue={task.reviewerName} /></Field>
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
-        <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setError(null); }}>{t("cancel")}</Button></div>
-      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
-        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
+        <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setTemplateEdit(null); setError(null); }}>{t("cancel")}</Button></div>
+      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setTemplateEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
+        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : []), [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
         {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
         <div><h3>{t("nextStep")}</h3><p className="break">{task.nextAction || t("notProvided")}</p></div>
       </div>}

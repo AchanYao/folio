@@ -881,7 +881,46 @@ describe("agent mcp and admin", () => {
     });
   });
 
-  it("starts a templated task from create_task when autoStart is true and keeps the old idle default", async () => {
+  it("supports unbound preferences and start overrides on both admin transports, but not via stage tokens", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const projectId = await makeProject(desk, auth, "模板偏好", await connect(desk, auth));
+    const first = await makeTemplate(desk, auth, [stage("原模板", "human_only", 0)]);
+    const second = await makeTemplate(desk, auth, [stage("新模板", "human_only", 0)]);
+    const admin = await issueToken(desk, auth, "模板管理员");
+    expect((await humanJson(desk, auth, "PATCH", `/api/projects/${projectId}`, { defaultTemplateId: first })).ok).toBe(true);
+
+    const rest = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "REST 未绑定" });
+    expect(rest.status).toBe(201);
+    const restBody = await rest.json() as { task: { id: string; templateId: string | null }; started: boolean };
+    const restId = restBody.task.id;
+    expect(restBody).toMatchObject({ task: { templateId: null }, started: false });
+    expect(desk.store.listTaskStages(restId)).toEqual([]);
+    const preference = await agentJson(desk, admin, "PATCH", `/api/agent/v1/tasks/${restId}`, { templateId: first });
+    expect(await preference.json()).toMatchObject({ task: { templateId: first } });
+    const restStart = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${restId}/start`, { templateId: second });
+    expect(await restStart.json()).toMatchObject({ task: { templateId: second, workflowState: "waiting_human" } });
+
+    const call = (name: string, args: Record<string, unknown>, token = admin) =>
+      rpc(desk, token, 1, "tools/call", { name, arguments: args });
+    const payload = (response: { body: RpcBody }) => JSON.parse(response.body.result?.content?.[0]?.text ?? "{}");
+    const mcp = payload(await call("create_task", { projectId, title: "MCP 未绑定", templateId: first }));
+    expect(mcp).toMatchObject({ task: { templateId: first }, started: false });
+    const taskId: string = mcp.task.id;
+    expect(desk.store.listTaskStages(taskId)).toEqual([]);
+    expect(payload(await call("update_task", { taskId, templateId: null }))).toMatchObject({ task: { templateId: null } });
+    expect(payload(await call("start_workflow", { taskId, templateId: second }))).toMatchObject({ task: { templateId: second, workflowState: "waiting_human" } });
+    expect(desk.store.listTaskStages(taskId)[0]?.name).toBe("新模板");
+    expect(toolStatus((await call("update_task", { taskId, templateId: first })).body)).toBe(409);
+
+    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    expect((await agentJson(desk, token, "PATCH", `/api/agent/v1/tasks/${taskId}`, { templateId: first })).status).toBe(403);
+    expect((await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/start`, { templateId: first })).status).toBe(403);
+    expect(toolStatus((await call("update_task", { taskId, templateId: first }, token)).body)).toBe(403);
+    expect(toolStatus((await call("start_workflow", { taskId, templateId: first }, token)).body)).toBe(403);
+  });
+
+  it("starts a templated task from create_task when autoStart is true and keeps other tasks unbound", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -912,9 +951,10 @@ describe("agent mcp and admin", () => {
       templateId,
     });
     expect(idle.status).toBe(201);
-    const idleBody = await idle.json() as { started: boolean; task: { workflowState: string } };
+    const idleBody = await idle.json() as { started: boolean; task: { id: string; workflowState: string } };
     expect(idleBody.started).toBe(false);
     expect(idleBody.task.workflowState).toBe("idle");
+    expect(desk.store.listTaskStages(idleBody.task.id)).toEqual([]);
 
     const bad = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,

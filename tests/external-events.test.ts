@@ -178,12 +178,13 @@ describe("external events", () => {
       authorization: `Bearer ${secret}`,
     });
     expect(created.status).toBe(200);
-    const createdBody = (await created.json()) as { status: string; task: { id: string; projectId: string } | null };
+    const createdBody = (await created.json()) as { status: string; event: { startStatus: string }; task: { id: string; projectId: string } | null };
     expect(createdBody.status).toBe("processed");
     expect(createdBody.task?.projectId).toBe(backend);
+    expect(createdBody.event.startStatus).toBe("not_requested");
     const task = desk.store.getTask(createdBody.task!.id);
     expect(task?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(task!.id).length).toBeGreaterThan(0);
+    expect(desk.store.listTaskStages(task!.id)).toHaveLength(0);
 
     const ignored = jira("jira:issue_created", "API-8", ["noise"], "无关噪音");
     const skip = await hook(desk, sourceId, ignored, { authorization: `Bearer ${secret}` });
@@ -445,7 +446,7 @@ describe("external events", () => {
     expect(((await other.json()) as { task: { projectId: string } }).task.projectId).toBe(general);
   });
 
-  it("inherits the project template and records autoStart separately", async () => {
+  it("binds the project default template when autoStart fires and records it separately", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -723,6 +724,8 @@ describe("external events", () => {
     const body = (await created.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(body.event.startStatus).toBe("skipped_no_template");
     expect(desk.store.getTask(body.task.id)?.workflow_state).toBe("idle");
+    expect(desk.store.getTask(body.task.id)?.template_id).toBeNull();
+    expect(desk.store.listTaskStages(body.task.id)).toHaveLength(0);
   });
 
   it("starts a pending external event after restart", async () => {
@@ -735,8 +738,11 @@ describe("external events", () => {
     const templateId = await makeTemplate(desk, auth);
     const task = await human(desk, auth, "POST", "/api/tasks", { projectId: project, title: "崩溃窗口", templateId });
     expect(task.status).toBe(201);
-    const taskId = ((await task.json()) as { task: { id: string } }).task.id;
+    const taskBody = (await task.json()) as { task: { id: string } };
+    const taskId = taskBody.task.id;
     expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.getTask(taskId)?.template_id).toBe(templateId);
+    expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
     desk.store.insertExternalEvent({
       id: "evt_pending",
       source_id: null,
@@ -759,10 +765,171 @@ describe("external events", () => {
     });
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("idle");
+    expect(desk.store.getTask(taskId)?.template_id).toBe(templateId);
+    expect(desk.store.listTaskStages(taskId)).toHaveLength(1);
     expect(desk.store.getExternalEvent("evt_pending")?.start_status).toBe("started");
     expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+  });
+
+  it("stores only an explicit template preference at creation and keeps the project default out", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "偏好", connectionId);
+    const projectDefault = await makeTemplate(desk, auth, "项目默认阶段");
+    const explicit = await makeTemplate(desk, auth, "显式偏好阶段");
+    expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: projectDefault })).status).toBe(200);
+
+    const explicitResponse = await human(desk, auth, "POST", "/api/events/ingest", {
+      sourceType: "generic",
+      externalKey: "pref-1",
+      deliveryId: "pref-1-delivery",
+      eventType: "issue.opened",
+      title: "显式模板",
+      projectId: project,
+      templateId: explicit,
+    });
+    expect(explicitResponse.status).toBe(200);
+    const explicitBody = (await explicitResponse.json()) as { event: { startStatus: string }; task: { id: string } };
+    expect(explicitBody.event.startStatus).toBe("not_requested");
+    expect(desk.store.getTask(explicitBody.task.id)?.template_id).toBe(explicit);
+    expect(desk.store.listTaskStages(explicitBody.task.id)).toHaveLength(0);
+    const replayedResponse = await human(desk, auth, "POST", "/api/events/ingest", {
+      sourceType: "generic",
+      externalKey: "pref-1",
+      deliveryId: "pref-1-delivery",
+      eventType: "issue.opened",
+      title: "显式模板重复投递",
+      projectId: project,
+      templateId: explicit,
+    });
+    expect(replayedResponse.status).toBe(200);
+    const replayedBody = (await replayedResponse.json()) as { status: string; task: { id: string } };
+    expect(replayedBody.status).toBe("deduplicated");
+    expect(replayedBody.task.id).toBe(explicitBody.task.id);
+    expect(desk.store.listTaskStages(explicitBody.task.id)).toHaveLength(0);
+
+    const inheritedResponse = await human(desk, auth, "POST", "/api/events/ingest", {
+      sourceType: "generic",
+      externalKey: "pref-2",
+      eventType: "issue.opened",
+      title: "跟随默认",
+      projectId: project,
+    });
+    expect(inheritedResponse.status).toBe(200);
+    const inheritedBody = (await inheritedResponse.json()) as { event: { startStatus: string }; task: { id: string } };
+    expect(inheritedBody.event.startStatus).toBe("not_requested");
+    expect(desk.store.getTask(inheritedBody.task.id)?.template_id).toBeNull();
+    expect(desk.store.listTaskStages(inheritedBody.task.id)).toHaveLength(0);
+    expect(desk.store.getProject(project)?.default_template_id).toBe(projectDefault);
+
+    const missingTemplate = await human(desk, auth, "POST", "/api/events/ingest", {
+      sourceType: "generic",
+      externalKey: "pref-missing",
+      eventType: "issue.opened",
+      title: "不存在的模板",
+      projectId: project,
+      templateId: "tpl_missing",
+    });
+    expect(missingTemplate.status).toBe(400);
+    const missingBody = (await missingTemplate.json()) as { error: { code: string } };
+    expect(missingBody.error.code).toBe("bad_template");
+    expect(desk.store.listTasks({}).some((item) => item.title === "不存在的模板")).toBe(false);
+  });
+
+  it("resumes a pending external event against the project default current at restart", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "重启默认", connectionId);
+    const templateA = await makeTemplate(desk, auth, "A 阶段");
+    const templateB = await makeTemplate(desk, auth, "B 阶段");
+    expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateA })).status).toBe(200);
+
+    const created = await human(desk, auth, "POST", "/api/tasks", { projectId: project, title: "重启跟随默认" });
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as { task: { id: string } };
+    const taskId = createdBody.task.id;
+    expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.getTask(taskId)?.template_id).toBeNull();
+    expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
+
+    expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateB })).status).toBe(200);
+    desk.store.insertExternalEvent({
+      id: "evt_pending_default",
+      source_id: null,
+      source_namespace: "direct:generic",
+      source_type: "generic",
+      external_key: "crash-default",
+      delivery_id: "crash-default-1",
+      event_type: "issue.opened",
+      title: "重启跟随默认",
+      body: "",
+      external_url: "",
+      author: "",
+      labels_json: "[]",
+      payload_json: "{}",
+      task_id: taskId,
+      status: "processed",
+      start_status: "pending",
+      error: null,
+      created_at: "2026-11-25T00:00:00.000Z",
+    });
+    await desk.engine.reconcileAfterConnect();
+    expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("idle");
+    expect(desk.store.getTask(taskId)?.template_id).toBe(templateB);
+    expect(desk.store.listTaskStages(taskId).map((stage) => stage.name)).toEqual(["B 阶段"]);
+    expect(["started", "launching", "queued"]).toContain(desk.store.getExternalEvent("evt_pending_default")?.start_status);
+    await desk.engine.reconcileAfterConnect();
+    expect(desk.store.listTaskStages(taskId)).toHaveLength(1);
+  });
+
+  it("settles a no_template race as skipped without dropping the task", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "竞态", connectionId);
+    const templateId = await makeTemplate(desk, auth);
+    expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateId })).status).toBe(200);
+
+    const racingEngine = {
+      startWorkflow: async (taskId: string, actor: Parameters<WorkflowEngine["startWorkflow"]>[1]) => {
+        desk.store.clearProjectDefaultTemplate(templateId);
+        return desk.engine.startWorkflow(taskId, actor);
+      },
+    } as unknown as WorkflowEngine;
+
+    const result = await ingestExternalEvent(desk.store, racingEngine, {
+      sourceId: null,
+      sourceType: "generic",
+      externalKey: "race-1",
+      deliveryId: "race-1",
+      eventType: "issue.opened",
+      title: "模板被清空",
+      body: "",
+      externalUrl: "",
+      author: "",
+      labels: [],
+      priority: null,
+      projectId: project,
+      templateId: null,
+      autoStart: true,
+      payload: {},
+    });
+    expect(result.status).toBe("processed");
+    expect(result.event.startStatus).toBe("skipped_no_template");
+    const task = desk.store.getTask(result.task!.id);
+    expect(task?.workflow_state).toBe("idle");
+    expect(task?.template_id).toBeNull();
+    expect(desk.store.listTaskStages(result.task!.id)).toHaveLength(0);
   });
 });
 
@@ -845,13 +1012,13 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stageName = "处理"): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/templates", {
     name: "事件模板",
     catalogConnectionId: catalogConnectionFor(desk.store),
     stages: [
       {
-        name: "处理",
+        name: stageName,
         kind: "agent",
         position: 0,
         modelCandidates: [{ provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null }],
