@@ -818,6 +818,7 @@ export class DeskStore {
       this.ensureWorkflowColumns();
       this.ensureColumn("tasks", "completed_at", "completed_at TEXT");
       this.db.exec(`
+        UPDATE tasks SET status = 'backlog' WHERE status = 'ready';
         UPDATE tasks SET completed_at = COALESCE((
           SELECT created_at FROM activity
           WHERE task_id = tasks.id AND kind = 'accepted' ORDER BY rowid DESC LIMIT 1

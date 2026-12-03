@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream, createWriteStream, openAsBlob } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
@@ -6,6 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
 import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools, tools } from "../cli/mcp-tools.js";
@@ -62,6 +64,76 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it.each(["human REST", "Admin REST", "Admin MCP"] as const)("rejects the retired task status through %s", async (surface) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const admin = await issueToken(desk, auth, "Status contract admin");
+    const projectId = await makeProject(desk, auth, "Task status contract", await connect(desk, auth));
+    const send = async (op: "list" | "create" | "update", status: string, taskId?: string) => {
+      const input = op === "list" ? { projectId, status } : op === "create" ? { projectId, title: "Task status cutover", status } : { status };
+      if (surface === "Admin MCP") {
+        const { body } = await rpc(desk, admin, 1, "tools/call", {
+          name: `${op}_${op === "list" ? "tasks" : "task"}`, arguments: { ...input, ...(taskId ? { taskId } : {}) },
+        });
+        const data = toolJson(body);
+        return { status: toolStatus(body), data, error: data };
+      }
+      const base = surface === "human REST" ? "/api/tasks" : "/api/agent/v1/tasks";
+      const uri = op === "list" ? `${base}?projectId=${projectId}&status=${status}` : taskId ? `${base}/${taskId}` : base;
+      const method = op === "list" ? "GET" : op === "create" ? "POST" : "PATCH";
+      const payload = op === "list" ? undefined : input;
+      const res = surface === "human REST" ? await humanJson(desk, auth, method, uri, payload) : await agentJson(desk, admin, method, uri, payload);
+      const data = await res.json();
+      return { status: res.status, data, error: data.error };
+    };
+
+    const created = await send("create", "backlog");
+    expect(created.data).toMatchObject({ task: { status: "backlog", workflowState: "idle" } });
+    const taskId = created.data.task!.id as string;
+    const before = desk.store.listTasks({ projectId });
+    const activity = desk.store.listActivity(taskId);
+    for (const op of ["list", "create", "update"] as const) {
+      expect.soft(await send(op, "ready", op === "update" ? taskId : undefined), op)
+        .toMatchObject({ status: 400, error: { code: "bad_status" } });
+    }
+    expect(desk.store.listTasks({ projectId })).toEqual(before);
+    expect(desk.store.listActivity(taskId)).toEqual(activity);
+    expect((await send("update", "in_progress", taskId)).data).toMatchObject({ task: { status: "in_progress" } });
+    expect((await send("update", "backlog", taskId)).data).toMatchObject({ task: { status: "backlog" } });
+    for (const status of ["", "backlog"]) {
+      expect((await send("list", status)).data).toMatchObject({ tasks: [{ id: taskId, status: "backlog" }] });
+    }
+    const res = await humanJson(desk, auth, "GET", "/api/projects");
+    const { projects } = await res.json();
+    expect(projects.find((p: { id: string }) => p.id === projectId)?.counts).toEqual({
+      backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0,
+    });
+  });
+
+  it("lists a new Backlog task in the worker CLI and promotes it when progress is reported", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const token = await issueToken(desk, auth, "CLI status check");
+    const project = await makeProject(desk, auth, "CLI status check", await connect(desk, auth));
+    const task = await makeTask(desk, auth, project, "CLI fixture", null);
+    const service = createServer(getRequestListener(desk.app.fetch)).listen(0, "127.0.0.1");
+    try {
+      await once(service, "listening");
+      const address = service.address();
+      if (!address || typeof address === "string") throw new Error("CLI fixture did not bind");
+      const env = { ...process.env, FOLIO_BASE_URL: `http://127.0.0.1:${address.port}`, FOLIO_TOKEN: token };
+      const cli = (...args: string[]) => promisify(execFile)(process.execPath, ["--import", "tsx", "cli/desk.ts", "tasks", ...args], { env });
+      expect((await cli("list")).stdout).toContain(`backlog\t${task}\tCLI fixture\t`);
+      await cli("progress", "--id", task, "--note", "Working on it", "--next", "Verify");
+      expect((await cli("list")).stdout).toBe(`in_progress\t${task}\tCLI fixture\tVerify\n`);
+      expect(desk.store.getTask(task)).toMatchObject({ status: "in_progress", workflow_state: "idle" });
+    } finally {
+      const closed = once(service, "close");
+      service.close();
+      await closed;
+    }
+  });
+
   it("streams attachments directly over HTTP without a Folio CLI or consumer site", async () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);

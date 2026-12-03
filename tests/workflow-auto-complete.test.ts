@@ -764,9 +764,9 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const edit = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { title: "更新标题", completedAt: "1900-01-01T00:00:00.000Z" });
     expect(edit.status).toBe(200);
     expect(await edit.json()).toMatchObject({ task: { title: "更新标题", completedAt: plainDone.updated_at } });
-    const reopen = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { status: "ready" });
+    const reopen = await json(desk, auth, "PATCH", `/api/tasks/${plain}`, { status: "backlog" });
     expect(reopen.status).toBe(200);
-    expect(await reopen.json()).toMatchObject({ task: { status: "ready", completedAt: null } });
+    expect(await reopen.json()).toMatchObject({ task: { status: "backlog", completedAt: null } });
 
     const connectionId = await connect(desk, auth);
     const flowProject = await makeProject(desk, auth, "历史", connectionId, 0);
@@ -1568,6 +1568,30 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
+  });
+
+  it("moves a running task with legacy Done status to Backlog when the destination is full", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const source = await makeProject(desk, auth, "来源", connection, 0);
+    const full = await makeProject(desk, auth, "满槽", connection, 1);
+    const template = await makeTemplate(desk, auth, [stage("开发", "agent_auto", 0)]);
+    const holder = await makeTask(desk, auth, full, "占槽", template);
+    const moved = await makeTask(desk, auth, source, "换项目", template);
+    for (const id of [holder, moved]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const running = desk.store.getTask(moved)!;
+    const oldRun = running.current_run_id!;
+    desk.store.updateTask(moved, { status: "done", project_id: full, updated_at: running.updated_at });
+    await desk.engine.noteProjectMove(moved, source, full);
+    expect(desk.store.getTask(moved)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
+    expect(desk.store.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }]);
+    const holderToken = bindRunToken(desk.store, desk.store.getTask(holder)!.current_run_id!);
+    expect((await agent(desk, holderToken, "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
+    expect(desk.store.getTask(moved)).toMatchObject({ status: "in_progress", workflow_state: "running", project_id: full });
+    expect(desk.store.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }, { attempt: 2, status: "running" }]);
   });
 
   it("keeps a human block when a full project queues the task until a person clears it", async () => {

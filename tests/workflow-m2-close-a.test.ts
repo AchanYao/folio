@@ -68,7 +68,7 @@ describe("workflow M2 close A", () => {
     const adminPatch = await desk.app.request(`http://localhost/api/agent/v1/tasks/${doneId}`, {
       method: "PATCH",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-      body: JSON.stringify({ status: "ready" }),
+      body: JSON.stringify({ status: "backlog" }),
     });
     expect(adminPatch.status).toBe(409);
     expect((await load(desk, auth, doneId)).task.workflowState).toBe("completed");

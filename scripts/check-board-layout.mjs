@@ -18,9 +18,9 @@ const sizes = [[1920, 1080], [2200, 1080], [1440, 900], [1280, 800], [1024, 800]
 const tolerance = 0.6; // Subpixel DOMRects versus integer CSSOM scroll dimensions.
 const preview = ["title", "next", "chip", "done_4", "done_5"].map((id) => `tsk_board_${id}`);
 const languages = [
-  { lang: "zh-CN", labels: ["待办", "可开始", "进行中", "受阻", "待验收", "已完成", "已关闭"],
+  { lang: "zh-CN", labels: ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"],
     history: "查看全部（还有 39 条）", board: "看板", list: "列表", project: "项目", status: "状态", back: "返回任务", searchResults: "在任务板查看 1 条" },
-  { lang: "en", labels: ["Backlog", "Ready", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
+  { lang: "en", labels: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
     history: "View all (39 more)", board: "Board", list: "List", project: "Project", status: "Status", back: "Back to tasks", searchResults: "View on task board (1)" },
 ];
 
@@ -30,7 +30,7 @@ for (const engine of ["chromium", "webkit"]) {
     try {
       for (const { lang, labels, history, board: boardLabel, list, project, status, back, searchResults } of languages) {
         for (const [width, height] of sizes) await t.test(`${lang} ${width}×${height}`, async (subtest) => {
-          const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN" });
+          const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN", colorScheme: "light" });
           try {
             page.setDefaultTimeout(5000);
             await page.goto(new URL("/tasks", base).href);
@@ -113,8 +113,9 @@ for (const engine of ["chromium", "webkit"]) {
             const g = geometry;
             subtest.diagnostic(`Done=44/5/39; board=${g.client}/${g.extent} x=${g.scrollLeft}; lanes=${g.columnWidths.join(",")} overflow=${g.columnOverflow.join(",")}; contentOverflow=${g.contentOverflow}; pageHeight=${g.pageHeight}; verticalScroll=${g.bottom}; historyTarget=${g.entryHeight}px`);
             assert.deepEqual(g.labels, labels);
-            assert.deepEqual(g.counts, [1, 0, 1, 0, 0, 5, 1]);
-            const gridMin = 7 * 200 + 6 * 8;
+            assert.deepEqual(g.counts, [1, 1, 0, 0, 5, 1]);
+            const gaps = (labels.length - 1) * 8;
+            const gridMin = labels.length * 200 + gaps;
             assert.equal(g.extent, stacked ? g.client : Math.max(gridMin, g.client), "board width must come from lanes, not card text");
             assert.ok(g.columnOverflow.every((value) => value <= 0), "no lane scrolls horizontally");
             assert.ok(g.contentOverflow <= 0, "main content does not scroll horizontally");
@@ -129,7 +130,7 @@ for (const engine of ["chromium", "webkit"]) {
               assert.ok(g.columnWidths.every((value) => Math.abs(value - g.client) <= tolerance));
               assert.ok(g.columnTops.every((top, index, tops) => index === 0 || top > tops[index - 1]));
             } else {
-              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - 48) / 7)) <= tolerance));
+              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - gaps) / labels.length)) <= tolerance));
               assert.ok(g.columnTops.every((top) => top === g.columnTops[0]));
               if (width >= 1920) {
                 assert.equal(g.wrapWidth, 1600);
@@ -143,10 +144,39 @@ for (const engine of ["chromium", "webkit"]) {
             if (width <= 960) await entry.scrollIntoViewIfNeeded();
             if (screenshots) await page.screenshot({ path: path.join(screenshots, `board-${engine}-${lang}-${width}.png`) });
             if ([1920, 1280, 768, 390, 375].includes(width)) {
+              const english = lang === "en";
               const projectFilter = page.getByRole("combobox", { name: project, exact: true });
               const statusFilter = page.getByRole("combobox", { name: status, exact: true });
               const search = page.locator("input.search");
               const listMode = page.getByRole("button", { name: list, exact: true });
+              const boardMode = page.getByRole("button", { name: boardLabel, exact: true });
+              const backlog = page.locator('[data-task-id="tsk_board_backlog"]');
+              const root = page.locator("html");
+              for (const theme of ["light", "dark"]) {
+                if (theme === "dark") await page.getByRole("button", { name: english ? "Switch to dark mode" : "切换到深色模式", exact: true }).click();
+                assert.equal(await root.getAttribute("data-theme"), theme);
+                assert.deepEqual(await board.locator(".column").evaluateAll((lanes) => lanes.map((lane) => lane.getAttribute("aria-label"))), labels);
+                assert.deepEqual((await statusFilter.locator("option").allTextContents()).slice(1), labels);
+                if (theme === "dark" && screenshots) {
+                  await board.scrollIntoViewIfNeeded();
+                  await page.screenshot({ path: path.join(screenshots, `board-${engine}-${lang}-${width}-dark.png`) });
+                }
+                await listMode.click();
+                await backlog.waitFor();
+                assert.equal(await backlog.locator(".chip").first().textContent(), labels[0]);
+                await backlog.click();
+                await page.getByRole("tab", { name: english ? "Properties" : "属性", exact: true }).click();
+                await page.getByRole("button", { name: english ? "Edit properties" : "编辑属性", exact: true }).click();
+                const edit = page.locator('select[name="status"]');
+                await edit.waitFor();
+                assert.equal(await edit.inputValue(), "backlog");
+                assert.deepEqual(await edit.locator("option").allTextContents(), labels.slice(0, 4));
+                await page.getByRole("button", { name: english ? "Cancel" : "取消", exact: true }).click();
+                await page.getByRole("button", { name: back, exact: true }).click();
+                await boardMode.click();
+                await entry.waitFor();
+              }
+              await page.getByRole("button", { name: english ? "Switch to light mode" : "切换到明亮模式", exact: true }).click();
               const oldTitle = "旧任务 · HistoryNeedle";
               const oldRow = page.locator('.list tr[data-task-id="tsk_board_last"]');
               const oldCard = board.locator('[data-task-id="tsk_board_last"]');
@@ -190,7 +220,10 @@ for (const engine of ["chromium", "webkit"]) {
                 await page.getByRole("button", { name: boardLabel, exact: true }).click();
                 await entry.waitFor();
                 assert.equal(await oldCard.count(), 0);
-                await page.getByRole("button", { name: lang === "en" ? "Overview" : "总览", exact: true }).click();
+                await page.getByRole("button", { name: english ? "Overview" : "总览", exact: true }).click();
+                const row = page.locator(".project-table tbody tr").filter({ hasText: "Board Layout Preview" });
+                await row.waitFor();
+                assert.deepEqual((await row.locator("td").allTextContents()).slice(3, 5), [`${labels[1]} 1`, `${labels[3]} 0`]);
                 await search.fill("HistoryNeedle");
                 const hit = page.getByRole("option", { name: new RegExp(oldTitle) });
                 await hit.click();
