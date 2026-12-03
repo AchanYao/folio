@@ -1,5 +1,10 @@
 import { afterEach, expect, it } from "vitest";
+import path from "node:path";
+import { createApp } from "../server/app.js";
+import { errorBody, requestLanguage } from "../server/i18n.js";
 import type { OpenedDesk } from "../server/open.js";
+import { createAttachmentStorage } from "../server/storage/attachments.js";
+import { allowedRequestHosts } from "../server/url.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
 let desk: (OpenedDesk & { root: string }) | undefined;
@@ -8,6 +13,81 @@ afterEach(async () => {
   await desk.close();
   await cleanup(desk.root);
   desk = undefined;
+});
+
+it("negotiates the unbuilt Web entry without changing API language negotiation", async () => {
+  desk = await boot();
+  const app = createApp({ ...desk, demo: false, dataDirName: "desk", sdkVersion: "test", sdkPin: "test",
+    allowedHosts: allowedRequestHosts(undefined), storage: createAttachmentStorage({}, desk.dataDir), paseoWebBaseUrl: "http://localhost",
+    serveClient: true, clientDir: path.join(desk.root, "missing-client"),
+  });
+  const english = "The front end has not been built. Run npm run build first, or use npm run dev.";
+  const chinese = "还没有构建前端。先运行 npm run build，或用 npm run dev。";
+  for (const [preferences, language, copy] of [
+    ["en-US,en;q=0.9", "en", english], ["zh-CN,zh;q=0.9", "zh-CN", chinese],
+    ["fr-FR,zh-TW;q=0.8", "zh-CN", chinese], ["de,ja", "en", english], [undefined, "en", english],
+    ["en;q=0.5,zh;q=0.8", "zh-CN", chinese], ["zh;q=0,en;q=0.5", "en", english],
+    ["zh;q=0.5,en;q=0.5", "zh-CN", chinese], ["en;q=0.5,zh;q=0.5", "en", english],
+    ["zh;q=NaN,en;q=0.5", "en", english], ["zh;q=1.5,en;q=0.5", "en", english],
+    ["zh;q=0x1,en;q=0.5", "en", english], ["zh;q=1e0,en;q=0.5", "en", english],
+    ["zh;q,en;q=0.5", "en", english], ["en;q=0.5000,zh;q=0.4", "zh-CN", chinese],
+  ] as const) {
+    const headers = new Headers({ "x-folio-language": language === "en" ? "zh-CN" : "en" });
+    if (preferences) headers.set("Accept-Language", preferences);
+    const response = await app.request("http://localhost/", { headers });
+    expect(response.status, preferences).toBe(503);
+    expect(response.headers.get("content-type")).toMatch(/^text\/plain\b/);
+    expect.soft(response.headers.get("content-language"), preferences).toBe(language);
+    expect(response.headers.get("vary")).toBe("Accept-Language");
+    expect.soft(await response.text(), preferences).toBe(copy);
+  }
+  const response = await app.request("http://localhost/api/auth/login", {
+    method: "POST", headers: { "content-type": "application/json", "accept-language": "en-US", origin: "http://localhost" },
+    body: JSON.stringify({ passphrase: "incorrect preview passphrase" }),
+  });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ error: { code: "bad_passphrase", message: "口令不对。", hint: "口令写在数据目录的 owner-passphrase.txt，只放在本机。" } });
+});
+
+it("localizes project defaults and MCP-injection validation on creation and update", async () => {
+  const opened = desk = await boot();
+  const auth = await login(opened.app, opened.passphrase);
+  async function send(method: string, url: string, body: unknown, language?: string) {
+    return opened.app.request(`http://localhost/api/${url}`, authed(auth, {
+      method, body: JSON.stringify(body), headers: language ? { "x-folio-language": language } : undefined,
+    }));
+  }
+  const projectResponse = await send("POST", "projects", { name: "Preview" });
+  expect(projectResponse.status).toBe(201);
+  const { project } = await projectResponse.json() as { project: { id: string } };
+  const connectionResponse = await send("POST", "connections", { name: "Preview host", url: "ws://localhost:6767/ws" });
+  expect(connectionResponse.status).toBe(201);
+  const { connection } = await connectionResponse.json() as { connection: { id: string } };
+  for (const [route, id, fields, label, zh, en] of [
+    ["projects", project.id, { name: "Preview" }, "defaultTemplateId", "默认模板需要是文字。", "Default template must be a string."],
+    ["projects", project.id, { name: "Preview" }, "defaultConnectionId", "默认连接需要是文字。", "Default connection must be a string."],
+    ["connections", connection.id, { name: "Preview host", url: "ws://localhost:6767/ws" }, "injectFolioMcp", "injectFolioMcp需要是布尔值。", "Folio MCP injection must be true or false."],
+  ] as const) {
+    for (const [method, url] of [["POST", route], ["PATCH", `${route}/${id}`]] as const) {
+      for (const language of ["en", "zh-CN", undefined]) {
+        const response = await send(method, url, { ...fields, [label]: 123 }, language);
+        expect(response.status, `${method} ${label} ${language}`).toBe(400);
+        expect(await response.json()).toEqual({ error: {
+          code: "bad_field", message: language === "en" ? en : zh,
+          ...(language ? { translations: { "zh-CN": { message: zh }, en: { message: en } } } : {}),
+        } });
+      }
+    }
+  }
+});
+
+it.each(["en", "zh-CN", undefined])("translates the local attachment storage error (%s)", (language) => {
+  const input = { code: "storage_write_failed", message: "无法保存附件。" };
+  const en = "Could not save the attachment.";
+  expect(errorBody(input, requestLanguage(language))).toEqual({
+    ...input, message: language === "en" ? en : input.message,
+    ...(language ? { translations: { "zh-CN": { message: input.message }, en: { message: en } } } : {}),
+  });
 });
 
 it("localizes login errors only from the Folio language header", async () => {

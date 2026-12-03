@@ -8,6 +8,7 @@ import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
+import { message } from "@/lib/messages";
 
 const PRESETS = ["generic", "github", "jira", "chat_digest", "ticket"];
 
@@ -102,7 +103,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
       if (saved.webhookSecret) setReveal({ url: hookUrl(saved.source.id), secret: saved.webhookSecret });
       setSelectedId(saved.source.id);
       setEditing(false);
-      if (!saved.webhookSecret) notify("事件源已保存");
+      if (!saved.webhookSecret) notify(message("eventSourceSaved"));
       await load();
     } catch (err) {
       setError(explainError(err));
@@ -135,7 +136,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
     try {
       await api.request(`/api/event-sources/${draft.id}`, { method: "DELETE" });
       setEditing(false);
-      notify("事件源已删除");
+      notify(message("eventSourceDeleted"));
       await load();
     } catch (err) {
       setError(explainError(err));
@@ -258,8 +259,8 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
         projects={projects}
         templates={templates}
         onToggle={() => setTesting((value) => !value)}
-        onResult={(note) => {
-          notify(`投递结果：${note}`);
+        onResult={(status, taskId) => {
+          notify(taskId ? message("eventDeliveryResultWithTask", status, taskId) : message("eventDeliveryResult", status));
           setTesting(false);
           load().catch((err: unknown) => setError(explainError(err)));
         }}
@@ -328,7 +329,7 @@ function IngestForm({
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
   onToggle: () => void;
-  onResult: (note: string) => void;
+  onResult: (status: string, taskId?: string) => void;
   onRefreshLog: () => Promise<void>;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -390,7 +391,7 @@ function IngestForm({
         method: "POST",
         body: JSON.stringify(body),
       });
-      onResult(`${result.status}${result.task ? ` · 任务 ${result.task.id}` : ""}`);
+      onResult(result.status, result.task?.id);
     } catch (err) {
       setError(explainError(err));
       try {

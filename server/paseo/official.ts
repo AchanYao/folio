@@ -1,6 +1,7 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
+import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import {
@@ -522,7 +523,7 @@ export class OfficialSession implements DeskSession {
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions> {
-    if (!this.daemon) throw new Error("这条连接不能读取分支。");
+    if (!this.daemon) throw new HttpError(502, "paseo_unavailable", "这条连接不能读取分支。");
     const payload = await this.daemon.getBranchSuggestions({ cwd: options.cwd, limit: options.limit });
     return {
       branches: payload.branches,

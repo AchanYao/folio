@@ -7,6 +7,7 @@ import type { LinkRelation, LinkStageDto, TaskDto, TaskLinkDto } from "@shared/t
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
+import { quoteTitle } from "@/lib/format";
 import { errorText, linkLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
 
 type NewLinkRelation = LinkRelation | "blocks_incoming";
@@ -39,7 +40,7 @@ export function LinksPanel({
   const [error, setError] = useState<DisplayText | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [query, setQuery] = useState("");
-  const projectOptions = [...new Map(tasks.map((item) => [item.projectId, item.projectName])).entries()].sort((left, right) => left[1].localeCompare(right[1], "zh"));
+  const projectOptions = [...new Map(tasks.map((item) => [item.projectId, item.projectName])).entries()].sort((left, right) => left[1].localeCompare(right[1], language));
   const incoming = relation === "blocks_incoming";
   const blocking = incoming || relation === "blocks";
   const selectedLookup = incoming && lookup?.target === target ? lookup : null;
@@ -145,7 +146,7 @@ export function LinksPanel({
             <button type="button" className="row-title linkish break" onClick={() => onOpen(link.peer.id)}>{link.peer.title || link.peer.id}</button>
             {unlockText ? <div className="tiny">{unlockText}</div> : null}
             {!outgoing && link.relation === "blocks" && closedUpstreamIds.includes(link.peer.id)
-              && <p className="note">{t("upstreamClosedHelp", link.peer.title)}</p>}
+              && <p className="note">{t("upstreamClosedHelp", quoteTitle(link.peer.title, language))}</p>}
             <div className="detail-actions">
               <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
                   <option value="relates_to">{t("related")}</option>

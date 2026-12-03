@@ -8,7 +8,7 @@ import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, Artifac
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
-import { formatWhen, newIdempotencyKey } from "@/lib/format";
+import { formatWhen, newIdempotencyKey, quoteTitle } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
 import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "./detail/acceptance";
@@ -351,7 +351,7 @@ export function TaskDetail({
             {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
             <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
               {task.workflowState === "waiting_dependencies" && closedUpstreams.length
-                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => language === "en" ? `“${title}”` : `「${title}」`).join(language === "en" ? ", " : "、"))
+                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
                 : action.detail}
             </p>
             {mcpDisabled && <p>{t("finalAgentMcpDisabled")}</p>}

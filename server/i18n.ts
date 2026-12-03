@@ -24,6 +24,28 @@ export function requestLanguage(headerValue: string | undefined): RequestLanguag
   return LEGACY_LANGUAGE;
 }
 
+/** For the initial Web document only; the human API uses requestLanguage. */
+export function browserLanguage(acceptLanguage: string | undefined): FolioLanguage {
+  let language: FolioLanguage = "en";
+  let bestWeight = 0;
+  for (const entry of (acceptLanguage ?? "").split(",")) {
+    const [tag = "", ...parameters] = entry.split(";");
+    const primary = tag.trim().split("-", 1)[0]?.toLowerCase();
+    if (primary !== "zh" && primary !== "en") continue;
+    const quality = parameters.map((part) => part.trim()).find((part) => /^q(?:\s*=|$)/i.test(part));
+    // HTTP qvalues are decimal with at most three fractional digits, unlike Number's input grammar.
+    const qvalue = quality?.match(/^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/i)?.[1];
+    if (quality !== undefined && qvalue === undefined) continue;
+    const weight = qvalue === undefined ? 1 : Number(qvalue);
+    if (weight > bestWeight) {
+      language = primary === "zh" ? "zh-CN" : "en";
+      bestWeight = weight;
+      if (weight === 1) break;
+    }
+  }
+  return language;
+}
+
 export function errorBody(
   input: { code: string; message: string; hint?: string; englishMessage?: string },
   request: RequestLanguage,
@@ -63,6 +85,7 @@ function lookup(table: Record<string, string>, key: string): string | undefined 
 
 const FIELD_LABEL_EN: Record<string, string> = {
   "Webhook 密钥": "Webhook secret",
+  injectFolioMcp: "Folio MCP injection",
   "下一步": "Next action",
   "事件源名称": "Event source name",
   "交付摘要": "Delivery summary",
@@ -113,7 +136,9 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "项目名": "Project name",
   "验收人": "Reviewer",
   "验收标准": "Acceptance criteria",
+  "默认模板": "Default template",
   "默认目录": "Default directory",
+  "默认连接": "Default connection",
 };
 
 function labelEn(label: string): string {
@@ -167,6 +192,8 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "缺少有效的验收清单版本，请刷新后重试。": "Refresh to get the current acceptance checklist, then try again.",
   "验收清单已更新。本次勾选未保存，请重新核对。": "The acceptance checklist has changed. Your check was not saved; review the refreshed checklist.",
   "验收项不存在，可能已被编辑。请刷新后重试。": "This acceptance item no longer exists. Refresh and try again.",
+  "这条连接不能读取分支。": "This connection cannot read branches.",
+  "无法保存附件。": "Could not save the attachment.",
   "任务已关闭。": "The task is already closed.",
   "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
   "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",

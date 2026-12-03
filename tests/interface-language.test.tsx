@@ -1,14 +1,19 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { translate } from "../client/src/lib/messages.js";
+import { WorktreeBaseField } from "../client/src/components/worktree-base-field.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { FilesPanel } from "../client/src/views/detail/files.js";
 import { LinksPanel } from "../client/src/views/detail/links.js";
-import { TASK_STATUSES, type AttachmentDto } from "../shared/types.js";
+import { TASK_STATUSES, type AttachmentDto, type TaskLinkDto } from "../shared/types.js";
 
 let root: Root | undefined;
 
@@ -50,10 +55,10 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
-  localStorage.clear();
   api.csrf = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 it.each([
@@ -107,6 +112,89 @@ it("ignores an unsupported saved value and uses navigator.language if languages 
 });
 
 it.each([
+  [["en-US"], "zh-CN", null, "en"],
+  [["zh-CN"], "zh-CN", "en", "en"],
+  [["en-US"], "en-US", "zh-CN", "zh-CN"],
+  [["fr-FR", "zh-TW", "en-US"], "fr-FR", "zh-TW", "zh-CN"],
+  [[], "en-GB", "zh-TW", "en"],
+  [["fr", "ja"], "ja", null, "en"],
+  [["zh-Hans"], "en-US", "throws", "zh-CN"],
+  [["en-US"], "zh-CN", "throws", "en"],
+] as const)("sets the first-frame lang (browser %j, fallback %s, stored %s)", async (languages, fallback, saved, expected) => {
+  const html = readFileSync(path.resolve(import.meta.dirname, "../client/index.html"), "utf8");
+  const rootBeforeReact = { lang: html.match(/<html lang="([^"]+)"/)?.[1], dataset: {}, style: {} };
+  const getItem = (key: string) => {
+    if (saved === "throws") throw new Error("storage unavailable");
+    return key === "folio.interface-language" ? saved : null;
+  };
+  for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    runInNewContext(script!, {
+      document: { documentElement: rootBeforeReact }, localStorage: { getItem },
+      navigator: { languages, language: fallback }, window: {},
+    });
+  }
+  if (saved === "throws") vi.stubGlobal("localStorage", { getItem });
+  else if (saved) localStorage.setItem("folio.interface-language", saved);
+  vi.spyOn(navigator, "language", "get").mockReturnValue(fallback);
+  await mount([...languages]);
+  expect(rootBeforeReact.lang).toBe(expected);
+  expect(document.documentElement.lang).toBe(expected);
+});
+
+it("updates the displayed worktree branch error without re-requesting it", async () => {
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetch = vi.fn(async () => Response.json({ error: {
+    code: "paseo_unavailable", message: "This connection cannot read branches.", translations: {
+      en: { message: "This connection cannot read branches." }, "zh-CN": { message: "这条连接不能读取分支。" },
+    },
+  } }, { status: 502 }));
+  vi.stubGlobal("fetch", fetch);
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<LanguageProvider><LanguageSelect />
+    <WorktreeBaseField connectionId="host" cwd="/project" value="" onChange={() => {}} />
+  </LanguageProvider>));
+  expect(host.querySelector(".note.bad")?.textContent).toBe("This connection cannot read branches.");
+  await choose(host, "zh-CN");
+  expect(host.querySelector(".note.bad")?.textContent).toBe("这条连接不能读取分支。");
+  await choose(host, "en");
+  expect(host.querySelector(".note.bad")?.textContent).toBe("This connection cannot read branches.");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([[0, "attachments", "tasks"], [1, "attachment", "task"], [2, "attachments", "tasks"]] as const)(
+  "uses English singular forms only at one (%d)", (count, attachments, tasks) => {
+    expect.soft(translate("en", "attachmentsUploaded", count)).toBe(`Uploaded ${count} ${attachments}`);
+    expect(translate("en", "deleteProjectPrompt", "原文", "prj_a", count)).toBe(
+      `Delete “原文” (ID: prj_a) and its ${count} ${tasks}? Workflow templates and host connections will be kept.`,
+    );
+  },
+);
+
+it("sorts the project filter and quotes the closed upstream title in the current locale", async () => {
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const peer = { id: "upstream", title: "原文 Upstream", projectId: "zh", projectName: "北京", status: "closed", currentStageName: null, workflowState: "idle" } as const;
+  const link: TaskLinkDto = {
+    id: "link", sourceTaskId: peer.id, targetTaskId: "current", relation: "blocks", peer, unlockStageId: null,
+    unlockStageName: null, createdBy: "Owner", createdAt: "2026-01-01",
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ tasks: [peer, { ...peer, id: "other", projectId: "en", projectName: "Zebra" }] }));
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<LanguageProvider><LanguageSelect />
+    <LinksPanel taskId="current" links={[link]} closedUpstreamIds={[peer.id]} stages={[]} onOpen={() => {}} onChanged={async () => {}} />
+  </LanguageProvider>));
+  const options = (label: string) => Array.from(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.options).slice(1).map((option) => option.text);
+  expect.soft(options("Filter by project")).toEqual(["Zebra", "北京"]);
+  expect.soft(host.querySelector(".file-row .note")?.textContent).toContain("“原文 Upstream”");
+  await choose(host, "zh-CN");
+  expect(options("按项目筛选")).toEqual(["北京", "Zebra"]);
+  expect(host.querySelector(".file-row .note")?.textContent).toContain("「原文 Upstream」");
+});
+
+it.each([
   ["zh-CN", "新建项目", "编辑", "新建任务", "0 表示不限制", "请输入 0 到 100 之间的整数。", "没有人工门禁时，最后一段交付后直接完成。"],
   ["en", "New project", "Edit", "New task", "0 means unlimited", "Enter a whole number from 0 to 100.", "Without a human gate, final delivery completes the task."],
 ])("keeps project and task instructions next to the relevant controls (%s)", async (language, newProject, edit, newTask, concurrencyHint, numberError, taskHint) => {
@@ -137,6 +225,7 @@ it.each([
   for (const [label, area] of [[newProject, ".topbar"], [edit, "#overview-projects"]]) {
     await open(label, area);
     expect(dialog().hasAttribute("aria-describedby")).toBe(false);
+    expect(dialog().hasAttribute("lang")).toBe(false);
     const concurrency = dialog().querySelector<HTMLInputElement>('input[name="maxConcurrency"]')!;
     expect(concurrency.nextElementSibling?.textContent).toBe(concurrencyHint);
     expect(document.getElementById(concurrency.getAttribute("aria-describedby") ?? "")?.textContent).toBe(concurrencyHint);

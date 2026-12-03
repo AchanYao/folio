@@ -1,8 +1,29 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      // Resolve before first paint; keep the rules in sync with src/lib/language.tsx.
+      (() => {
+        let saved;
+        try { saved = localStorage.getItem("folio.interface-language"); } catch { /* Storage is optional. */ }
+        const root = document.documentElement;
+        if (saved === "zh-CN" || saved === "en") {
+          root.lang = saved;
+          return;
+        }
+        const preferences = navigator.languages.length ? navigator.languages : [navigator.language];
+        for (const preference of preferences) {
+          const primary = preference.split("-", 1)[0].toLowerCase();
+          if (primary === "zh" || primary === "en") {
+            root.lang = primary === "zh" ? "zh-CN" : "en";
+            return;
+          }
+        }
+        root.lang = "en";
+      })();
+    </script>
     <script>
       // Resolve before first paint; keep the rules in sync with src/lib/theme.tsx.
       (() => {

@@ -375,7 +375,7 @@ const messages = {
   deleteProject: ["删除项目", "Delete project"],
   editProject: ["编辑项目", "Edit project"],
   projectDeleted: ["项目已删除", "Project deleted"],
-  deleteProjectPrompt: ["即将删除项目「{0}」（ID：{1}），共包含 {2} 个任务。流程模板和宿主机连接不会被删掉。", "Delete “{0}” (ID: {1}) and its {2} tasks? Workflow templates and host connections will be kept."],
+  deleteProjectPrompt: ["即将删除项目「{0}」（ID：{1}），共包含 {2} 个任务。流程模板和宿主机连接不会被删掉。", "Delete “{0}” (ID: {1}) and its {2} tasks? Workflow templates and host connections will be kept.", "Delete “{0}” (ID: {1}) and its {2} task? Workflow templates and host connections will be kept.", 2],
   deleting: ["正在删除…", "Deleting…"],
   confirmProjectDeletion: ["确认删除项目", "Confirm project deletion"],
   deletingAProjectAlsoDeletes: ["删除项目会同时删除它名下的全部任务、运行历史、评论和附件，且无法撤销。", "Deleting a project also deletes all of its tasks, run history, comments, and attachments. This cannot be undone."],
@@ -546,7 +546,7 @@ const messages = {
   returnForChanges: ["退回", "Return for changes"],
   explainWhatIsStillMissing: ["退回时要写明还差什么", "Explain what is still missing"],
   fileTooLarge: ["{0} 超过 25MB，没有上传。", "{0} exceeds 25 MB and was not uploaded."],
-  attachmentsUploaded: ["已上传 {0} 个附件", "Uploaded {0} attachments"],
+  attachmentsUploaded: ["已上传 {0} 个附件", "Uploaded {0} attachments", "Uploaded {0} attachment"],
   attachmentDeleted: ["附件已删除", "Attachment deleted"],
   linkedArtifactAdded: ["外链产物已添加", "Linked artifact added"],
   theAttachmentRequestDidNot: ["附件请求失败，请重试。", "Attachment request failed. Please retry."],
@@ -688,6 +688,19 @@ const messages = {
   wholeNumberInRange: ["请输入 {0} 到 {1} 之间的整数。", "Enter a whole number from {0} to {1}."],
   copiedToClipboard: ["已复制到剪贴板", "Copied to clipboard"],
   couldNotCopySelectAnd: ["未能复制，请手动选择并复制原文", "Could not copy. Select and copy the original text manually."],
+  standardTemplateReady: ["标准研发模板已就绪", "Standard development template is ready"],
+  templateSaved: ["模板已保存", "Template saved"],
+  templateCreated: ["模板已创建", "Template created"],
+  templateDeleted: ["模板已删除", "Template deleted"],
+  eventSourceSaved: ["事件源已保存", "Event source saved"],
+  eventSourceDeleted: ["事件源已删除", "Event source deleted"],
+  eventDeliveryResult: ["投递结果：{0}", "Delivery result: {0}"],
+  eventDeliveryResultWithTask: ["投递结果：{0} · 任务 {1}", "Delivery result: {0} · Task {1}"],
+  scheduleSaved: ["定时任务已保存", "Schedule saved"],
+  schedulePaused: ["已暂停。", "Schedule paused."],
+  scheduleResumed: ["已恢复。", "Schedule resumed."],
+  scheduleDeleted: ["已删除。", "Schedule deleted."],
+  scheduleRunTriggered: ["已触发立即运行。", "Run triggered."],
   notSpecifiedUsePaseoDefault: ["不指定（沿用 Paseo 默认）", "Not specified (use Paseo default)"],
   missingBranchOption: ["{0}（当前仓库列表里没有这根分支）", "{0} (branch not found in the current repository list)"],
   worktreeBaseBranch: ["worktree 基线分支", "Worktree base branch"],
@@ -718,13 +731,13 @@ const messages = {
   requestFailed: ["请求失败", "Request failed"],
   uploadDidNotComplete: ["上传中断，请重试", "Upload interrupted. Please retry."],
   uploadFailed: ["上传失败", "Upload failed"],
-} satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string]>;
+} satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string, countIndex?: number]>;
 
 export type MessageKey = keyof typeof messages;
 
 export function translate(language: Language, key: MessageKey, ...values: unknown[]): string {
-  const [zhCN, en, enSingular] = messages[key];
-  const pattern = language === "en" ? (values[0] === 1 ? enSingular ?? en : en) : zhCN;
+  const [zhCN, en, enSingular, countIndex = 0] = messages[key];
+  const pattern = language === "en" ? (values[countIndex] === 1 ? enSingular ?? en : en) : zhCN;
   return values.length ? pattern.replace(/\{(\d+)\}/g, (_, index: string) => String(values[Number(index)])) : pattern;
 }
 
