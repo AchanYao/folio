@@ -1171,7 +1171,7 @@ export class WorkflowEngine {
     const needsSlot = !human && !delay;
     const full = needsSlot && project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     if (full && queueWithoutRun) {
-      const queued = task.status === "done" ? "ready" : task.status;
+      const queued = task.status === "done" ? "backlog" : task.status;
       this.store.updateTask(task.id, {
         workflow_state: "waiting_slot",
         status: queued,
@@ -1223,7 +1223,7 @@ export class WorkflowEngine {
     };
     this.store.insertStageRun(run);
     this.store.updateTaskStage(stage.id, { status: "active", updated_at: now });
-    const queuedStatus = task.status === "done" ? "ready" : "in_progress";
+    const queuedStatus = task.status === "done" ? "backlog" : "in_progress";
     const progressed = delay ? "in_progress" as const : human ? "awaiting_review" as const : full ? queuedStatus : "in_progress" as const;
     this.store.updateTask(task.id, {
       current_stage_id: stage.id,
@@ -3231,7 +3231,7 @@ export class WorkflowEngine {
       })
       .join("、");
     const held = this.humanBlockHeld(task);
-    const waitingStatus = task.status === "done" ? "ready" : held ? "blocked" : stageId ? "in_progress" : task.status;
+    const waitingStatus = task.status === "done" ? "backlog" : held ? "blocked" : stageId ? "in_progress" : task.status;
     this.store.updateTask(task.id, {
       workflow_state: "waiting_dependencies",
       status: waitingStatus,
@@ -3346,7 +3346,7 @@ export class WorkflowEngine {
       const humanHeld = this.humanBlockHeld(fresh);
       this.store.updateTask(task.id, {
         workflow_state: "waiting_slot",
-        status: fresh.status === "done" ? "ready" : humanHeld ? "blocked" : "in_progress",
+        status: fresh.status === "done" ? "backlog" : humanHeld ? "blocked" : "in_progress",
         current_run_id: null,
         updated_at: now,
       });

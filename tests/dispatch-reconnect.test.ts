@@ -206,7 +206,7 @@ async function prepare(desk: Awaited<ReturnType<typeof boot>>) {
       title: "修一个边界",
       description: "看幂等",
       acceptanceCriteria: "人验收",
-      status: "ready",
+      status: "backlog",
     }),
   })));
   const connection = await json<{ connection: { id: string } }>(desk.app.request("http://localhost/api/connections", authed(auth, {

@@ -726,7 +726,7 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   expect(store.getTask(closed.id)?.status).toBe("closed");
   const otherIds: string[] = [];
   if (mixed) {
-    for (const status of ["backlog", "ready"] as const) {
+    for (const status of ["backlog", "in_progress"] as const) {
       const { task } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: `Other ${status}`, status });
       otherIds.push(task.id);
     }
@@ -783,14 +783,15 @@ it("accepts an unstaged task from the inbox and saves only its new title without
 
   await click(() => button("编辑属性"));
   expect(state().selectedOptions[0]?.disabled).toBe(true);
+  expect([...state().options].map(({ value }) => value)).toEqual(["done", "backlog", "in_progress", "blocked", "awaiting_review"]);
   await act(async () => {
-    state().value = "ready";
+    state().value = "backlog";
     state().dispatchEvent(new Event("change", { bubbles: true }));
   });
   await click(() => button("保存修改"));
-  await until(() => expect(requests.filter((request) => request.method === "PATCH" && request.pathname === path).at(-1)).toMatchObject({ status: 200, body: { status: "ready" } }));
-  expect(store.getTask(plain.id)).toMatchObject({ title, status: "ready" });
-  await until(() => expect(document.querySelector(".detail [data-kind='ready']")).not.toBeNull());
+  await until(() => expect(requests.filter((request) => request.method === "PATCH" && request.pathname === path).at(-1)).toMatchObject({ status: 200, body: { status: "backlog" } }));
+  expect(store.getTask(plain.id)).toMatchObject({ title, status: "backlog" });
+  await until(() => expect(document.querySelector(".detail [data-kind='backlog']")).not.toBeNull());
   await click(() => button("编辑属性"));
   expect(state().querySelector("option[value='done']")).toBeNull();
 });

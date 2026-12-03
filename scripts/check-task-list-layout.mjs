@@ -14,8 +14,8 @@ assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loop
 const playwright = await import(path.resolve(playwrightModule, "index.mjs"));
 const sizes = [[1920, 1080], [1280, 800], [1024, 768], [961, 800], [960, 800], [768, 1024], [390, 844], [375, 812]];
 const labels = {
-  "zh-CN": ["待办", "可开始", "进行中", "受阻", "待验收", "已完成", "已关闭"],
-  en: ["Backlog", "Ready", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
+  "zh-CN": ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"],
+  en: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
 };
 
 for (const engine of ["chromium", "webkit"]) {
@@ -76,7 +76,7 @@ for (const engine of ["chromium", "webkit"]) {
               };
             });
             const seen = new Set(layout.status.map(({ text }) => text));
-            assert.deepEqual(seen, new Set(statuses), "fixture covers all seven localized statuses");
+            assert.deepEqual(seen, new Set(statuses), "fixture covers all six localized statuses");
             subtest.diagnostic(`status=${layout.status.map(({ text, lines }) => `${text}:${lines}`).join(", ")}; ` +
               `scroll/client root=${layout.viewport.join("/")} wrap=${layout.wrapper.join("/")}; ` +
               `text lines title=${layout.title} marks=${layout.marks.map(({ lines }) => lines).join("/")} next=${layout.next}`);

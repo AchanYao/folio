@@ -216,9 +216,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (workflowState !== undefined && !isWorkflowState(workflowState)) {
       throw new HttpError(400, "bad_workflow_state", "无效的流程状态。");
     }
+    const status = empty(c.req.query("status"));
+    if (status && !isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
     const tasks = opts.store.listTasks({
       projectId: empty(c.req.query("projectId")),
-      status: empty(c.req.query("status")),
+      status,
       workflowState,
       q: empty(c.req.query("q")),
     });
