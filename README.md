@@ -194,7 +194,7 @@ Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json`
 | Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |
 | Passphrase | Fixed `demo-owner` | `owner-passphrase.txt`, one per machine |
 | Page | Red bar, empty agent catalog | No red bar |
-| Daemon | Not connected, and no invented sessions | Your own Paseo. This repository was not developed against your daemon |
+| Daemon | Not connected, and no invented sessions | Connects to your own Paseo daemon |
 
 The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.17.1`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
 
@@ -214,6 +214,8 @@ Connect your own daemon:
    - Execution: `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes 「执行未确认」. That is not a healthy heartbeat
 
 The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.17.1` succeeded. It does not mean your installed Paseo version was checked.
+
+Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. If the SDK reports a missing capability or asks you to update the host, the page includes an excerpt of the original SDK error with sensitive values redacted.
 
 After a disconnect, the SDK `reconnect.enabled` path reconnects and then lists the catalog again. A waited turn that lost its result is recorded as 「结果未知」 and is not sent again. On process restart, an unconfirmed dispatch becomes unknown the same way.
 
@@ -285,8 +287,6 @@ The older attach-and-dispatch path, for a task with no workflow:
 
 Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. You can still add a follow-up comment. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
 
-Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
-
 ## How agents report
 
 In **Hosts → Tokens**, enter a name to issue a client token (`desk_`). That name is used to sign the client's actions. The full token is shown only once; revoke it individually if it is lost or no longer trusted.
@@ -311,7 +311,7 @@ The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage t
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 ```
 
-Stage execution uses a one-time `folio_run_` token against HTTP MCP. Management uses a `desk_` admin token against the same `POST /api/agent/v1/mcp`. That does not mean some external product is already wired up.
+When Folio MCP injection is enabled for the host, Folio configures the stage Agent to use HTTP MCP with a one-time `folio_run_` token. External clients are not connected by default; for management, configure the client to use a `desk_` admin token against the same `POST /api/agent/v1/mcp` endpoint.
 
 A newly created stage agent starts with the task ID. Its first read is `get_task_context` with `mode: "stage"`, or `GET /api/agent/v1/tasks/:id/context?mode=stage`. This returns the full task requirements and current stage instructions, delivery rules, and any rejection or model-switch handoff for that run, without the history previews. A stage token may omit `taskId` in MCP and can only select its own `runId`; a preconfigured admin token can read and deliver by task ID even when the host does not inject Folio MCP.
 
@@ -393,11 +393,9 @@ These tests use a fake Paseo session. They prove the adapter boundary and the st
 
 ## Known gaps
 
-- There has been no end-to-end run against a real Paseo daemon. If the SDK then asks for a host update, the page shows the original text
-- The public client cannot read the daemon version
 - A turn stores only the `lastMessage` from `waitForFinish`, not the full timeline
 - If the view was idle on refresh and the other side starts just before send, this attempt can still go out as `steer`. The busy check happens at the `refresh` before send
 - A catalog of about a thousand sessions is truncated. Archive unused sessions in Paseo
-- There is no organization, billing, automatic orchestration, or second model call
+- Folio has no organization or billing features and does not make model calls itself
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for changes.
