@@ -311,7 +311,11 @@ DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 
 阶段执行用一次性的 `folio_run_` 令牌打 HTTP MCP。管理用 `desk_` 的 admin 令牌打同一条 `POST /api/agent/v1/mcp`。这不表示某个外部产品已经接上。
 
-新建阶段 Agent 从任务 ID 开始，用 `get_task_context` 的 `mode: "stage"`（或 `GET /api/agent/v1/tasks/:id/context?mode=stage`）首读完整任务要求、阶段说明、交付规则和本轮打回或换模型交接，不带历史预览。MCP 中阶段令牌可省略 `taskId`，只能指定自己的 `runId`；即使宿主机未注入 Folio MCP，预配的 admin 令牌也能按任务 ID 首读并交付。省略 `mode` 保留原有响应。评论及运行原文仍用 `get_task_comments` 和 `get_stage_runs` 按需查询。
+新建阶段 Agent 从任务 ID 开始，用 `get_task_context` 的 `mode: "stage"`（或 `GET /api/agent/v1/tasks/:id/context?mode=stage`）首读完整任务要求、阶段说明、交付规则和本轮打回或换模型交接，不带历史预览。MCP 中阶段令牌可省略 `taskId`，只能指定自己的 `runId`；即使宿主机未注入 Folio MCP，预配的 admin 令牌也能按任务 ID 首读并交付。
+
+省略 `mode` 返回不超过 48 KiB 的默认视图，包含省略数量和 `readMore` 续读指引。用 `mode: "full"` 读取原有未收缩视图，其中评论和运行仍各预览最近 20 条；原文可用 `get_task_comments` 和 `get_stage_runs` 按 ID 或分页读取。`get_linked_task` 默认同样有界，也支持用 `mode: "full"` 在既有权限内读取未收缩的一跳视图。
+
+阶段的 `promptTemplateTruncated: true` 表示模板仅返回预览，或在预算紧张时完全省略 `promptTemplate`。`promptTemplateLength` 是原文的 UTF-16 单元数；按 `readMore.full` 可读回原文。
 
 ## 外部事件
 
