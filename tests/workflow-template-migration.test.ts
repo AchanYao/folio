@@ -4,7 +4,7 @@ import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } fro
 import { readStageRuns, readTaskContext } from "../server/agent-ops.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
-import { authed, boot, cleanup, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
 const opened: (OpenedDesk & { root: string })[] = [];
 
@@ -44,6 +44,7 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
   const { project } = await (await request("/projects", "POST", { name: "迁移项目", defaultConnectionId: connectionId, defaultCwd: agentOwner ? "/repo" : undefined })).json();
   async function create(title: string): Promise<string> {
     const { task } = await (await request("/tasks", "POST", { projectId: project.id, title, description: "保留正文", templateId: template.id })).json();
+    bindTaskSnapshot(desk.store, task.id, template.id);
     return task.id;
   }
   const id = await create("待迁移");

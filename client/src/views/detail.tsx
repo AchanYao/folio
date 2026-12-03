@@ -1,9 +1,9 @@
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { notify, usePending } from "@/components/ui/feedback";
+import { ResourceError, notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
+import { type AcceptanceAction, type ActivityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
@@ -77,6 +77,8 @@ export function TaskDetail({
   taskId,
   projects,
   connections,
+  templates = [],
+  templateResource,
   revision,
   onChanged,
   onClose,
@@ -85,6 +87,8 @@ export function TaskDetail({
   taskId: string;
   projects: ProjectDto[];
   connections: ConnectionDto[];
+  templates?: WorkflowTemplateDto[];
+  templateResource?: { loaded: boolean; error: DisplayText | null; retry: () => void };
   revision: number;
   onChanged: () => void;
   onClose: () => void;
@@ -269,6 +273,8 @@ export function TaskDetail({
   const canClose = !closed && task.status !== "done" && task.workflowState !== "completed";
   const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
   const stages = data.stages;
+  const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
+  const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
   const last = stages.at(-1);
   const run = data.runs.find((item) => item.id === task.currentRunId) ?? null;
@@ -314,6 +320,7 @@ export function TaskDetail({
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
         </div>
       </header>
+      {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
       <div className="task-detail-overview">
         <div className="task-detail-actions">
           <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
@@ -356,6 +363,10 @@ export function TaskDetail({
                 key={autoClosing ? `${task.currentStageId}:${task.currentRunId}:${paseoUnreachable}` : "standard"}
                 task={task}
                 stageCount={stages.length}
+                unbound={unbound}
+                templates={templates}
+                templatesReady={templateResource ? templateResource.loaded && !templateResource.error : true}
+                projectDefaultTemplateId={projectDefaultTemplateId}
                 primary={primary}
                 stageId={stageId}
                 approval={approval}
@@ -427,7 +438,7 @@ export function TaskDetail({
         stages={stages}
         reuseStageAgent={task.reuseStageAgent}
         readOnly={closed}
-        migrationAction={!closed && task.templateId ? (
+        migrationAction={!closed && task.templateId && stages.length > 0 ? (
           <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
             onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
         ) : null}
@@ -462,6 +473,8 @@ export function TaskDetail({
           stages={stages}
           projects={projects}
           connections={connections}
+          templates={templates}
+          templatesReady={templateResource?.loaded ?? true}
           associations={data.associations}
           dispatches={data.dispatches}
           idempotencyKey={key}
@@ -475,6 +488,10 @@ export function TaskDetail({
 function WorkflowBar({
   task,
   stageCount,
+  unbound,
+  templates,
+  templatesReady,
+  projectDefaultTemplateId,
   primary,
   stageId,
   approval,
@@ -498,6 +515,10 @@ function WorkflowBar({
 }: {
   task: TaskDto;
   stageCount: number;
+  unbound: boolean;
+  templates: WorkflowTemplateDto[];
+  templatesReady: boolean;
+  projectDefaultTemplateId: string | null;
   primary: MessageKey | null;
   stageId: string | null;
   approval: Extract<AcceptanceAction, { kind: "approve_final_stage" }> | null;
@@ -523,13 +544,35 @@ function WorkflowBar({
   const [interventionOpen, setInterventionOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualSummary, setManualSummary] = useState("");
+  const [templateChoice, setTemplateChoice] = useState<string | null>(null);
   const interventionId = useId();
   const manualRef = useRef<HTMLButtonElement>(null);
   const rejectRef = useRef<HTMLButtonElement>(null);
   const state = task.workflowState;
+  const templateIds = new Set(templates.map((item) => item.id));
+  const preferredTemplateId = task.templateId && templateIds.has(task.templateId) ? task.templateId
+    : !task.templateId && projectDefaultTemplateId && templateIds.has(projectDefaultTemplateId) ? projectDefaultTemplateId
+    : "";
+  const selectedTemplateId = templateChoice ?? preferredTemplateId;
+  const deletedPreference = templatesReady && Boolean(task.templateId) && !templateIds.has(task.templateId!);
   return (
     <section className="section">
-      {state === "idle" && stageCount > 0 ? (
+      {unbound ? (
+        <div className="form-grid start-workflow">
+          {deletedPreference && !templateIds.has(selectedTemplateId) ? <p className="note bad" role="status">{t("templatePreferenceDeleted")}</p> : null}
+          <Field label={t("workflowTemplate")}>
+            <select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
+              <option value="">{t("selectWorkflowTemplate")}</option>
+              {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
+              {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
+            </select>
+          </Field>
+          <div className="detail-actions">
+            <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
+              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId })}>{t("startWorkflow")}</Button>
+          </div>
+        </div>
+      ) : state === "idle" && stageCount > 0 ? (
         <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>{t("startWorkflow")}</Button>
       ) : null}
       {paseoUnreachable ? (

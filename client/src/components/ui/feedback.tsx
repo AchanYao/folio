@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useLanguage } from "@/lib/language";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message as localized, type DisplayText } from "@/lib/messages";
 
 export function notify(message: DisplayText) {
@@ -41,4 +41,11 @@ export function usePending() {
     begin() { if (lock.current) return false; lock.current = true; setPending(true); return true; },
     end() { lock.current = false; setPending(false); },
   };
+}
+
+export function ResourceError({ label, resource }: { label: string; resource: { error: DisplayText | null; retry: () => void } }) {
+  const language = useLanguage();
+  const t = useTranslator();
+  if (!resource.error) return null;
+  return <p className="note bad" role="status">{t("resourceLoadFailed", label, display(resource.error, language))}<button type="button" className="linkish" onClick={resource.retry}>{t("retry")}</button></p>;
 }

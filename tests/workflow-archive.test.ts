@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StageRunDto, TaskDto, WorkflowTemplateDto } from "../shared/types.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
 const desks: Array<OpenedDesk & { root: string }> = [];
 afterEach(async () => {
@@ -43,7 +43,9 @@ async function setup() {
   async function task(templateId: string | null) {
     const result = await request("POST", "/api/tasks", { projectId, title: "任务", templateId });
     expect(result.status).toBeLessThan(300);
-    return (await result.json()).task as TaskDto;
+    const created = (await result.json()).task as TaskDto;
+    if (templateId) bindTaskSnapshot(desk.store, created.id, templateId);
+    return created;
   }
   const run = (taskId: string) => desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
   const deliver = (taskId: string) => desk.engine.deliverStage(taskId, run(taskId).id, { kind: "agent", name: "Agent", stageRunId: run(taskId).id }, { summary: "完成" });

@@ -69,7 +69,10 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
         next: choose,
       };
     }
-    return action("noWorkflow", "thisTaskHasNoWorkflow");
+    if (state === "idle" && task.status !== "done") {
+      return action("readyToBindWorkflow", "readyToBindWorkflowHint");
+    }
+    return action("unboundWorkflow", "unboundWorkflowHint");
   }
   if (paseoUnreachable) return {
     ...action("connectionInterrupted", finalAgent ? "finalAgentDisconnected" : "paseoUnreachableBanner"),
