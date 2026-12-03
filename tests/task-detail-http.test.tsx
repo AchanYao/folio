@@ -528,6 +528,23 @@ it("keeps existing comments read-only after close while allowing follow-up notes
   expect(store.listComments(id).map((comment) => comment.body)).toEqual(expect.arrayContaining([original, followUp]));
 });
 
+it("keeps an unsent detail comment when the sidebar is toggled and the language and theme change", async () => {
+  const { tasks, requests } = await openDeskPage();
+  await openBoardTask(tasks.unreachable);
+  const draftBox = () => document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea");
+  await until(() => expect(draftBox()).not.toBeNull());
+  await act(async () => setTextarea(draftBox()!, "仅保留为草稿"));
+  const pathname = window.location.pathname;
+  const requestMark = requests.length;
+  await click(() => document.querySelector('.rail button[aria-label="收起侧栏"]'));
+  await chooseLanguage("en", topbar());
+  await click(() => topbar().querySelector(".theme-toggle"));
+  await click(() => document.querySelector('.rail button[aria-label="Expand sidebar"]'));
+  expect(window.location.pathname).toBe(pathname);
+  expect(draftBox()?.value).toBe("仅保留为草稿");
+  expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
+});
+
 it("keeps old attachments visible and downloadable when a client tries to delete them after close", async () => {
   const { tasks, request } = await openDeskPage();
   const { id } = tasks.unreachable;

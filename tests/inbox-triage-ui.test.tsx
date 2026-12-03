@@ -129,3 +129,22 @@ it("omits the task toolbar link when the inbox is empty", async () => {
   await mount("/tasks", "zh-CN", []);
   expect(document.querySelector(".toolbar")?.textContent).not.toContain("需要我处理");
 });
+
+it("keeps the collapsed sidebar and inbox count while opening Needs you from the task list", async () => {
+  await mount("/tasks", "en", items);
+  await click("List");
+  const toggle = document.querySelector<HTMLButtonElement>('.rail button[aria-label="Collapse sidebar"]');
+  expect(toggle).not.toBeNull();
+  await act(async () => toggle!.click());
+
+  await click("Needs you (4)");
+  expect(location.pathname + location.hash).toBe("/#overview-inbox-heading");
+  expect(document.activeElement?.id).toBe("overview-inbox-heading");
+  expect(document.querySelector('.rail button[aria-label="Overview"][aria-current="page"] .count')?.textContent).toBe("4");
+  expect(document.querySelector('.rail button[aria-label="Expand sidebar"]')?.getAttribute("aria-expanded")).toBe("false");
+
+  await act(async () => history.back());
+  expect(location.pathname + location.hash).toBe("/tasks");
+  expect(document.querySelector('.seg button[aria-pressed="true"]')?.textContent).toBe("List");
+  expect(document.querySelector('.rail button[aria-label="Expand sidebar"]')?.getAttribute("aria-expanded")).toBe("false");
+});

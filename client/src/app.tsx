@@ -4,7 +4,7 @@ import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
-import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Server, X } from "lucide-react";
+import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Search, Server, X } from "lucide-react";
 import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -28,6 +28,7 @@ import { Templates } from "./views/templates";
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 const onboardingStorageKey = "folio.onboarding.v1";
 const inboxHeadingHash = "#overview-inbox-heading";
+const sidebarStorageKey = "folio.sidebar-collapsed";
 type OnboardingResult = "completed" | "skipped";
 type CreateResult = { project: ProjectDto } | { taskId: string };
 
@@ -54,7 +55,17 @@ function SessionGate() {
   const [session, setSession] = useState<{ id: number; name: string } | null>(null);
   // This browser preference outlives the login session, even without storage.
   const [onboarding, setOnboarding] = useState(readOnboarding);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem(sidebarStorageKey) === "1"; }
+    catch { return false; }
+  });
   const generation = useRef(0);
+
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try { localStorage.setItem(sidebarStorageKey, next ? "1" : "0"); } catch { /* Keep this page usable. */ }
+  }
 
   function finishOnboarding(result: OnboardingResult) {
     if (onboarding) return;
@@ -106,18 +117,21 @@ function SessionGate() {
 
   if (!meta) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
   if (!session) return <Login meta={meta} onIn={signIn} />;
-  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} />;
+  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
 }
 
-function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
+function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
   meta: MetaDto;
   humanName: string;
   onExpired: () => void;
   onboarding: OnboardingResult | null;
   onFinishOnboarding: (result: OnboardingResult) => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const navId = useId();
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
   const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
@@ -444,17 +458,24 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   }
 
   const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
+  const sidebarAction = t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar");
+  const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
 
   return (
     <div className="app-root">
       {meta.demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
-      <div className={meta.demo ? "shell with-banner" : "shell"}>
+      <div className={meta.demo ? "shell with-banner" : "shell"} data-sidebar-collapsed={sidebarCollapsed}>
         <aside className="rail">
           <div className="brand">
-            <h1>Folio</h1>
+            <div className="brand-row">
+              <button type="button" className="sidebar-toggle" aria-label={sidebarAction} title={sidebarAction} aria-expanded={!sidebarCollapsed} aria-controls={navId} onClick={onToggleSidebar}>
+                <SidebarIcon size={16} aria-hidden="true" />
+              </button>
+              <h1>Folio</h1>
+            </div>
             <p>{t("keepYourTasksWorkflowsAnd")}</p>
           </div>
-          <nav className="nav" aria-label={t("mainNavigation")}>
+          <nav id={navId} className="nav" aria-label={t("mainNavigation")}>
             <p className="rail-heading">{t("work")}</p>
             <NavButton current={view === "overview"} icon={<Inbox size={16} aria-hidden="true" />} label={t("overview")} count={inboxCount || undefined} onClick={() => go("overview")} />
             <NavButton current={view === "board"} icon={<ListTodo size={16} aria-hidden="true" />} label={t("tasks")} onClick={showOnBoard} />
@@ -646,7 +667,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
 
 function NavButton({ current, icon, label, short = label, count, onClick }: { current: boolean; icon: ReactNode; label: string; short?: string; count?: number; onClick: () => void }) {
   return (
-    <button type="button" className="nav-btn" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-btn" aria-label={label} title={label} aria-current={current ? "page" : undefined} onClick={onClick}>
       <span className="nav-label">{icon}<span className="nav-full">{label}</span><span className="nav-short">{short}</span></span>
       {count ? <span className="count">{count}</span> : null}
     </button>
