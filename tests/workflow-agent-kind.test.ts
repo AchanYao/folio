@@ -926,15 +926,16 @@ describe("unified agent stage", () => {
     expect((await json(offDesk, offAuth, "PATCH", `/api/connections/${connectionId}`, { injectFolioMcp: false })).status).toBe(200);
     const project = await makeProject(offDesk, offAuth, "关闭", connectionId, 0);
     const templateId = await makeTemplate(offDesk, offAuth, [stage("开发", 0)]);
-    const taskId = await makeTask(offDesk, offAuth, project, "不注入", templateId);
+    const taskId = await makeTask(offDesk, offAuth, project, "切换", templateId);
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
     expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
-    expect(offPrompt).toMatch(/First read.*get_task_context, mode: "stage"/);
-    expect(offPrompt).not.toMatch(/\p{Script=Han}/u);
-    expect(offPrompt).not.toContain("本宿主机未注入 Folio MCP");
-    expect(offPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
-    expect(offPrompt).not.toContain("deliver_stage");
+    expect(offPrompt.split("\n")).toEqual([
+      `Task ID: ${taskId}`,
+      "Title: 切换",
+      "",
+      'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.',
+    ]);
   });
 
   it("writes the clarify role prompt only when the standard template is inserted", () => {
