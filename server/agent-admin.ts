@@ -144,6 +144,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
+    acceptance_checklist_revision: 0,
     template_id: null,
     archive_agent_on_stage_deliver: 0,
     archive_workspace_on_workflow_complete: 0,

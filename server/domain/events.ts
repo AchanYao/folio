@@ -81,6 +81,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
     reviewer_name: owner,
     next_action: "",
     acceptance_criteria: "",
+    acceptance_checklist_revision: 0,
     template_id: null,
     archive_agent_on_stage_deliver: 0,
     archive_workspace_on_workflow_complete: 0,

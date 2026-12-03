@@ -163,6 +163,10 @@ function templatedHint(zh: string): string | null {
  * changed, so legacy clients, stored errors and agent responses stay as-is.
  */
 const ERROR_MESSAGE_EN: Record<string, string> = {
+  "核对状态必须是布尔值。": "The checked value must be a boolean.",
+  "缺少有效的验收清单版本，请刷新后重试。": "Refresh to get the current acceptance checklist, then try again.",
+  "验收清单已更新。本次勾选未保存，请重新核对。": "The acceptance checklist has changed. Your check was not saved; review the refreshed checklist.",
+  "验收项不存在，可能已被编辑。请刷新后重试。": "This acceptance item no longer exists. Refresh and try again.",
   "任务已关闭。": "The task is already closed.",
   "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
   "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",

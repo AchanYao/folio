@@ -226,6 +226,60 @@ export type AcceptanceAction =
   | { kind: "accept_task"; stageId: string | null; expectedRunId: string | null }
   | { kind: "approve_final_stage"; stageId: string; expectedRunId: string };
 
+export const EVIDENCE_KINDS = ["diff", "check", "review", "note"] as const;
+export const EVIDENCE_STATUSES = ["pass", "fail", "warn", "skipped", "info"] as const;
+export const COVERAGE_STATUSES = ["met", "partial", "unmet", "na"] as const;
+
+export type EvidenceCriteriaRefDto = {
+  /** Key and index at submission time, preserved even when the criteria change. */
+  itemKey: string;
+  index: number;
+  currentItemKey: string | null;
+  status: (typeof COVERAGE_STATUSES)[number];
+  note: string;
+};
+
+export type AcceptanceChecklistItemDto = {
+  itemKey: string;
+  index: number;
+  text: string;
+  checked: boolean;
+  checkedBy: string | null;
+  checkedAt: string | null;
+  latestEvidenceStatus: EvidenceCriteriaRefDto["status"] | null;
+};
+
+export type TaskEvidenceDto = {
+  id: string;
+  taskId: string;
+  taskStageId: string | null;
+  stageName: string | null;
+  stageRunId: string | null;
+  runAttempt: number | null;
+  kind: (typeof EVIDENCE_KINDS)[number];
+  title: string;
+  status: (typeof EVIDENCE_STATUSES)[number];
+  summary: string;
+  command: string | null;
+  commitSha: string | null;
+  filesChanged: string[];
+  criteriaRefs: EvidenceCriteriaRefDto[];
+  artifactIds: string[];
+  attachmentIds: string[];
+  actorType: "human" | "agent" | "system";
+  actorName: string;
+  createdAt: string;
+  currentCycle: boolean;
+};
+
+export type EvidencePackDto = {
+  currentCycleSince: string | null;
+  evidences: TaskEvidenceDto[];
+  missingCategories: Exclude<TaskEvidenceDto["kind"], "note">[];
+  hasFailedCheck: boolean;
+  counts: { currentEvidences: number; historicalEvidences: number; deliveries: number; artifacts: number; attachments: number };
+};
+
 export type ArtifactDto = {
   id: string;
   taskId: string;

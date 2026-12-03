@@ -317,6 +317,12 @@ DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 
 阶段的 `promptTemplateTruncated: true` 表示模板仅返回预览，或在预算紧张时完全省略 `promptTemplate`。`promptTemplateLength` 是原文的 UTF-16 单元数；按 `readMore.full` 可读回原文。
 
+交付前，Agent 可用 `add_evidence` 或 `POST /api/agent/v1/tasks/:id/evidences` 记录实际核验结果。必填 `kind`（`diff`、`check`、`review` 或 `note`）及 `title`；可附结果、摘要、命令、变更文件、本任务的产物或附件引用，也可用稳定键或从 1 开始的序号关联验收项。阶段令牌的证据绑定自身开放运行。精简首读只返回计数，证据正文可通过 `GET /api/agent/v1/tasks/:id/evidences` 或完整上下文读取。
+
+证据保留提交时的验收项键、序号、结论和备注。`criteriaRefs[].currentItemKey` 指向可确认的当前条目；历史证据或无法确认的关联为 `null`，仍可查阅原记录，但不计入当前覆盖。
+
+任务详情中的验收清单只允许已登录的人勾选，勾选不会改写验收标准原文。打回会清空勾选，并将此前证据归入历史轮次。如果核对时任务被打回或验收标准被编辑，请刷新并确认当前清单再勾选。编辑会保留能确认归属的勾选；无法辨别原行的重复条目需重新核对。缺证据、有失败项或未全部核对时仅提醒，不阻止通过或打回。
+
 ## 外部事件
 
 在「外部事件」页建事件源。页面上的 Webhook 地址取浏览器当前源（`window.location.origin`），不是 `FOLIO_AGENT_BASE_URL`。密钥只显示一次：

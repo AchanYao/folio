@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
 import type {
   DispatchState,
   LinkRelation,
@@ -40,6 +41,7 @@ export type TaskRow = {
   reviewer_name: string;
   next_action: string;
   acceptance_criteria: string;
+  acceptance_checklist_revision: number;
   template_id: string | null;
   archive_agent_on_stage_deliver: number;
   archive_workspace_on_workflow_complete: number;
@@ -604,6 +606,7 @@ export class DeskStore {
         reviewer_name TEXT NOT NULL,
         next_action TEXT NOT NULL DEFAULT '',
         acceptance_criteria TEXT NOT NULL DEFAULT '',
+        acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0,
         template_id TEXT,
         archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0,
         archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0,
@@ -643,6 +646,32 @@ export class DeskStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_activity_task ON activity(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidences (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT,
+        stage_run_id TEXT,
+        kind TEXT NOT NULL CHECK(kind IN ('diff', 'check', 'review', 'note')),
+        status TEXT NOT NULL CHECK(status IN ('pass', 'fail', 'warn', 'skipped', 'info')),
+        payload_json TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')),
+        actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_evidences_task ON task_evidences(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidence_criteria_links (
+        evidence_id TEXT NOT NULL REFERENCES task_evidences(id) ON DELETE CASCADE,
+        ref_position INTEGER NOT NULL,
+        item_key TEXT,
+        PRIMARY KEY(evidence_id, ref_position)
+      );
+      CREATE TABLE IF NOT EXISTS task_acceptance_checks (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        item_key TEXT NOT NULL,
+        checked_by TEXT NOT NULL,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY(task_id, item_key)
+      );
       CREATE TABLE IF NOT EXISTS connections (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -817,6 +846,7 @@ export class DeskStore {
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
       this.ensureColumn("tasks", "completed_at", "completed_at TEXT");
+      this.ensureColumn("tasks", "acceptance_checklist_revision", "acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0");
       this.db.exec(`
         UPDATE tasks SET completed_at = COALESCE((
           SELECT created_at FROM activity
@@ -1331,7 +1361,11 @@ export class DeskStore {
       );
   }
 
-  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name">> & { updated_at: string }): void {
+  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name" | "acceptance_checklist_revision">> & { updated_at: string }): void {
+    if (patch.acceptance_criteria !== undefined && !this.db.inTransaction) {
+      this.transaction(() => this.updateTask(id, patch));
+      return;
+    }
     const current = this.getTask(id);
     if (!current) return;
     const next = { ...current, ...patch };
@@ -1390,6 +1424,38 @@ export class DeskStore {
         created_at: next.updated_at,
       });
     }
+    if (patch.acceptance_criteria !== undefined && next.acceptance_criteria !== current.acceptance_criteria) {
+      const checks = this.db.prepare("SELECT item_key, checked_by, checked_at FROM task_acceptance_checks WHERE task_id = ?").all(id) as
+        { item_key: string; checked_by: string; checked_at: string }[];
+      const evidenceLinks = this.db.prepare(`SELECT 1 FROM task_evidence_criteria_links l
+        JOIN task_evidences e ON e.id = l.evidence_id WHERE e.task_id = ? AND l.item_key IS NOT NULL LIMIT 1`).get(id);
+      this.resetAcceptanceChecks(id);
+      if (checks.length || evidenceLinks) {
+        const retained = retainedAcceptanceKeys(current.acceptance_criteria, next.acceptance_criteria);
+        if (checks.length) {
+          const insert = this.db.prepare("INSERT INTO task_acceptance_checks(task_id, item_key, checked_by, checked_at) VALUES (?, ?, ?, ?)");
+          for (const row of checks) {
+            const key = retained.get(row.item_key);
+            if (key !== undefined) insert.run(id, key, row.checked_by, row.checked_at);
+          }
+        }
+        if (evidenceLinks) {
+          // A missing match is detached permanently; it must not revive if the same text is added later.
+          this.db.prepare(`UPDATE task_evidence_criteria_links SET item_key = json_extract(?, '$."' || item_key || '"')
+            WHERE item_key IS NOT NULL AND evidence_id IN (SELECT id FROM task_evidences WHERE task_id = ?)`)
+            .run(JSON.stringify(Object.fromEntries(retained)), id);
+        }
+      }
+    }
+  }
+
+  resetAcceptanceChecks(taskId: string): void {
+    if (!this.db.inTransaction) {
+      this.transaction(() => this.resetAcceptanceChecks(taskId));
+      return;
+    }
+    this.db.prepare("DELETE FROM task_acceptance_checks WHERE task_id = ?").run(taskId);
+    this.db.prepare("UPDATE tasks SET acceptance_checklist_revision = acceptance_checklist_revision + 1 WHERE id = ?").run(taskId);
   }
 
   humanBlockMarked(taskId: string): boolean {

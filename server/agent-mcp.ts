@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/types.js";
 import type { FolioActor, FolioVariables } from "./actors.js";
 import {
   approveTaskStage,
@@ -15,6 +16,7 @@ import {
   type AdminOptions,
 } from "./agent-admin.js";
 import {
+  addEvidenceForActor,
   addTaskComment,
   deliverForActor,
   linkedTaskContext,
@@ -44,6 +46,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ] as const;
 
@@ -195,6 +198,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
+  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
   if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
@@ -398,6 +402,26 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["linkedTaskId"]),
   add_comment: schema("给任务追加评论。", { taskId: field("string", "任务 id"), body: field("string", "评论正文") }, ["body"]),
   add_artifact: schema("给任务加一条外链产物。", { taskId: field("string", "任务 id"), label: field("string", "名称"), href: field("string", "http(s) 链接或本机路径") }, ["label", "href"]),
+  add_evidence: schema("追加结构化验收证据。阶段令牌自动绑定自己的运行；此工具不会勾选验收项。", {
+    taskId: field("string", "任务 id，阶段令牌可省略"),
+    stageRunId: field("string", "本任务的运行 id，管理令牌可选"),
+    kind: { type: "string", enum: [...EVIDENCE_KINDS], description: "证据类别" },
+    title: field("string", "标题，1–160 字符"),
+    status: { type: "string", enum: [...EVIDENCE_STATUSES], description: "证据状态，默认 info" },
+    summary: field("string", "摘要，最多 4000 字符"),
+    command: field("string", "实际验证命令，最多 500 字符"),
+    commitSha: field("string", "提交 SHA 或 ref，最多 80 字符"),
+    filesChanged: { type: "array", items: field("string", "变更文件路径，最多 300 字符"), description: "最多 50 项" },
+    criteriaRefs: { type: "array", description: "最多 30 项；按 index 或 itemKey 指定验收项", items: {
+      type: "object", description: "验收项覆盖参考", required: ["status"], properties: {
+        index: field("number", "从 1 开始的验收项序号"), itemKey: field("string", "稳定验收项键"),
+        status: { type: "string", enum: [...COVERAGE_STATUSES], description: "覆盖状态" },
+        note: field("string", "补充说明，最多 400 字符"),
+      },
+    } },
+    artifactIds: { type: "array", items: field("string", "本任务产物 id"), description: "最多 20 项" },
+    attachmentIds: { type: "array", items: field("string", "本任务附件 id"), description: "最多 20 项" },
+  }, ["kind", "title"]),
   deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
   get_inbox: schema("读取收件箱。仅 admin。", {}),
   list_projects: schema("列出项目。仅 admin。", {}),

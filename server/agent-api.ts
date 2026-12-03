@@ -26,6 +26,7 @@ import { mountAgentMcp } from "./agent-mcp.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
+  addEvidenceForActor,
   addTaskComment,
   deliverForActor,
   linkedTaskContext,
@@ -42,6 +43,7 @@ import { readExplained } from "./paseo/explain.js";
 import { readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
 import { buildInbox } from "./domain/inbox.js";
+import { buildChecklist, listEvidence } from "./domain/acceptance.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import {
@@ -114,6 +116,16 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json(readTaskContext(opts.store, actorOf(c), c.req.param("id"), {
       mode: c.req.query("mode"), runId: c.req.query("runId"),
     }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/evidences", (c) => {
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actorOf(c));
+    return c.json({ evidences: listEvidence(opts.store, task.id) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/evidences", async (c) => {
+    const body = await readJson(c);
+    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, opts.bridge.knownSecrets()), 201);
   });
 
   app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
@@ -507,8 +519,11 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
 function taskDetail(store: DeskStore, id: string) {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  const evidences = listEvidence(store, id);
   return {
     task: presentTask(task),
+    evidences,
+    acceptanceChecklist: buildChecklist(store, task, evidences),
     artifacts: store.listArtifacts(id).map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
