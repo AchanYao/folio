@@ -1038,6 +1038,17 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 }
 
 .template-editor { container: template-editor / inline-size; grid-template-columns: minmax(0, 1fr); }
+.template-share-dialog .form-grid { grid-template-columns: minmax(0, 1fr); }
+.template-share-dialog textarea { max-width: 100%; }
+.template-share-dialog .detail-actions { justify-content: flex-end; align-items: center; }
+.template-share-dialog form > .detail-actions:first-child { justify-content: flex-start; }
+.template-import-summary { display: grid; gap: 8px; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); }
+.template-import-summary > :is(h3, p, ul) { margin: 0; }
+.template-import-checks { display: grid; gap: 8px; padding: 0; list-style: none; }
+.template-import-checks:empty { display: none; }
+.template-import-checks li { padding-top: 6px; border-top: 1px solid hsl(var(--border)); overflow-wrap: anywhere; }
+.template-import-jump { background: transparent; padding: 0; text-align: start; color: hsl(var(--primary)); text-decoration: underline; font-weight: 600; }
+.template-import-candidate { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 .template-editor :is(.field, .template-archive .split, .template-head) { min-width: 0; }
 .template-editor .stage-head { flex-wrap: wrap; }
 .template-editor .stage-advanced { overflow-wrap: anywhere; }

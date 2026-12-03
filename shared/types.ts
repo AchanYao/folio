@@ -17,6 +17,8 @@ export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
 /** Request header carrying the human UI language to Folio's human API. */
 export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
 
+export const MAX_JSON_BYTES = 1024 * 1024;
+
 export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };

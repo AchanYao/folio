@@ -1,6 +1,5 @@
 import { HttpError } from "./errors.js";
 
-export const MAX_JSON_BYTES = 1024 * 1024;
 export const MAX_HOOK_BYTES = 1024 * 1024;
 
 export async function readBoundedBody(req: Request, maxBytes: number, message: string): Promise<Buffer> {
