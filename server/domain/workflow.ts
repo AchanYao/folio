@@ -42,7 +42,7 @@ const TERMINAL_RUN_STATUS: Record<string, true> = {
   error: true,
   canceled: true,
 };
-const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
+export const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
 const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
 const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
 const TITLE_UNITS = 180;

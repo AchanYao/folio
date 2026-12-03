@@ -15,6 +15,15 @@ export function formatWhen(iso: string, language: Language = "zh-CN", mode: "rel
   }).format(time);
 }
 
+export function formatWaitDuration(iso: string, language: Language, nowMs = Date.now()): string {
+  const minutes = Math.floor((nowMs - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return translate(language, "inboxWaitUnderMinute");
+  if (minutes < 60) return translate(language, "inboxWaitMinutes", minutes);
+  if (minutes < 48 * 60) return translate(language, "inboxWaitHours", Math.floor(minutes / 60));
+  return translate(language, "inboxWaitDays", Math.floor(minutes / (24 * 60)));
+}
+
 export function newIdempotencyKey(): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);

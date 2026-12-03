@@ -634,6 +634,25 @@ export type HostSchedulesDto = {
   schedules: ScheduleSummaryDto[];
 };
 
+export type InboxBlockedDependentDto = {
+  taskId: string;
+  title: string;
+  unlockStageName: string | null;
+};
+
+export type InboxRejectRiskDto = {
+  count: number;
+  softLimit: number;
+  hardLimit: number;
+  parked: boolean;
+  level: "none" | "soft_limit" | "hard_limit";
+};
+
+export type InboxWaitingActorDto = {
+  kind: "stage_agent" | "human_stage" | "dispatch_agent" | "reviewer" | "system";
+  label: string | null;
+};
+
 export type InboxItemDto = {
   taskId: string;
   title: string;
@@ -647,6 +666,11 @@ export type InboxItemDto = {
   stageKind: StageKind | null;
   stageName: string | null;
   workflowState: WorkflowState;
+  waitingSince: string;
+  blockedDependentsCount: number;
+  blockedDependents: InboxBlockedDependentDto[];
+  rejectRisk: InboxRejectRiskDto;
+  waitingActor: InboxWaitingActorDto;
 };
 
 export type MetaDto = {

@@ -131,6 +131,8 @@ Read a task’s description and acceptance criteria directly in its detail view,
 
 In a task's **Links** tab, choose **Blocked by** to select a prerequisite, or **Blocks** to link from the prerequisite itself. Choose one of the prerequisite's stages or wait for the whole task to complete. Either task can edit the unlock condition. Use **Only tasks waiting on dependencies** in Board or List to find waiting tasks; open one to see which prerequisites are still unmet. Linking does not start a task that has not been started.
 
+**Overview → Needs your attention** shows how long each task has been waiting, which stage or session is waiting, and any elevated send-back risk or direct downstream impact. Keep the default **Priority** order, or sort by **Longest wait** or **Most blocked**. **Needs you (N)** on the Board or List toolbar jumps to this same inbox.
+
 - Data is in `data/demo`, separate from `data/desk`
 - The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
 - Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic

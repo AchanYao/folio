@@ -55,7 +55,7 @@ export const STAGE_KIND_LABEL: Record<StageKind, string> = {
 };
 export const PASEO_UNREACHABLE_BANNER = translate("zh-CN", "paseoUnreachableBanner");
 
-export function inboxBadge(item: InboxItemDto, language: Language = "zh-CN"): string {
+export function inboxBadge(item: Pick<InboxItemDto, "reason" | "stageKind">, language: Language = "zh-CN"): string {
   return translate(language, item.reason === "awaiting_review" && item.stageKind === "human_only" ? "needsHumanReview" : inbox[item.reason]);
 }
 

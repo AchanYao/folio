@@ -1,11 +1,10 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { FolioLanguage, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
-import type { StageKind, WorkflowState } from "@shared/types.js";
-import type { DeskStore, TaskRow } from "../db.js";
-import { closedUpstreamTasks, humanAcceptanceAction } from "./workflow.js";
+import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
+import type { DeskStore, DispatchRow, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import { closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, UNRECONCILED_SPAWN_KIND } from "./workflow.js";
 import { isTaskClosed } from "./task-closure.js";
 
-export type InboxReason = "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
+type InboxReason = InboxItemDto["reason"];
 
 type LocalizedDetail = { "zh-CN": string; en: string };
 
@@ -64,20 +63,6 @@ const OUTAGE_REASON_EN: Record<string, string> = {
   "读取目录期间连接或端点已变化。": "The connection or endpoint changed while reading the directory.",
 };
 
-export type InboxItem = {
-  taskId: string;
-  title: string;
-  projectName: string;
-  status: TaskStatus;
-  reason: InboxReason;
-  detail: string;
-  detailByLanguage?: LocalizedDetail;
-  updatedAt: string;
-  stageKind: StageKind | null;
-  stageName: string | null;
-  workflowState: WorkflowState;
-};
-
 const RANK: Record<InboxReason, number> = {
   permission: 0,
   paseo_unreachable: 0,
@@ -89,6 +74,7 @@ const RANK: Record<InboxReason, number> = {
   awaiting_delivery: 2,
   awaiting_review: 3,
 };
+const RISK_RANK: Record<InboxRejectRiskDto["level"], number> = { none: 0, soft_limit: 1, hard_limit: 2 };
 
 type InboxCore = {
   taskId: string;
@@ -100,8 +86,8 @@ type InboxCore = {
   updatedAt: string;
 };
 
-export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItem[] {
-  const items: InboxItem[] = [];
+export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItemDto[] {
+  const items: InboxItemDto[] = [];
   for (const task of store.listTasks({})) {
     if (task.status === "done" || isTaskClosed(task)) continue;
     const dispatches = store.listDispatches(task.id);
@@ -110,9 +96,11 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.paseo_unreachable_at != null
       && (currentRun.status === "starting" || currentRun.status === "running");
     const candidates: InboxCore[] = [];
-    if (task.workflow_state === "waiting_dependencies") {
-      const upstreams = closedUpstreamTasks(store, task.id);
-      if (upstreams.length > 0) candidates.push(item(task, "upstream_closed", {
+    const upstreams = task.workflow_state === "waiting_dependencies"
+      && typeof store.listTaskLinks === "function" && typeof store.getTask === "function"
+      ? closedUpstreamTasks(store, task.id) : [];
+    if (upstreams.length > 0) {
+      candidates.push(item(task, "upstream_closed", {
         "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
         en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
       }));
@@ -152,12 +140,12 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
         en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
       }));
     }
-    const hardLimit = rejectHardLimit(task.max_rejects);
-    const parked: LocalizedDetail | null = currentRun?.auto_reject_parked === 1
-      ? task.auto_reject_count >= hardLimit
+    const rejectRisk = getRejectRisk(task, currentRun);
+    const parked: LocalizedDetail | null = rejectRisk.parked
+      ? task.auto_reject_count >= rejectRisk.hardLimit
         ? {
-          "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${hardLimit}），需要人工通过或打回。`,
-          en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${hardLimit}); a human must approve or send back.`,
+          "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${rejectRisk.hardLimit}），需要人工通过或打回。`,
+          en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${rejectRisk.hardLimit}); a human must approve or send back.`,
         }
         : {
           "zh-CN": "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
@@ -210,19 +198,31 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
     }
     candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
     const chosen = candidates[0];
-    if (chosen) items.push(enrich(store, task, chosen, language));
+    if (chosen) items.push(enrich(store, task, chosen, currentRun, dispatches, upstreams, rejectRisk, language));
   }
-  return items.sort((a, b) => RANK[a.reason] - RANK[b.reason] || b.updatedAt.localeCompare(a.updatedAt));
+  return items.sort((a, b) => RANK[a.reason] - RANK[b.reason]
+    || Number(b.rejectRisk.parked) - Number(a.rejectRisk.parked)
+    || b.blockedDependentsCount - a.blockedDependentsCount
+    || RISK_RANK[b.rejectRisk.level] - RISK_RANK[a.rejectRisk.level]
+    || b.rejectRisk.count - a.rejectRisk.count
+    || timeOrLast(a.waitingSince) - timeOrLast(b.waitingSince)
+    || compareId(a.taskId, b.taskId));
 }
 
 function enrich(
   store: DeskStore,
   task: TaskRow,
   chosen: InboxCore,
+  run: StageRunRow | null,
+  dispatches: DispatchRow[],
+  upstreams: TaskRow[],
+  rejectRisk: InboxRejectRiskDto,
   language: FolioLanguage | undefined,
-): InboxItem {
+): InboxItemDto {
   const stages = store.listTaskStages(task.id);
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
+  const unstaged = !task.template_id && stages.length === 0 && !run;
+  const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
   const deliveredFinal = chosen.reason === "awaiting_review"
     && stages.at(-1)?.status === "delivered"
     && humanAcceptanceAction(store, task, stages, null)?.kind === "accept_task";
@@ -241,7 +241,126 @@ function enrich(
     stageKind: current?.kind ?? null,
     stageName: current?.name ?? null,
     workflowState: task.workflow_state,
+    waitingSince: waitingStart(store, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches),
+    ...blockedImpact(store, task.id),
+    rejectRisk,
+    waitingActor: waitingActor(chosen.reason, run, current, dispatch, unstaged ? task.reviewer_name : null),
   };
+}
+
+function waitingStart(
+  store: DeskStore, task: TaskRow, reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null,
+  dispatch: DispatchRow | null, upstreams: TaskRow[], unstaged: boolean, dispatches: DispatchRow[],
+): string {
+  const activityAt = (kinds: string[], since?: string) => {
+    const floor = since ? Date.parse(since) : -Infinity;
+    let latest: string | undefined;
+    let latestMs = -Infinity;
+    for (const row of store.listActivity?.(task.id) ?? []) {
+      if (!kinds.includes(row.kind)) continue;
+      const time = Date.parse(row.created_at);
+      if (time >= floor && time > latestMs) {
+        latest = row.created_at;
+        latestMs = time;
+      }
+    }
+    return latest;
+  };
+  const runUpdate = run?.updated_at ?? task.updated_at;
+  switch (reason) {
+    case "paseo_unreachable": return run?.paseo_unreachable_at ?? runUpdate;
+    case "upstream_closed": {
+      let earliest = task.updated_at;
+      let earliestMs = Infinity;
+      for (const { closed_at } of upstreams) {
+        const time = timeOrLast(closed_at);
+        if (closed_at && time < earliestMs) {
+          earliest = closed_at;
+          earliestMs = time;
+        }
+      }
+      return earliest;
+    }
+    case "permission": return dispatch?.updated_at ?? activityAt(["permission"], run?.started_at) ?? runUpdate;
+    case "needs_check": return dispatch?.updated_at ?? activityAt([UNRECONCILED_SPAWN_KIND], run?.started_at) ?? run?.started_at ?? runUpdate;
+    case "workflow_failed": return run?.finished_at ?? runUpdate;
+    case "execution_error": return activityAt(["execution_error"], run?.started_at) ?? runUpdate;
+    case "awaiting_delivery": return activityAt(["awaiting_delivery", "paseo_runtime_collected"], run?.started_at) ?? runUpdate;
+    case "blocked": return activityAt(["human_blocked"]) ?? task.updated_at;
+    case "awaiting_review": {
+      if (run?.auto_reject_parked === 1) return activityAt(["auto_reject_limited"], run.started_at) ?? runUpdate;
+      if (run?.status === "waiting_human" && (stage?.kind ?? run.kind) === "human_only") return run.started_at ?? runUpdate;
+      if (!unstaged) return activityAt(["awaiting_review", "stage_delivered"], run?.started_at) ?? run?.finished_at ?? task.updated_at;
+      let latest = task.updated_at;
+      let latestMs = -Infinity;
+      for (const row of dispatches) {
+        if (row.state !== "turn_finished") continue;
+        const time = Date.parse(row.updated_at);
+        if (time > latestMs) {
+          latest = row.updated_at;
+          latestMs = time;
+        }
+      }
+      return latest;
+    }
+  }
+}
+
+function oldestWaitingDispatch(reason: InboxReason, dispatches: DispatchRow[]): DispatchRow | null {
+  if (reason !== "permission" && reason !== "needs_check") return null;
+  let first: DispatchRow | null = null;
+  for (const row of dispatches) {
+    const matches = reason === "permission" ? row.state === "permission"
+      : row.state === "unknown" || row.state === "timeout" || row.state === "error";
+    if (matches && (!first || (timeOrLast(row.updated_at) - timeOrLast(first.updated_at) || compareId(row.id, first.id)) < 0)) first = row;
+  }
+  return first;
+}
+
+function waitingActor(reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null, dispatch: DispatchRow | null, reviewer: string | null): InboxWaitingActorDto {
+  const stageName = stage?.name.trim() || null;
+  if (dispatch) return { kind: "dispatch_agent", label: dispatch.agent_title.trim() || null };
+  const kind = stage?.kind ?? run?.kind;
+  if (kind === "human_only") return { kind: "human_stage", label: stageName };
+  if (kind === "agent") return { kind: "stage_agent", label: run?.paseo_agent_title?.trim() || stageName };
+  if (reason === "awaiting_review" && reviewer?.trim()) return { kind: "reviewer", label: reviewer.trim() };
+  return { kind: "system", label: stageName };
+}
+
+function getRejectRisk(task: TaskRow, run: StageRunRow | null): InboxRejectRiskDto {
+  const count = task.auto_reject_count;
+  const softLimit = task.max_rejects;
+  const hardLimit = rejectHardLimit(softLimit);
+  const parked = run?.auto_reject_parked === 1;
+  const level = parked || (hardLimit > 0 && count >= hardLimit) ? "hard_limit"
+    : softLimit > 0 && count >= softLimit ? "soft_limit" : "none";
+  return { count, softLimit, hardLimit, parked, level };
+}
+
+function blockedImpact(store: DeskStore, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
+  const targets = new Map<string, { task: TaskRow; unlockStageId: string | null }>();
+  if (typeof store.getTask === "function") {
+    for (const link of store.listTaskLinks?.(taskId) ?? []) {
+      if (link.source_task_id !== taskId || link.relation !== "blocks" || targets.has(link.target_task_id) || isBlockSatisfied(store, link)) continue;
+      const task = store.getTask(link.target_task_id);
+      if (!task || task.status === "done" || isTaskClosed(task)) continue;
+      targets.set(task.id, { task, unlockStageId: link.unlock_stage_id });
+    }
+  }
+  const blockedDependents = [...targets.values()]
+    .sort((a, b) => timeOrLast(a.task.created_at) - timeOrLast(b.task.created_at) || compareId(a.task.id, b.task.id))
+    .slice(0, 3)
+    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? store.getTaskStage?.(unlockStageId)?.name ?? null : null }));
+  return { blockedDependentsCount: targets.size, blockedDependents };
+}
+
+function timeOrLast(iso: string | null): number {
+  const time = iso ? Date.parse(iso) : NaN;
+  return Number.isNaN(time) ? Infinity : time;
+}
+
+function compareId(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function item(

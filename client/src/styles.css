@@ -969,8 +969,14 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .waiting-dependencies button { font-weight:600; text-align:left; overflow-wrap:anywhere; max-width:100%; }
 .raw-diagnostic { min-width:0; margin-top:4px; padding-top:8px; border-top:1px solid hsl(var(--border)); }
 .raw-diagnostic pre { margin:4px 0 0; max-height:5.25em; overflow:auto; font:12px/1.5 var(--mono); }
-.inbox-head { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.inbox-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 12px; margin-bottom:8px; }
+.inbox-head h2 { margin:0; }
+#overview-inbox .row-link { grid-template-columns:minmax(0, 1fr); overflow-wrap:anywhere; gap:4px; }
 .inbox-reason, .inbox-next { font-size:13px; color:hsl(var(--muted-foreground)); }
+.inbox-impact { font-size:13px; }
+.inbox-wait { font-variant-numeric:tabular-nums; }
+.chip[data-kind="soft_limit"] { background:hsl(var(--warning-soft)); color:hsl(var(--warning)); }
+.chip[data-kind="hard_limit"] { background:hsl(var(--destructive-soft)); color:hsl(var(--destructive)); }
 .inbox-next { margin-top:4px; }
 /* Keep native details expansion out of fieldset grid row sizing in WebKit. */
 .console-grid > .stage-box { display:flex; flex-direction:column; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }

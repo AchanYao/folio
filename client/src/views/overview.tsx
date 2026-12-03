@@ -11,7 +11,7 @@ import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
-import { formatWhen } from "@/lib/format";
+import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 
@@ -26,6 +26,9 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   paseo_unreachable: "waitForAutomaticVerificationBefore",
   upstream_closed: "resolveClosedDependency",
 };
+
+const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
+type InboxSort = keyof typeof inboxSorts;
 
 export function Overview({
   projects,
@@ -58,6 +61,7 @@ export function Overview({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const [sort, setSort] = useState<InboxSort>("priority");
   const [editing, setEditing] = useState<ProjectDto | null>(null);
   const [deleting, setDeleting] = useState<ProjectDto | null>(null);
   const [restoreEditor, setRestoreEditor] = useState<ProjectDto | null>(null);
@@ -73,6 +77,13 @@ export function Overview({
   const inProgress = projects.reduce((sum, project) => sum + project.counts.in_progress, 0);
   const awaiting = projects.reduce((sum, project) => sum + project.counts.awaiting_review, 0);
   const liveHosts = connections.filter((item) => item.freshness === "live").length;
+  // Stable sort keeps server priority for ties; never mutate the shared inbox.
+  const sortedInbox = sort === "waiting" ? [...inbox].sort((a, b) => {
+    const first = Date.parse(a.waitingSince || a.updatedAt);
+    const second = Date.parse(b.waitingSince || b.updatedAt);
+    return (Number.isNaN(first) ? Infinity : first) - (Number.isNaN(second) ? Infinity : second) || 0;
+  }) : sort === "impact" ? [...inbox].sort((a, b) => b.blockedDependentsCount - a.blockedDependentsCount) : inbox;
+  const now = Date.now();
   return (
     <div className="stack page-wrap">
       {onboarding ? (
@@ -88,24 +99,25 @@ export function Overview({
         </section>
       ) : null}
       <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
-        <header className="inbox-head"><div><p className="console-label">{t("workOverview")}</p><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2></div><span className="chip">{t("items", inbox.length)}</span></header>
+        <header className="inbox-head">
+          <div>
+            <p className="console-label">{t("workOverview")}</p>
+            <div className="chips"><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2><span className="chip">{t("items", inbox.length)}</span></div>
+          </div>
+          {inbox.length > 0 ? (
+            <div className="seg" role="group" aria-label={t("inboxSort")}>
+              {(Object.keys(inboxSorts) as InboxSort[]).map((value) => (
+                <button key={value} type="button" aria-pressed={sort === value} onClick={() => setSort(value)}>{t(inboxSorts[value])}</button>
+              ))}
+            </div>
+          ) : null}
+        </header>
         {inbox.length === 0 ? (
           <div className="empty">
             <h2>{t("nothingNeedsYourDecisionRight")}</h2>
           </div>
         ) : (
-          inbox.map((item) => (
-            <button key={item.taskId} type="button" className="row-link" onClick={() => onOpenTask(item.taskId)}>
-              <div className="row-title">{item.title}</div>
-              <div className="inbox-reason">{item.stageName && <strong>{item.stageName} · </strong>}{item.detailByLanguage?.[language] ?? item.detail}</div>
-              <div className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</div>
-              <div className="chips">
-                <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
-                <span className="tiny">{item.projectName}</span>
-                <span className="tiny">{formatWhen(item.updatedAt, language)}</span>
-              </div>
-            </button>
-          ))
+          sortedInbox.map((item) => <InboxRow key={item.taskId} item={item} now={now} onOpenTask={onOpenTask} />)
         )}
       </section>
       <div className="metric-row" role="group" aria-label={t("workSummary")}>
@@ -227,6 +239,42 @@ export function Overview({
         }}
       />
     </div>
+  );
+}
+
+function InboxRow({ item, now, onOpenTask }: { item: InboxItemDto; now: number; onOpenTask: (id: string) => void }) {
+  const language = useLanguage();
+  const t = useTranslator();
+  const since = item.waitingSince || item.updatedAt;
+  const wait = formatWaitDuration(since, language, now);
+  const stage = item.stageName?.trim();
+  const actor = item.waitingActor?.label?.trim();
+  const stageActor = stage && actor && stage !== actor ? `${stage} · ${actor}` : stage || actor;
+  const risk = item.rejectRisk;
+  const riskLabel = risk?.level === "hard_limit"
+    ? risk.parked && (risk.hardLimit === 0 || risk.count < risk.hardLimit) ? t("inboxSendBackPaused") : t("inboxSendBackLimit", risk.count, risk.hardLimit)
+    : risk?.level === "soft_limit" ? t("inboxSendBackRisk", risk.count, risk.hardLimit) : null;
+  const previews = item.blockedDependents?.map(({ title }) => title) ?? [];
+  const hidden = item.blockedDependentsCount - previews.length;
+  return (
+    <button type="button" className="row-link" onClick={() => onOpenTask(item.taskId)}>
+      <span className="row-title">{item.title}</span>
+      <span className="chips">
+        <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
+        {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
+        {item.projectName ? <span className="tiny">{item.projectName}</span> : null}
+        {stageActor ? <span className="tiny">{stageActor}</span> : null}
+        {risk && riskLabel ? <span className="chip" data-kind={risk.level}>{riskLabel}</span> : null}
+      </span>
+      <span className="inbox-reason">{item.detailByLanguage?.[language] ?? item.detail}</span>
+      {item.blockedDependentsCount > 0 ? (
+        <span className="inbox-impact">
+          {previews.length ? t("inboxBlockPreview", t("inboxBlocks", item.blockedDependentsCount), previews.join(t("inboxBlockSeparator"))) : t("inboxBlocks", item.blockedDependentsCount)}
+          {hidden > 0 ? <> <span className="tiny">{t("inboxBlockMore", hidden)}</span></> : null}
+        </span>
+      ) : null}
+      <span className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</span>
+    </button>
   );
 }
 
