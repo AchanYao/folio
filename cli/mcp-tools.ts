@@ -78,10 +78,10 @@ export const tools = [
 ] as const;
 
 export const extendedTools = [
-  { name: "get_task_context", description: "读取任务上下文。mode=stage 精简首读；默认全量视图的评论和运行是最近 20 条预览。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, mode: { type: "string", enum: ["stage", "full"] }, runId: { type: "string", description: "首读运行 id，默认当前运行" } }, required: ["taskId"] } },
+  { name: "get_task_context", description: "读取任务上下文。省略 mode 返回不超过 48 KiB 的默认视图，含省略与续读信息；mode=stage 精简首读；mode=full 返回未收缩视图，历史仍为最近 20 条、每段最多 200 UTF-16 单元的预览。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, mode: { type: "string", enum: ["stage", "full"] }, runId: { type: "string", description: "首读运行 id，默认当前运行" } }, required: ["taskId"] } },
   { name: "get_task_comments", description: "按 id 读取评论原文，或分页读取更早的评论。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, commentId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
   { name: "get_stage_runs", description: "按 id 读取阶段运行原文，或分页读取更早的运行。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, runId: { type: "string" }, limit: { type: "number" }, beforeId: { type: "string" }, full: { type: "boolean" } } } },
-  { name: "get_linked_task", description: "读取本任务已关联的另一张任务。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, linkedTaskId: { type: "string" } }, required: ["linkedTaskId"] } },
+  { name: "get_linked_task", description: "读取一跳关联任务，不展开二跳。省略 mode 为有界视图；mode=full 为未收缩的一跳视图。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, linkedTaskId: { type: "string" }, mode: { type: "string", enum: ["full"] } }, required: ["linkedTaskId"] } },
   { name: "add_comment", description: "给任务追加评论。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, body: { type: "string" } }, required: ["body"] } },
   { name: "deliver_stage", description: "声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, stageRunId: { type: "string" }, summary: { type: "string" } } } },
   { name: "get_inbox", description: "读取收件箱。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },

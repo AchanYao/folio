@@ -105,18 +105,194 @@ describe("task history and stage context", () => {
     const mcpStage = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
     expect(toolJson(mcpStage.body)).toEqual(filled.payload);
     const mcpFull = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "full" } });
-    const restFull = await agentJson(desk, token, "GET", path);
+    const restFull = await agentJson(desk, token, "GET", `${path}?mode=full`);
     const full = await restFull.json();
     expect(toolJson(mcpFull.body)).toEqual(full);
     expect(full).toMatchObject({ commentsMeta: { total: 100, shown: 20 }, runsMeta: { total: 61, shown: 20 } });
+    const defaultResponse = await agentJson(desk, token, "GET", path);
+    const defaultText = await defaultResponse.text();
+    expect(Buffer.byteLength(defaultText)).toBeLessThanOrEqual(48 * 1024);
+    expect(JSON.parse(defaultText)).toMatchObject({ contextMeta: { mode: "default", truncated: true } });
     const comment = await rpc(desk, token, "tools/call", { name: "get_task_comments", arguments: { commentId: "cmt_load_0" } });
     const run = await rpc(desk, token, "tools/call", { name: "get_stage_runs", arguments: { runId: "run_load_0" } });
     const peer = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId } });
     expect(toolJson(comment.body)).toMatchObject({ comment: { body: history } });
     expect(toolJson(run.body)).toMatchObject({ run: { deliverySummary: history, error: history } });
-    expect(toolJson(peer.body)).toMatchObject({ task: { id: peerId }, attachments: expect.arrayContaining([expect.objectContaining({ id: "att_peer_74" })]) });
+    expect(toolJson(peer.body)).toMatchObject({ task: { id: peerId }, attachmentsMeta: { total: 75, shown: 50, omitted: 25, hasMore: true } });
+    const peerFull = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId, mode: "full" } });
+    expect(toolJson(peerFull.body)).toMatchObject({ task: { id: peerId }, attachments: expect.arrayContaining([expect.objectContaining({ id: "att_peer_74" })]) });
+    const restPeerFull = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/linked/${peerId}?mode=full`);
+    expect(await restPeerFull.json()).toEqual(toolJson(peerFull.body));
     const peerRun = await agentJson(desk, await issue(desk, auth, "管理员"), "GET", `/api/agent/v1/tasks/${peerId}/runs/run_peer_long`);
     expect(await peerRun.json()).toMatchObject({ run: { deliverySummary: delivery } });
+  });
+
+  it("bounds the omitted-mode REST and MCP views and points to complete older history", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const projectId = await makeProject(desk, auth, "响应预算", connection);
+    const prompt = `${"阶".repeat(199)}😀${"任务流程".repeat(600)}`;
+    const prompts = [prompt, prompt, "短提示😀", "", prompt, prompt, prompt];
+    const template = await makeTemplate(desk, auth, prompts.map((promptTemplate, index) => ({
+      ...stage(`阶段 ${index}`, "agent", index), promptTemplate,
+    })));
+    const taskId = await makeTask(desk, auth, projectId, "长任务", template);
+    const attachments = (id: string, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const key = `${id}_attachment_${i}`;
+        desk.store.insertAttachment({
+          id: key, task_id: id, stage_run_id: null, filename: `${key}.txt`, mime_type: "text/plain",
+          size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: key,
+          uploaded_by_type: "human", uploaded_by_name: "测试", created_at: new Date(i * 1000).toISOString(),
+        });
+      }
+    };
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const text = "历史内容".repeat(900);
+    const peerIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const peerId = await makeTask(desk, auth, projectId, `关联任务 ${i}`, template);
+      peerIds.push(peerId);
+      const stageId = desk.store.listTaskStages(peerId)[0]!.id;
+      putRun(desk, { id: `run_peer_${i}`, taskId: peerId, stageId, attempt: 1, status: "delivered", startedAt: timestamp, summary: prompt });
+      attachments(peerId, 20);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/links`, { targetTaskId: peerId, relation: "relates_to" })).status).toBe(201);
+    }
+    expect((await json(desk, auth, "POST", `/api/tasks/${peerIds[0]}/links`, { targetTaskId: peerIds[1], relation: "relates_to" })).status).toBe(201);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const runToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    const admin = await issue(desk, auth, "管理员");
+    const row = desk.store.getTask(taskId)!;
+    const currentRun = desk.store.getStageRun(row.current_run_id!)!;
+    const stageId = currentRun.task_stage_id;
+    const base = `/api/agent/v1/tasks/${taskId}`;
+    for (let i = 0; i < 25; i++) {
+      putRun(desk, { id: `run_budget_${i}`, taskId, stageId, attempt: i + 2, status: "delivered", startedAt: "2099-01-01T00:00:00.000Z", summary: text, error: text, lastMessage: text });
+    }
+    for (let i = 0; i < 30; i++) putComment(desk, { id: `cmt_budget_${i}`, taskId, body: text, createdAt: timestamp, actorType: "human", actorName: "测试" });
+    attachments(taskId, 56);
+
+    const read = async (bearer: string, suffix: string) => {
+      const response = await agentJson(desk, bearer, "GET", `${base}${suffix}`);
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const call = (bearer: string, name: string, args: object) => rpc(desk, bearer, "tools/call", { name, arguments: args });
+    const fullText = await read(admin, "/context?mode=full");
+    expect(Buffer.byteLength(fullText)).toBeGreaterThan(100 * 1024);
+    const restText = await read(admin, "/context");
+    const mcpText = (await call(runToken, "get_task_context", {})).body.result!.content![0]!.text!;
+    expect(Buffer.byteLength(restText)).toBeLessThanOrEqual(48 * 1024);
+    expect(Buffer.byteLength(mcpText)).toBeLessThanOrEqual(48 * 1024);
+    expect(mcpText).toBe(restText);
+    expect(restText).not.toContain("\uFFFD");
+    const packed = JSON.parse(restText);
+    expect(Object.keys(packed)).toEqual(expect.arrayContaining(["task", "stages", "runs", "comments", "commentsMeta", "runsMeta", "attachments", "artifacts", "links", "external"]));
+    expect(packed).toMatchObject({
+      task: { id: taskId, projectId, title: row.title, status: row.status, workflowState: row.workflow_state, currentStageId: stageId, currentRunId: currentRun.id },
+      currentRun: { id: currentRun.id, status: currentRun.status, taskStageId: stageId },
+      attachmentsMeta: { total: 56, shown: 50, omitted: 6, hasMore: true },
+      contextMeta: { truncated: true, mode: "default", budgetBytes: 49152 },
+    });
+    expect(packed.stages).toMatchObject(desk.store.listTaskStages(taskId).map(({ id, position, name, status }) => ({ id, position, name, status })));
+    expect(packed.stages[0].promptTemplate).toBe(prompt);
+    expect(packed.stages[1]).toMatchObject({ promptTemplate: `${"阶".repeat(199)}…`, promptTemplateTruncated: true, promptTemplateLength: prompt.length });
+    expect(packed.links.find((link: { peer: { id: string } }) => link.peer.id === peerIds[0])).toMatchObject({
+      latestDelivery: `${"阶".repeat(199)}…`, latestDeliveryTruncated: true, latestDeliveryLength: prompt.length,
+      latestDeliveryRunId: "run_peer_0", peerAttachments: [], peerAttachmentsCount: 20, peerAttachmentsOmitted: 20,
+    });
+    expect(JSON.parse(fullText).links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ latestDelivery: prompt, peerAttachments: expect.arrayContaining([expect.objectContaining({ id: `${peerIds[0]}_attachment_19` })]) }),
+    ]));
+    for (const [collection, total, tool, field] of [["comments", 30, "get_task_comments", "body"], ["runs", 26, "get_stage_runs", "deliverySummary"]] as const) {
+      const history = packed[collection].filter((item: { id: string }) => item.id !== currentRun.id);
+      const meta = packed[`${collection}Meta`];
+      expect(meta).toMatchObject({ total, shown: packed[collection].length, omitted: total - packed[collection].length, hasMore: true, nextBeforeId: history[0].id });
+      const earlier = toolJson((await call(runToken, tool, { beforeId: meta.nextBeforeId, full: true, limit: 1 })).body);
+      const rows = earlier[collection] as Array<Record<string, string>>;
+      expect(rows[0]![field]).toBe(text);
+      expect(history.map((item: { id: string }) => item.id)).not.toContain(rows[0]!.id);
+    }
+    const peer = peerIds[0]!;
+    const linked = toolJson((await call(runToken, "get_linked_task", { linkedTaskId: peer })).body);
+    expect(linked.links).toMatchObject([{ peer: { id: taskId } }]);
+    expect(toolJson((await call(runToken, "get_task_context", { taskId: peer, mode: "full" })).body)).toMatchObject({ status: 403, code: "forbidden" });
+    const unrelated = await makeTask(desk, auth, projectId, "未关联", template);
+    for (const bearer of [runToken, admin]) {
+      expect(toolJson((await call(bearer, "get_linked_task", { taskId, linkedTaskId: unrelated, mode: "full" })).body)).toMatchObject({ status: 403, code: "not_linked" });
+    }
+    const peerRun = await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${peer}/runs/run_peer_0`);
+    expect(await peerRun.json()).toMatchObject({ run: { deliverySummary: prompt } });
+
+    const description = "汉".repeat(20_000);
+    const acceptanceCriteria = `${"验".repeat(199)}😀${"收".repeat(3799)}`;
+    desk.store.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: timestamp });
+    const extremeText = await read(admin, "/context");
+    expect(Buffer.byteLength(extremeText)).toBeLessThanOrEqual(48 * 1024);
+    expect(extremeText).not.toContain("\uFFFD");
+    const extreme = JSON.parse(extremeText);
+    expect(extreme).toMatchObject({
+      task: { description: `${"汉".repeat(200)}…`, acceptanceCriteria: `${"验".repeat(199)}…` },
+      commentsMeta: { shown: 0, hasMore: true, nextBeforeId: null },
+      attachmentsMeta: { shown: 0, hasMore: true },
+      currentRun: { id: currentRun.id, status: currentRun.status },
+      contextMeta: { truncatedFields: expect.arrayContaining([{ field: "task.description", length: description.length }, { field: "task.acceptanceCriteria", length: acceptanceCriteria.length }]) },
+    });
+    expect(extreme.task.acceptanceCriteria).not.toMatch(UNPAIRED_SURROGATE);
+    expect(extreme.runsMeta.nextBeforeId).toBeNull();
+    expect(extreme.stages[0]).toMatchObject({ promptTemplate: `${"阶".repeat(199)}…`, promptTemplateTruncated: true, promptTemplateLength: prompt.length });
+    expect(extreme.readMore.full).toEqual({ tool: "get_task_context", taskId, mode: "full" });
+    const stages = desk.store.listTaskStages(taskId);
+    expect(extreme.stages).toMatchObject(stages.map(({ id, position, name, status }) => ({ id, position, name, status })));
+    for (const [index, original] of prompts.entries()) {
+      if (index === 0) continue;
+      if (original) {
+        expect(extreme.stages[index]).toMatchObject({ promptTemplateTruncated: true, promptTemplateLength: original.length });
+      } else {
+        expect(extreme.stages[index].promptTemplate).toBe("");
+        expect(extreme.stages[index]).not.toHaveProperty("promptTemplateTruncated", true);
+      }
+    }
+    const { tool, ...fullArgs } = extreme.readMore.full;
+    const continued = toolJson((await call(runToken, tool, fullArgs)).body);
+    expect(continued).toMatchObject({ task: { description, acceptanceCriteria }, stages: stages.map(({ id }, index) => ({ id, promptTemplate: prompts[index] })) });
+    expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(continued);
+    expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({ task: { description, acceptanceCriteria }, currentStage: { promptTemplate: prompt } });
+    expect(JSON.parse(await read(admin, ""))).toMatchObject({ task: { description, acceptanceCriteria } });
+    desk.store.revokeRunTokens(currentRun.id, timestamp);
+    expect((await agentJson(desk, runToken, "GET", `${base}/context`)).status).toBe(401);
+    expect((await call(runToken, "get_linked_task", { linkedTaskId: peer, mode: "full" })).status).toBe(401);
+  });
+
+  it("keeps small default task fields and history intact", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "小任务", connection);
+    const template = await makeTemplate(desk, auth, [stage("前置", "agent", 0), stage("实现", "agent", 1)]);
+    const taskId = await makeTask(desk, auth, project, "无需缩减", template);
+    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const now = "2026-01-01T00:00:00.000Z";
+    putComment(desk, { id: "cmt_small", taskId, body: "短评论😀", createdAt: now, actorType: "human", actorName: "测试" });
+    putRun(desk, { id: "run_small", taskId, stageId, attempt: 1, status: "delivered", startedAt: now, summary: "短交付" });
+    const admin = await issue(desk, auth, "管理员");
+    const path = `/api/agent/v1/tasks/${taskId}/context`;
+    const packed = await (await agentJson(desk, admin, "GET", path)).json();
+    const full = await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json();
+    expect(packed).toMatchObject({
+      ...full,
+      task: { description: "把功能做完", acceptanceCriteria: "人能验收" },
+      contextMeta: { truncated: false, truncatedFields: [] },
+      commentsMeta: { shown: 1, hasMore: false, nextBeforeId: null },
+      runsMeta: { shown: 1, hasMore: false, nextBeforeId: null },
+    });
+    expect(packed.stages).toEqual(full.stages);
+    expect(packed.comments).toEqual(full.comments);
+    expect(packed.runs).toEqual(full.runs);
+    expect(full).not.toHaveProperty("contextMeta");
   });
 
   it("previews the latest history, keeps decisions, and escapes comment text", async () => {
@@ -382,10 +558,10 @@ describe("task history and stage context", () => {
     const context = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/context`);
     const packed = await context.json() as ContextBody;
     expect(packed.comments).toHaveLength(20);
-    expect(packed.commentsMeta).toEqual({ total: 25, shown: 20, omitted: 5, hasMore: true, truncatedCount: 0 });
+    expect(packed.commentsMeta).toEqual({ total: 25, shown: 20, omitted: 5, hasMore: true, truncatedCount: 0, nextBeforeId: packed.comments[0]!.id });
     expect(packed.comments[0]?.body).toBe("comment-body-05");
     expect(packed.comments.at(-1)?.body).toBe("comment-body-24");
-    expect(packed.runsMeta).toEqual({ total: 26, shown: 20, omitted: 6, hasMore: true, truncatedCount: 0 });
+    expect(packed.runsMeta).toEqual({ total: 26, shown: 20, omitted: 6, hasMore: true, truncatedCount: 0, nextBeforeId: packed.runs[0]!.id });
     expect(packed.runs.map((item) => item.id)).toContain(liveRunId);
     expect(packed.runs.some((item) => item.id === "run_old_05")).toBe(false);
     expect(packed.runs.some((item) => item.id === "run_old_06")).toBe(true);

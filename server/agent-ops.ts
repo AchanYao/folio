@@ -27,6 +27,10 @@ const OPEN_RUN: Record<string, true> = {
   starting: true,
 };
 
+const DEFAULT_CONTEXT_BYTES = 48 * 1024;
+const DEFAULT_CONTEXT_ATTACHMENTS = 50;
+const STAGE_CANDIDATES_BYTES = 1024;
+
 export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
@@ -66,12 +70,12 @@ export function readTaskContext(
       throw new HttpError(403, "forbidden", "阶段令牌只能按自己的运行读取首读上下文。");
     }
   }
-  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task.id);
+  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full");
   const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
   const found = selectedRunId ? store.getStageRun(selectedRunId) : null;
   const run = found?.task_id === task.id ? found : null;
   if (runId !== undefined && !run) throw new HttpError(404, "not_found", "阶段运行不存在。");
-  return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task.id);
+  return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
 }
 
 function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | null) {
@@ -152,32 +156,39 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   };
 }
 
-function buildTaskContext(store: DeskStore, taskId: string) {
-  const task = store.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: string) {
+  const taskId = task.id;
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
   const commentRows = store.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
-  return {
+  const context = {
     task: presentTask(task),
     stages: store.listTaskStages(taskId).map(presentTaskStage),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
     runsMeta: historyMeta(runRows.length, runs),
-    attachments: store.listAttachments(taskId).map(presentAttachment),
+    attachments: store.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
     artifacts: store.listArtifacts(taskId).map(presentArtifact),
-    links: store.listTaskLinks(taskId).map((row) => {
-      const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
-      const latest = store.listStageRuns(peerId).filter((run) => run.status === "delivered").at(-1);
-      return {
-        ...presentTaskLink(store, row, taskId),
-        latestDelivery: latest?.delivery_summary ?? null,
-        peerAttachments: store.listAttachments(peerId).map(presentAttachment),
-      };
-    }),
+    links: store.listTaskLinks(taskId)
+      .filter((row) => !linkedFrom || row.source_task_id === linkedFrom || row.target_task_id === linkedFrom)
+      .map((row) => {
+        const link = presentTaskLink(store, row, taskId);
+        if (linkedFrom) return link; // Do not embed more task details in a one-hop view.
+        const peerId = link.peer.id;
+        const latest = store.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
+        const delivery = latest?.delivery_summary ?? null;
+        if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.listAttachments(peerId).map(presentAttachment) };
+        const preview = fieldPreview(delivery, false);
+        const count = store.countAttachments(peerId);
+        return {
+          ...link, latestDelivery: preview.text, latestDeliveryTruncated: preview.truncated,
+          latestDeliveryLength: preview.length, latestDeliveryRunId: latest?.id ?? null,
+          peerAttachments: [], peerAttachmentsCount: count, peerAttachmentsOmitted: count,
+        };
+      }),
     external: {
       ref: task.external_ref,
       url: task.external_url,
@@ -186,6 +197,135 @@ function buildTaskContext(store: DeskStore, taskId: string) {
       sourceName: source?.name ?? null,
     },
   };
+  if (full) return context;
+  const current = runRows.find(({ id }) => id === task.current_run_id);
+  const currentRun = current ? { id: current.id, status: current.status, taskStageId: current.task_stage_id } : null;
+  return boundTaskContext();
+
+  function boundTaskContext() {
+    const attachmentTotal = store.countAttachments(taskId);
+    const activeStageId = context.task.currentStageId;
+    const fullStages = context.stages.map((stage) => {
+      const { promptTemplate, modelCandidates } = stage;
+      const preview = stage.id === activeStageId ? null : previewText(promptTemplate);
+      const omitModels = jsonBytes(modelCandidates) > STAGE_CANDIDATES_BYTES;
+      return {
+        ...stage,
+        ...(preview?.truncated ? { promptTemplate: preview.text, promptTemplateTruncated: true, promptTemplateLength: preview.length } : {}),
+        ...(omitModels ? { modelCandidates: [], modelCandidatesOmitted: modelCandidates.length } : {}),
+      };
+    });
+    const task = context.task;
+    const trimmedFields: Array<{ field: string; length: number }> = [];
+    let compact = false;
+    let pinned = currentRun && !context.runs.some(({ id }) => id === currentRun.id) ? currentRun : null;
+    if (pinned) context.runs.shift(); // Keep the 20-entry cap with an out-of-window current run.
+    const artifactTotal = context.artifacts.length;
+    const linkTotal = context.links.length;
+    const readMore = {
+      full: linkedFrom
+        ? { tool: "get_linked_task", taskId: linkedFrom, linkedTaskId: task.id, mode: "full" }
+        : { tool: "get_task_context", taskId: task.id, mode: "full" },
+      comments: "get_task_comments: commentId for original text; beforeId=commentsMeta.nextBeforeId, or omit beforeId when null.",
+      runs: "get_stage_runs: runId for original text; beforeId=runsMeta.nextBeforeId, or omit beforeId when null. De-duplicate the pinned current run by id.",
+      linkedTask: "get_linked_task: linkedTaskId=peer.id, mode=full for the complete one-hop view. For the full latestDelivery, use readMore.full here or get_stage_runs by latestDeliveryRunId with direct access to the peer.",
+      attachments: "Use readMore.full to list all attachments, then download by id via the existing attachment HTTP route.",
+    };
+    const snapshot = () => {
+      const runs = pinned ? [{ ...pinned, truncated: true }, ...context.runs] : context.runs;
+      const commentsMeta = contextHistoryMeta(context.commentsMeta.total, context.comments);
+      const runsMeta = contextHistoryMeta(context.runsMeta.total, runs, context.runs[0]?.id ?? null);
+      const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
+      const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
+      const linksMeta = collectionMeta(linkTotal, context.links.length);
+      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
+        id, position, name, kind, status, autoAdvance, allowAgentEditTask,
+        ...(id === activeStageId || !promptTemplate
+          ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
+          : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
+      })) : fullStages;
+      const { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } = task;
+      return {
+        ...context,
+        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } : task,
+        stages, runs, currentRun, commentsMeta, runsMeta, attachmentsMeta,
+        external: compact ? { ref: null, url: "", sourceId: null, sourceType: null, sourceName: null } : context.external,
+        contextMeta: {
+          mode: "default", budgetBytes: DEFAULT_CONTEXT_BYTES,
+          truncated: compact || !!trimmedFields.length || !!pinned
+            || [commentsMeta, runsMeta, attachmentsMeta, artifactsMeta, linksMeta].some(({ hasMore }) => hasMore)
+            || commentsMeta.truncatedCount > 0 || runsMeta.truncatedCount > 0
+            || fullStages.some((stage) => stage.promptTemplateTruncated || stage.modelCandidatesOmitted)
+            || context.links.some((link) => "latestDeliveryTruncated" in link && (link.latestDeliveryTruncated || link.peerAttachmentsOmitted > 0)),
+          truncatedFields: trimmedFields, ...(compact ? { navigationOnly: true } : {}),
+          ...(pinned ? { pinnedCurrentRunId: pinned.id } : {}), artifactsMeta, linksMeta,
+        },
+        readMore,
+      };
+    };
+    let result = snapshot();
+    let excess = jsonBytes(result) - DEFAULT_CONTEXT_BYTES;
+    const refresh = () => {
+      result = snapshot();
+      excess = jsonBytes(result) - DEFAULT_CONTEXT_BYTES;
+    };
+    while (excess > 0 && (context.comments.length || context.runs.length)) {
+      // Account for removed entries before reserializing the whole view; refresh also counts metadata changes.
+      do {
+        // Remove oldest entries from the longer suffix; the other list can still provide a cursor.
+        if (context.comments.length >= context.runs.length) {
+          excess -= jsonBytes(context.comments.shift()!);
+        } else {
+          const removed = context.runs.shift()!;
+          excess -= jsonBytes(removed);
+          if (currentRun && removed.id === currentRun.id) {
+            pinned = currentRun;
+            excess += jsonBytes({ ...pinned, truncated: true });
+          }
+        }
+      } while (excess > 0 && (context.comments.length || context.runs.length));
+      refresh();
+    }
+    while (excess > 0 && context.attachments.length) {
+      do {
+        excess -= jsonBytes(context.attachments.pop()!);
+      } while (excess > 0 && context.attachments.length);
+      refresh();
+    }
+    if (excess > 0 && context.artifacts.length) {
+      context.artifacts = [];
+      refresh();
+    }
+    if (excess > 0 && context.links.length) {
+      context.links = [];
+      refresh();
+    }
+    if (excess > 0) {
+      // Core navigation is bounded by the existing write limits (30 stages, 80-unit names, 160-unit title).
+      // Drop optional detail before shortening the task body or the active prompt.
+      compact = true;
+      refresh();
+    }
+    if (excess > 0) {
+      for (const field of ["description", "acceptanceCriteria"] as const) {
+        const preview = previewText(task[field]);
+        if (preview.truncated) trimmedFields.push({ field: `task.${field}`, length: preview.length });
+        task[field] = preview.text;
+      }
+      const stage = fullStages.find(({ id }) => id === activeStageId);
+      if (stage) {
+        const preview = previewText(stage.promptTemplate);
+        if (preview.truncated) {
+          trimmedFields.push({ field: "currentStage.promptTemplate", length: preview.length });
+          stage.promptTemplate = preview.text;
+          stage.promptTemplateTruncated = true;
+          stage.promptTemplateLength = preview.length;
+        }
+      }
+      result = snapshot();
+    }
+    return result;
+  }
 }
 
 export function readTaskComments(
@@ -240,16 +380,14 @@ export function readStageRuns(
   };
 }
 
-export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string) {
+export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
   requireTaskAccess(store, taskId, actor);
   const linked = store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
   if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
-  const context = buildTaskContext(store, linkedTaskId);
-  const back = store.listTaskLinks(linkedTaskId).filter((link) => link.source_task_id === taskId || link.target_task_id === taskId);
-  return {
-    ...context,
-    links: back.map((row) => presentTaskLink(store, row, linkedTaskId)),
-  };
+  if (mode !== undefined && mode !== "full") throw new HttpError(400, "bad_field", "mode 必须是 full。");
+  const task = store.getTask(linkedTaskId);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return buildTaskContext(store, task, mode === "full", taskId);
 }
 
 export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown) {
@@ -308,14 +446,23 @@ export function activeRun(store: DeskStore, taskId: string, stageId?: string) {
 }
 
 function historyMeta(total: number, shown: Array<{ truncated: boolean }>) {
-  const omitted = total - shown.length;
   return {
-    total,
-    shown: shown.length,
-    omitted,
-    hasMore: omitted > 0,
+    ...collectionMeta(total, shown.length),
     truncatedCount: shown.filter((item) => item.truncated).length,
   };
+}
+
+function collectionMeta(total: number, shown: number) {
+  return { total, shown, omitted: total - shown, hasMore: shown < total };
+}
+
+function contextHistoryMeta(total: number, shown: Array<{ id: string; truncated: boolean }>, earliest = shown[0]?.id ?? null) {
+  const meta = historyMeta(total, shown);
+  return { ...meta, nextBeforeId: meta.hasMore ? earliest : null };
+}
+
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
 function hostOf(store: DeskStore, connectionId: string | null): string | null {

@@ -146,7 +146,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId", (c) => {
     const actor = actorOf(c);
-    return c.json(linkedTaskContext(opts.store, actor, c.req.param("id"), c.req.param("linkedTaskId")));
+    return c.json(linkedTaskContext(opts.store, actor, c.req.param("id"), c.req.param("linkedTaskId"), c.req.query("mode")));
   });
 
   app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId", async (c) => {

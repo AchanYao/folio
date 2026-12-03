@@ -191,7 +191,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "get_linked_task") {
     const linkedTaskId = text(args.linkedTaskId, "关联任务");
-    return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId);
+    return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
@@ -373,9 +373,9 @@ const STAGE_ITEM: JsonField = {
 };
 
 const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
-  get_task_context: schema("读取任务上下文。mode=stage 精简首读，包含本次运行、阶段指示、交付规则及本轮打回或重建交接。默认全量视图的历史仅含最近 20 条、每段最多 200 字预览。阶段令牌可以省略 taskId。", {
+  get_task_context: schema("读取任务上下文。省略 mode 返回不超过 48 KiB 的默认视图，含省略与续读信息。mode=stage 精简首读，含阶段指示和本轮交接；mode=full 返回未收缩视图，历史仍为最近 20 条、每段最多 200 UTF-16 单元的预览。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
-    mode: { type: "string", enum: ["stage", "full"], description: "stage 精简首读；full 默认全量视图" },
+    mode: { type: "string", enum: ["stage", "full"], description: "省略为有界默认视图；stage 精简首读；full 未收缩视图" },
     runId: field("string", "首读运行 id，默认当前运行；阶段令牌只能指定自身运行"),
   }),
   get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论。阶段令牌可以省略 taskId。", {
@@ -392,7 +392,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     beforeId: field("string", "只返回这次运行之前的更早运行"),
     full: field("boolean", "列表是否返回完整原文，默认 false"),
   }),
-  get_linked_task: schema("读取本任务已显式关联的另一张任务，不展开二跳。", { taskId: field("string", "当前任务 id"), linkedTaskId: field("string", "关联任务 id") }, ["linkedTaskId"]),
+  get_linked_task: schema("读取一跳关联任务，不展开二跳。省略 mode 为有界视图；mode=full 为未收缩的一跳视图。", {
+    taskId: field("string", "当前任务 id"), linkedTaskId: field("string", "关联任务 id"),
+    mode: { type: "string", enum: ["full"], description: "full 未收缩的一跳视图" },
+  }, ["linkedTaskId"]),
   add_comment: schema("给任务追加评论。", { taskId: field("string", "任务 id"), body: field("string", "评论正文") }, ["body"]),
   add_artifact: schema("给任务加一条外链产物。", { taskId: field("string", "任务 id"), label: field("string", "名称"), href: field("string", "http(s) 链接或本机路径") }, ["label", "href"]),
   deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
