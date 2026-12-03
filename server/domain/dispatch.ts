@@ -98,7 +98,7 @@ async function runDispatch(input: {
     throw new HttpError(409, "inflight", "这条任务对这个会话已有尚未结束的派发，没有再次发送。");
   }
 
-  const projectName = task.project_name ?? input.store.getProject(task.project_id)?.name ?? "未命名项目";
+  const projectName = task.project_name ?? input.store.getProject(task.project_id)?.name ?? "Unnamed project";
   const prompt = buildDispatchPrompt({
     taskId: task.id,
     title: task.title,

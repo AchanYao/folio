@@ -24,7 +24,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "deliver_stage",
 ];
-const MODE_LINE = "请独立完成本阶段，结束时在回复末尾写清交付摘要。";
+const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 
 afterEach(async () => {
   while (opened.length) {
@@ -52,7 +52,6 @@ describe("inject folio mcp", () => {
     const taskId = await makeTask(desk, auth, project, "隐藏的标题", template);
     const admin = await issue(desk, auth, "预配管理员");
     const [target, source] = desk.store.listTaskStages(taskId);
-    const prompt = `任务 ${taskId}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`;
     const current = () => desk.store.getTask(taskId)!.current_run_id!;
     const contextPath = `/api/agent/v1/tasks/${taskId}/context?mode=stage`;
     const args = { taskId, mode: "stage" };
@@ -77,7 +76,7 @@ describe("inject folio mcp", () => {
     const assertCreate = (stageId: string, worktree: boolean) => {
       const run = desk.store.getStageRun(current())!;
       const options = session.creates.at(-1)!.options;
-      expect(options.prompt).toBe(prompt);
+      assertStartupPrompt(options.prompt, taskId);
       expect(options).toMatchObject({
         cwd: "/work/app", provider: run.provider, modeId: null, thinkingOptionId: null,
         idempotencyKey: `${run.id}:${options.labels?.["folio.spawn_nonce"]}`,
@@ -90,7 +89,7 @@ describe("inject folio mcp", () => {
         expect(options.labels?.["folio.mcp"]).toBe("1");
         expect(options.env?.FOLIO_TOKEN).toMatch(/^folio_run_/);
         expect(options.mcpServers?.folio).toMatchObject({ url: "http://folio.test/api/agent/v1/mcp", headers: { Authorization: `Bearer ${options.env?.FOLIO_TOKEN}` } });
-        expect(preapprovedTools(options.toolPolicy)).toEqual(stageId === source!.id ? [...STAGE_TOOLS, "reject_stage"] : STAGE_TOOLS);
+        expect(preapprovedTools(options.toolPolicy)).toEqual(stageId === target!.id ? STAGE_TOOLS : [...STAGE_TOOLS, "reject_stage"]);
       } else {
         expect(options.env).not.toHaveProperty("FOLIO_TOKEN");
         expect(options.labels).not.toHaveProperty("folio.mcp");
@@ -107,7 +106,7 @@ describe("inject folio mcp", () => {
       task: { id: taskId, projectName: "首读验证", description: "把功能做完", acceptanceCriteria: "人能验收" },
       currentRun: { id: current(), attempt: 1, stageName: target!.name },
       currentStage: { promptTemplate: "重做目标角色" },
-      rules: { canReject: false, canEditTask: false, modeGuidance: MODE_LINE },
+      rules: { canReject: false, canEditTask: false, modeGuidance: expect.stringMatching(MODE_LINE) },
       rejection: null, handoff: null,
     });
     expect(await tool(normalToken ?? admin, "get_task_context", normalToken ? { mode: "stage" } : args)).toEqual(normal);
@@ -156,7 +155,109 @@ describe("inject folio mcp", () => {
     }
     await deliver("换模型交付", replaceToken);
     expect(desk.store.getStageRun(finalRun)?.delivery_summary).toBe("换模型交付");
+    assertCreate(desk.store.listTaskStages(taskId)[2]!.id, false);
     expect(await tool(admin, "get_task_context", args)).toMatchObject({ currentStage: { name: "交接后下一阶段" }, handoff: null });
+  });
+
+  it.each([false, true])("returns the same English stage guidance across transports, token scopes and Web languages (custom limit prompt: %s)", async (hasCustom) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "产品 Project", connection);
+    const target = "定稿 Review";
+    const custom = "对齐范围。\nKeep this wording,  including spaces.";
+    const withDefault = { ...stage("实现", "agent", 2, ["omp/viate/grok-4.7"]), defaultRejectPosition: 0, allowAgentEditTask: true };
+    const template = await makeTemplate(desk, auth, [
+      stage(target, "agent", 0, ["omp/viate/grok-4.7"]),
+      stage("验证", "agent", 1, ["omp/viate/grok-4.7"]),
+      withDefault,
+    ], hasCustom ? custom : "");
+    const taskId = await makeTask(desk, auth, project, "混合 Title", template);
+    const admin = await issue(desk, auth, "管理员");
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const contextPath = `http://localhost/api/agent/v1/tasks/${taskId}/context`;
+
+    for (const [position, stageName] of [target, "验证", "实现"].entries()) {
+      const { FOLIO_TOKEN: token, FOLIO_STAGE_RUN_ID: runId } = session.creates.at(-1)!.options.env!;
+      if (position) {
+        const row = desk.store.getTask(taskId)!;
+        desk.store.updateTask(taskId, { auto_reject_count: row.max_rejects, updated_at: row.updated_at });
+      }
+      let baseline, fullBaseline;
+      for (const bearer of [token!, admin]) {
+        for (const language of ["zh-CN", "en"]) {
+          const rest = async (mode?: string) => {
+            const response = await desk.app.request(`${contextPath}${mode ? `?mode=${mode}` : ""}`, {
+              headers: { authorization: `Bearer ${bearer}`, "x-folio-language": language },
+            });
+            expect(response.status).toBe(200);
+            return response.json();
+          };
+          const mcp = async (mode?: string) => {
+            const response = await rpc(desk, bearer, "tools/call", {
+              name: "get_task_context", arguments: { ...(bearer === admin ? { taskId } : {}), ...(mode ? { mode } : {}) },
+            }, language);
+            expect(response.status).toBe(200);
+            expect(response.body.result?.isError).not.toBe(true);
+            return toolJson(response.body);
+          };
+          const context = await rest("stage");
+          baseline ??= context;
+          expect(context).toEqual(baseline);
+          expect(await mcp("stage")).toEqual(baseline);
+          const full = await rest();
+          fullBaseline ??= full;
+          expect(full).toEqual(fullBaseline);
+          expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
+          expect(full).not.toHaveProperty("readMore");
+          expect(await rest("full")).toEqual(full);
+          expect(await mcp("full")).toEqual(full);
+          expect(await mcp()).toEqual(full);
+        }
+      }
+
+      expect(baseline).toMatchObject({
+        task: { title: "混合 Title", projectName: "产品 Project" },
+        currentStage: { name: stageName, promptTemplate: `${stageName}角色` },
+        rules: { canReject: position > 0, canEditTask: position === 2, modeGuidance: expect.stringMatching(MODE_LINE) },
+        readMore: { comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task" },
+      });
+      const { rules, readMore } = baseline;
+      expect(rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
+      expect(readMore.attachments).toContain("Authorization: Bearer <token>");
+      expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
+      expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}");
+      expect(readMore.attachments).toMatch(/no Folio CLI or local site.*encode each ID as a path segment/i);
+      const fixedGuidance = [rules.modeGuidance, rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, readMore.attachments];
+      if (position === 0) {
+        expect(rules.rejectGuidance).toContain("no earlier stage");
+        expect(rules.rejectLimitGuidance).toBeNull();
+      } else {
+        expect(rules.rejectGuidance).toMatch(/reject_stage.*reason.*earlier stage.*targetStageId.*hard limit.*stageId.*expectedRunId/);
+        const [heading, state, ...guidance] = rules.rejectLimitGuidance.split("\n");
+        expect(heading).toBe("[IMPORTANT — REJECT THRESHOLD REACHED]");
+        expect(state).toContain("guidance threshold: 3; hard limit: 6");
+        fixedGuidance.push(state);
+        if (hasCustom) expect(guidance.join("\n")).toBe(custom);
+        else {
+          expect(guidance.join("\n")).toContain("Change your approach now.");
+          fixedGuidance.push(...guidance);
+        }
+      }
+      if (position === 2) {
+        expect(rules.defaultRejectStage).toMatchObject({ name: target, position: 0 });
+        expect(rules.rejectGuidance).toContain(target);
+        expect(rules.editGuidance).toMatch(/update_task.*reason.*recorded automatically/);
+      } else {
+        expect(rules.defaultRejectStage).toBeNull();
+        expect(rules.editGuidance).toBeNull();
+        if (position === 1) expect(rules.rejectGuidance).toContain("Supply targetStageId");
+      }
+      expect(fixedGuidance.join(" ")).not.toMatch(/\p{Script=Han}/u);
+      await desk.engine.deliverStage(taskId, runId!, { kind: "human", name: "验证者" }, { summary: "阶段交付" });
+    }
   });
 
   it("keeps the rejection while waiting for a slot and consumes it on dequeue", async () => {
@@ -195,7 +296,7 @@ describe("inject folio mcp", () => {
     expect(desk.store.getTask(taskId)?.pending_stage_rejection_json).toBeNull();
   });
 
-  it("keeps a redacted handoff through an unsent respawn and restart", async () => {
+  it.each([true, false])("keeps a redacted handoff through an unsent respawn and restart (injection: %s)", async (inject) => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -204,10 +305,12 @@ describe("inject folio mcp", () => {
     const connectionResponse = await json(desk, auth, "POST", "/api/connections", { name: "恢复", url: "ws://127.0.0.1:6767/ws", password: knownSecret });
     expect(connectionResponse.status).toBe(201);
     const connection = (await connectionResponse.json()).connection.id as string;
+    expect((await json(desk, auth, "PATCH", `/api/connections/${connection}`, { injectFolioMcp: inject })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connection}/watch`, {})).status).toBe(200);
     const project = await makeProject(desk, auth, "续跑", connection);
     const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"])]);
     const taskId = await makeTask(desk, auth, project, "已排队重建", template);
+    const admin = await issue(desk, auth, "断联恢复检验");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.getTask(taskId)!.current_run_id!;
     const previousAgentId = desk.store.getStageRun(runId)!.paseo_agent_id;
@@ -232,9 +335,21 @@ describe("inject folio mcp", () => {
       expect(desk.store.getStageRun(runId)?.pending_switch_json).toBeNull();
       expect(session.creates).toHaveLength(2);
       const next = session.creates[1]!.options;
+      assertStartupPrompt(next.prompt, taskId);
       expect(next.prompt).not.toMatch(/429|切换前已经完成的工作|fixture-connection-credential/);
-      const read = await rpc(desk, next.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+      expect(next.labels).toMatchObject({ "folio.run_id": runId, "folio.task_id": taskId, "folio.stage_id": armed.task_stage_id });
+      expect(next.env?.FOLIO_STAGE_RUN_ID).toBe(runId);
+      if (inject) assertInjected(next, STAGE_TOOLS);
+      else assertNotInjected(next);
+      const read = await rpc(desk, next.env?.FOLIO_TOKEN ?? admin, "tools/call", { name: "get_task_context", arguments: { taskId, mode: "stage" } });
       expect(toolJson(read.body)).toMatchObject({ currentRun: { id: runId, candidateIndex: 1 }, handoff: expected });
+      // Check HTTP delivery with the recovered run's credential, or the preconfigured admin on an uninjected host.
+      const response = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
+        method: "POST", headers: { authorization: `Bearer ${next.env?.FOLIO_TOKEN ?? admin}`, "content-type": "application/json" },
+        body: JSON.stringify({ summary: "恢复后交付" }),
+      });
+      expect(response.status).toBe(200);
+      expect(desk.store.getStageRun(runId)?.delivery_summary).toBe("恢复后交付");
     } finally {
       await engine.close();
     }
@@ -442,7 +557,7 @@ describe("inject folio mcp", () => {
       expect(JSON.parse(bound.handoff_json!)).toEqual(expect.objectContaining(expected));
       if (dispatch === "unsent") {
         expect(beforeCreate).toEqual(JSON.parse(bound.handoff_json!));
-        expect(replacement.options.prompt).toBe(`任务 ${taskId}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`);
+        assertStartupPrompt(replacement.options.prompt, taskId);
       } else {
         expect(beforeCreate).toBeUndefined();
       }
@@ -696,7 +811,7 @@ describe("inject folio mcp", () => {
     const read = await rpc(desk, session.creates[1]!.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
     expect(toolJson(read.body)).toMatchObject({ rules: {
       canReject: true, defaultRejectStage: null, autoRejectCount: 0, maxRejects: 3, hardRejectLimit: 6,
-      rejectLimitGuidance: null, rejectGuidance: expect.stringContaining("必须填写 targetStageId"),
+      rejectLimitGuidance: null, rejectGuidance: expect.stringContaining("Supply targetStageId"),
     } });
 
     const yolo = new FakeSession();
@@ -844,7 +959,7 @@ describe("inject folio mcp", () => {
     same.releaseWait({ status: "error", error: "HTTP 429 rate limit", lastMessage: "中断" });
     await until(() => same.sends.length === 1);
     expect(same.creates).toHaveLength(1);
-    expect(same.sends[0]?.text).toContain("请从中断处继续完成本阶段。");
+    expect(same.sends[0]?.text).toContain("Resume from where you left off and complete this stage.");
     expect(same.sends[0]?.text).not.toContain("deliver_stage");
   });
 
@@ -919,13 +1034,15 @@ describe("inject folio mcp", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(session.creates[0]?.options.labels?.["folio.mcp"]).toBeUndefined();
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { injectFolioMcp: true })).status).toBe(200);
-    session.releaseWait({ status: "error", error: "HTTP 429 rate limit", lastMessage: "中断" });
+    session.releaseWait({ status: "error", error: "HTTP 429 限流 Bearer desk_fixture_secret", lastMessage: "上一段 output folio_run_fixture_secret" });
     await until(() => session.sends.length === 1);
     expect(session.creates).toHaveLength(1);
     expect(session.switches).toHaveLength(1);
     expect(session.sends[0]?.id).toBe(session.creates[0]?.agentId);
-    expect(session.sends[0]?.text).toContain("请从中断处继续完成本阶段。");
-    expect(session.sends[0]?.text).not.toContain("deliver_stage");
+    expect(session.sends[0]?.text).toMatch(/quota or rate limits: HTTP 429 限流 Bearer \[REDACTED\]/);
+    expect(session.sends[0]?.text).toContain("Output before the interruption:\n上一段 output [REDACTED]");
+    expect(session.sends[0]?.text).toContain("Resume from where you left off and complete this stage.");
+    expect(session.sends[0]?.text).not.toMatch(/deliver_stage|fixture_secret/);
 
     const injected = new FakeSession();
     injected.holdWaits = true;
@@ -943,7 +1060,7 @@ describe("inject folio mcp", () => {
     await until(() => injected.sends.length === 1);
     expect(injected.creates).toHaveLength(1);
     expect(injected.sends[0]?.id).toBe(injected.creates[0]?.agentId);
-    expect(injected.sends[0]?.text).toContain("请从中断处继续完成本阶段，并调用 deliver_stage 交付。");
+    expect(injected.sends[0]?.text).toMatch(/complete this stage and call deliver_stage/);
   });
 
   it("lists object tool schemas and rejects the removed upload tool", async () => {
@@ -996,6 +1113,13 @@ describe("inject folio mcp", () => {
   });
 });
 
+function assertStartupPrompt(prompt: string | undefined, taskId: string | undefined): void {
+  expect(taskId).toBeTruthy();
+  expect(prompt).toContain(`Task ${taskId}.`);
+  expect(prompt).toMatch(/read.*compact stage context.*get_task_context, mode: "stage".*follow.*complete the current stage/i);
+  expect(prompt).not.toMatch(/[\r\n]|\p{Script=Han}|<task-history|folio_run_|desk_|MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs/u);
+}
+
 function assertNotInjected(
   options: { prompt?: string; env?: Record<string, string>; mcpServers?: unknown; toolPolicy?: unknown } | undefined,
 ): void {
@@ -1016,7 +1140,7 @@ function assertNotInjected(
   expect(options?.prompt).not.toContain("/api/agent/v1/");
   expect(options?.prompt).not.toContain("reject_stage");
   expect(options?.prompt).not.toMatch(/get_task_comments|get_stage_runs|<task-history/);
-  expect(options?.prompt).toContain('get_task_context，mode: "stage"');
+  assertStartupPrompt(options?.prompt, options?.env?.FOLIO_TASK_ID);
 }
 
 function assertInjected(
@@ -1041,7 +1165,7 @@ function assertInjected(
   });
   expect(preapprovedTools(options?.toolPolicy)).toEqual(tools);
   expect(options?.prompt).not.toMatch(/deliver_stage|<task-history/);
-  expect(options?.prompt).toContain('get_task_context，mode: "stage"');
+  assertStartupPrompt(options?.prompt, options?.env?.FOLIO_TASK_ID);
 }
 
 function preapprovedTools(policy: unknown): string[] {
@@ -1135,10 +1259,12 @@ async function makeTemplate(
   desk: OpenedDesk,
   auth: { cookie: string; csrf: string },
   stages: StageDraft[],
+  rejectLimitPrompt = "",
 ): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
     stages,
+    rejectLimitPrompt,
     catalogConnectionId: catalogConnectionFor(desk.store),
   });
   expect(response.status).toBe(201);
@@ -1236,10 +1362,10 @@ function holdJson(value: unknown): { stream: ReadableStream<Uint8Array>; started
   return { stream, started, release };
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown, language?: string) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(language ? { "x-folio-language": language } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const body = await response.json() as {

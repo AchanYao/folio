@@ -2188,8 +2188,8 @@ export class WorkflowEngine {
     const nonce = randomBytes(16).toString("base64url");
     const now = this.stamp();
     const latestTask = this.store.getTask(task.id) ?? task;
-    const prompt = `任务再次进入「${stage.name}」（第 ${run.attempt} 次），请沿用本会话，按最新任务内容和打回意见重新完成本阶段。当前运行 ID：${run.id}。`
-      + (inject ? " 调用 Folio 工具时请省略 stageRunId（使用当前令牌绑定的运行），不要传旧的 FOLIO_STAGE_RUN_ID。" : "")
+    const prompt = `The task has re-entered "${stage.name}" (attempt ${run.attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${run.id}.`
+      + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "")
       + "\n\n" + this.buildPrompt(latestTask, stage, this.store.getProject(task.project_id)?.name ?? "", run.id, inject);
     const prepared = this.store.transaction(() => {
       if (!stillCurrent() || !sameDispatchSettings()) return false;
@@ -3001,7 +3001,7 @@ export class WorkflowEngine {
       provider: selected.provider,
       cwd,
       title: truncateUtf16(`[${shortTaskId(task.id)}] ${stage.name} - ${task.title}`, TITLE_UNITS),
-      prompt: `任务 ${task.id}。请先从 Folio 读取本任务的精简阶段上下文（get_task_context，mode: "stage"），再按首读指示完成当前阶段。`,
+      prompt: `Task ${task.id}. First read this task's compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.`,
       modeId: selected.modeId ?? null,
       thinkingOptionId: selected.thinkingOptionId ?? null,
       idempotencyKey: `${run.id}:${nonce}`,
@@ -3052,37 +3052,37 @@ export class WorkflowEngine {
     const attachments = this.store
       .listAttachments(task.id)
       .map((row) => (inject
-        ? `- 附件：${row.filename}（GET /api/agent/v1/tasks/${task.id}/attachments/${row.id}）`
-        : `- 附件：${row.filename}`))
+        ? `- Attachment: ${row.filename} (GET /api/agent/v1/tasks/${task.id}/attachments/${row.id})`
+        : `- Attachment: ${row.filename}`))
       .join("\n");
     const artifacts = this.store
       .listArtifacts(task.id)
-      .map((row) => `- 外链：${row.label} ${row.href}`)
+      .map((row) => `- Link: ${row.label} ${row.href}`)
       .join("\n");
     const links = this.store
       .listTaskLinks(task.id)
       .map((link) => this.linkLine(task.id, link, inject))
       .join("\n");
-    const mode = "请独立完成本阶段，结束时在回复末尾写清交付摘要。";
+    const mode = "Complete this stage independently and end your reply with a clear delivery summary.";
     return [
-      `任务 ${task.id} ${task.title}`,
-      `项目：${projectName}`,
-      task.description ? `说明：${task.description}` : "",
-      task.acceptance_criteria ? `验收标准：${task.acceptance_criteria}` : "",
-      `当前阶段：${stage.name}（${stage.kind}）`,
+      `Task ${task.id} ${task.title}`,
+      `Project: ${projectName}`,
+      task.description ? `Description: ${task.description}` : "",
+      task.acceptance_criteria ? `Acceptance criteria: ${task.acceptance_criteria}` : "",
+      `Current stage: ${stage.name} (${stage.kind})`,
       mode,
-      stage.prompt_template ? `角色说明：${stage.prompt_template}` : "",
+      stage.prompt_template ? `Role instructions: ${stage.prompt_template}` : "",
       rejectLimitGuidance(task, inject, tools.includes("reject_stage")),
       history,
-      attachments ? `附件：\n${attachments}` : "附件：无",
+      attachments ? `Attachments:\n${attachments}` : "Attachments: None",
       inject
-        ? `附件下载：本任务 GET /api/agent/v1/tasks/${task.id}/attachments/<attId>。关联任务只读一跳 GET /api/agent/v1/tasks/${task.id}/linked/<linkedTaskId>/attachments/<attId>，或 MCP get_linked_task。不要在提示里写令牌。`
+        ? `Attachment downloads: For this task, use GET /api/agent/v1/tasks/${task.id}/attachments/<attId>. For read-only access to directly linked tasks, use GET /api/agent/v1/tasks/${task.id}/linked/<linkedTaskId>/attachments/<attId> or MCP get_linked_task. Do not put tokens in prompts.`
         : "",
-      artifacts ? `外链产物：\n${artifacts}` : "",
-      links ? `关联任务：\n${links}` : "关联任务：无",
+      artifacts ? `External artifacts:\n${artifacts}` : "",
+      links ? `Linked tasks:\n${links}` : "Linked tasks: None",
       inject ? this.rejectHint(task, stage) : "",
       inject ? this.editTaskHint(stage) : "",
-      inject ? `工具：MCP folio 的 ${tools.join("、")}。也可以 POST ${this.agentBaseUrl}/api/agent/v1/tasks/${task.id}/deliver。` : "",
+      inject ? `Tools: MCP folio (${tools.join(", ")}). You can also deliver via POST ${this.agentBaseUrl}/api/agent/v1/tasks/${task.id}/deliver.` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -3098,7 +3098,7 @@ export class WorkflowEngine {
 
   private editTaskHint(stage: TaskStageRow): string {
     if (stage.allow_agent_edit_task !== 1) return "";
-    return "本阶段允许调用 update_task 更新需求正文（仅限 title、description、acceptanceCriteria，必须填写 reason，更新后将自动留痕）。";
+    return "You can call update_task to edit the task requirements (title, description, and acceptanceCriteria only). A reason is required and changes are recorded automatically.";
   }
 
   private assertRunCanEditContent(actor: { taskId: string; stageRunId: string; tokenId: string }): { task: TaskRow; run: StageRunRow; stage: TaskStageRow } {
@@ -3136,10 +3136,10 @@ export class WorkflowEngine {
       ? null
       : this.store.listTaskStages(task.id).find((item) => item.position === stage.default_reject_position);
     const aim = target && target.position < stage.position
-      ? `省略 targetStageId 会打到「${target.name}」。`
-      : "必须填写 targetStageId。";
+      ? `Omitting targetStageId sends the task back to "${target.name}".`
+      : "Supply targetStageId.";
     const hardLimit = rejectHardLimit(task.max_rejects);
-    return `可以调用 reject_stage 打回更早阶段。${aim}本任务已打回 ${task.auto_reject_count} 次，提示阈值 ${task.max_rejects} 次，硬上限 ${hardLimit} 次。达到硬上限后再自动打回会被拦截并交给人工。`;
+    return `You can call reject_stage to send the task back to an earlier stage. ${aim} Send-backs so far: ${task.auto_reject_count}; guidance threshold: ${task.max_rejects}; hard limit: ${hardLimit}. Once the hard limit is reached, further automatic send-backs are blocked and handed to a human.`;
   }
 
   private linkLine(taskId: string, link: TaskLinkRow, inject: boolean): string {
@@ -3153,11 +3153,11 @@ export class WorkflowEngine {
       ? this.store
           .listAttachments(peer.id)
           .map((row) => row.filename)
-          .join("、")
+          .join(", ")
       : "";
     const projectName = peer?.project_name ?? "";
-    const download = inject ? `。只读下载 GET /api/agent/v1/tasks/${taskId}/linked/${peerId}/attachments/<attId>` : "";
-    return `- ${link.relation} ${peer?.title ?? peerId} 项目 ${projectName || "未知"} 状态 ${peer?.status ?? "unknown"} 阶段 ${stage?.name ?? "无"}${delivered?.delivery_summary ? ` 最新交付：${delivered.delivery_summary}` : ""}${files ? ` 附件：${files}` : ""}${download}`;
+    const download = inject ? `; read-only download: GET /api/agent/v1/tasks/${taskId}/linked/${peerId}/attachments/<attId>` : "";
+    return `- ${link.relation} ${peer?.title ?? peerId} Project: ${projectName || "Unknown"} Status: ${peer?.status ?? "unknown"} Stage: ${stage?.name ?? "None"}${delivered?.delivery_summary ? ` Latest delivery: ${delivered.delivery_summary}` : ""}${files ? ` Attachments: ${files}` : ""}${download}`;
   }
 
   private historyRuns(taskId: string, excludeRunId: string): { total: number; items: HistoryRun[] } {
@@ -3592,9 +3592,9 @@ function uniqueCandidates(list: ModelCandidate[]): ModelCandidate[] {
 
 function continuationText(reason: string, lastMessage: string | null, inject: boolean): string {
   return [
-    `上一个模型因配额或限流中断：${reason}`,
-    lastMessage ? `中断前的输出：\n${lastMessage}` : "",
-    inject ? "请从中断处继续完成本阶段，并调用 deliver_stage 交付。" : "请从中断处继续完成本阶段。",
+    `The previous model was interrupted by quota or rate limits: ${reason}`,
+    lastMessage ? `Output before the interruption:\n${lastMessage}` : "",
+    inject ? "Resume from where you left off, complete this stage and call deliver_stage." : "Resume from where you left off and complete this stage.",
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -97,20 +97,20 @@ export function buildDispatchPrompt(input: {
   apiBase: string;
 }): string {
   return [
-    `【Folio】${input.title}`,
-    `项目：${input.projectName}`,
-    `任务 ID：${input.taskId}`,
+    `[Folio] ${input.title}`,
+    `Project: ${input.projectName}`,
+    `Task ID: ${input.taskId}`,
     "",
-    "说明",
-    input.description.trim() || "（无）",
+    "Description",
+    input.description.trim() || "None",
     "",
-    "下一步",
-    input.nextAction.trim() || "（无）",
+    "Next action",
+    input.nextAction.trim() || "None",
     "",
-    "验收标准（由人验收，你不能把自己标成完成）",
-    input.acceptanceCriteria.trim() || "（无）",
+    "Acceptance criteria (a human accepts the work; do not mark the task done)",
+    input.acceptanceCriteria.trim() || "None",
     "",
-    `如果人已经为你签发 Folio 代理令牌，可以向 ${input.apiBase} 回报进度和产物，并提交验收。`,
-    "不要请求或猜测任何把任务标为 done 的接口。权限请求留在 Paseo 里等人处理。",
+    `If a human has issued you a Folio agent token, you can report progress and artifacts to ${input.apiBase} and submit the work for review.`,
+    "Do not request or guess any endpoint to mark the task done. Leave permission requests in Paseo for a human to handle.",
   ].join("\n");
 }
