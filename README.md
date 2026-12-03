@@ -268,11 +268,13 @@ The older attach-and-dispatch path, for a task with no workflow:
 1. Attach the task to a live session. Attaching does not send a prompt.
 2. Then use 「派发」. The default is `activeTurnBehavior: "steer"`. If the other side is already running, or has an unanswered permission request, this send does not happen. Only 「明确打断」 adds `interrupt`, and a pending permission request still blocks the send. Folio does not approve it.
 3. One detail view shares one idempotency key. Clicking again does not send a second copy. The daemon also receives `messageId`.
-4. Folio updates the task from `waitForFinish`:
+4. While the task is unbound, Folio updates it from `waitForFinish`:
    - `idle`: the task becomes awaiting acceptance
    - `permission`: the task is blocked, and you are told to handle it in Paseo
    - `error`: the task is blocked
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
+
+   If a workflow has since started, a late result goes into dispatch history without changing the task status.
 5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
 Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. You can still add a follow-up comment. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.

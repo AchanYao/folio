@@ -266,27 +266,33 @@ function applyResult(
   dispatchId: string,
   result: { status: "idle" | "error" | "permission" | "timeout"; error: string | null; lastMessage: string | null },
 ): void {
-  const row = store.getDispatch(dispatchId);
-  if (!row || (alreadySent(row.state) && row.state !== "running")) return;
-  const task = store.getTask(row.task_id);
-  if (!task || isTaskClosed(task)) return;
-  const mapped = mapRunResult(result);
-  const now = new Date().toISOString();
-  store.updateDispatch(row.id, {
-    state: mapped.dispatchState,
-    paseo_status: result.status,
-    last_message: result.lastMessage ? result.lastMessage.slice(0, 100_000) : null,
-    error: result.error,
-    updated_at: now,
+  store.transaction(() => {
+    const row = store.getDispatch(dispatchId);
+    if (!row || (alreadySent(row.state) && row.state !== "running")) return;
+    const task = store.getTask(row.task_id);
+    if (!task || isTaskClosed(task)) return;
+    const mapped = mapRunResult(result);
+    const now = new Date().toISOString();
+    store.updateDispatch(row.id, {
+      state: mapped.dispatchState,
+      paseo_status: result.status,
+      last_message: result.lastMessage ? result.lastMessage.slice(0, 100_000) : null,
+      error: result.error,
+      updated_at: now,
+    });
+    if (store.taskHasStages(task.id)) {
+      addActivity(store, task.id, "旧派发结果已记入历史；任务已由流程接管，任务状态未更改。", false);
+      return;
+    }
+    if (task.status === "done") {
+      addActivity(store, task.id, "回合结果晚到。任务已由人验收，状态没有被改回去。");
+      return;
+    }
+    if (mapped.taskStatus) {
+      store.updateTask(task.id, { status: mapped.taskStatus, updated_at: now });
+    }
+    addActivity(store, task.id, mapped.activity);
   });
-  if (task.status === "done") {
-    addActivity(store, task.id, "回合结果晚到。任务已由人验收，状态没有被改回去。");
-    return;
-  }
-  if (mapped.taskStatus) {
-    store.updateTask(task.id, { status: mapped.taskStatus, updated_at: now });
-  }
-  addActivity(store, task.id, mapped.activity);
 }
 
 function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
@@ -298,7 +304,7 @@ function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
   addActivity(store, row.task_id, "连接中断，未能确认回合结果。这不是超时取消，也不是完成，没有自动重发。");
 }
 
-function addActivity(store: DeskStore, taskId: string, body: string): void {
+function addActivity(store: DeskStore, taskId: string, body: string, touchTask = true): void {
   const now = new Date().toISOString();
   store.insertActivity({
     id: newId("act"),
@@ -309,8 +315,7 @@ function addActivity(store: DeskStore, taskId: string, body: string): void {
     body,
     created_at: now,
   });
-  const task = store.getTask(taskId);
-  if (task) store.updateTask(taskId, { updated_at: now });
+  if (touchTask) store.updateTask(taskId, { updated_at: now });
 }
 
 function clip(value: string): string {
