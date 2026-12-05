@@ -49,7 +49,7 @@ export function Login({ meta, onIn, onPassphraseCleared }: { meta: MetaDto; onIn
           <p className="tiny">
             {meta.demo
               ? t("demoPassphraseHelp")
-              : t("localPassphraseHelp", meta.dataDirName)}
+              : t("localPassphraseHelp")}
           </p>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <Button type="submit" disabled={pending}>{pending ? t("checking") : t("enterFolio")}</Button>

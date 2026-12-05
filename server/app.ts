@@ -106,7 +106,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const passphrase = text(body.passphrase, "口令", 1, 200);
     const badPassphrase = new HttpError(401, "bad_passphrase", "口令不对。", opts.demo
       ? "示例站点口令为 demo-owner。"
-      : "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。");
+      : "请核对口令后重试。");
     if (!hash || !verifySecret(passphrase, hash)) throw badPassphrase;
     const session = opts.store.transaction(() => {
       // Recheck after taking the SQLite writer lock: a concurrent CLI rotation must win.

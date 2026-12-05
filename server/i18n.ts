@@ -414,7 +414,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
 
 const ERROR_HINT_EN: Record<string, string> = {
   "示例站点口令为 demo-owner。": "The demo passphrase is demo-owner.",
-  "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。": "Enter the passphrase set by the site administrator. If this site was upgraded, check whether the original passphrase file is still available.",
+  "请核对口令后重试。": "Check the passphrase and try again.",
   "本机填 WebSocket。其他设备粘贴配对链接。": "For this machine, enter the WebSocket address. For another device, paste the pairing link.",
   "链接里需要有 #offer=。请重新从那台设备复制完整链接。": "The link must contain #offer=. Copy the full link from that device again.",
   "请粘贴完整链接，形如 https://app.paseo.sh/#offer=…。不要只粘贴一半，也不要把钥匙写进普通的 ws:// 地址。": "Paste the full link, like https://app.paseo.sh/#offer=…. Do not paste half of it, and do not put the key in a plain ws:// address.",

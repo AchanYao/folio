@@ -18,14 +18,14 @@ import { TASK_STATUSES, type AttachmentDto, type TaskLinkDto } from "../shared/t
 let root: Root | undefined;
 const githubLink = 'a[href="https://github.com/AchanYao/folio"]';
 
-async function mount(languages: string[], signedIn = false) {
+async function mount(languages: string[], signedIn = false, demo = true) {
   await act(async () => root?.unmount());
   document.body.replaceChildren();
   api.csrf = null;
   vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn(async (url: string, _init?: RequestInit) => {
-    if (url === "/api/meta") return Response.json({ demo: true, dataDirName: "demo" });
+    if (url === "/api/meta") return Response.json({ demo, dataDirName: demo ? "demo" : "daily" });
     if (url === "/api/auth/logout") {
       signedIn = false;
       return Response.json({ ok: true });
@@ -76,6 +76,15 @@ it.each([
   expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
   expect(document.querySelector(githubLink)).toBeNull();
   expect(localStorage.getItem("folio.interface-language")).toBe(saved);
+});
+
+it.each([
+  ["zh-CN", "使用站点管理员设置的口令。"],
+  ["en", "Use the passphrase set by the site administrator."],
+])("shows daily login help without referring to a file (%s)", async (language, help) => {
+  const host = await mount([language], false, false);
+  expect(host.querySelector(".login-card")?.textContent).toContain(help);
+  expect(host.textContent).not.toContain("owner-passphrase.txt");
 });
 
 it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out of dialogs", async () => {

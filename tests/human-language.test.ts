@@ -47,7 +47,7 @@ it("negotiates the unbuilt Web entry without changing API language negotiation",
   });
   expect(response.status).toBe(401);
   expect(await response.json()).toEqual({ error: {
-    code: "bad_passphrase", message: "口令不对。", hint: "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。",
+    code: "bad_passphrase", message: "口令不对。", hint: "请核对口令后重试。",
   } });
 });
 
@@ -95,9 +95,10 @@ it.each(["en", "zh-CN", undefined])("translates the local attachment storage err
 it("localizes login errors only from the Folio language header", async () => {
   const { app } = desk = await boot();
   for (const [language, message, hint] of [
-    ["", "口令不对。", "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。"],
-    ["en-US", "口令不对。", "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。"],
-    ["en", "Incorrect passphrase.", "Enter the passphrase set by the site administrator. If this site was upgraded, check whether the original passphrase file is still available."],
+    ["", "口令不对。", "请核对口令后重试。"],
+    ["en-US", "口令不对。", "请核对口令后重试。"],
+    ["zh-CN", "口令不对。", "请核对口令后重试。"],
+    ["en", "Incorrect passphrase.", "Check the passphrase and try again."],
   ]) {
     const response = await app.request("http://localhost/api/auth/login", {
       method: "POST",
