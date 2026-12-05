@@ -179,7 +179,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: hsl(var(--background));
   min-height: 48px;
 }
-.search-wrap { position: relative; flex: 1 1 220px; min-width: 0; max-width: 480px; display: flex; align-items: center; }
+.search-wrap { position: relative; flex: 1 1 220px; min-width: 0; max-width: 480px; }
+.search-field { position: relative; display: flex; align-items: center; }
 .search-icon { position: absolute; left: 10px; color: hsl(var(--muted-foreground)); pointer-events: none; }
 .search-clear {
   position: absolute;
@@ -233,7 +234,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .search-foot { border-top: 1px solid hsl(var(--border)); color: hsl(var(--primary)); font-weight: 650; min-height: 40px; }
 .topbar-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .language-select { width: auto; flex: 0 0 auto; min-width: 92px; }
-.topbar .theme-toggle { flex: none; width: 32px; padding: 0; }
+.topbar :is(.theme-toggle, .github-link) { flex: none; width: 32px; padding: 0; }
 .project-cell-label { display: none; }
 .search::placeholder { color: hsl(var(--search-placeholder)); opacity: 1; }
 .content { min-height: 0; overflow: auto; padding: 16px; }
@@ -940,10 +941,12 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .inline-add > button { min-height: 44px; }
   .content { padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px)); }
   .page-head { align-items: start; }
-  .topbar { flex-wrap: wrap; }
+  .topbar { position: relative; flex-wrap: wrap; }
   .topbar-actions { margin-left: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .topbar .theme-toggle { width: 44px; height: 44px; }
-  .search-wrap { flex: 1 1 0; max-width: none; }
+  .topbar :is(.theme-toggle, .github-link) { width: 44px; height: 44px; }
+  .search-wrap { position: static; flex: 1 1 0; max-width: none; }
+  /* Anchor results below all wrapped rows, not just below the input. */
+  .topbar .search-panel { inset-inline: 12px; }
   .language-select { min-height: 44px; }
   /* WebKit's native select does not honor min-height alone. */
   .topbar > .language-select { height: 44px; }
@@ -977,6 +980,10 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .table-wrap .list.event-log { min-width: 880px; }
   .list.event-log th:nth-child(5),
   .list.event-log td:nth-child(5) { min-width: 150px; }
+}
+@media (max-width: 440px) {
+  /* Keep the full bilingual search hint and room for the clear button. */
+  .topbar .search-wrap { flex-basis: 100%; }
 }
 .token-editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .token-editor .chip { display: inline-flex; align-items: center; gap: 4px; }

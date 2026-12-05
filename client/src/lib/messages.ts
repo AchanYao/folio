@@ -183,6 +183,7 @@ const messages = {
   onboardingCreateTask: ["创建第一张任务", "Create your first task"],
   onboardingSkip: ["跳过", "Skip"],
   signOut: ["退出", "Sign out"],
+  starOnGitHub: ["在 GitHub 上给 Folio 点星", "Star Folio on GitHub"],
   project: ["项目", "Project"],
   hostConnections: ["宿主机连接", "Host connections"],
   backlog: ["待办", "Backlog"],

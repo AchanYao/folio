@@ -1,6 +1,7 @@
 import type { Language } from "./messages";
 
-const WORKFLOW_DOCS_BASE = "https://github.com/AchanYao/folio/blob/main/docs";
+export const FOLIO_REPOSITORY_URL = "https://github.com/AchanYao/folio";
+const WORKFLOW_DOCS_BASE = `${FOLIO_REPOSITORY_URL}/blob/main/docs`;
 
 export type WorkflowDocsSection = "send-back" | "auto-archive" | "reuse-stage-agent" | "workspace-isolation" | "delay";
 

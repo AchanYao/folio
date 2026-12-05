@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+import { test } from "node:test";
+import { URL } from "node:url";
+
+// Run against an isolated production preview with DESK_DEMO=1.
+const [url, passphraseFile, playwrightModule, screenshots] = process.argv.slice(2);
+assert.ok(url && passphraseFile && playwrightModule,
+  "Usage: node scripts/check-topbar-search-popover.mjs <loopback URL> <passphrase file> <Playwright module> [screenshots dir]");
+const base = new URL(url);
+assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
+const { chromium, webkit } = await import(path.resolve(playwrightModule, "index.mjs"));
+const passphrase = (await readFile(passphraseFile, "utf8")).trim();
+const repo = "https://github.com/AchanYao/folio";
+const taskTitle = "核对空状态是否会假装有代理在线";
+const noMatch = { en: "No matching tasks", "zh-CN": "没有匹配的任务" };
+const language = /^(Language|界面语言)$/;
+const topbarControls = ".topbar .language-select, .topbar .theme-toggle, .topbar .github-link, .topbar-actions > button";
+
+async function assertHitTargets(page, state) {
+  const hits = await page.locator(topbarControls).evaluateAll((controls) => controls.map((control) => {
+    const rect = control.getBoundingClientRect();
+    const target = control.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return { control: control.getAttribute("aria-label") || control.textContent.trim(), reachable: control.contains(target), hit: target?.className };
+  }));
+  assert.equal(hits.length, 6);
+  assert.deepEqual(hits.filter(({ reachable }) => !reachable), [], `${state}: search must not cover toolbar controls`);
+  assert.equal(await page.locator("html").evaluate((root) => root.scrollWidth <= root.ownerDocument.defaultView.innerWidth), true);
+}
+
+for (const [engine, browserType] of Object.entries({ chromium, webkit })) {
+  await test(`${engine}: open search keeps the toolbar and results actionable`, async (t) => {
+    const browser = await browserType.launch();
+    try {
+      for (const [width, height] of [[1920, 1080], [1280, 800], [768, 844], [390, 844], [375, 844]]) {
+        for (const lang of ["en", "zh-CN"]) {
+          for (const mode of ["light", "dark"]) {
+            await t.test(`${width}×${height} ${lang} ${mode}`, async () => {
+              const touch = width <= 960;
+              const context = await browser.newContext({ viewport: { width, height }, locale: lang, colorScheme: mode, hasTouch: touch });
+              try {
+                const external = [];
+                await context.route((target) => target.origin !== base.origin, async (route) => {
+                  const request = route.request();
+                  external.push([request.url(), request.resourceType(), request.headers().referer]);
+                  if (request.url() === repo && request.isNavigationRequest()) {
+                    await route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Navigation probe</title>" });
+                  } else {
+                    await route.abort();
+                  }
+                });
+                const page = await context.newPage();
+                page.setDefaultTimeout(5000);
+                const input = page.locator(".topbar input.search");
+                const gitHub = page.locator(`.topbar a[href="${repo}"]`);
+                const results = page.getByRole("listbox");
+                const result = results.getByRole("option", { name: new RegExp(taskTitle) });
+                await page.goto(base.href);
+                await page.getByLabel(/^(Local passphrase|本机口令)$/).fill(passphrase);
+                assert.equal(await page.locator(`a[href="${repo}"]`).count(), 0);
+                await page.getByRole("button", { name: /^(Enter Folio|进入 Folio)$/ }).click();
+                await page.getByLabel(language).selectOption(lang);
+                assert.equal(await page.locator("html").getAttribute("data-theme"), mode);
+                await input.fill("Folio missing search fixture 019ed23");
+                await results.getByText(noMatch[lang], { exact: true }).waitFor();
+                await assertHitTargets(page, "no results");
+
+                const query = "核对空状态是否";
+                await input.fill(query);
+                await result.waitFor();
+                await assertHitTargets(page, "matching results");
+                assert.deepEqual(external, [], "no background external request");
+                if (screenshots && (width === 1920 || width === 375)) {
+                  await page.screenshot({ path: path.join(screenshots, `${engine}-${width}-${lang}-${mode}.png`) });
+                }
+
+                const overview = page.url();
+                const [popup] = await Promise.all([page.waitForEvent("popup"), touch ? gitHub.tap() : gitHub.click()]);
+                await popup.waitForURL(repo);
+                assert.equal(await popup.evaluate(() => globalThis.opener), null);
+                assert.deepEqual(external, [[repo, "document", undefined]]);
+                assert.equal(page.url(), overview);
+                assert.equal(await input.inputValue(), query);
+                await popup.close();
+
+                await input.blur();
+                await input.focus();
+                if (touch) await result.tap(); else await result.click();
+                await page.getByRole("heading", { name: taskTitle, exact: true }).waitFor();
+                assert.notEqual(page.url(), overview);
+              } finally {
+                await context.close();
+              }
+            });
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+}

@@ -12,6 +12,7 @@ import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText } from "@/lib/labels";
 import { pagePath, parsePagePath, type View } from "@/lib/page-route";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
@@ -515,30 +516,32 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
         <section className="main">
           <header className="topbar">
             <div className="search-wrap">
-              <Search className="search-icon" size={14} aria-hidden="true" />
-              <input
-                ref={searchRef}
-                className="search"
-                role="combobox"
-                aria-label={t("searchTasks")}
-                aria-expanded={searchPanel}
-                aria-controls="global-search-results"
-                aria-autocomplete="list"
-                aria-activedescendant={searchPanel && searchShown[searchActive] ? `search-opt-${searchShown[searchActive].id}` : undefined}
-                placeholder={t("searchPlaceholder")}
-                autoComplete="off"
-                value={query}
-                onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
-                onFocus={() => setSearchOpen(true)}
-                onCompositionStart={() => { composing.current = true; }}
-                onCompositionEnd={() => { requestAnimationFrame(() => { composing.current = false; }); }}
-                onKeyDown={onSearchKey}
-              />
-              {query ? (
-                <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
-                  <X size={14} aria-hidden="true" />
-                </button>
-              ) : <kbd className="search-kbd">/</kbd>}
+              <div className="search-field">
+                <Search className="search-icon" size={14} aria-hidden="true" />
+                <input
+                  ref={searchRef}
+                  className="search"
+                  role="combobox"
+                  aria-label={t("searchTasks")}
+                  aria-expanded={searchPanel}
+                  aria-controls="global-search-results"
+                  aria-autocomplete="list"
+                  aria-activedescendant={searchPanel && searchShown[searchActive] ? `search-opt-${searchShown[searchActive].id}` : undefined}
+                  placeholder={t("searchPlaceholder")}
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
+                  onFocus={() => setSearchOpen(true)}
+                  onCompositionStart={() => { composing.current = true; }}
+                  onCompositionEnd={() => { requestAnimationFrame(() => { composing.current = false; }); }}
+                  onKeyDown={onSearchKey}
+                />
+                {query ? (
+                  <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                ) : <kbd className="search-kbd">/</kbd>}
+              </div>
               {searchPanel ? (
                 <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
                   <p className="visually-hidden" aria-live="polite">{searchReady ? t("matches", searchHits.length) : t("searching")}</p>
@@ -572,6 +575,13 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
             </div>
             <LanguageSelect />
             <ThemeToggle />
+            <Button asChild variant="outline" className="github-link">
+              <a href={FOLIO_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label={t("starOnGitHub")} title={t("starOnGitHub")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 .297a12 12 0 0 0-3.793 23.388c.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.043-1.61-4.043-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.81 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.3-5.466-1.334-5.466-5.931 0-1.31.468-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.52 11.52 0 0 1 6.006 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.873.118 3.176.77.84 1.235 1.912 1.235 3.221 0 4.609-2.806 5.628-5.479 5.921.43.372.814 1.102.814 2.222 0 1.606-.015 2.899-.015 3.293 0 .322.216.694.825.576A12 12 0 0 0 12 .297Z" />
+                </svg>
+              </a>
+            </Button>
             <div className="topbar-actions">
               <Button type="button" variant="outline" onClick={() => setCreating("project")}>{t("newProject")}</Button>
               <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>{t("newTask")}</Button>

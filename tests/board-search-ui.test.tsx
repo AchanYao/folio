@@ -478,6 +478,51 @@ it("distinguishes board failures, empty boards and no filter matches in both lan
 });
 
 describe("board search and filters", () => {
+  it("preserves the open task, search text, and comment draft without fetching when opening GitHub", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const currentTask = task();
+    const fetch = vi.fn(async (raw: string) => {
+      const { pathname } = new URL(raw, window.location.origin);
+      if (pathname === "/api/tasks") return Response.json({ tasks: [currentTask] });
+      if (pathname === `/api/tasks/${currentTask.id}`) {
+        return Response.json({ task: currentTask, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      }
+      return resourceResponse(pathname);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    mount(createElement(App));
+    await tick();
+    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    type(search, currentTask.title);
+    await tick(300);
+    expect(document.querySelector('[role="option"]')?.textContent).toContain(currentTask.title);
+    act(() => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    await tick();
+    const url = window.location.href;
+    expect(window.location.pathname).toBe(`/tasks/${currentTask.id}`);
+    const draft = document.querySelector<HTMLTextAreaElement>(".detail-page textarea")!;
+    type(draft, "Keep this unsent comment");
+    const calls = fetch.mock.calls.length;
+
+    const link = document.querySelector<HTMLAnchorElement>('.topbar a[href="https://github.com/AchanYao/folio"]');
+    expect(link).not.toBeNull();
+    // Let app handlers run, but leave the browser's new-tab navigation to the browser check.
+    window.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(async () => link!.click());
+
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    expect(window.location.href).toBe(url);
+    expect(document.querySelector(".detail-page h2")?.textContent).toBe(currentTask.title);
+    expect(document.querySelector<HTMLInputElement>("input.search")?.value).toBe(currentTask.title);
+    expect(document.querySelector<HTMLTextAreaElement>(".detail-page textarea")?.value).toBe("Keep this unsent comment");
+  });
+
   it.each([0, 1, 5, 6, 44])("previews only the most recently completed tasks (%i total)", (total) => {
     const done = Array.from({ length: total }, (_, i) => task({
       id: `done-${i + 1}`, status: "done",

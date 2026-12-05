@@ -16,6 +16,7 @@ import { LinksPanel } from "../client/src/views/detail/links.js";
 import { TASK_STATUSES, type AttachmentDto, type TaskLinkDto } from "../shared/types.js";
 
 let root: Root | undefined;
+const githubLink = 'a[href="https://github.com/AchanYao/folio"]';
 
 async function mount(languages: string[], signedIn = false) {
   await act(async () => root?.unmount());
@@ -73,7 +74,38 @@ it.each([
   expect(host.textContent).toContain(label);
   expect(document.documentElement.lang).toBe(lang);
   expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+  expect(document.querySelector(githubLink)).toBeNull();
   expect(localStorage.getItem("folio.interface-language")).toBe(saved);
+});
+
+it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out of dialogs", async () => {
+  const host = await mount(["zh-CN"], true);
+  const expectLink = (label: string) => {
+    expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+    const link = host.querySelector<HTMLAnchorElement>(`.topbar ${githubLink}`)!;
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("aria-label")).toBe(label);
+    expect(link.getAttribute("title")).toBe(label);
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  };
+  expectLink("在 GitHub 上给 Folio 点星");
+  const rail = host.querySelector("aside.rail")!;
+  expect([...rail.children].map((child) => child.className)).toEqual(["brand", "nav"]);
+  await choose(host, "en");
+  expectLink("Star Folio on GitHub");
+
+  for (const title of ["New project", "Manage"]) {
+    const button = [...host.querySelectorAll("button")].find((item) => item.textContent === title)!;
+    await act(async () => button.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain(title);
+    expect(host.contains(dialog)).toBe(false);
+    expect(dialog.querySelector(githubLink)).toBeNull();
+    expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }
 });
 
 it("keeps the top-bar choice on a fresh render and after sign-out", async () => {
