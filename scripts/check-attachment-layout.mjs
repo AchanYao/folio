@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 
 // Run against a loopback production preview initialized by seed-language-preview.ts.
-const [url, passphraseFile, playwrightModule, screenshots] = process.argv.slice(2);
-assert.ok(url && passphraseFile && playwrightModule,
-  "Usage: node scripts/check-attachment-layout.mjs <loopback URL> <passphrase file> <Playwright module> [screenshots dir]");
+const [url, playwrightModule, screenshots] = process.argv.slice(2);
+assert.ok(url && playwrightModule,
+  "Usage: node scripts/check-attachment-layout.mjs <loopback URL> <Playwright module> [screenshots dir]");
 const base = new URL(url);
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
 const { chromium } = await import(path.resolve(playwrightModule, "index.mjs"));
-const passphrase = (await readFile(passphraseFile, "utf8")).trim();
 const original = "原文 Preview ファイル.txt";
 const taskTitle = "混合语言 Mixed-language タイトル";
 const copy = {
@@ -33,8 +31,6 @@ await test("the attachments tab fits both languages and keeps the native chooser
           const page = await context.newPage();
           page.setDefaultTimeout(5000);
           await page.goto(url);
-          await page.getByLabel(/^(Local passphrase|本机口令)$/).fill(passphrase);
-          await page.getByRole("button", { name: /^(Enter Folio|进入 Folio)$/ }).click();
           await page.getByLabel(language).selectOption(start);
           await page.getByRole("button", { name: copy[start].tasks, exact: true }).click();
           await page.getByText(taskTitle, { exact: true }).click();

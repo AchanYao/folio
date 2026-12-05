@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -12,7 +12,7 @@ import { WorkflowEngine } from "../server/domain/workflow.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { extendedTools, tools as cliTools } from "../cli/mcp-tools.js";
-import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 const STAGE_TOOLS = [
@@ -256,17 +256,21 @@ describe("inject folio mcp", () => {
           baseline ??= context;
           expect(context).toEqual(baseline);
           expect(await mcp("stage")).toEqual(baseline);
+          const bounded = await rest();
+          defaultBaseline ??= bounded;
+          expect(bounded).toEqual(defaultBaseline);
+          expect(bounded).toMatchObject({
+            task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array),
+            contextMeta: { mode: "default", budgetBytes: 48 * 1024 },
+            readMore: { full: { tool: "get_task_context", taskId, mode: "full" } },
+          });
+          expect(await mcp()).toEqual(bounded);
           const full = await rest("full");
           fullBaseline ??= full;
           expect(full).toEqual(fullBaseline);
           expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
           expect(full).not.toHaveProperty("readMore");
           expect(await mcp("full")).toEqual(full);
-          const bounded = await rest();
-          defaultBaseline ??= bounded;
-          expect(bounded).toEqual(defaultBaseline);
-          expect(bounded).toMatchObject({ contextMeta: { mode: "default", budgetBytes: 48 * 1024 }, readMore: { full: { mode: "full", taskId } } });
-          expect(await mcp()).toEqual(bounded);
         }
       }
 
@@ -1261,7 +1265,7 @@ async function boot(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: opener ?? (() => session), waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

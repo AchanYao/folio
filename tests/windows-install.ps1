@@ -63,8 +63,8 @@ function Invoke-FolioInstall {
   irm "$fixtureOrigin/install.ps1" | iex
 }
 
-function Connect-Folio([string]$origin, [string]$passfile) {
-  $body = @{ passphrase = [IO.File]::ReadAllText($passfile).Trim() } | ConvertTo-Json -Compress
+function Connect-Folio([string]$origin, [string]$passphrase) {
+  $body = @{ passphrase = $passphrase } | ConvertTo-Json -Compress
   $response = Invoke-WebRequest -UseBasicParsing -Uri "$origin/api/auth/login" -Method Post -Body $body `
     -Headers @{ Origin = $origin } -ContentType 'application/json' -SessionVariable folioSession -TimeoutSec 10
   Assert-Folio ($response.StatusCode -eq 200) 'Login failed.'
@@ -276,8 +276,12 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $health = Invoke-RestMethod -Uri "$origin/health" -TimeoutSec 10
   Assert-Folio ($health.ok -and $health.demo -eq $false) 'Daily health check failed.'
   $passfile = Join-Path $env:DESK_DATA_DIR 'owner-passphrase.txt'
-  $ownerHash = (Get-FileHash -LiteralPath $passfile).Hash
-  $null = Connect-Folio $origin $passfile
+  $me = Invoke-RestMethod -Uri "$origin/api/auth/me" -TimeoutSec 10
+  Assert-Folio ($me.authRequired -eq $false -and $me.csrf -and -not (Test-Path -LiteralPath $passfile)) 'Fresh daily site did not bootstrap without a passphrase file.'
+  $passphrase = [guid]::NewGuid().ToString('N')
+  $null = $passphrase | folio passphrase set --stdin
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Could not set a private site passphrase.'
+  $null = Connect-Folio $origin $passphrase
   $oldRelease = [IO.File]::ReadAllText($current)
   # Seed the exact old pair and prove a failed upgrade leaves it untouched.
   [IO.File]::WriteAllText($launcher, $v1Text)
@@ -328,8 +332,8 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   Assert-Folio ($LASTEXITCODE -eq 1) 'Stop did not release the site.'
   & $env:ComSpec /d /c 'folio start'
   Assert-Folio ($LASTEXITCODE -eq 0) 'cmd start failed.'
-  Assert-Folio ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash) 'Reinstall changed the login passphrase.'
-  $null = Connect-Folio $origin $passfile
+  Assert-Folio (-not (Test-Path -LiteralPath $passfile)) 'Reinstall recreated a plaintext passphrase file.'
+  $null = Connect-Folio $origin $passphrase
   folio stop
   Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell stop failed.'
 
@@ -359,7 +363,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
         [IO.File]::ReadAllText($paseoPidFile) -ceq '{') 'Ambiguous Paseo evidence did not prevent npm installation or was modified.'
       folio start | Out-Null
       Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stopped being usable after the Paseo check failed.'
-      $null = Connect-Folio $origin $passfile
+      $null = Connect-Folio $origin $passphrase
       folio stop | Out-Null
       Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the ambiguous case.'
       Remove-Item -LiteralPath $paseoPidFile, (Join-Path $desktopDir 'resources'), $desktopDir -Force
@@ -420,7 +424,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
         if ($online) { break }
       }
       Assert-Folio ($online) 'Could not start the source-entry Folio fixture.'
-      $session = Connect-Folio $origin $passfile
+      $session = Connect-Folio $origin $passphrase
       $headers = Get-FolioWriteHeaders $origin $session
       $before = @(Get-FolioConnections $origin $session)
       Assert-Folio ($before.Count -eq 0) 'Folio automatically added a connection.'
@@ -443,10 +447,10 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
 
     folio start | Out-Null
     Assert-Folio ($LASTEXITCODE -eq 0) 'Could not switch back to the managed site.'
-    $session = Connect-Folio $origin $passfile
+    $session = Connect-Folio $origin $passphrase
     $rows = @(Get-FolioConnections $origin $session)
     Assert-Folio ($rows.Count -eq 2 -and $manual.id -in $rows.id -and $second.id -in $rows.id -and
-      ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash)) 'Upgrade did not preserve the manually added connections and owner passphrase.'
+      (-not (Test-Path -LiteralPath $passfile))) 'Upgrade did not preserve manually added connections without a plaintext passphrase file.'
     $headers = Get-FolioWriteHeaders $origin $session
     $tested = Invoke-RestMethod -Uri "$origin/api/connections/$($manual.id)/test" -Method Post -Headers $headers -WebSession $session -TimeoutSec 30
     Assert-Folio ($tested.ok) 'Existing connection could not authenticate after the old source entry wrote another secret.'

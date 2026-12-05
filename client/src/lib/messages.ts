@@ -228,7 +228,7 @@ const messages = {
   loginDescription: ["人和各台设备上的代理共用一份任务。派发由你决定，人工门禁仍由你通过。", "People and Agents on your devices share the same tasks. You decide what to dispatch and approve human gates."],
   localPassphrase: ["本机口令", "Local passphrase"],
   demoPassphraseHelp: ["示例模式口令是 demo-owner。数据在独立的 demo 目录。", "The demo passphrase is demo-owner. Data is stored in a separate demo directory."],
-  localPassphraseHelp: ["口令写在数据目录 {0}/owner-passphrase.txt，只留在这台机器上。", "The passphrase is in {0}/owner-passphrase.txt in the data directory, on this machine only."],
+  localPassphraseHelp: ["使用站点管理员设置的口令。旧版升级时，原口令可能仍保存在 {0}/owner-passphrase.txt。", "Use the passphrase set by the site administrator. Upgraded sites may still have the original passphrase in {0}/owner-passphrase.txt."],
   checking: ["正在核对…", "Checking…"],
   enterFolio: ["进入 Folio", "Enter Folio"],
   checkPermissionsOrTheTurn: ["在 Paseo 检查权限或回合", "Check permissions or the turn in Paseo"],

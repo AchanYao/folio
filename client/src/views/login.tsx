@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 
-export function Login({ meta, onIn }: { meta: MetaDto; onIn: (csrf: string, name: string) => void }) {
+export function Login({ meta, onIn, onPassphraseCleared }: { meta: MetaDto; onIn: (csrf: string, name: string) => void; onPassphraseCleared: () => void }) {
   const language = useLanguage();
   const t = useTranslator();
   const [passphrase, setPassphrase] = useState("");
@@ -23,9 +23,12 @@ export function Login({ meta, onIn }: { meta: MetaDto; onIn: (csrf: string, name
         method: "POST",
         body: JSON.stringify({ passphrase }),
       });
-      api.csrf = result.csrf;
       onIn(result.csrf, result.humanName);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "auth_not_required") {
+        onPassphraseCleared();
+        return;
+      }
       setError(err instanceof ApiError ? err.displayText : message("loginFailed"));
     } finally {
       setPending(false);

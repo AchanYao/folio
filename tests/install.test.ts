@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -171,12 +171,16 @@ posixTest("installs alongside a PATH conflict and upgrades while preserving a ru
   stopRequired = true;
   const start = await run(command, ["start", "--port", port]);
   expect(start.code, start.stderr).toBe(0);
+  expect(await (await fetch(`${origin}/api/auth/me`)).json()).toMatchObject({ authRequired: false });
+  const passfile = path.join(env.DESK_DATA_DIR!, "owner-passphrase.txt");
+  expect(existsSync(passfile)).toBe(false);
+  const passphrase = "isolated installer passphrase";
+  const set = spawnSync(command, ["passphrase", "set", "--stdin"], { cwd, env, input: `${passphrase}\n`, encoding: "utf8" });
+  expect(set.status, set.stderr).toBe(0);
   const initial = await run(command, ["status"]);
   expect(initial.code).toBe(0);
   const current = path.join(install, "app");
   const release = readlinkSync(current);
-  const passfile = path.join(env.DESK_DATA_DIR!, "owner-passphrase.txt");
-  const passphrase = readFileSync(passfile);
   const legacy = path.join(bin, "folioctl");
   const legacyTarget = path.join(current, "cli", "folioctl");
   writeFileSync(path.join(release, "cli", "folioctl"), program, { mode: 0o755 });
@@ -209,7 +213,11 @@ posixTest("installs alongside a PATH conflict and upgrades while preserving a ru
   expect(await (await fetch(`${origin}/health`)).json()).toMatchObject({ ok: true });
   expect((await run(command, ["stop"])).code).toBe(0);
   expect((await run(command, ["start", "--port", port])).code).toBe(0);
-  expect(readFileSync(passfile)).toEqual(passphrase);
+  expect(existsSync(passfile)).toBe(false);
+  expect((await fetch(`${origin}/api/auth/me`)).status).toBe(401);
+  expect((await fetch(`${origin}/api/auth/login`, {
+    method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ passphrase }),
+  })).status).toBe(200);
   expect(await (await fetch(`${origin}/health`)).json()).toMatchObject({ ok: true });
   expect((await run(command, ["stop"])).code).toBe(0);
   stopRequired = false;

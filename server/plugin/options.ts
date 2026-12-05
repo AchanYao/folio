@@ -8,7 +8,6 @@ export type FolioOptions = {
   dataDir: string;
   port: number;
   browserUrl: string;
-  credentialFile: string;
 };
 
 export type FolioOptionsResult =
@@ -81,7 +80,6 @@ export function resolveFolioOptions(settings: FolioSettingsValues, env: NodeJS.P
       dataDir: data.dataDir,
       port: port.port,
       browserUrl: browser.browserUrl,
-      credentialFile: path.join(data.dataDir, "owner-passphrase.txt"),
     },
   };
 }

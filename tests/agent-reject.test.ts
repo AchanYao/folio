@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -8,7 +8,7 @@ import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID, DeskStore } from ".
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -965,7 +965,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

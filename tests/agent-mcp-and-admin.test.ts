@@ -15,7 +15,7 @@ import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
-import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -1242,7 +1242,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

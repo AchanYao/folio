@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const SECRET = "my-plain-secret-9981";
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -148,7 +148,7 @@ describe("workflow M2 final close", () => {
     expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
   });
 
-  it("queues an idle legacy Done task without a run, then starts it once in FIFO order", async () => {
+  it("queues a legacy Done task after its dependency clears, then starts it once in FIFO order", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -156,13 +156,23 @@ describe("workflow M2 final close", () => {
     const project = await makeProject(desk, auth, "FIFO", await connect(desk, auth, null), 1);
     const template = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const holder = await makeTask(desk, auth, project, "占槽", template);
+    const upstream = await makeTask(desk, auth, project, "等待的上游", null);
     const legacy = await makeTask(desk, auth, project, "旧完成边界", template);
     const next = await makeTask(desk, auth, project, "稍后排入", template);
     // Make FIFO independent of the test clock's timestamp resolution.
     desk.store.db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", legacy);
-    desk.store.updateTask(legacy, { status: "done", updated_at: desk.store.getTask(legacy)!.updated_at });
     const actor = { kind: "human", name: "Owner" } as const;
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
+      targetTaskId: legacy, relation: "blocks",
+    })).status).toBe(201);
     for (const id of [holder, legacy, next]) await desk.engine.startWorkflow(id, actor);
+    expect(desk.store.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_dependencies", current_run_id: null });
+    expect(desk.store.listStageRuns(legacy)).toEqual([]);
+    // Older rows can be marked Done even though a workflow is already waiting.
+    desk.store.updateTask(legacy, { status: "done", updated_at: desk.store.getTask(legacy)!.updated_at });
+    expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
+    await until(() => desk.store.getTask(legacy)?.workflow_state === "waiting_slot");
     expect(desk.store.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
     expect(desk.store.listStageRuns(legacy)).toEqual([]);
     expect(desk.store.getTask(next)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot" });
@@ -614,7 +624,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

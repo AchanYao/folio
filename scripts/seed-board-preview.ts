@@ -46,7 +46,7 @@ try {
   }
   addTask("last", "done", "旧任务 · HistoryNeedle", "验证预览外历史可回查。", 44);
   desk.store.updateTask("tsk_board_last", { next_action: "近期改过属性", updated_at: "2026-02-01T00:00:00.000Z" });
-  console.log(`[folio] 预览库：${dataDir}；口令文件：${path.join(dataDir, "owner-passphrase.txt")}`);
+  console.log(`[folio] 预览库：${dataDir}；无需口令。`);
 } finally {
   await desk.close();
 }

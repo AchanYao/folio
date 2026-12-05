@@ -1,11 +1,11 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Search, Server, X } from "lucide-react";
-import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, SessionDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -52,7 +52,9 @@ function SessionGate() {
   const t = useTranslator();
   const [meta, setMeta] = useState<MetaDto | null>(null);
   const [bootError, setBootError] = useState(false);
-  const [session, setSession] = useState<{ id: number; name: string } | null>(null);
+  const [session, setSession] = useState<{ id: number; name: string; authRequired: boolean } | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionProbe, setSessionProbe] = useState(0);
   // This browser preference outlives the login session, even without storage.
   const [onboarding, setOnboarding] = useState(readOnboarding);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -91,37 +93,64 @@ function SessionGate() {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const signIn = useCallback((csrf: string, name: string) => {
+  const signIn = useCallback((csrf: string, name: string, authRequired = true) => {
     api.csrf = csrf;
-    setSession({ id: ++generation.current, name });
+    setSession({ id: ++generation.current, name, authRequired });
+    setCheckingSession(false);
   }, []);
 
-  const expire = useCallback(() => {
-    if (!session || generation.current !== session.id) return;
+  const recheckSession = useCallback(() => {
     generation.current += 1;
     api.csrf = null;
     setSession(null);
-  }, [session]);
+    setCheckingSession(true);
+    setSessionProbe((probe) => probe + 1);
+  }, []);
+
+  const expire = useCallback(() => {
+    if (session && generation.current === session.id) recheckSession();
+  }, [session, recheckSession]);
+
+  useLayoutEffect(() => {
+    api.onSessionExpired = session ? expire : null;
+    return () => { api.onSessionExpired = null; };
+  }, [session, expire]);
 
   useEffect(() => {
     let stop = false;
-    const initial = generation.current;
     api.request<MetaDto>("/api/meta").then((data) => {
       if (!stop) setMeta(data);
     }).catch(() => { if (!stop) setBootError(true); });
-    api.request<{ humanName: string; csrf: string }>("/api/auth/me").then((me) => {
-      if (!stop && generation.current === initial) signIn(me.csrf, me.humanName);
-    }).catch(() => {});
     return () => { stop = true; };
-  }, [signIn]);
+  }, []);
 
-  if (!meta) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
-  if (!session) return <Login meta={meta} onIn={signIn} />;
-  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const initial = generation.current;
+    const loadSession = () => api.request<SessionDto>("/api/auth/me", { signal });
+    // Let the first tab's Set-Cookie land before other tabs ask for a session.
+    const sessionRequest = navigator.locks
+      ? navigator.locks.request("folio.session-bootstrap", { signal }, loadSession)
+      : loadSession();
+    sessionRequest.then((me) => {
+      if (!signal.aborted && generation.current === initial) signIn(me.csrf, me.humanName, me.authRequired);
+    }).catch((error: unknown) => {
+      if (signal.aborted || generation.current !== initial) return;
+      if (!(error instanceof ApiError && error.status === 401)) setBootError(true);
+      setCheckingSession(false);
+    });
+    return () => controller.abort();
+  }, [sessionProbe, signIn]);
+
+  if (!meta || checkingSession || bootError) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
+  if (!session) return <Login meta={meta} onIn={signIn} onPassphraseCleared={recheckSession} />;
+  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
 }
 
-function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
+function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
   meta: MetaDto;
+  authRequired: boolean;
   humanName: string;
   onExpired: () => void;
   onboarding: OnboardingResult | null;
@@ -546,9 +575,9 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding, side
             <div className="topbar-actions">
               <Button type="button" variant="outline" onClick={() => setCreating("project")}>{t("newProject")}</Button>
               <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>{t("newTask")}</Button>
-              <Button type="button" variant="ghost" onClick={() => {
+              {authRequired ? <Button type="button" variant="ghost" onClick={() => {
                 void api.request("/api/auth/logout", { method: "POST" }).then(onExpired, onExpired);
-            }}><LogOut size={16} aria-hidden="true" />{t("signOut")}</Button>
+              }}><LogOut size={16} aria-hidden="true" />{t("signOut")}</Button> : null}
             </div>
           </header>
           <div className="content" ref={contentRef}>

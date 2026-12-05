@@ -1,10 +1,10 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -169,7 +169,7 @@ describe("persistence and human-only acceptance", () => {
       { opener: (config) => { seen.push(config); return new FakeSession(); } },
     );
     opened.push({ root, close: desk.close });
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const key = "relay-public-key-DO-NOT-LEAK";
     const offer = {
@@ -244,7 +244,7 @@ describe("allowed public host", () => {
       headers: { host: "example.com" },
     });
     expect(blocked.status).toBe(403);
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const loginResponse = await desk.app.request("http://folio.example.com/api/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://folio.example.com", host: "folio.example.com" },
@@ -271,7 +271,7 @@ describe("allowed public host", () => {
       DESK_ALLOWED_HOSTS: "folio.example.com",
     });
     opened.push({ root, close: desk.close });
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const tunnelAuth = await loginOn(desk.app, passphrase, "http://folio.example.com", "https://folio.example.com", "folio.example.com");
     const allowed = await writeProject(desk.app, tunnelAuth, "http://folio.example.com", "https://folio.example.com", "folio.example.com");
     expect(allowed.status).toBe(201);

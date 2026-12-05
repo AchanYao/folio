@@ -1,11 +1,11 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createStdioBuffer, encodeReply, handleStdioMessage, pushStdio } from "../cli/mcp.js";
 import { discoverTools, type ToolEnv } from "../cli/mcp-tools.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -59,7 +59,7 @@ describe("mcp stdio", () => {
       { opener: () => session, waitTimeoutMs: 30 },
     );
     opened.push({ root, close: () => desk.close() });
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const connection = await desk.app.request("http://localhost/api/connections", authed(auth, {
       method: "POST",

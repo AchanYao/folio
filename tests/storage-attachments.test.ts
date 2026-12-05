@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { connect } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { readFile, truncate } from "node:fs/promises";
+import { truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,7 +25,7 @@ import {
   parseStreamingUpload,
   setStreamingUploadTempRoot,
 } from "../server/storage/multipart.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
 const SECRET = "super-secret-value-xyz";
 const roots: string[] = [];
@@ -1403,7 +1403,7 @@ async function bootStorage(storage: AttachmentStorage) {
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
     { opener: () => new FakeSession(), waitTimeoutMs: 30, storage },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

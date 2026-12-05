@@ -6,10 +6,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { hasDemoDataSegment } from "../server/data-dir.js";
+import { readSitePassphraseStatus } from "../server/site-passphrase.js";
 import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
 import { resolveListenHost } from "../server/url.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
 import { runAttachmentCommand } from "./folioctl.js";
+import { runPassphraseCommand } from "./site-passphrase.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const entry = path.join(root, "server/main.ts");
@@ -18,6 +20,9 @@ const help = `用法：
   folio start [--port <端口>] [--host <地址>] [--data-dir <目录>] [--foreground|-f]
   folio status [--data-dir <目录>]
   folio stop [--data-dir <目录>]
+  folio passphrase set [--data-dir <目录>] [--stdin]
+  folio passphrase clear [--data-dir <目录>]
+  folio passphrase status [--data-dir <目录>]
 默认后台运行日常站点：http://127.0.0.1:47321
 默认数据目录：~/.folio/data（可用 FOLIO_HOME 或 DESK_DATA_DIR 覆盖）
 
@@ -39,6 +44,10 @@ async function main(): Promise<number> {
     console.log(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version);
     return 0;
   }
+  if (command === "passphrase") {
+    await runPassphraseCommand(args, resolveDataDir);
+    return 0;
+  }
   if (command !== "start" && command !== "status" && command !== "stop") throw new Error("未知命令。请运行 folio --help。");
   const { values } = parseArgs({ args, options: {
     "data-dir": { type: "string" }, port: { type: "string" }, host: { type: "string" },
@@ -47,10 +56,7 @@ async function main(): Promise<number> {
   if (command !== "start" && (values.port !== undefined || values.host !== undefined || values.foreground)) {
     throw new Error("status / stop 只接受 --data-dir。");
   }
-  const configuredDir = values["data-dir"] ?? process.env.DESK_DATA_DIR ??
-    path.join(process.env.FOLIO_HOME || path.join(homedir(), ".folio"), "data");
-  if (!configuredDir.trim()) throw new Error("数据目录不能为空。");
-  let dataDir = path.resolve(configuredDir);
+  let dataDir = resolveDataDir(values["data-dir"]);
   if (command === "start") {
     if (process.env.DESK_DEMO === "1") throw new Error("folio start 只启动日常站点。请在源码仓运行 npm run demo 启动示例模式。");
     const listen = resolveListenHost({ ...process.env, DESK_BIND: values.host ?? process.env.DESK_BIND });
@@ -95,8 +101,15 @@ async function main(): Promise<number> {
     console.log(`Folio 未运行。数据目录：${dataDir}`);
     return 0;
   }
-  console.log(`Folio 已停止。保留数据目录：${dataDir}`);
+  console.log(`Folio 已停止。保留数据目录：${dataDir}\n站点口令：${readSitePassphraseStatus(dataDir) ? "已启用" : "未设置"}`);
   return 0;
+}
+
+function resolveDataDir(flag?: string): string {
+  const configuredDir = flag ?? process.env.DESK_DATA_DIR ??
+    path.join(process.env.FOLIO_HOME || path.join(homedir(), ".folio"), "data");
+  if (!configuredDir.trim()) throw new Error("数据目录不能为空。");
+  return path.resolve(configuredDir);
 }
 
 async function launch(dataDir: string, host: string, port: number, foreground: boolean): Promise<number> {
@@ -219,9 +232,12 @@ function siteIdle(dataDir: string, cleanup: boolean): boolean {
 }
 
 function show(message: string, state: SiteState, ok: boolean): void {
+  const enabled = readSitePassphraseStatus(state.dataDir);
+  const legacyFile = path.join(state.dataDir, "owner-passphrase.txt");
   console.log(`${message} · 日常模式 · PID ${state.pid}\n` +
     `访问 ${siteUrl(state.host, state.port)}（健康检查：${ok ? "正常" : "不可达"}）\n` +
-    `数据目录 ${state.dataDir}\n口令文件 ${path.join(state.dataDir, "owner-passphrase.txt")}\n日志 ${state.logFile}`);
+    `数据目录 ${state.dataDir}\n站点口令：${enabled ? "已启用" : "未设置"}\n` +
+    (enabled && existsSync(legacyFile) ? `旧口令文件 ${legacyFile}\n` : "") + `日志 ${state.logFile}`);
 }
 
 try {

@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -7,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
 import { openDesk } from "../server/open.js";
 import { isTaskLinkDuplicate } from "../server/workflow-api.js";
-import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -327,7 +326,7 @@ describe("workflow schema upgrade", () => {
     for (const name of ["idx_task_stages_task", "idx_stage_runs_stage", "idx_run_tokens_run", "idx_comments_task", "idx_attachments_task", "idx_task_links_source"]) {
       expect(indexes.has(name)).toBe(true);
     }
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const detail = await desk.app.request("http://localhost/api/tasks/tsk_old", authed(auth));
     expect(detail.status).toBe(200);

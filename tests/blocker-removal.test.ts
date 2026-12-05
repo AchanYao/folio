@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,7 +9,7 @@ import { DeskStore } from "../server/db.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -246,7 +246,7 @@ describe("blocker record removal", () => {
       { opener: () => new FakeSession(), waitTimeoutMs: 30, timerPollMs: 0 },
     );
     opened.push({ root: path.dirname(path.dirname(file)), close: () => reopened.close() });
-    const passphrase = (await readFile(path.join(path.dirname(file), "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(reopened.store);
     const nextAuth = await login(reopened.app, passphrase);
     const task = reopened.store.getTask(taskId);
     expect(task?.status).toBe("awaiting_review");
@@ -433,7 +433,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

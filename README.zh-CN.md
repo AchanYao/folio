@@ -54,7 +54,9 @@ folio status
 folio stop
 ```
 
-`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。打开终端显示的 URL，用日常数据目录下 `owner-passphrase.txt` 内的口令登录。口令文件仅供用户读取（macOS/Linux 使用 `0600`；Windows 使用私有 ACL），终端只打印路径，不打印口令。站点未运行时，`folio status` 返回退出码 `1`。
+`folio start` 默认在后台启动日常站点，只监听 <http://127.0.0.1:47321>。全新站点不设口令，打开终端显示的地址即可进入工作台。升级会保留已有口令，即使旧 `owner-passphrase.txt` 已丢失。站点未运行时，`folio status` 返回退出码 `1`。
+
+用 `folio passphrase set` 启用或更换口令、`folio passphrase clear` 关闭、`folio passphrase status` 查看状态。若自定义了数据目录，请传入同一个 `--data-dir`。`set` 隐藏输入并要求确认；自动化用 `--stdin` 从密钥来源传一行，不要将口令写进命令参数。设置和关闭无需重启，会使现有浏览器会话失效并删除遗留的 `owner-passphrase.txt`。新口令不以明文落盘。
 
 总览页的新手引导会帮助你在新建或已有项目中保存第一张任务，不需要配置 Agent 或启动流程。保存任务或点击 **跳过** 后，该浏览器不再显示引导。
 
@@ -82,7 +84,7 @@ npm run build:paseo
 paseo plugin install /path/to/folio
 ```
 
-在侧边栏打开 **Folio**，点 **打开 Folio**，或使用 `paseo plugin logs folio` 打印的地址。日常数据默认在 `~/.folio/data`（设置 `FOLIO_HOME` 时为 `$FOLIO_HOME/data`），独立于受管插件目录，重载和更新都不会覆盖。首次启动会把登录口令写入该目录的 `owner-passphrase.txt`（权限 `0600`）；终端只打印路径，不打印口令。自定义数据目录必须是已存在的绝对路径；插件不会迁移或复制现有数据库。
+在侧边栏打开 **Folio**，点 **打开 Folio**，或使用 `paseo plugin logs folio` 打印的地址。日常数据默认在 `~/.folio/data`（设置 `FOLIO_HOME` 时为 `$FOLIO_HOME/data`），独立于受管插件目录，重载和更新都不会覆盖。全新站点无需口令，升级站点保留已有口令。自定义数据目录必须是已存在的绝对路径；插件不会迁移或复制现有数据库。
 
 端口、数据目录和浏览器地址在 **Settings → Plugins → Folio** 中修改，保存后插件会重启自有进程。端口被占用时会明确报错，不会自动换端口；数据目录已被另一个 Folio 实例占用时，会因启动锁失败而不是共享同一数据库。插件运行期间不要对同一数据目录执行 `folio start`。可用 `folio status --data-dir <目录>` 查看插件托管的站点，但停止和重载请通过 Paseo，保证插件与进程状态一致。
 
@@ -156,7 +158,7 @@ npm run dev
 
 监听 `127.0.0.1:47321`，数据在 `data/desk`。没有红条。这仍然不是 Paseo，只是 Folio 的日常库。
 
-第一次启动把口令写到 `data/desk/owner-passphrase.txt`，权限 `0600`。终端只打印文件路径，不打印口令。你填写的 Paseo 密码在 `data/desk/secrets.json`。两者都不回给浏览器，也不进 git。
+全新日常站点不生成口令或口令文件。在源码仓可用 `npx tsx cli/folio.ts passphrase set --data-dir data/desk` 管理站点口令（`clear`、`status` 同样指定目录）。Paseo 密码独立保存在 `data/desk/secrets.json`，不会回给浏览器。
 
 不用 Vite 热更新时：
 
@@ -190,7 +192,7 @@ Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: tr
 | | 示例 `npm run demo` | 日常库连真实 Paseo |
 | --- | --- | --- |
 | 数据 | `data/demo` | `data/desk` 或 `DESK_DATA_DIR` |
-| 口令 | 固定 `demo-owner` | `owner-passphrase.txt`，每台机器一份 |
+| 口令 | 固定 `demo-owner` | 默认未设置，可用 `folio passphrase` 管理 |
 | 页面 | 红条，代理目录为空 | 没有红条 |
 | 守护进程 | 不连接，也不会伪造会话 | 连接你自己的 Paseo 守护进程 |
 
@@ -232,12 +234,16 @@ cp .env.example .env
 # DESK_ALLOWED_HOSTS=folio.example.com
 # FOLIO_AGENT_BASE_URL=https://folio.example.com
 docker compose up --build
-docker compose exec folio cat /data/owner-passphrase.txt
+# 可选：用隐藏输入启用口令。
+docker compose exec folio npx tsx cli/folio.ts passphrase set
+docker compose exec folio npx tsx cli/folio.ts passphrase status
+# 如需显式关闭：
+docker compose exec folio npx tsx cli/folio.ts passphrase clear
 ```
 
 已经在用这份 compose 的部署：服务名 `folio`、卷 `folio`、外部网络 `tunnel`、容器内 `DESK_CONTAINER=1`、`DESK_BIND=0.0.0.0`、`DESK_PORT=47321`、`DESK_DATA_DIR=/data` 都不变，仍然不映射宿主端口。以前写死在 compose 里的隧道主机名，现在要自己放进 `.env` 的 `DESK_ALLOWED_HOSTS` 和 `FOLIO_AGENT_BASE_URL`（`https://` 加同一个主机名）。数据卷里的库和口令不用搬。不要趁迁移把 Host 改成 `*`，也不要补上宿主端口。
 
-数据卷是 `/data`（SQLite、口令、`secrets.json`）。第一次启动生成口令，权限 `0600`，属主是镜像里的 `node` 用户。Paseo 守护进程不在这个镜像里。容器里的 `127.0.0.1` 不是宿主机的守护进程。宿主上的 daemon 要么开 relay，把配对链接粘到「宿主机」页，要么和 Folio 处在同一个网络命名空间里才能用环回地址。
+数据卷是 `/data`（SQLite、`secrets.json`）。口令命令从 `DESK_DATA_DIR` 读取 `/data`；自动化用 `docker compose exec -T folio npx tsx cli/folio.ts passphrase set --stdin`，从密钥来源传入一行。Paseo 守护进程不在这个镜像里。容器里的 `127.0.0.1` 不是宿主机的守护进程。宿主上的 daemon 要么开 relay，把配对链接粘到「宿主机」页，要么和 Folio 处在同一个网络命名空间里才能用环回地址。
 
 `FOLIO_AGENT_BASE_URL` 只注入给 Paseo Agent，当作回调根。界面上的 Webhook 地址仍是浏览器当前源。
 
@@ -352,9 +358,9 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 
 ## 信任边界
 
-这是单人、本机、环回地址上的工具。
+Folio 是单人工具，默认只监听环回。未设站点口令时，能连到工作台的人可能无需认证即可读取和操作数据。非环回免密只告警，不阻断已允许的访问。如果站点正在非环回监听，即使当前终端的绑定配置不同，`folio passphrase clear` 也会告警。反向代理或隧道也能把仅监听环回的站点对外开放；**没看到告警不代表站点没有对外暴露**。对外开放前，请启用站点口令或可靠的外层认证。
 
-- 谁能读 `owner-passphrase.txt`，谁就能当这个主人
+- 遗留的 `owner-passphrase.txt` 仍是机密。只有示例模式还会生成这个文件。
 - 拿到客户端令牌的人可管理 Folio 全局，并代过纯人工阶段
 - 浏览器只留 HttpOnly 会话 cookie。CSRF 令牌在登录后由内存持有。Paseo 密码和代理令牌不进 `localStorage`
 - 变更请求要带 `x-desk-csrf`，并且 `Origin` 必须和页面同一个主机

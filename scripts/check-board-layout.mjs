@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 
 // Run against a loopback production preview initialized by seed-board-preview.ts.
-const [url, passphraseFile, playwrightModule, screenshots] = process.argv.slice(2);
-assert.ok(url && passphraseFile && playwrightModule,
-  "Usage: node scripts/check-board-layout.mjs <loopback URL> <passphrase file> <Playwright module> [screenshots dir]");
+const [url, playwrightModule, screenshots] = process.argv.slice(2);
+assert.ok(url && playwrightModule,
+  "Usage: node scripts/check-board-layout.mjs <loopback URL> <Playwright module> [screenshots dir]");
 const base = new URL(url);
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
 // Reviewers supply their own Playwright install; it is not a Folio dependency.
 const playwright = await import(path.resolve(playwrightModule, "index.mjs"));
-const passphrase = (await readFile(passphraseFile, "utf8")).trim();
 const sizes = [[1920, 1080], [2200, 1080], [1440, 900], [1280, 800], [1024, 800], [961, 800], [960, 800], [768, 844], [390, 844], [375, 844]];
 const tolerance = 0.6; // Subpixel DOMRects versus integer CSSOM scroll dimensions.
 const preview = ["title", "next", "chip", "done_4", "done_5"].map((id) => `tsk_board_${id}`);
@@ -34,8 +32,6 @@ for (const engine of ["chromium", "webkit"]) {
           try {
             page.setDefaultTimeout(5000);
             await page.goto(new URL("/tasks", base).href);
-            await page.getByLabel("本机口令").fill(passphrase);
-            await page.getByRole("button", { name: "进入 Folio" }).click();
             await page.getByLabel("界面语言").selectOption(lang);
             const board = page.locator(".board");
             const done = board.locator('.column[data-status="done"]');

@@ -26,6 +26,7 @@ import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
+import { ownerHashKey } from "./site-passphrase.js";
 
 const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -88,6 +89,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     c.json({
       name: "Folio",
       demo: opts.demo,
+      authRequired: opts.demo || Boolean(opts.store.getSetting(ownerHashKey)),
       dataDirName: opts.dataDirName,
       sdkVersion: opts.sdkVersion,
       sdkPin: opts.sdkPin,
@@ -99,20 +101,20 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/auth/login", async (c) => {
     assertOrigin(c);
     const body = await readBody(c);
+    const hash = opts.store.getSetting(ownerHashKey);
+    if (!opts.demo && !hash) throw new HttpError(400, "auth_not_required", "当前站点未启用口令。");
     const passphrase = text(body.passphrase, "口令", 1, 200);
-    const hash = opts.store.getSetting("owner_hash");
-    if (!hash || !verifySecret(passphrase, hash)) {
-      throw new HttpError(401, "bad_passphrase", "口令不对。", "口令写在数据目录的 owner-passphrase.txt，只放在本机。");
-    }
-    const now = new Date();
-    const session = {
-      id: newId("ses"),
-      csrf: newId("csrf"),
-      created_at: now.toISOString(),
-      expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
-    };
-    opts.store.insertSession(session);
-    setCookie(c, COOKIE, session.id, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
+    const badPassphrase = new HttpError(401, "bad_passphrase", "口令不对。", opts.demo
+      ? "示例站点口令为 demo-owner。"
+      : "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。");
+    if (!hash || !verifySecret(passphrase, hash)) throw badPassphrase;
+    const session = opts.store.transaction(() => {
+      // Recheck after taking the SQLite writer lock: a concurrent CLI rotation must win.
+      const current = opts.store.getSetting(ownerHashKey);
+      if (current !== hash) throw badPassphrase;
+      return createSession(opts.store);
+    });
+    setSessionCookie(c, session.id);
     return c.json({ csrf: session.csrf, humanName: humanName(opts.store) });
   });
 
@@ -128,8 +130,17 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   });
 
   app.get("/api/auth/me", (c) => {
-    const session = requireSession(c, opts.store);
-    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: opts.demo });
+    const authRequired = opts.demo || Boolean(opts.store.getSetting(ownerHashKey));
+    const existing = readSession(c, opts.store);
+    if (existing) return c.json({ humanName: humanName(opts.store), csrf: existing.csrf, demo: opts.demo, authRequired });
+    // Hono routes HEAD through the GET handler. Only an actual GET can bootstrap a session.
+    if (authRequired || c.req.method !== "GET") throw sessionRequired();
+    const session = opts.store.transaction(() => {
+      if (opts.store.getSetting(ownerHashKey)) throw sessionRequired();
+      return createSession(opts.store);
+    });
+    setSessionCookie(c, session.id);
+    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: false, authRequired: false });
   });
 
   app.patch("/api/profile", async (c) => {
@@ -864,8 +875,28 @@ function requireHuman(c: Context, store: DeskStore): Human {
 
 function requireSession(c: Context, store: DeskStore) {
   const session = readSession(c, store);
-  if (!session) throw new HttpError(401, "unauthorized", "需要先登录。");
+  if (!session) throw sessionRequired();
   return session;
+}
+
+function sessionRequired() {
+  return new HttpError(401, "unauthorized", "需要先登录。");
+}
+
+function createSession(store: DeskStore) {
+  const now = new Date();
+  const session = {
+    id: newId("ses"),
+    csrf: newId("csrf"),
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
+  };
+  store.insertSession(session);
+  return session;
+}
+
+function setSessionCookie(c: Context, sessionId: string): void {
+  setCookie(c, COOKIE, sessionId, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
 }
 
 function readSession(c: Context, store: DeskStore) {

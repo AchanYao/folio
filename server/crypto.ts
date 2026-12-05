@@ -26,7 +26,3 @@ export function hashToken(token: string): string {
 export function newToken(): string {
   return `desk_${randomBytes(32).toString("base64url")}`;
 }
-
-export function newPassphrase(): string {
-  return randomBytes(18).toString("base64url");
-}

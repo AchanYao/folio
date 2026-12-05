@@ -194,6 +194,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "验收项不存在，可能已被编辑。请刷新后重试。": "This acceptance item no longer exists. Refresh and try again.",
   "这条连接不能读取分支。": "This connection cannot read branches.",
   "无法保存附件。": "Could not save the attachment.",
+  "当前站点未启用口令。": "This site has no passphrase set.",
   "任务已关闭。": "The task is already closed.",
   "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
   "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",
@@ -412,7 +413,8 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
 };
 
 const ERROR_HINT_EN: Record<string, string> = {
-  "口令写在数据目录的 owner-passphrase.txt，只放在本机。": "The passphrase is in owner-passphrase.txt in the data directory, on this machine only.",
+  "示例站点口令为 demo-owner。": "The demo passphrase is demo-owner.",
+  "请输入站点管理员设置的口令。若站点为旧版升级，请查看是否仍有原口令文件。": "Enter the passphrase set by the site administrator. If this site was upgraded, check whether the original passphrase file is still available.",
   "本机填 WebSocket。其他设备粘贴配对链接。": "For this machine, enter the WebSocket address. For another device, paste the pairing link.",
   "链接里需要有 #offer=。请重新从那台设备复制完整链接。": "The link must contain #offer=. Copy the full link from that device again.",
   "请粘贴完整链接，形如 https://app.paseo.sh/#offer=…。不要只粘贴一半，也不要把钥匙写进普通的 ws:// 地址。": "Paste the full link, like https://app.paseo.sh/#offer=…. Do not paste half of it, and do not put the key in a plain ws:// address.",

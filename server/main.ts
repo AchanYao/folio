@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
@@ -9,7 +9,8 @@ import type { ViteDevServer } from "vite";
 import { openDesk, type OpenedDesk } from "./open.js";
 import { resolveListenHost, resolvePaseoWebBaseUrl } from "./url.js";
 import { assertAttachmentStorageEnv } from "./storage/attachments.js";
-import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, writeSite, type SiteControl } from "./site-instance.js";
+import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, trackDirectNonLoopback, writeSite, type SiteControl } from "./site-instance.js";
+import { isLoopbackListenHost } from "./site-passphrase.js";
 
 const listen = resolveListenHost(process.env);
 if (!listen.ok) {
@@ -34,7 +35,7 @@ try {
   process.exit(1);
 }
 if (dev) {
-  const desk = openDesk(process.env, { serveClient: false });
+  const desk = openDesk(process.env, { serveClient: false, listenHost: host });
   const viteHolder: { current?: ViteDevServer } = {};
   const listener = getRequestListener(desk.app.fetch);
   const server = createServer((req, res) => {
@@ -48,6 +49,7 @@ if (dev) {
     appType: "custom",
   });
   server.listen(port, host, () => {
+    trackDirectBinding(server, desk);
     console.log(`[folio] ${desk.demo ? "示例模式" : "日常模式"} http://${shownHost}:${port}`);
     console.log(`[folio] 数据目录 ${desk.dataDir}`);
     if (desk.demo) console.log("[folio] 示例库有明显标记，不会写入 data/desk。口令是 demo-owner。");
@@ -134,7 +136,7 @@ async function runProduction(): Promise<void> {
     await listening;
     // An occupied port must not open, reconcile or migrate the daily database.
     if (stopping) return;
-    desk = openDesk(process.env, { serveClient: true });
+    desk = openDesk(process.env, { serveClient: true, listenHost: host });
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
         commandHint: fileURLToPath(import.meta.url), logFile: siteLog(dataDir),
@@ -144,12 +146,14 @@ async function runProduction(): Promise<void> {
       if (stopping) return;
       writeSite(state);
       published = true;
+    } else {
+      trackDirectBinding(server, desk);
     }
     ready = true;
     console.log(`[folio] ${url}`);
     console.log(`[folio] 数据目录 ${desk.dataDir}`);
     if (host === "0.0.0.0") {
-      console.log("[folio] 容器模式在容器内监听所有接口。宿主端口应只映射到 127.0.0.1。非环回 Host 仍会被拒绝。");
+      console.log("[folio] 容器模式在容器内监听所有接口。宿主端口应只映射到 127.0.0.1。未许可的 Host 仍会被拒绝。");
     }
     if (instanceId && process.connected) process.send?.({ ready: true });
     void desk.start();
@@ -167,6 +171,15 @@ async function runProduction(): Promise<void> {
       } else process.send?.({ error: message });
     }
     await shutdown(1);
+  }
+}
+
+function trackDirectBinding(server: Server, desk: OpenedDesk): void {
+  if (desk.demo || isLoopbackListenHost(host)) return;
+  try {
+    server.once("close", trackDirectNonLoopback(desk.dataDir));
+  } catch (error) {
+    console.warn("[folio] 无法记录非环回监听；清除口令命令可能无法识别运行中的实例。", error instanceof Error ? error.name : "error");
   }
 }
 

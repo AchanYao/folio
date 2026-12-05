@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -6,7 +6,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
-import { hashToken, newId } from "../server/crypto.js";
+import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession } from "../server/paseo/official.js";
 import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
@@ -367,8 +367,15 @@ export async function boot(options?: { demo?: boolean; session?: FakeSession }):
     { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = options?.demo ? "demo-owner" : (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = options?.demo ? "demo-owner" : fixturePassphrase(opened.store);
   return { ...opened, root, passphrase, session };
+}
+
+// Business suites exercising password login opt into a protected fixture.
+export function fixturePassphrase(store: DeskStore): string {
+  const passphrase = "isolated Folio test passphrase";
+  if (!store.getSetting("owner_hash")) store.setSetting("owner_hash", hashSecret(passphrase));
+  return passphrase;
 }
 
 export async function cleanup(dir: string): Promise<void> {

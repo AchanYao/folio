@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -10,7 +10,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { presentTemplate } from "../server/present.js";
-import { authed, bindRunToken, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -353,7 +353,7 @@ describe("template catalog connection", () => {
       },
     );
     opened.push({ root, close: () => desk.close() });
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const mac = await connect(desk, auth, "Mac 本机", true);
     const remote = await connect(desk, auth, "连接 B", true);
@@ -409,7 +409,7 @@ describe("template catalog connection", () => {
       },
     );
     opened.push({ root, close: () => desk.close() });
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const mac = await connect(desk, auth, "Mac 本机", true);
     const remote = await connect(desk, auth, "连接 B", true);
@@ -515,7 +515,7 @@ async function boot(): Promise<OpenedDesk & { root: string; passphrase: string }
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
     { opener: () => new FakeSession(), waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

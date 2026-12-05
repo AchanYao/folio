@@ -12,7 +12,7 @@ Folio 以 [MIT](LICENSE) 许可发布，版权归 Folio contributors。
 ## 示例库和日常库
 
 - `npm run demo` 只写路径里带 `demo` 的目录（默认 `data/demo`），口令是 `demo-owner`。页面红条表示没有连接真实 Paseo。
-- `npm run dev` 使用 `data/desk`。第一次启动生成的口令在 `owner-passphrase.txt`，不要提交，也不要贴到 issue。
+- `npm run dev` 使用 `data/desk`，全新目录不生成口令。若需验证登录，使用隔离目录并用 `folio passphrase set` 显式设置；不要提交口令或贴到 issue。
 - `data/`、`.env`、令牌、Paseo 密码和配对链接都不要进仓库。
 
 ## 改动范围

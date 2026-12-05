@@ -1,33 +1,29 @@
 /* global document, innerHeight, innerWidth, matchMedia */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 
 // Run only against an isolated production preview seeded by seed-language-preview.ts.
-const [url, passphraseFile, playwrightModule, screenshots] = process.argv.slice(2);
-assert.ok(url && passphraseFile && playwrightModule,
-  "Usage: node scripts/check-template-editor.mjs <loopback URL> <passphrase file> <Playwright module> [screenshots dir]");
+const [url, playwrightModule, screenshots] = process.argv.slice(2);
+assert.ok(url && playwrightModule,
+  "Usage: node scripts/check-template-editor.mjs <loopback URL> <Playwright module> [screenshots dir]");
 const base = new URL(url);
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
 const { webkit } = await import(path.resolve(playwrightModule, "index.mjs"));
-const passphrase = (await readFile(passphraseFile, "utf8")).trim();
 const models = ["viate/gpt-6.2-sol-preview-long-context-reasoning", "viate/gpt-6.1-sol-preview-extended-context"];
 const stages = ["确认需求", "开发实现", "等待窗口", "人工可达性验收与发布前多阶段最终复核确认", "ContinuousUnbrokenStageNameForTouchRegression"];
 const desktop = [[1920, 1080], [1280, 800]];
 const tablet = [[768, 1024], [820, 1180], [1024, 768], [1180, 820]];
 
 async function setup(page, name) {
+  const meReady = page.waitForResponse((response) => response.url().endsWith("/api/auth/me"));
   await page.goto(new URL("/templates", base).href);
-  await page.getByLabel("本机口令").fill(passphrase);
-  const [login] = await Promise.all([
-    page.waitForResponse((response) => response.url().endsWith("/api/auth/login")),
-    page.getByRole("button", { name: "进入 Folio" }).click(),
-  ]);
-  assert.ok(login.ok());
-  const { csrf } = await login.json();
+  const me = await meReady;
+  assert.ok(me.ok());
+  const { csrf, authRequired } = await me.json();
+  assert.equal(authRequired, false, "use a fresh passwordless preview");
   const response = await page.request.get("/api/connections");
   assert.ok(response.ok());
   const { connections } = await response.json();

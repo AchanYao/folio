@@ -731,9 +731,12 @@ export type InboxItemDto = {
 export type MetaDto = {
   name: string;
   demo: boolean;
+  authRequired: boolean;
   dataDirName: string;
   sdkVersion: string;
   sdkPin: string;
   sdkOk: boolean;
   suggestedUrl: string;
 };
+
+export type SessionDto = { humanName: string; csrf: string; demo: boolean; authRequired: boolean };

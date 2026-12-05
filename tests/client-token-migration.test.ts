@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { hashToken } from "../server/crypto.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, cleanup, FakeSession, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type RpcBody = {
@@ -241,7 +241,7 @@ describe("client token migration", () => {
 
     const first = openLegacyDesk(root);
     opened.push({ root, close: first.close });
-    const passphrase = (await readFile(path.join(root, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(first.store);
     const auth = await login(first.app, passphrase);
 
     // The identity table and the token-to-identity join are gone, with no dangling key.

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +13,7 @@ import { finishFromWait } from "../server/paseo/official.js";
 import { createAttachmentStorage, type AttachmentStorage } from "../server/storage/attachments.js";
 import { WorkflowEngine } from "../server/domain/workflow.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -84,7 +84,7 @@ describe("workflow M2 close A", () => {
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, storage },
     );
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     opened.push({ root, close: desk.close });
     const auth = await login(desk.app, passphrase);
     const connectionId = await connect(desk, auth);
@@ -545,7 +545,7 @@ describe("workflow M2 close A", () => {
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
     );
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const connectionId = await connect(desk, auth);
     const project = await makeProject(desk, auth, "迁移", connectionId, 0);
@@ -675,7 +675,7 @@ async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

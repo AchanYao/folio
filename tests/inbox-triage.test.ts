@@ -65,7 +65,7 @@ describe("attention inbox triage", () => {
     run("outage", "running", { paseo_unreachable_at: start, paseo_agent_title: "Offline session" });
     task("upstream", "closed", "closed");
     store.updateTask("upstream", { closed_at: old, updated_at: edited });
-    task("dependent", "ready", "waiting_dependencies");
+    task("dependent", "backlog", "waiting_dependencies");
     link("upstream", "dependent");
     task("blocked", "blocked");
     event("blocked", "human_blocked", long);
@@ -151,7 +151,7 @@ describe("attention inbox triage", () => {
     }
     for (const [id, count] of [["hard", 6], ["soft-more", 5], ["soft-less", 3]] as const) store.updateTask(id, { auto_reject_count: count, updated_at: edited });
     for (const id of ["d-z", "d-b", "d-a", "d-c", "unlocked", "done", "closed", "transitive", "related"]) {
-      task(id, id === "done" ? "done" : id === "closed" ? "closed" : "ready", "idle", 3, id === "d-z" ? old : start);
+      task(id, id === "done" ? "done" : id === "closed" ? "closed" : "backlog", "idle", 3, id === "d-z" ? old : start);
     }
     store.updateTask("closed", { closed_at: old, updated_at: edited });
     for (const id of ["d-b", "d-c", "d-a", "d-z", "closed", "done"]) link("impact", id);
@@ -179,7 +179,7 @@ describe("attention inbox triage", () => {
     task("legacy-check");
     dispatch("legacy-check", "timeout", long, "Older timeout");
     dispatch("legacy-check", "unknown", recent, "New uncertainty");
-    task("follower", "ready", "waiting_dependencies");
+    task("follower", "backlog", "waiting_dependencies");
     for (const [id, at] of [["later-closed", recent], ["first-closed", long], ["closed-after-unlock", old]] as const) {
       task(id, "closed", "closed");
       const unlock = id === "closed-after-unlock" ? run(id, "delivered") : null;

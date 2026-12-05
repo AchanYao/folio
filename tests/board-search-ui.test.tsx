@@ -339,20 +339,26 @@ describe("dashboard resources", () => {
     const oldInbox = defer();
     const newProjects = defer();
     let nextSession = false;
+    let signedOut = false;
     let taskBody: Record<string, unknown> | undefined;
     let createdTask: TaskDto | undefined;
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       if (path === "/api/inbox" && !nextSession) {
         await oldInbox.promise;
-        return Response.json({}, { status: 401 });
+        return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
       }
       if (path === "/api/projects") {
         const fresh = nextSession;
         if (fresh) await newProjects.promise;
         return Response.json({ projects: [{ ...project(), name: fresh ? "新会话项目" : "旧会话项目" }] });
       }
-      if (path === "/api/auth/logout") return Response.json({ ok: true });
+      if (path === "/api/auth/logout") {
+        signedOut = true;
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/auth/me" && signedOut) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
       if (path === "/api/auth/login") {
+        signedOut = false;
         nextSession = true;
         return Response.json({ humanName: "Next Session", csrf: "new" });
       }
@@ -413,7 +419,7 @@ describe("dashboard resources", () => {
 });
 
 function resourceResponse(path: string) {
-  const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+  const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
   if (path === "/api/meta") return Response.json(meta);
   if (path === "/api/auth/me") return Response.json({ humanName: "阿婵", csrf: "csrf" });
   if (path === "/api/inbox") return Response.json({ items: [] });
@@ -616,7 +622,7 @@ describe("board search and filters", () => {
       const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const path = raw.split("?")[0] ?? raw;
       const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
-      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
       if (path.endsWith("/api/meta")) return body(meta);
       if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });
@@ -675,7 +681,7 @@ describe("board search and filters", () => {
       paths.push(raw);
       const path = raw.split("?")[0] ?? raw;
       const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
-      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
       if (path.endsWith("/api/meta")) return body(meta);
       if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });

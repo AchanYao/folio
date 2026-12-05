@@ -119,12 +119,10 @@ try {
       if (!response.ok) throw new Error(`Closure preview ${suffix}: ${response.status} ${await response.text()}`);
     }
   }
-  const passphraseFile = path.join(dataDir, "owner-passphrase.txt");
   console.log(`[folio] 已写入预览数据目录：${dataDir}`);
   console.log(`[folio] 任务夹具：${Object.entries(tasks).map(([name, task]) => `${name}=${task.title}`).join("，")}`);
   console.log("[folio] 所有连接已关闭 Paseo 监视，预览不依赖真实 Paseo。");
-  console.log(`[folio] 本机口令文件：${passphraseFile}`);
-  console.log(`[folio] 取口令：cat ${JSON.stringify(passphraseFile)}`);
+  console.log("[folio] 当前预览库无需口令。");
   console.log(`[folio] 启动预览：npm run build && DESK_DATA_DIR=${JSON.stringify(dataDir)} DESK_PORT=47321 npm start`);
   console.log("[folio] 入口：http://127.0.0.1:47321");
 } finally {

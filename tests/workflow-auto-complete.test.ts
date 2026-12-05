@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import type { AcceptanceAction } from "../shared/types.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -801,7 +801,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       status: "awaiting_review",
       workflow_state: "waiting_human",
     });
-    const passphrase = (await readFile(path.join(path.dirname(file), "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(reopened.store);
     const nextAuth = await login(reopened.app, passphrase);
     const restored = await load(reopened, nextAuth, historical);
     expect(restored.acceptanceAction).toEqual({ kind: "accept_task", stageId: restored.stages[0]!.id, expectedRunId: runId });
@@ -2033,7 +2033,7 @@ async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

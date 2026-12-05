@@ -54,7 +54,9 @@ folio status
 folio stop
 ```
 
-`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `owner-passphrase.txt` in your daily data directory to sign in. The file is private (`0600` on macOS/Linux, a private Windows ACL on Windows); only its path is printed. `folio status` exits with code `1` if the site is not running.
+`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. A fresh site has no passphrase: open the printed URL to enter the workspace. Upgrades keep your existing passphrase, even if the old `owner-passphrase.txt` is missing. `folio status` exits with code `1` if the site is not running.
+
+Run `folio passphrase set` to enable or change the passphrase, `folio passphrase clear` to disable it, or `folio passphrase status` to check it. Use the same `--data-dir` as the site if you customized it. `set` prompts twice without echo; for automation, pass one line from a secret source via `--stdin`, never in command arguments. Setting or clearing takes effect without a restart, ends all browser sessions, and removes any legacy `owner-passphrase.txt`. New passphrases are never written in plaintext.
 
 On the Overview page, the first-run guide helps you save a task in a new or existing project. No Agent or workflow is required. Saving a task or choosing **Skip** hides the guide in that browser.
 
@@ -82,7 +84,7 @@ npm run build:paseo
 paseo plugin install /path/to/folio
 ```
 
-Open **Folio** in the sidebar and choose **打开 Folio**, or use the URL printed in `paseo plugin logs folio`. Daily data defaults to `~/.folio/data` (`$FOLIO_HOME/data` when set), independently of the managed plugin checkout, and survives reloads and updates. The first start writes the sign-in passphrase to `owner-passphrase.txt` in that directory with mode `0600`; the file path is printed, the passphrase is not. Custom data directories must be absolute and already exist; the plugin never migrates or copies an existing database.
+Open **Folio** in the sidebar and choose **打开 Folio**, or use the URL printed in `paseo plugin logs folio`. Daily data defaults to `~/.folio/data` (`$FOLIO_HOME/data` when set), independently of the managed plugin checkout, and survives reloads and updates. A fresh site opens without a passphrase; an upgraded site keeps any existing passphrase. Custom data directories must be absolute and already exist; the plugin never migrates or copies an existing database.
 
 Port, data directory, and browser URL are under **Settings → Plugins → Folio**. Changing them restarts the owned process. A busy port is reported as an error and Folio does not fall back to another port; a data directory already served by another Folio instance fails its lock instead of sharing it. Do not run `folio start` against the same data directory while the plugin is running. `folio status --data-dir <dir>` can inspect the plugin-owned site, but stop and reload it through Paseo so the plugin and the process stay in sync.
 
@@ -148,7 +150,7 @@ If `DESK_DEMO=1` points at a path that does not contain a `demo` segment, the pr
 
 ![Demo login. The passphrase is demo-owner, and the data lives in its own demo directory](docs/screenshots/demo-login.png)
 
-Names, links, and tasks in the demo database are seed data. The daily local mode below is what creates a passphrase that belongs only to that machine.
+Names, links, and tasks in the demo database are seed data. The demo passphrase is separate from the optional daily site passphrase.
 
 ## Daily local mode
 
@@ -158,7 +160,7 @@ npm run dev
 
 It listens on `127.0.0.1:47321`. Data is in `data/desk`. There is no red bar. This is still not Paseo. It is only Folio's daily database.
 
-The first start writes the passphrase to `data/desk/owner-passphrase.txt` with mode `0600`. The terminal prints the file path, not the passphrase. A Paseo password you enter is stored in `data/desk/secrets.json`. Neither value is returned to the browser or committed.
+A fresh daily site does not generate a passphrase or a passphrase file. To manage its passphrase from the source checkout, use `npx tsx cli/folio.ts passphrase set --data-dir data/desk` (`clear` and `status` use the same directory flag). A Paseo password you enter is stored separately in `data/desk/secrets.json`; Folio does not send it back to the browser.
 
 Without the Vite dev server:
 
@@ -192,7 +194,7 @@ Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json`
 | | Demo `npm run demo` | Daily database with a real Paseo |
 | --- | --- | --- |
 | Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |
-| Passphrase | Fixed `demo-owner` | `owner-passphrase.txt`, one per machine |
+| Passphrase | Fixed `demo-owner` | Unset by default; optional via `folio passphrase` |
 | Page | Red bar, empty agent catalog | No red bar |
 | Daemon | Not connected, and no invented sessions | Connects to your own Paseo daemon |
 
@@ -234,12 +236,16 @@ cp .env.example .env
 # DESK_ALLOWED_HOSTS=folio.example.com
 # FOLIO_AGENT_BASE_URL=https://folio.example.com
 docker compose up --build
-docker compose exec folio cat /data/owner-passphrase.txt
+# Optional: enable protection with hidden input.
+docker compose exec folio npx tsx cli/folio.ts passphrase set
+docker compose exec folio npx tsx cli/folio.ts passphrase status
+# To disable explicitly:
+docker compose exec folio npx tsx cli/folio.ts passphrase clear
 ```
 
 Deployments that already use this compose file keep the service name `folio`, the volume `folio`, the external network `tunnel`, and the in-container values `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0`, `DESK_PORT=47321`, and `DESK_DATA_DIR=/data`. The host port stays unpublished. The tunnel hostname that used to be hardcoded in the compose file now has to be set by you in `.env` as `DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` (`https://` plus that same hostname). The database and passphrase in the volume do not need to be moved. Do not use the migration as a reason to set Host to `*` or to add a published host port.
 
-The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start creates the passphrase with mode `0600`, owned by the image's `node` user. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
+The data volume is `/data` (SQLite and `secrets.json`). Passphrase commands use `/data` from `DESK_DATA_DIR`; for automation use `docker compose exec -T folio npx tsx cli/folio.ts passphrase set --stdin` with one line piped from a secret source. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
 
 `FOLIO_AGENT_BASE_URL` is injected into the Paseo agent as the callback root. The webhook address shown in the interface is still the browser's current origin.
 
@@ -356,9 +362,9 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 
 ## Trust boundary
 
-This is a single-person tool on the local machine, bound to loopback.
+Folio is a single-person tool, bound to loopback by default. Without a site passphrase, anyone who can reach the workspace may read and change its data. Folio warns when it listens beyond loopback without a passphrase, but does not block allowed access. `folio passphrase clear` also warns when the running site listens beyond loopback, even from a shell with different bind settings. A reverse proxy or tunnel can expose a loopback-bound site too: **no warning does not mean the site is private**. Enable a site passphrase or reliable upstream authentication before exposing it.
 
-- Whoever can read `owner-passphrase.txt` can act as the owner
+- Treat any legacy `owner-passphrase.txt` as a secret. Only demo mode still generates that file.
 - Anyone with a client token can manage all of Folio and pass human-only stages on your behalf
 - The browser keeps only an HttpOnly session cookie. The CSRF token stays in memory after login. Paseo passwords and agent tokens are not stored in `localStorage`
 - Mutations need `x-desk-csrf`, and `Origin` must be the same host as the page

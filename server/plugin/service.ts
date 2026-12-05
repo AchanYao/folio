@@ -6,6 +6,7 @@ import path from "node:path";
 import type { FolioOptions } from "./options.js";
 import { INSTALL_MARKER } from "./install-marker.generated.js";
 import { resolveFolioRoot, type FolioRootResult } from "./root.js";
+import { readSitePassphraseStatus } from "../site-passphrase.js";
 
 export type FolioServiceStatus = {
   state: "starting" | "running" | "error";
@@ -111,7 +112,12 @@ export class FolioService {
   ) {}
 
   statusSnapshot(): FolioServiceStatus {
-    return { ...this.status };
+    const snapshot = { ...this.status };
+    if (snapshot.state === "running") {
+      const file = path.join(snapshot.dataDir, "owner-passphrase.txt");
+      if (existsSync(file) && readSitePassphraseStatus(snapshot.dataDir)) snapshot.credentialFile = file;
+    }
+    return snapshot;
   }
 
   restart(options: FolioOptions): Promise<void> {
@@ -159,7 +165,7 @@ export class FolioService {
       state: "starting",
       url: options.browserUrl,
       dataDir: options.dataDir,
-      credentialFile: options.credentialFile,
+      credentialFile: "",
       message: "",
     };
     const resolved = this.resolveRoot();
