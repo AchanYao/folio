@@ -12,6 +12,7 @@ import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools, tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
+import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
@@ -65,6 +66,61 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it.each(["Human REST", "Agent Admin REST", "MCP"] as const)("preserves task name fields through %s and reopening the database", async (surface) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const adminName = "Task name contract client";
+    const token = await issueToken(desk, auth, adminName);
+    const { humanName } = await (await humanJson(desk, auth, "GET", "/api/auth/me")).json();
+    const project = await humanJson(desk, auth, "POST", "/api/projects", { name: "Task name contract project" });
+    expect(project.status).toBe(201);
+    const { project: { id: projectId } } = await project.json();
+    const send = async (method: "POST" | "PATCH" | "GET", input: Record<string, unknown> = {}, taskId?: string) => {
+      if (surface === "MCP") {
+        const name = method === "POST" ? "create_task" : method === "PATCH" ? "update_task" : "get_task_context";
+        const { status, body } = await rpc(desk, token, 1, "tools/call", { name, arguments: { ...input, ...(taskId ? { taskId } : {}) } });
+        expect(status).toBe(200);
+        expect(toolFailed(body)).toBe(false);
+        return toolJson(body).task!;
+      }
+      const base = surface === "Human REST" ? "/api/tasks" : "/api/agent/v1/tasks";
+      const url = taskId ? `${base}/${taskId}` : base;
+      const payload = method === "GET" ? undefined : input;
+      const response = surface === "Human REST" ? await humanJson(desk, auth, method, url, payload) : await agentJson(desk, token, method, url, payload);
+      expect(response.status).toBe(method === "POST" ? 201 : 200);
+      return (await response.json()).task;
+    };
+
+    const defaults = await send("POST", { projectId, title: "Default names" });
+    const actor = surface === "Human REST" ? humanName : adminName;
+    expect(defaults).toMatchObject({ ownerName: actor, reviewerName: actor });
+    const initial = { ownerName: "Initial owner ALPHA", reviewerName: "Initial reviewer BETA" };
+    const created = await send("POST", { projectId, title: "Explicit names", ...initial });
+    expect(created).toMatchObject(initial);
+    const id = created.id!;
+    const legacy = { ownerName: "Legacy owner GAMMA", reviewerName: "Legacy reviewer DELTA" };
+    expect(await send("PATCH", legacy, id)).toMatchObject(legacy);
+    expect(await send("GET", {}, id)).toMatchObject(legacy);
+    const webEdit = await humanJson(desk, auth, "PATCH", `/api/tasks/${id}`, {
+      title: "Search title anchor", description: "Search description anchor", nextAction: "Search next anchor", acceptanceCriteria: "Verify saved properties",
+    });
+    expect(webEdit.status).toBe(200);
+    expect(await send("GET", {}, id)).toMatchObject({ ...legacy, title: "Search title anchor" });
+
+    for (const [q, matches] of [[legacy.ownerName, false], [legacy.reviewerName, false], ["title anchor", true],
+      ["description anchor", true], ["next anchor", true], ["name contract project", true]] as const) {
+      const result = await humanJson(desk, auth, "GET", `/api/tasks?q=${encodeURIComponent(q)}`);
+      expect(result.status).toBe(200);
+      const { tasks } = await result.json() as { tasks: { id: string }[] };
+      expect(tasks.some((task) => task.id === id), q).toBe(matches);
+    }
+
+    const reopened = new DeskStore(desk.store.db.name);
+    try {
+      expect(reopened.getTask(id)).toMatchObject({ owner_name: legacy.ownerName, reviewer_name: legacy.reviewerName, title: "Search title anchor" });
+    } finally { reopened.close(); }
+  });
+
   it.each(["human REST", "Admin REST", "Admin MCP"] as const)("rejects the retired task status through %s", async (surface) => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);

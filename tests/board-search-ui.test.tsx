@@ -414,7 +414,9 @@ describe("dashboard resources", () => {
     });
     const properties = Object.fromEntries([...document.querySelectorAll(".detail-page .read-values dt")]
       .map((label) => [label.textContent, label.nextElementSibling?.textContent]));
-    expect(properties).toMatchObject({ 项目: "新会话项目", 负责人: "Next Session", 验收人: "Next Session" });
+    expect(properties).toMatchObject({ 项目: "新会话项目" });
+    expect(properties).not.toHaveProperty("负责人");
+    expect(properties).not.toHaveProperty("验收人");
   });
 });
 
@@ -478,6 +480,78 @@ it("distinguishes board failures, empty boards and no filter matches in both lan
 });
 
 describe("board search and filters", () => {
+  it.each([
+    ["zh-CN", "新建任务", "属性", "编辑属性", "列表", "负责人", "验收人", ["状态", "任务", "下一步", "更新"]],
+    ["en", "New task", "Properties", "Edit properties", "List", "Owner", "Reviewer", ["Status", "Tasks", "Next step", "Updated"]],
+  ] as const)("keeps legacy task names out of the task UI and edits in %s", async (language, create, properties, edit, list, owner, reviewer, columns) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    localStorage.setItem("folio.interface-language", language);
+    localStorage.setItem("folio.onboarding.v1", "skipped");
+    history.replaceState(null, "", "/tasks");
+    const currentTask = task({ ownerName: "Legacy owner ALPHA", reviewerName: "Legacy reviewer BETA" });
+    const patches: unknown[] = [];
+    vi.stubGlobal("fetch", async (raw: string, init?: RequestInit) => {
+      const { pathname } = new URL(raw, window.location.origin);
+      if (pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (pathname === "/api/tasks") return Response.json({ tasks: [currentTask] });
+      if (pathname === `/api/tasks/${currentTask.id}`) {
+        if (init?.method === "PATCH") patches.push(JSON.parse(String(init.body)));
+        return Response.json({ task: currentTask, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      }
+      return resourceResponse(pathname);
+    });
+    const click = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      expect(button, label).toBeDefined();
+      await act(async () => button!.click());
+    };
+    const noNames = (node: Element | null) => {
+      expect(node).not.toBeNull();
+      expect(node!.textContent).not.toContain(currentTask.ownerName);
+      expect(node!.textContent).not.toContain(currentTask.reviewerName);
+      const labels = [...node!.querySelectorAll("label, dt, th")].map((element) => element.textContent?.trim());
+      expect(labels).not.toContain(owner);
+      expect(labels).not.toContain(reviewer);
+      expect(node!.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+    };
+
+    mount(<App />);
+    await tick();
+    await click(create);
+    noNames(document.querySelector('[role="dialog"] form'));
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const card = document.querySelector(".task-card");
+    expect(card?.textContent).toContain(currentTask.projectName);
+    expect(card?.textContent).toContain(currentTask.currentStageName);
+    noNames(card);
+    await click(list);
+    const table = document.querySelector(".task-list")!;
+    expect([...table.querySelectorAll("th")].map((node) => node.textContent?.trim())).toEqual(columns);
+    expect(table.querySelectorAll("tbody td")).toHaveLength(columns.length);
+    noNames(table);
+
+    clickNav(language === "en" ? "Overview" : "总览");
+    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, currentTask.title);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await tick(300);
+    const result = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(result.textContent).toContain(currentTask.projectName);
+    noNames(result);
+    await act(async () => result.click());
+    await click(properties);
+    noNames(document.querySelector(".detail-page .read-values"));
+    await click(edit);
+    const form = document.querySelector<HTMLInputElement>(".detail-page input[name=title]")!.form!;
+    noNames(form);
+    form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "Edited task title";
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(patches).toEqual([{ title: "Edited task title", projectId: currentTask.projectId, description: "", nextAction: currentTask.nextAction, acceptanceCriteria: "" }]);
+  });
+
   it("preserves the open task, search text, and comment draft without fetching when opening GitHub", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const currentTask = task();

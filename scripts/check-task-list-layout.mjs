@@ -59,6 +59,7 @@ for (const engine of ["chromium", "webkit"]) {
               const includes = (outer, inner) => inner.left >= outer.left - 0.6 && inner.right <= outer.right + 0.6 &&
                 inner.top >= outer.top - 0.6 && inner.bottom <= outer.bottom + 0.6;
               const horizontal = (el) => [el.scrollWidth, el.clientWidth];
+              const columns = (row) => [...row.cells].map((cell) => doc.defaultView.getComputedStyle(cell).display);
               const header = table.tHead.rows[0].cells[0];
               const marks = [...fixture.querySelectorAll(".chips > span")];
               return {
@@ -72,7 +73,9 @@ for (const engine of ["chromium", "webkit"]) {
                 }),
                 title: lines(fixture.querySelector(".row-title")),
                 marks: marks.map((mark) => ({ lines: lines(mark), top: box(mark).top, fits: includes(box(fixture.cells[1]), box(mark)) })),
-                next: lines(fixture.cells[3]),
+                columns: columns(table.tHead.rows[0]),
+                rowColumns: columns(fixture),
+                next: lines(fixture.cells[2]),
               };
             });
             const seen = new Set(layout.status.map(({ text }) => text));
@@ -84,6 +87,8 @@ for (const engine of ["chromium", "webkit"]) {
               "each status stays on one line in a single capsule inside the first column and aligned with its header");
             assert.ok(layout.viewport[0] <= layout.viewport[1], "document does not scroll horizontally");
             assert.ok(layout.wrapper[0] <= layout.wrapper[1], "list wrapper does not scroll horizontally");
+            assert.deepEqual(layout.columns, width <= 960 ? ["table-cell", "table-cell", "none", "none"] : Array(4).fill("table-cell"));
+            assert.deepEqual(layout.rowColumns, layout.columns, "row cells and headers use the same responsive column layout");
             assert.equal(layout.marks.length, 4, "fixture includes project, workflow, external reference and relation count");
             assert.ok(layout.marks.every(({ fits }) => fits), "marks stay inside the title cell");
             if (width === 375) {

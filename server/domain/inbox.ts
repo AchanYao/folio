@@ -192,8 +192,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
     }
     if (task.status === "awaiting_review") {
       candidates.push(item(task, "awaiting_review", parked ?? {
-        "zh-CN": `等 ${task.reviewer_name} 验收。回合结束不等于通过。`,
-        en: `Waiting for ${task.reviewer_name} to accept. A finished turn is not an approval.`,
+        "zh-CN": "等待人工验收。回合结束不等于通过。",
+        en: "Waiting for human acceptance. A finished turn is not an approval.",
       }));
     }
     candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
@@ -244,7 +244,7 @@ function enrich(
     waitingSince: waitingStart(store, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches),
     ...blockedImpact(store, task.id),
     rejectRisk,
-    waitingActor: waitingActor(chosen.reason, run, current, dispatch, unstaged ? task.reviewer_name : null),
+    waitingActor: waitingActor(run, current, dispatch),
   };
 }
 
@@ -317,13 +317,12 @@ function oldestWaitingDispatch(reason: InboxReason, dispatches: DispatchRow[]): 
   return first;
 }
 
-function waitingActor(reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null, dispatch: DispatchRow | null, reviewer: string | null): InboxWaitingActorDto {
+function waitingActor(run: StageRunRow | null, stage: TaskStageRow | null, dispatch: DispatchRow | null): InboxWaitingActorDto {
   const stageName = stage?.name.trim() || null;
   if (dispatch) return { kind: "dispatch_agent", label: dispatch.agent_title.trim() || null };
   const kind = stage?.kind ?? run?.kind;
   if (kind === "human_only") return { kind: "human_stage", label: stageName };
   if (kind === "agent") return { kind: "stage_agent", label: run?.paseo_agent_title?.trim() || stageName };
-  if (reason === "awaiting_review" && reviewer?.trim()) return { kind: "reviewer", label: reviewer.trim() };
   return { kind: "system", label: stageName };
 }
 

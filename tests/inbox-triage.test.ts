@@ -118,7 +118,8 @@ describe("attention inbox triage", () => {
     expect(plain[1]).toMatchObject({ taskId: "outage", title: "outage", projectName: "Triage", status: "blocked", updatedAt: edited,
       stageKind: "agent", stageName: "Workflow stage", workflowState: "blocked", waitingActor: { kind: "stage_agent", label: "Offline session" } });
     expect(plain.at(-2)?.waitingActor).toEqual({ kind: "human_stage", label: "Workflow stage" });
-    expect(plain.at(-1)?.waitingActor).toEqual({ kind: "reviewer", label: "Reviewer" });
+    expect(plain.at(-1)).toMatchObject({ waitingActor: { kind: "system", label: null }, detail: "等待人工验收。回合结束不等于通过。" });
+    expect(english.at(-1)?.detail).toBe("Waiting for human acceptance. A finished turn is not an approval.");
     for (const [index, item] of plain.entries()) {
       expect(item).not.toHaveProperty("detailByLanguage");
       expect(item).toMatchObject({ blockedDependentsCount: 0, blockedDependents: [], rejectRisk: { count: 0, softLimit: 3, hardLimit: 6, parked: item.taskId === "parked" }, waitingActor: { kind: expect.any(String) } });

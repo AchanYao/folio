@@ -136,7 +136,6 @@ export function Board({
               <tr>
                 <th>{t("status")}</th>
                 <th>{t("tasks")}</th>
-                <th>{t("owner")}</th>
                 <th>{t("nextStep")}</th>
                 <th>{t("updated")}</th>
               </tr>
@@ -161,7 +160,6 @@ export function Board({
                     <div className="row-title">{task.title}</div>
                     <TaskMarks task={task} project />
                   </td>
-                  <td>{task.ownerName}</td>
                   <td>{task.nextAction || "—"}</td>
                   <td>{formatWhen(task.updatedAt, language)}</td>
                 </tr>
@@ -191,7 +189,6 @@ export function Board({
                     <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
                       <div className="task-card-top">
                         <span className="tiny">{task.projectName}</span>
-                        <span className="tiny">{task.ownerName}</span>
                       </div>
                       <h3>{task.title}</h3>
                       {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}

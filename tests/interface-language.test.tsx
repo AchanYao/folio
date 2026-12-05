@@ -312,7 +312,7 @@ it("localizes task comments, links and attachment errors without changing draft 
     <FilesPanel taskId={attachment.taskId} attachments={[attachment]} artifacts={[]} onChanged={() => {}} />
   </LanguageProvider>));
   const comment = host.querySelector("textarea")!;
-  expect(comment.placeholder).toBe("记录补充说明、结论或给后续阶段与验收人的备注");
+  expect(comment.placeholder).toBe("记录补充说明、结论或给后续阶段的备注");
   expect(host.textContent).toContain("还没有关联任务。");
   expect([...host.querySelectorAll('button[type="submit"]')].map((node) => node.textContent)).toContain("添加外链");
   expect(host.querySelector(".note.bad")?.textContent).toBe("图片加载失败，可重试。");
@@ -321,7 +321,7 @@ it("localizes task comments, links and attachment errors without changing draft 
     comment.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await choose(host, "en");
-  expect(comment.placeholder).toBe("Add notes, decisions, or context for later stages and reviewers");
+  expect(comment.placeholder).toBe("Add notes, decisions, or context for later stages");
   expect(comment.value).toBe("原文 Draft 下書き");
   expect(host.textContent).toContain("No linked tasks yet.");
   expect([...host.querySelectorAll('button[type="submit"]')].map((node) => node.textContent)).toContain("Add external link");

@@ -248,7 +248,11 @@ function InboxRow({ item, now, onOpenTask }: { item: InboxItemDto; now: number; 
   const since = item.waitingSince || item.updatedAt;
   const wait = formatWaitDuration(since, language, now);
   const stage = item.stageName?.trim();
-  const actor = item.waitingActor?.label?.trim();
+  const legacyReviewer = item.waitingActor?.kind === "reviewer";
+  const actor = legacyReviewer ? null : item.waitingActor?.label?.trim();
+  const detail = legacyReviewer && item.reason === "awaiting_review"
+    ? t("detailPlainReview")
+    : item.detailByLanguage?.[language] ?? item.detail;
   const stageActor = stage && actor && stage !== actor ? `${stage} · ${actor}` : stage || actor;
   const risk = item.rejectRisk;
   const riskLabel = risk?.level === "hard_limit"
@@ -266,7 +270,7 @@ function InboxRow({ item, now, onOpenTask }: { item: InboxItemDto; now: number; 
         {stageActor ? <span className="tiny">{stageActor}</span> : null}
         {risk && riskLabel ? <span className="chip" data-kind={risk.level}>{riskLabel}</span> : null}
       </span>
-      <span className="inbox-reason">{item.detailByLanguage?.[language] ?? item.detail}</span>
+      <span className="inbox-reason">{detail}</span>
       {item.blockedDependentsCount > 0 ? (
         <span className="inbox-impact">
           {previews.length ? t("inboxBlockPreview", t("inboxBlocks", item.blockedDependentsCount), previews.join(t("inboxBlockSeparator"))) : t("inboxBlocks", item.blockedDependentsCount)}

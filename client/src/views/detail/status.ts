@@ -65,7 +65,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     if (task.status === "awaiting_review") {
       return {
         label: t("awaitingAcceptance"),
-        detail: task.reviewerName ? t("detailNamedReviewer", task.reviewerName) : t("detailPlainReview"),
+        detail: t("detailPlainReview"),
         next: choose,
       };
     }

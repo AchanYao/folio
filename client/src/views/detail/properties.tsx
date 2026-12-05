@@ -64,13 +64,10 @@ export function PropertiesPanel({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const ownerName = form.get("ownerName");
     const body: Record<string, unknown> = {
       title: form.get("title"),
       projectId: form.get("projectId"),
       description: form.get("description"),
-      ...(ownerName === task.ownerName ? {} : { ownerName }),
-      reviewerName: form.get("reviewerName"),
       nextAction: form.get("nextAction"),
       acceptanceCriteria: form.get("acceptanceCriteria"),
     };
@@ -134,14 +131,12 @@ export function PropertiesPanel({
             {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
           </select>
         </Field> : null}
-        <Field label={t("owner")}><input name="ownerName" defaultValue={task.ownerName} maxLength={40} /></Field>
-        <Field label={t("reviewer")}><input name="reviewerName" defaultValue={task.reviewerName} /></Field>
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setTemplateEdit(null); setError(null); }}>{t("cancel")}</Button></div>
       </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setTemplateEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
-        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : []), [t("owner"), task.ownerName], [t("reviewer"), task.reviewerName]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
+        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : [])].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
         {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
         <div><h3>{t("nextStep")}</h3><p className="break">{task.nextAction || t("notProvided")}</p></div>
       </div>}

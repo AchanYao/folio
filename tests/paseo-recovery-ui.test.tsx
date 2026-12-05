@@ -29,7 +29,7 @@ describe("paseo recovery ui", () => {
     ["waiting_dependencies", "starting", "前置任务满足解锁条件后会自动启动"],
     ["waiting_slot", "starting", "项目并发槽位空出后会自动继续"],
     ["waiting_timer", "waiting_timer", "到期后会自动继续"],
-    ["waiting_human", "waiting_human", "等待负责人完成并确认"],
+    ["waiting_human", "waiting_human", "请人工完成并确认此阶段"],
   ] as const)("explains what to wait for in %s / %s", async (workflow, status, explanation) => {
     const body = payload();
     body.task.workflowState = workflow;
@@ -367,6 +367,33 @@ describe("paseo recovery ui", () => {
     expect(panel.textContent).not.toContain(oldHelp);
     if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
     expect(button("打回重做").disabled).toBe(false);
+  });
+
+  it.each([
+    ["zh-CN", "此任务没有流程，等待人工验收。", "验收通过"],
+    ["en", "This task has no workflow. Waiting for human acceptance.", "Accept"],
+  ] as const)("offers unstaged acceptance without naming the historical reviewer in %s", async (language, explanation, accept) => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    const body = payload();
+    body.task.workflowState = "idle";
+    body.task.status = "awaiting_review";
+    body.task.templateId = null;
+    body.task.reviewerName = "Legacy reviewer BETA";
+    body.stages = [];
+    body.runs = [];
+    body.acceptanceAction = { kind: "accept_task", stageId: null, expectedRunId: null };
+    const writes: string[] = [];
+    api.request = (async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") writes.push(path);
+      return body;
+    }) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => view?.render(<LanguageProvider><TaskDetail {...props()} /></LanguageProvider>));
+
+    expect(document.querySelector(".decision-panel")?.textContent).toContain(explanation);
+    expect(document.body.textContent).not.toContain(body.task.reviewerName);
+    await act(async () => button(accept).click());
+    expect(writes).toEqual(["/api/tasks/tsk_1/accept"]);
   });
 
   it("keeps explicit final human acceptance directly available", async () => {

@@ -566,7 +566,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                       onClick={() => openSearchHit(task.id, searchRef.current)}
                     >
                       <span className="row-title">{task.title}</span>
-                      <span className="tiny">{task.projectName} · {task.ownerName}</span>
+                      <span className="tiny">{task.projectName}</span>
                     </button>
                   ))}
                   <button type="button" className="search-foot" onClick={showSearchOnBoard}>{t("viewOnTaskBoard", searchReady ? t("boardSearchResultCount", searchHits.length) : "")}</button>

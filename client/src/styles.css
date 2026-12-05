@@ -398,9 +398,8 @@ select { width: auto; max-width: 100%; }
 .column .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .done-history { overflow-wrap: anywhere; }
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
-.task-card-top { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.task-card-top { display: flex; min-width: 0; }
 .task-card-top .tiny { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-card-top .tiny:last-child { flex: none; max-width: 46%; }
 .task-next {
   margin: 0;
   font-size: 12px;
@@ -973,12 +972,9 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
     min-height: 44px;
   }
   .search, .toolbar select, .form-grid input:not([type="checkbox"]):not([type="radio"]), .form-grid select, .login-card input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
-  .list th:nth-child(4), .list td:nth-child(4),
-  .list th:nth-child(5), .list td:nth-child(5) { display: none; }
+  .task-list :is(th, td):nth-child(n+3) { display: none; }
   .table-wrap .task-list { min-width: 0; }
   .task-list td { overflow-wrap: anywhere; }
-  .task-list th:nth-child(3) { min-width: 5em; }
-  .list.event-log th, .list.event-log td { display: table-cell; }
   .table-wrap .list.event-log { min-width: 880px; }
   .list.event-log th:nth-child(5),
   .list.event-log td:nth-child(5) { min-width: 150px; }

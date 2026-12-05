@@ -23,7 +23,9 @@ const items: InboxItemDto[] = [
   { ...base, taskId: "impact", title: "Impact case", waitingSince: before(3 * 24 * 60), blockedDependentsCount: 4,
     blockedDependents: ["Migration", "Release", "Docs"].map((title) => ({ taskId: title, title, unlockStageName: null })),
     rejectRisk: { ...base.rejectRisk, count: 3, level: "soft_limit" }, stageName: null, stageKind: null,
-    reason: "awaiting_review", waitingActor: { kind: "reviewer", label: "Jordan" } },
+    reason: "awaiting_review", detail: "等 Jordan 验收。回合结束不等于通过。",
+    detailByLanguage: { "zh-CN": "等 Jordan 验收。回合结束不等于通过。", en: "Waiting for Jordan to accept. A finished turn is not an approval." },
+    waitingActor: { kind: "reviewer", label: "Jordan" } },
   { ...base, taskId: "limit", title: "Hard-limit case", waitingSince: before(300),
     rejectRisk: { ...base.rejectRisk, count: 6, level: "hard_limit" } },
 ];
@@ -95,7 +97,8 @@ it.each([
   expect(permission?.querySelector('[data-kind$="_limit"], .inbox-impact')).toBeNull();
   expect(parked?.textContent?.match(/Implementation/g)).toHaveLength(1);
   expect(parked?.textContent).toContain(paused);
-  expect(blocked?.textContent).toContain("Jordan");
+  expect(blocked?.textContent).not.toContain("Jordan");
+  expect(blocked?.textContent).toContain(language === "en" ? "Waiting for human acceptance." : "等待人工验收。");
   expect(blocked?.textContent).toContain(soft);
   expect(blocked?.textContent).toContain(impact);
   for (const title of ["Migration", "Release", "Docs"]) expect(blocked?.textContent).toContain(title);
