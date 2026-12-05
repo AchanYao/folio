@@ -640,7 +640,7 @@ describe("task template migration", () => {
       code = "migration_ambiguous_mapping";
     } else code = "migration_template_unavailable";
     expect((await f.edit(arrange(state === "ambiguous" ? [...configured, { ...human, name: b!.name }] : configured))).status).toBe(200);
-    if (state === "removed template") f.store.deleteWorkflowTemplate(f.template.id);
+    if (state === "removed template") f.store.deleteWorkflowTemplate(f.template.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
     const path = `/tasks/${taskId}/template-migration`;
     const snapshot = () => [f.store.getTask(taskId), f.store.listTaskStages(taskId), f.store.listStageRuns(taskId), f.store.listActivity(taskId)];
     const before = snapshot();

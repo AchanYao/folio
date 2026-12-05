@@ -17,6 +17,14 @@ import type {
 } from "@shared/types.js";
 import { newId } from "./crypto.js";
 import { HttpError } from "./errors.js";
+import {
+  logWorkflowTemplateDeleted,
+  stripTemplateIdFromRules,
+  type TemplateDeleteAudit,
+  type TemplateDeleteResult,
+  type TemplateReferencePreview,
+  type TemplateReferences,
+} from "./template-deletion.js";
 
 export type ProjectRow = {
   id: string;
@@ -833,6 +841,18 @@ export class DeskStore {
         routing_rules_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS admin_audit_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        subject_name TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent')),
+        actor_name TEXT NOT NULL,
+        actor_token_id TEXT,
+        entry TEXT NOT NULL CHECK(entry IN ('human_rest', 'admin_rest', 'mcp')),
+        affected_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS external_events (
         id TEXT PRIMARY KEY,
@@ -1974,16 +1994,105 @@ export class DeskStore {
     return saved;
   }
 
-  deleteWorkflowTemplate(id: string): void {
-    const tx = this.db.transaction(() => {
-      this.clearProjectDefaultTemplate(id);
-      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
-    });
-    tx();
+  previewWorkflowTemplateReferences(id: string): TemplateReferencePreview | null {
+    const template = this.getWorkflowTemplate(id);
+    if (!template) return null;
+    return { template: { id: template.id, name: template.name }, references: this.templateReferences(id) };
   }
 
   clearProjectDefaultTemplate(templateId: string): void {
     this.db.prepare("UPDATE projects SET default_template_id = NULL WHERE default_template_id = ?").run(templateId);
+  }
+
+  // IMMEDIATE so two deletes serialize: the loser sees the row gone and writes no audit.
+  deleteWorkflowTemplate(id: string, audit: TemplateDeleteAudit): TemplateDeleteResult | null {
+    const tx = this.db.transaction(() => {
+      const current = this.getWorkflowTemplate(id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const references = this.templateReferences(id);
+      this.db.prepare("UPDATE projects SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      this.db.prepare("UPDATE event_sources SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      const readRules = this.db.prepare("SELECT routing_rules_json FROM event_sources WHERE id = ?");
+      const writeRules = this.db.prepare("UPDATE event_sources SET routing_rules_json = ?, updated_at = ? WHERE id = ?");
+      for (const source of references.eventSourceRoutingRules) {
+        const row = readRules.get(source.id) as { routing_rules_json: string } | undefined;
+        if (!row) continue;
+        const stripped = stripTemplateIdFromRules(row.routing_rules_json, id);
+        if (!stripped) continue;
+        writeRules.run(stripped.json, now, source.id);
+      }
+      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
+      const affected = {
+        clearedProjects: references.projectDefaults,
+        clearedEventSourceDefaults: references.eventSourceDefaults,
+        clearedEventSourceRoutingRules: references.eventSourceRoutingRules.map((source) => ({
+          id: source.id,
+          name: source.name,
+          clearedRulesCount: source.matchedRulesCount,
+        })),
+        unboundPreferenceTaskCount: references.unboundPreferenceTaskCount,
+        boundTaskCount: references.boundTaskCount,
+      };
+      const auditId = newId("aud");
+      this.db.prepare(
+        `INSERT INTO admin_audit_logs(
+          id, action, subject_id, subject_name, actor_type, actor_name, actor_token_id, entry, affected_json, created_at
+        ) VALUES (?, 'workflow_template.deleted', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(auditId, current.id, current.name, audit.actorType, audit.actorName, audit.actorTokenId, audit.entry, JSON.stringify(affected), now);
+      return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
+    });
+    const result = tx.immediate() ?? null;
+    if (result == null) return null;
+    logWorkflowTemplateDeleted({
+      auditId: result.auditId,
+      templateId: result.deleted.id,
+      templateName: result.deleted.name,
+      actorType: audit.actorType,
+      actorName: audit.actorName,
+      actorTokenId: audit.actorTokenId,
+      entry: audit.entry,
+      affected: result.affected,
+      createdAt: result.createdAt,
+    });
+    return { deleted: result.deleted, affected: result.affected, auditId: result.auditId };
+  }
+
+  private templateReferences(id: string): TemplateReferences {
+    const projectDefaults = this.db.prepare(
+      "SELECT id, name FROM projects WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const eventSourceDefaults = this.db.prepare(
+      "SELECT id, name FROM event_sources WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const sources = this.db.prepare("SELECT id, name, routing_rules_json FROM event_sources ORDER BY id").all() as Array<{
+      id: string;
+      name: string;
+      routing_rules_json: string;
+    }>;
+    const eventSourceRoutingRules = [];
+    for (const source of sources) {
+      const stripped = stripTemplateIdFromRules(source.routing_rules_json, id);
+      if (!stripped) continue;
+      eventSourceRoutingRules.push({ id: source.id, name: source.name, matchedRulesCount: stripped.cleared });
+    }
+    const unbound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ? AND status NOT IN ('done', 'closed')
+         AND NOT EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    const bound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ?
+         AND EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    return {
+      projectDefaults,
+      eventSourceDefaults,
+      eventSourceRoutingRules,
+      unboundPreferenceTaskCount: unbound.n,
+      boundTaskCount: bound.n,
+    };
   }
 
   listWorkflowStages(templateId: string): WorkflowStageRow[] {

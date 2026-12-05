@@ -257,7 +257,7 @@ describe("workflow schema upgrade", () => {
     expect(store.listComments("tsk_a")).toEqual([]);
     expect(store.listTaskLinks("tsk_b")).toEqual([]);
     expect(store.getTask("tsk_b")?.title).toBe("任务");
-    store.deleteWorkflowTemplate(first.id);
+    store.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
     expect(store.listWorkflowStages(first.id)).toEqual([]);
     expect(store.getProject("prj_a")?.default_template_id).toBeNull();
     expect(store.listTaskStages("tsk_b")).toEqual([]);

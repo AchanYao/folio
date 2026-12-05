@@ -61,7 +61,7 @@ it("rejects deleted, missing and empty templates without writes, then accepts an
   const noDefault = await f.task(await f.project("无默认"));
   const empty = await f.template("空");
   f.store.db.prepare("DELETE FROM workflow_stages WHERE template_id = ?").run(empty);
-  f.store.deleteWorkflowTemplate(removed);
+  f.store.deleteWorkflowTemplate(removed, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
   for (const [taskId, body, code] of [
     [id, {}, "bad_template"],
     [id, { templateId: "missing" }, "bad_template"],

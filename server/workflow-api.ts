@@ -17,6 +17,7 @@ import { readBoundedBody, readJsonObject } from "./http-body.js";
 import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
@@ -37,6 +38,10 @@ import {
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
 
 type Human = { kind: "human"; name: string };
+
+function humanTemplateDeleteAudit(name: string): TemplateDeleteAudit {
+  return { actorType: "human", actorName: name, actorTokenId: null, entry: "human_rest" };
+}
 
 const MAX_MODEL_CANDIDATES = 16;
 // Drafts add local bindings and, when editing, stage IDs to the portable content.
@@ -134,6 +139,13 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
+  app.get("/api/templates/:id/references", (c) => {
+    human(c);
+    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json(preview);
+  });
+
   app.patch("/api/templates/:id", async (c) => {
     human(c);
     const id = c.req.param("id");
@@ -164,11 +176,9 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   });
 
   app.delete("/api/templates/:id", (c) => {
-    human(c);
-    const current = opts.store.getWorkflowTemplate(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    opts.store.deleteWorkflowTemplate(current.id);
-    return c.json({ ok: true });
+    const actor = human(c);
+    const deleted = deletedTemplateOrThrow(opts.store.deleteWorkflowTemplate(c.req.param("id"), humanTemplateDeleteAudit(actor.name)));
+    return c.json({ ok: true, ...deleted });
   });
 
   app.post("/api/tasks/:id/comments", async (c) => {

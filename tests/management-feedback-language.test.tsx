@@ -74,6 +74,9 @@ it("keeps template body Chinese and translates every template toast in place", a
   vi.stubGlobal("confirm", () => true);
   const host = await mount(<Templates connections={[]} />, (url, method) => {
     if (method === "GET" && url === "/api/templates") return { templates };
+    if (method === "GET" && url === "/api/templates/tpl_fixture/references") {
+      return { template: { id: template.id, name: template.name }, references: { projectDefaults: [], eventSourceDefaults: [], eventSourceRoutingRules: [], unboundPreferenceTaskCount: 0, boundTaskCount: 0 } };
+    }
     if (method === "DELETE") { templates = []; return { ok: true }; }
     if (method === "POST" || method === "PATCH") { templates = [template]; return { template }; }
     throw new Error(`Unexpected ${method} ${url}`);
@@ -98,6 +101,9 @@ it("keeps template body Chinese and translates every template toast in place", a
   await assertToast(host, "Template saved", "模板已保存");
   await click(host, "编辑模板");
   await click(host, "删除模板");
+  const confirm = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === "确认删除");
+  expect(confirm, "确认删除").toBeDefined();
+  await act(async () => confirm!.click());
   await assertToast(host, "Template deleted", "模板已删除");
   expect(host.querySelector("h2")?.textContent).toBe("流程模板");
 });

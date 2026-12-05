@@ -13,6 +13,7 @@ import {
   saveTaskUpdate,
   updateProject,
   updateTemplate,
+  deleteTemplate,
   type AdminOptions,
 } from "./agent-admin.js";
 import {
@@ -58,6 +59,7 @@ const ADMIN_TOOLS = [
   "list_templates",
   "create_template",
   "update_template",
+  "delete_template",
   "list_tasks",
   "create_task",
   "update_task",
@@ -213,6 +215,15 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
   if (name === "update_template") return { template: presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args)) };
+  if (name === "delete_template") {
+    const deleted = deleteTemplate(opts.store, templateDeleteId(args), {
+      actorType: "agent",
+      actorName: actor.name,
+      actorTokenId: actor.tokenId,
+      entry: "mcp",
+    });
+    return { ok: true, ...deleted };
+  }
   if (name === "list_tasks") {
     return {
       tasks: filteredTasks(opts.store, {
@@ -440,6 +451,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   list_templates: schema("列出流程模板。仅 admin。", {}),
   create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，默认 3，硬上限为其两倍"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符，留空或 null 使用内置英文引导"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，默认关闭；两项同开时仅正常完成须先确认末段 Agent 归档"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，默认关闭") }, ["name", "stages"]),
   update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，硬上限为其两倍；仅影响新任务"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符；省略保留，空白或 null 恢复内置英文引导；仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，省略不变；两项同开时仅正常完成须先确认末段 Agent 归档"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，省略不变") }),
+  delete_template: schema("删除流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", {
+    id: field("string", "模板 id"),
+    templateId: field("string", "模板 id，与 id 同义"),
+  }),
   list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
   create_task: schema("创建任务。仅 admin。流程快照在启动时绑定。", {
     projectId: field("string", "项目"),
@@ -559,6 +574,9 @@ function assertToolArgs(name: string, args: Record<string, unknown>, requireTask
   if (name === "update_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
     throw new HttpError(400, "bad_field", "模板不能为空。");
   }
+  if (name === "delete_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
+    throw new HttpError(400, "bad_field", "模板不能为空。");
+  }
   if (requireTaskId && defined.inputSchema.properties.taskId && !presentArg(args.taskId, "string")) {
     throw new HttpError(400, "bad_field", "taskId不能为空。");
   }
@@ -610,6 +628,21 @@ function toolError(status: number, code: string, message: string) {
 function text(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) throw new HttpError(400, "bad_field", `${label}不能为空。`);
   return value.trim();
+}
+
+function templateDeleteId(args: Record<string, unknown>): string {
+  if (args.id !== undefined && args.id !== null && typeof args.id !== "string") {
+    throw new HttpError(400, "bad_field", "id类型不对。");
+  }
+  if (args.templateId !== undefined && args.templateId !== null && typeof args.templateId !== "string") {
+    throw new HttpError(400, "bad_field", "templateId类型不对。");
+  }
+  const id = typeof args.id === "string" ? args.id.trim() : "";
+  const templateId = typeof args.templateId === "string" ? args.templateId.trim() : "";
+  if (id && templateId && id !== templateId) throw new HttpError(400, "bad_field", "id 与 templateId 不一致。");
+  const chosen = id || templateId;
+  if (!chosen) throw new HttpError(400, "bad_field", "模板不能为空。");
+  return chosen;
 }
 
 function optional(value: unknown): string | undefined {

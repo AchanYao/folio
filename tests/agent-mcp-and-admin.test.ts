@@ -48,6 +48,7 @@ const ADMIN_TOOLS = [
   "list_templates",
   "create_template",
   "update_template",
+  "delete_template",
   "list_tasks",
   "create_task",
   "update_task",

@@ -30,7 +30,8 @@ export function useResource<T>(
         const result = await api.request<Record<string, T[]>>(path, { signal: controller.signal });
         if (controller.signal.aborted || version !== dataVersion.current || ticket < settled) return;
         settled = ticket;
-        setData(result[field]);
+        const next = result[field];
+        setData(Array.isArray(next) ? next : []);
         setLoaded(true);
         setError(null);
       } catch (err: unknown) {
@@ -53,7 +54,7 @@ export function useResource<T>(
     applyMutation(update: (current: T[]) => T[]) {
       // Discard reads started before this mutation; the next load reconciles with the server.
       dataVersion.current += 1;
-      setData(update);
+      setData((current) => update(Array.isArray(current) ? current : []));
       setRetry((value) => value + 1);
     },
   };

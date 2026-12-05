@@ -1,11 +1,12 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, MouseEvent } from "react";
 import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
@@ -116,7 +117,7 @@ function nextKey(): string {
   return `stg_${draftSeq}`;
 }
 
-export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: () => void; policyLanguage?: Language }) {
+export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void; policyLanguage?: Language }) {
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
@@ -125,7 +126,10 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   const [busy, setBusy] = useState(false);
   const sessionRef = useRef(0);
   const draftRef = useRef(0);
+  const listTicket = useRef(0);
   const [dialog, setDialog] = useState<"import" | { exportId: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string; fromEditor: boolean } | null>(null);
+  const deleteTrigger = useRef<HTMLElement | null>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -159,7 +163,9 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   }
 
   async function load(selectId?: string) {
+    const ticket = ++listTicket.current;
     const payload = await api.request<{ templates: WorkflowTemplateDto[] }>("/api/templates");
+    if (ticket !== listTicket.current) return payload.templates;
     setTemplates(payload.templates);
     if (selectId) {
       const found = payload.templates.find((item) => item.id === selectId);
@@ -213,7 +219,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
       {error ? <p className="note bad">{error}</p> : null}
       <div className="master">
         <section className="panel">
-          <h3>模板</h3>
+          <h3 id="template-list-heading" tabIndex={-1}>模板</h3>
           {templates.length === 0 ? <p className="tiny">{editor ? "还没有模板" : "还没有模板。可以生成标准研发流程，或从空白新建。"}</p> : templates.map((item) => (
             <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
               <div className="row-title">{item.name}</div>
@@ -273,20 +279,20 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                 name: `${editor.name} 副本`.slice(0, 80),
                 stages: editor.stages.map((stage) => ({ ...stage, sourceStageId: null })),
               })}
-              onDelete={() => void run(async () => {
+              onDelete={(event) => {
                 if (!editor.id) { selectEditor(null); return; }
-                if (!window.confirm(`删除模板「${editor.name}」？已挂上的任务不会被删掉。`)) return;
-                await api.request(`/api/templates/${editor.id}`, { method: "DELETE" });
-                onChanged?.();
-                selectEditor(null);
-                notify(message("templateDeleted"));
-                await load();
-              })}
+                deleteTrigger.current = event.currentTarget;
+                setDeleting({ id: editor.id, name: editor.name, fromEditor: true });
+              }}
             />
           ) : selected ? <div className="section">
             <div className="pool-head"><strong className="break">{selected.name}</strong><div className="detail-actions">
               <Button ref={exportButton} type="button" size="sm" variant="outline" onClick={() => setDialog({ exportId: selected.id })}>导出模板</Button>
               <Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button>
+              <Button type="button" size="sm" variant="quiet-danger" onClick={(event) => {
+                deleteTrigger.current = event.currentTarget;
+                setDeleting({ id: selected.id, name: selected.name, fromEditor: false });
+              }}>删除模板</Button>
             </div></div>
             <p className="muted">{selected.description || "未填写说明"}</p>
             <p lang={policyLanguage}>{translate(policyLanguage, "sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
@@ -313,7 +319,137 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
         event.preventDefault();
         exportButton.current?.focus();
       }} /> : null}
+      <DeleteTemplateDialog
+        target={deleting}
+        triggerRef={deleteTrigger}
+        onClose={() => setDeleting(null)}
+        onDeleted={async () => {
+          const target = deleting;
+          if (!target) return;
+          listTicket.current += 1;
+          setDeleting(null);
+          setTemplates((current) => current.filter((item) => item.id !== target.id));
+          setSelectedId((current) => current === target.id ? null : current);
+          if (target.fromEditor) selectEditor(null);
+          onChanged?.(target.id);
+          notify(message("templateDeleted"));
+          const remaining = await load();
+          setSelectedId((current) => remaining.some((item) => item.id === current) ? current : remaining[0]?.id ?? null);
+        }}
+      />
     </div>
+  );
+}
+
+type TemplateReferencePreview = {
+  template: { id: string; name: string };
+  references: {
+    projectDefaults: Array<{ id: string; name: string }>;
+    eventSourceDefaults: Array<{ id: string; name: string }>;
+    eventSourceRoutingRules: Array<{ id: string; name: string; matchedRulesCount: number }>;
+    unboundPreferenceTaskCount: number;
+    boundTaskCount: number;
+  };
+};
+
+function DeleteTemplateDialog({
+  target,
+  triggerRef,
+  onClose,
+  onDeleted,
+}: {
+  target: { id: string; name: string; fromEditor: boolean } | null;
+  triggerRef: { current: HTMLElement | null };
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}) {
+  const [preview, setPreview] = useState<TemplateReferencePreview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const deletedRef = useRef(false);
+  useEffect(() => {
+    if (!target) return;
+    let cancelled = false;
+    setPreview(null);
+    setLoadError(null);
+    setDeleteError(null);
+    setBusy(false);
+    deletedRef.current = false;
+    api.request<TemplateReferencePreview>(`/api/templates/${target.id}/references`).then(
+      (data) => { if (!cancelled) setPreview(data); },
+      (err: unknown) => { if (!cancelled) setLoadError(explainError(err)); },
+    );
+    return () => { cancelled = true; };
+  }, [target?.id, attempt]);
+  const references = preview?.references;
+  const unreferenced = references != null
+    && references.projectDefaults.length === 0
+    && references.eventSourceDefaults.length === 0
+    && references.eventSourceRoutingRules.length === 0
+    && references.unboundPreferenceTaskCount === 0
+    && references.boundTaskCount === 0;
+  async function confirmDelete() {
+    if (!target || busy || !preview) return;
+    setBusy(true);
+    setDeleteError(null);
+    try {
+      await api.request(`/api/templates/${target.id}`, { method: "DELETE" });
+      deletedRef.current = true;
+      await onDeleted();
+    } catch (err) {
+      setDeleteError(explainError(err));
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      open={target !== null}
+      onOpenChange={(open) => { if (!open && !busy) onClose(); }}
+      title="删除模板"
+      description="删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        cancelRef.current?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (deletedRef.current) {
+          document.getElementById("template-list-heading")?.focus();
+          return;
+        }
+        const trigger = triggerRef.current;
+        if (trigger?.isConnected) trigger.focus();
+      }}
+    >
+      {target ? (
+        <div className="stack">
+          <p className="break">将删除模板「{target.name}」（{target.id}）。此操作不能撤销。</p>
+          {!preview && !loadError ? <p>正在读取引用…</p> : null}
+          {loadError ? <p className="note bad">读取引用失败：{loadError}</p> : null}
+          {unreferenced ? <p>没有项目、事件源或任务引用此模板。</p> : null}
+          {references && !unreferenced ? (
+            <ul className="close-task-impacts">
+              {references.projectDefaults.map((item) => <li key={item.id} className="break">将清空项目「{item.name}」的默认模板。</li>)}
+              {references.eventSourceDefaults.map((item) => <li key={item.id} className="break">将清空事件源「{item.name}」的默认模板。</li>)}
+              {references.eventSourceRoutingRules.map((item) => (
+                <li key={item.id} className="break">将从事件源「{item.name}」的路由规则中移除模板，共 {item.matchedRulesCount} 条。之后这些规则改用事件源或项目的默认模板。</li>
+              ))}
+              {references.unboundPreferenceTaskCount > 0 ? <li>{references.unboundPreferenceTaskCount} 个尚未启动、但预选了此模板的任务会保留预选；启动时会提示改选。</li> : null}
+              {references.boundTaskCount > 0 ? <li>{references.boundTaskCount} 个已绑定快照的任务会继续按快照运行，不受影响。</li> : null}
+            </ul>
+          ) : null}
+          {deleteError ? <p className="note bad">{deleteError}</p> : null}
+          <div className="detail-actions">
+            <Button type="button" variant="danger" disabled={busy || !preview} onClick={() => void confirmDelete()}>{busy ? "正在删除…" : "确认删除"}</Button>
+            {loadError ? <Button type="button" variant="outline" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>重试</Button> : null}
+            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          </div>
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
 
@@ -342,7 +478,7 @@ function TemplateForm({
   onSave: (body: ReturnType<typeof serialize>) => void;
   onCancel: () => void;
   onCopy: () => void;
-  onDelete: () => void;
+  onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();

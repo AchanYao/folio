@@ -10,6 +10,7 @@ import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
+import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 
 export type AdminOptions = {
   store: DeskStore;
@@ -114,10 +115,8 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
   return updated;
 }
 
-export function deleteTemplate(store: DeskStore, id: string): void {
-  const current = store.getWorkflowTemplate(id);
-  if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-  store.deleteWorkflowTemplate(current.id);
+export function deleteTemplate(store: DeskStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
+  return deletedTemplateOrThrow(store.deleteWorkflowTemplate(id, audit));
 }
 
 export function seedTemplates(store: DeskStore) {

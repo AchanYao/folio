@@ -370,10 +370,17 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/templates/:id", (c) => {
-    requireAdmin(c);
+    requireAdmin(c, "forbidden");
     const row = opts.store.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, row) });
+  });
+
+  app.get("/api/agent/v1/templates/:id/references", (c) => {
+    requireAdmin(c, "forbidden");
+    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json(preview);
   });
 
   app.patch("/api/agent/v1/templates/:id", async (c) => {
@@ -383,9 +390,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.delete("/api/agent/v1/templates/:id", (c) => {
-    requireAdmin(c);
-    deleteTemplate(opts.store, c.req.param("id"));
-    return c.json({ ok: true });
+    const actor = requireAdmin(c, "forbidden");
+    const deleted = deleteTemplate(opts.store, c.req.param("id"), {
+      actorType: "agent",
+      actorName: actor.name,
+      actorTokenId: actor.tokenId,
+      entry: "admin_rest",
+    });
+    return c.json({ ok: true, ...deleted });
   });
 
   app.post("/api/agent/v1/tasks", async (c) => {

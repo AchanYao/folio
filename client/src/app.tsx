@@ -660,7 +660,10 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
             ) : null}
             {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
             {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
-              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
+              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
+                if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
+                setRevision((value) => value + 1);
+              }} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
               {view === "schedules" ? <Schedules connections={connections} /> : null}
             </ChineseManagementBody> : null}
@@ -861,7 +864,8 @@ function CreateDialog({
   }
 
   const chosen = projects.find((item) => item.id === projectChoice);
-  const defaultTemplate = templates.find((item) => item.id === chosen?.defaultTemplateId);
+  const templateList = templates ?? [];
+  const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
   const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
@@ -875,7 +879,7 @@ function CreateDialog({
             <Field label={t("defaultTemplate")}>
               <select name="defaultTemplateId" defaultValue="">
                 <option value="">{t("none")}</option>
-                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
             <Field label={t("defaultPaseoConnection")}>
@@ -921,7 +925,7 @@ function CreateDialog({
                 <option value="">{chosen?.defaultTemplateId
                   ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
                   : t("noTemplatePreference")}</option>
-                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
+                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
             <label className="tiny"><input type="checkbox" checked={startNow && canStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
