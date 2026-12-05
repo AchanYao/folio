@@ -311,7 +311,9 @@ export function TaskDetail({
   const handoffTarget = current?.kind === "human_only" && nextPending?.id === last?.id
     && last?.kind === "agent" && last.autoAdvance ? last.id : undefined;
   const connectionId = run?.connectionId ?? current?.connectionId ?? projects.find((project) => project.id === task.projectId)?.defaultConnectionId;
-  const mcpDisabled = autoClosing && connections.find((connection) => connection.id === connectionId)?.injectFolioMcp === false;
+  const matchedConnection = connections.find((connection) => connection.id === connectionId);
+  const mcpInjected = matchedConnection ? matchedConnection.injectFolioMcp : null;
+  const mcpDisabled = autoClosing && mcpInjected === false;
   const rejectPlain = stages.length === 0 && task.status === "awaiting_review";
   const stageId = approval?.stageId ?? task.currentStageId;
   const primary: MessageKey | null = autoClosing ? null : approval ? "accept"
@@ -320,7 +322,7 @@ export function TaskDetail({
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
-    sendBack: showReject || rejectPlain, paseoUnreachable, language, t,
+    sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected,
     finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];

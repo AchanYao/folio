@@ -434,6 +434,8 @@ const messages = {
   timedWait: ["定时等待", "Timed wait"],
   needsManualAction: ["待人工处理", "Needs manual action"],
   awaitingDeliveryHelp: ["Agent 已停下但尚未交付，流程不会自动推进。可在 Paseo 继续对话，让 Agent 交付。", "The Agent stopped without delivering. The workflow won't advance on its own. Continue in Paseo and ask the Agent to deliver."],
+  awaitingDeliveryMcpOff: ["当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此点击「{0}」或「打回」；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。", "This host does not inject Folio MCP. If there is no other authorized entry, use {0} or Send back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."],
+  awaitingDeliveryMcpOffSendBack: ["当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此打回；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。", "This host does not inject Folio MCP. If there is no other authorized entry, send it back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."],
   awaitingDelivery: ["待补交付", "Awaiting delivery"],
   startTheFirstStageWhen: ["流程不会自动开始。准备好后，点击「启动流程」进入第一阶段。", "The workflow won't start on its own. Choose Start workflow when you're ready to begin the first stage."],
   notStarted: ["未启动", "Not started"],

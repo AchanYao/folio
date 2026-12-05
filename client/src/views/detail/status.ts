@@ -41,7 +41,7 @@ function errorReason(raw: string): MessageKey | null {
 
 type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, language, t }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, language, t }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -51,6 +51,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   sendBack: boolean;
   paseoUnreachable: boolean;
   finalAgent: { canComplete: boolean; mcpDisabled: boolean } | null;
+  mcpInjected: boolean | null;
   language: Language;
   t: Translator;
 }): Decision {
@@ -125,7 +126,16 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     raw: run.error, rawRunId: run.id,
   };
   if (state === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) {
-    return action("awaitingDelivery", finalAgent?.mcpDisabled ? "finalAgentStoppedWithoutDelivery" : "awaitingDeliveryHelp", choose);
+    const stoppedWithoutMcp = state === "awaiting_delivery" && !finalAgent && mcpInjected === false;
+    if (finalAgent?.mcpDisabled) return action("awaitingDelivery", "finalAgentStoppedWithoutDelivery", choose);
+    if (stoppedWithoutMcp) {
+      return {
+        label: t("awaitingDelivery"),
+        detail: primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack"),
+        next: choose,
+      };
+    }
+    return action("awaitingDelivery", "awaitingDeliveryHelp", choose);
   }
   if (finalAgent && task.status === "blocked") return action("blocked", "checkTheCurrentTurnAnd", choose);
   switch (state) {

@@ -1181,6 +1181,128 @@ describe("inject folio mcp", () => {
     expect(failed.body.error?.message).toContain("没有这个工具");
     expect(desk.store.listAttachments(taskId)).toHaveLength(before);
   });
+
+  it.each([true, false])("states in mode=stage whether this run injected Folio MCP (inject: %s)", async (inject) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    expect((await json(desk, auth, "PATCH", `/api/connections/${connection}`, { injectFolioMcp: inject })).status).toBe(200);
+    const project = await makeProject(desk, auth, "注入口径", connection);
+    const template = await makeTemplate(desk, auth, [
+      stage("定稿", "agent", 0, ["omp/viate/grok-4.7"]),
+      { ...stage("实现", "agent", 1, ["omp/viate/grok-4.7"]), defaultRejectPosition: 0, allowAgentEditTask: true },
+    ]);
+    const taskId = await makeTask(desk, auth, project, "口径任务", template);
+    const admin = await issue(desk, auth, "口径管理员");
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+
+    const readStage = async (bearer: string, language: string) => {
+      const response = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, {
+        headers: { authorization: `Bearer ${bearer}`, "x-folio-language": language },
+      });
+      expect(response.status).toBe(200);
+      const mcp = await rpc(desk, bearer, "tools/call", {
+        name: "get_task_context",
+        arguments: bearer === admin ? { taskId, mode: "stage" } : { mode: "stage" },
+      }, language);
+      expect(mcp.status).toBe(200);
+      expect(mcp.body.result?.isError).not.toBe(true);
+      return { rest: await response.json(), mcp: toolJson(mcp.body) };
+    };
+    const sameOnEveryPath = async (token: string | undefined) => {
+      let baseline: unknown;
+      for (const bearer of token ? [token, admin] : [admin]) {
+        for (const language of ["zh-CN", "en"]) {
+          const { rest, mcp } = await readStage(bearer, language);
+          baseline ??= rest;
+          expect(rest).toEqual(baseline);
+          expect(mcp).toEqual(baseline);
+        }
+      }
+      return baseline as {
+        currentStage: { allowAgentEditTask: boolean; name: string };
+        rules: {
+          folioMcpInjected: boolean;
+          canEditTask: boolean;
+          editableFields: string[];
+          editGuidance: string | null;
+          deliveryGuidance: string;
+          rejectGuidance: string;
+          rejectLimitGuidance: string | null;
+          modeGuidance: string;
+          evidenceGuidance?: string;
+          canReject: boolean;
+        };
+        readMore: { evidences?: string };
+      };
+    };
+
+    const opened = await sameOnEveryPath(session.creates.at(-1)?.options.env?.FOLIO_TOKEN);
+    expect(opened.rules.folioMcpInjected).toBe(inject);
+    expect(opened.rules.modeGuidance).toMatch(MODE_LINE);
+    expect(opened.currentStage).toMatchObject({ name: "定稿", allowAgentEditTask: false });
+    expect(opened.rules).toMatchObject({ canEditTask: false, canReject: false, editableFields: [], editGuidance: null, rejectLimitGuidance: null });
+    if (inject) {
+      expect(opened.rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
+      expect(opened.rules.rejectGuidance).toContain("no earlier stage");
+      expect(opened.rules.rejectGuidance).toMatch(/stage token/i);
+      expect(opened.rules.evidenceGuidance).toContain("add_evidence");
+      expect(opened.readMore.evidences).toContain("mode=full");
+    } else {
+      expect(opened.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
+      expect(opened.rules.deliveryGuidance).toMatch(/did not inject Folio MCP or a stage token/i);
+      expect(opened.rules.deliveryGuidance).toMatch(/call deliver_stage explicitly with the current taskId and stageRunId/i);
+      expect(opened.rules.deliveryGuidance).toMatch(/do not claim this stage was delivered/i);
+      expect(opened.rules.rejectGuidance).toMatch(/no earlier stage/i);
+      expect(opened.rules.rejectGuidance).not.toMatch(/stage token/i);
+      expect(opened.rules.evidenceGuidance).toBeUndefined();
+      expect(opened.readMore.evidences).toBeUndefined();
+      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
+    }
+    expect([opened.rules.modeGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.rules.editGuidance].join("\n")).not.toMatch(/\p{Script=Han}/u);
+
+    const runId = session.creates.at(-1)!.options.env!.FOLIO_STAGE_RUN_ID!;
+    await desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交给实现" });
+    const row = desk.store.getTask(taskId)!;
+    desk.store.updateTask(taskId, { auto_reject_count: row.max_rejects, updated_at: row.updated_at });
+    const editable = await sameOnEveryPath(session.creates.at(-1)?.options.env?.FOLIO_TOKEN);
+    expect(editable.rules.folioMcpInjected).toBe(inject);
+    expect(editable.currentStage).toMatchObject({ name: "实现", allowAgentEditTask: true });
+    expect(editable.rules.canReject).toBe(true);
+    const english = [
+      editable.rules.modeGuidance,
+      editable.rules.deliveryGuidance,
+      editable.rules.rejectGuidance.replaceAll("定稿", ""),
+      editable.rules.editGuidance,
+      editable.rules.rejectLimitGuidance,
+    ].join("\n");
+    expect(english).not.toMatch(/\p{Script=Han}/u);
+    if (inject) {
+      expect(editable.rules.canEditTask).toBe(true);
+      expect(editable.rules.editableFields).toEqual(["title", "description", "acceptanceCriteria"]);
+      expect(editable.rules.editGuidance).toMatch(/Use the current stage token to call update_task and edit the task requirements\. A reason is required and changes are recorded automatically\./);
+      expect(editable.rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
+      expect(editable.rules.rejectGuidance).toMatch(/With a stage token, call reject_stage with a reason.*earlier stage.*定稿.*hard limit.*stageId.*expectedRunId/);
+      expect(editable.rules.rejectLimitGuidance).toContain("Prefer using reject_stage");
+      expect(editable.rules.rejectLimitGuidance).toContain("Then stop without calling deliver_stage.");
+    } else {
+      expect(editable.rules.canEditTask).toBe(false);
+      expect(editable.rules.editableFields).toEqual([]);
+      expect(editable.rules.editGuidance).toMatch(/did not inject a stage token/i);
+      expect(editable.rules.editGuidance).toMatch(/cannot call update_task/i);
+      expect(editable.rules.editGuidance).not.toMatch(/Use the current stage token/);
+      expect(editable.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
+      expect(editable.rules.rejectGuidance).toMatch(/did not inject a stage token/i);
+      expect(editable.rules.rejectGuidance).toMatch(/stageId, targetStageId, expectedRunId, and a reason/);
+      expect(editable.rules.rejectGuidance).not.toMatch(/With a stage token/);
+      expect(editable.rules.rejectLimitGuidance).toContain("Ask a human to confirm the upstream decision rather than guessing.");
+      expect(editable.rules.rejectLimitGuidance).toContain("Then stop without delivering this stage.");
+      expect(editable.rules.rejectLimitGuidance).not.toContain("Prefer using reject_stage");
+      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
+    }
+  });
 });
 
 function assertStartupPrompt(prompt: string | undefined, taskId: string | undefined, title: string): void {
@@ -1305,6 +1427,8 @@ type StageDraft = {
   modelCandidates: Array<{ provider: string; modeId: string | null; thinkingOptionId: null }>;
   autoAdvance: boolean;
   isolateWorkspace: boolean;
+  defaultRejectPosition?: number;
+  allowAgentEditTask?: boolean;
 };
 
 function stage(

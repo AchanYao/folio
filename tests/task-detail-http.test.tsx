@@ -11,7 +11,7 @@ import type { AcceptanceAction, StageRunDto, TaskDto } from "../shared/types.js"
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, FakeSession } from "./helpers.js";
-import { seedFinalAgentHandoff, seedTaskDetail, type TaskDetailFixtures } from "./task-detail-fixtures.js";
+import { seedFinalAgentHandoff, seedFinalManualAwaitingDelivery, seedNonFinalAwaitingDelivery, seedTaskDetail, type TaskDetailFixtures } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
 let desk: (OpenedDesk & { root: string }) | undefined;
@@ -247,6 +247,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
     }
     await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain(
       scenario === "no MCP" ? "未注入 Folio MCP" : "流程不会自动推进"));
+    if (scenario !== "no MCP") expect(document.querySelector(".decision-panel")?.textContent).not.toContain("未注入 Folio MCP");
     expect(document.querySelector(".decision-panel")?.textContent).not.toMatch(/无需人工介入|无需再次验收|将自动完成/);
     if (scenario === "execution error") expect(document.querySelector(".raw-diagnostic pre")?.textContent).toBe("disk full");
     await click(() => button("流程干预"));
@@ -286,6 +287,62 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
   expect(requests).toContainEqual({ method: "POST", pathname: finalApprove, status: 200,
     body: { expectedRunId: finished, summary: "人工交付归档" } });
   expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+});
+
+it.each([false, true] as const)("names both follow-ups when a non-final stage stops with Folio MCP injection %s", async (inject) => {
+  const { tasks } = await openDeskPage((desk, auth) => seedNonFinalAwaitingDelivery(desk, auth, inject));
+  await openBoardTask(tasks);
+  const detail = () => document.querySelector(".decision-panel > p")?.textContent ?? "";
+  expect(button("通过并推进")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  if (inject) {
+    expect(detail()).toContain("可在 Paseo 继续对话，让 Agent 交付。");
+    expect(document.querySelector(".decision-panel")?.textContent).not.toContain("未注入 Folio MCP");
+    return;
+  }
+  expect(detail()).toContain("当前宿主机未注入 Folio MCP");
+  expect(detail()).toContain("通过并推进");
+  expect(detail()).toContain("打回");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toContain("让 Agent 交付");
+  await chooseLanguage("en", topbar());
+  expect(detail()).toContain("does not inject Folio MCP");
+  expect(detail()).toContain("Approve & advance");
+  expect(detail()).toContain("Send back");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toMatch(/\p{Script=Han}/u);
+  expect(button("Approve & advance")).toBeTruthy();
+  expect(button("Send back")).toBeTruthy();
+});
+
+it.each([false, true] as const)("names the real final acceptance action when Folio MCP injection is %s", async (inject) => {
+  const { tasks } = await openDeskPage((desk, auth) => seedFinalManualAwaitingDelivery(desk, auth, inject));
+  await openBoardTask(tasks);
+  const detail = () => document.querySelector(".decision-panel > p")?.textContent ?? "";
+  expect(button("验收完成")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  expect(button("通过并推进")).toBeUndefined();
+  if (inject) {
+    expect(detail()).toContain("可在 Paseo 继续对话，让 Agent 交付。");
+    expect(detail()).not.toContain("未注入 Folio MCP");
+    expect(detail()).not.toContain("通过并推进");
+    return;
+  }
+  expect(detail()).toContain("当前宿主机未注入 Folio MCP");
+  expect(detail()).toContain("验收完成");
+  expect(detail()).toContain("打回");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toContain("通过并推进");
+  expect(detail()).not.toContain("让 Agent 交付");
+  await chooseLanguage("en", topbar());
+  expect(detail()).toContain("does not inject Folio MCP");
+  expect(detail()).toContain("Accept");
+  expect(detail()).toContain("Send back");
+  expect(detail()).not.toContain("Approve & advance");
+  expect(detail()).not.toMatch(/\p{Script=Han}/u);
+  expect(button("Accept")).toBeTruthy();
+  expect(button("Approve & advance")).toBeUndefined();
+  expect(button("Send back")).toBeTruthy();
 });
 
 it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale reject", "stale approval"] as const)("honors final Agent recovery and conflict guards: %s", async (scenario) => {

@@ -87,7 +87,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   const defaultReject = stage?.default_reject_position != null
     ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
     : undefined;
-  const canEditTask = stage?.allow_agent_edit_task === 1;
+  const stageAllowsEdit = stage?.allow_agent_edit_task === 1;
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
   // createAgent can start executing before its ACK binds the replacement to the run.
   const startingReplacement = run?.pending_switch_json ? handoff : null;
@@ -96,6 +96,22 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   }));
   const attachmentsTotal = store.countAttachments(task.id);
   const inject = !run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0;
+  const canEditTask = stageAllowsEdit && inject;
+  const deliveryGuidance = inject
+    ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
+    : "Writing a delivery summary at the end of your reply does not deliver this stage or advance the workflow. This run did not inject Folio MCP or a stage token. If this host has another authorized Folio entry, call deliver_stage explicitly with the current taskId and stageRunId. If no authorized entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio.";
+  const rejectGuidance = !inject
+    ? canReject
+      ? "This run did not inject a stage token. If an authorized admin entry is available, call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason. Otherwise record the blocker for a human to handle in Folio."
+      : "There is no earlier stage to send this task back to."
+    : canReject
+      ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
+      : "A stage token cannot send this task back because there is no earlier stage.";
+  const editGuidance = canEditTask
+    ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically."
+    : stageAllowsEdit
+      ? "This run did not inject a stage token, so you cannot call update_task on the audited stage-token path. Do not assume you have stage-token edit rights."
+      : null;
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
@@ -114,25 +130,24 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     currentStage: stage ? {
       id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
       promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
-      allowAgentEditTask: canEditTask, defaultRejectPosition: stage.default_reject_position,
+      allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
+      folioMcpInjected: inject,
       modeGuidance: "Complete this stage independently and end your reply with a clear delivery summary.",
       deliverableStatuses: Object.keys(OPEN_RUN),
-      deliveryGuidance: "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization.",
+      deliveryGuidance,
       canReject,
       defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultReject.name, position: defaultReject.position } : null,
       autoRejectCount: task.auto_reject_count,
       maxRejects: task.max_rejects,
       hardRejectLimit: rejectHardLimit(task.max_rejects),
-      rejectLimitGuidance: rejectLimitGuidance(task, true, canReject) || null,
-      rejectGuidance: canReject
-        ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
-        : "A stage token cannot send this task back because there is no earlier stage.",
+      rejectLimitGuidance: rejectLimitGuidance(task, inject, canReject) || null,
+      rejectGuidance,
       canEditTask,
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
-      editGuidance: canEditTask ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically." : null,
+      editGuidance,
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,

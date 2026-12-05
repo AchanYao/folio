@@ -35,6 +35,75 @@ export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: st
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, finalStageId, connectionId };
 }
 
+export async function seedNonFinalAwaitingDelivery(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
+  async function post<T>(pathname: string, body: object): Promise<T> {
+    const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
+    if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
+    return await response.json() as T;
+  }
+  const connectionId = catalogConnectionFor(desk.store);
+  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  await post(`/api/connections/${connectionId}/watch`, {});
+  const { project } = await post<{ project: { id: string } }>("/api/projects", {
+    name: "非末段待补交付", defaultConnectionId: connectionId, defaultCwd: "/work/app",
+  });
+  const { template } = await post<{ template: { id: string } }>("/api/templates", {
+    name: "开发后仍有人工验收", catalogConnectionId: connectionId,
+    stages: [
+      { position: 0, kind: "agent", name: "开发实现", autoAdvance: true,
+        modelCandidates: [{ provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null }] },
+      { position: 1, kind: "human_only", name: "人工试用验收", autoAdvance: false },
+    ],
+  });
+  const { task } = await post<{ task: TaskDetailFixture }>("/api/tasks", {
+    title: injectFolioMcp ? "注入开着的非末段" : "注入关着的非末段", projectId: project.id, templateId: template.id,
+  });
+  await post(`/api/tasks/${task.id}/start`, {});
+  await desk.bridge.unwatch(connectionId);
+  const row = desk.store.getTask(task.id);
+  if (!row?.current_run_id || !row.current_stage_id) throw new Error("Missing non-final stage");
+  const stateAt = new Date().toISOString();
+  desk.store.updateStageRun(row.current_run_id, { status: "awaiting_delivery", error: null, finished_at: null, updated_at: stateAt });
+  desk.store.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, connectionId };
+}
+
+export async function seedFinalManualAwaitingDelivery(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
+  async function post<T>(pathname: string, body: object): Promise<T> {
+    const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
+    if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
+    return await response.json() as T;
+  }
+  const connectionId = catalogConnectionFor(desk.store);
+  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  await post(`/api/connections/${connectionId}/watch`, {});
+  const { project } = await post<{ project: { id: string } }>("/api/projects", {
+    name: "末段人工验收", defaultConnectionId: connectionId, defaultCwd: "/work/app",
+  });
+  const { template } = await post<{ template: { id: string } }>("/api/templates", {
+    name: "人工前置后手动收尾", catalogConnectionId: connectionId,
+    stages: [
+      { position: 0, kind: "human_only", name: "人工试用验收", autoAdvance: false },
+      { position: 1, kind: "agent", name: "内容归档与复盘", autoAdvance: false,
+        modelCandidates: [{ provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null }] },
+    ],
+  });
+  const { task } = await post<{ task: TaskDetailFixture }>("/api/tasks", {
+    title: injectFolioMcp ? "注入开着的手动末段" : "注入关着的手动末段", projectId: project.id, templateId: template.id,
+  });
+  await post(`/api/tasks/${task.id}/start`, {});
+  const opened = desk.store.getTask(task.id);
+  if (!opened?.current_run_id || !opened.current_stage_id) throw new Error("Missing opening stage");
+  await post(`/api/tasks/${task.id}/stages/${opened.current_stage_id}/approve`, { expectedRunId: opened.current_run_id, summary: "" });
+  await desk.bridge.unwatch(connectionId);
+  const row = desk.store.getTask(task.id);
+  if (!row?.current_run_id || !row.current_stage_id || row.current_stage_id === opened.current_stage_id) throw new Error("Missing final manual stage");
+  const stateAt = new Date().toISOString();
+  desk.store.updateStageRun(row.current_run_id, { status: "awaiting_delivery", error: null, finished_at: null, updated_at: stateAt });
+  desk.store.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, connectionId };
+}
+
 export type TaskDetailFixtures = {
   plain: TaskDetailFixture;
   plainBacklog: TaskDetailFixture;

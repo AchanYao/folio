@@ -180,6 +180,7 @@ describe("agent edit task content", () => {
     const token = first?.env?.FOLIO_TOKEN ?? "";
     const view = toolPayload(await mcp(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
     expect(view).toMatchObject({ rules: {
+      folioMcpInjected: true,
       canEditTask: true, editableFields: ["title", "description", "acceptanceCriteria"],
       editGuidance: expect.stringMatching(/update_task.*reason is required.*recorded automatically/),
     } });
@@ -216,7 +217,11 @@ describe("agent edit task content", () => {
     expect(delivered.result?.isError).not.toBe(true);
     const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
     const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
-    expect(nextView).toMatchObject({ task: { title: "新标题", description: "补上说明", acceptanceCriteria: "新验收" }, rules: { canEditTask: false } });
+    expect(nextView).toMatchObject({
+      task: { title: "新标题", description: "补上说明", acceptanceCriteria: "新验收" },
+      currentStage: { allowAgentEditTask: false },
+      rules: { folioMcpInjected: true, canEditTask: false, editableFields: [], editGuidance: null },
+    });
 
     const closed = new FakeSession();
     closed.holdWaits = true;
@@ -232,6 +237,18 @@ describe("agent edit task content", () => {
     expect(quietOptions?.toolPolicy).toBeUndefined();
     expect(quietOptions?.env?.FOLIO_TOKEN).toBeUndefined();
     expect(quietOptions?.prompt).not.toContain("update_task");
+    const quietAdmin = await issueToken(quiet, quietAuth, "不注入首读");
+    const quietRead = await agent(quiet, quietAdmin, "GET", `/api/agent/v1/tasks/${quietTask}/context?mode=stage`);
+    expect(quietRead.status).toBe(200);
+    const quietView = await quietRead.json() as {
+      currentStage: { allowAgentEditTask: boolean };
+      rules: { folioMcpInjected: boolean; canEditTask: boolean; editableFields: string[]; editGuidance: string | null };
+    };
+    expect(quietView.currentStage.allowAgentEditTask).toBe(true);
+    expect(quietView.rules).toMatchObject({ folioMcpInjected: false, canEditTask: false, editableFields: [] });
+    expect(quietView.rules.editGuidance).toMatch(/did not inject a stage token/i);
+    expect(quietView.rules.editGuidance).not.toMatch(/Use the current stage token/);
+    expect(quietView.rules.editGuidance).not.toMatch(/\p{Script=Han}/u);
   });
 
   it("rejects malformed, unchanged, foreign, and stale edits without writing a trail", async () => {
