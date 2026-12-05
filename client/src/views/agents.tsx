@@ -274,12 +274,27 @@ function ConnectionDetail({
   const t = useTranslator();
   const language = useLanguage();
   const [result, setResult] = useState<{ ok: boolean; text: DisplayText } | null>(null);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [live, setLive] = useState<Catalog | null>(null);
+  const [liveAt, setLiveAt] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<DisplayText | null>(null);
   const [inject, setInject] = useState(connection.injectFolioMcp);
   const [pending, setPending] = useState(false);
   const [toggleError, setToggleError] = useState<DisplayText | null>(null);
   const injectHintId = useId();
   const catalogTicket = useRef(0);
+  const saved = connection.modelCatalog;
+  const providers = live?.providers ?? saved?.providers ?? null;
+  const showingLive = live != null && catalogError == null;
+  useEffect(() => {
+    setLive(null);
+    setLiveAt(null);
+    setCatalogError(null);
+  }, [connection.id]);
+  useEffect(() => {
+    if (connection.modelCatalog) return;
+    setLive(null);
+    setLiveAt(null);
+  }, [connection.modelCatalog]);
   useEffect(() => {
     setInject(connection.injectFolioMcp);
   }, [connection.injectFolioMcp]);
@@ -335,10 +350,17 @@ function ConnectionDetail({
             const ticket = catalogTicket.current + 1;
             catalogTicket.current = ticket;
             const connectionId = connection.id;
-            const payload = await api.request<Catalog>(`/api/connections/${connectionId}/catalog`);
-            if (ticket !== catalogTicket.current || connection.id !== connectionId) return;
-            setCatalog(payload);
-          })}>{t("hostFetchCatalog")}</Button>
+            try {
+              const payload = await api.request<Catalog>(`/api/connections/${connectionId}/catalog`);
+              if (ticket !== catalogTicket.current || connection.id !== connectionId) return;
+              setLive(payload);
+              setLiveAt(new Date().toISOString());
+              setCatalogError(null);
+            } catch (err) {
+              if (ticket !== catalogTicket.current || connection.id !== connectionId) return;
+              setCatalogError(errorText(err));
+            }
+          })}>{t(saved || live ? "hostRefreshCatalog" : "hostFetchCatalog")}</Button>
         </div>
       </div>
       <label className="tiny choice">
@@ -358,15 +380,17 @@ function ConnectionDetail({
         <p className="note">{t("hostRetryHint", formatWhen(connection.nextRetryAt, language))}</p>
       ) : null}
       {result ? <p className={result.ok ? "note" : "note bad"} role={result.ok ? "status" : "alert"}>{display(result.text, language)}</p> : null}
-      {catalog ? (
+      {catalogError ? <p className="note bad" role="alert">{providers ? <>{t("hostCatalogRefreshFailed")} {display(catalogError, language)}</> : display(catalogError, language)}</p> : null}
+      {providers ? (
         <>
+          <p className="tiny">{t(showingLive ? "hostCatalogFetched" : "hostCatalogSaved", formatWhen((showingLive ? liveAt : saved?.fetchedAt) ?? "", language))}</p>
           <div className="section">
             <h3>{t("hostModels")}</h3>
-            <ModelGroups providers={catalog.providers} />
+            {providers.reduce((sum, provider) => sum + provider.models.length, 0) === 0 ? <p className="tiny">{t("hostCatalogEmpty")}</p> : <ModelGroups providers={providers} />}
           </div>
-          <ProjectList projects={catalogProjects(catalog)} />
+          {live ? <ProjectList projects={catalogProjects(live)} /> : <p className="tiny">{t("hostProjectsSavedHidden")}</p>}
         </>
-      ) : null}
+      ) : catalogError ? null : <p className="tiny">{t("hostCatalogNotFetched")}</p>}
       <SessionBoard agents={connection.agents} />
       <div className="danger-row">
         <p className="tiny">{t("hostDeleteHint")}</p>

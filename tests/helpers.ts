@@ -41,6 +41,11 @@ export class FakeSession implements DeskSession {
   archiveWorkspaceHook?: (id: string) => Promise<string | null> | string | null;
   switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
+  catalogCalls = 0;
+  /** Shifted once per listCatalog call, before the host result is returned. */
+  catalogGates: Array<Promise<void>> = [];
+  /** Shifted once per listCatalog call. An Error fails that call after its gate. */
+  catalogResults: Array<PaseoCatalog | Error> = [];
   branchSuggestions: BranchSuggestions = { branches: [], error: null };
   branchCalls: Array<{ cwd: string; limit: number; query?: string; refMode?: string }> = [];
   schedules: ScheduleRecordRaw[] = [];
@@ -188,8 +193,14 @@ export class FakeSession implements DeskSession {
   }
 
   async listCatalog(): Promise<PaseoCatalog> {
+    this.catalogCalls += 1;
+    const scripted = this.catalogResults.shift();
+    const result = scripted ?? this.catalog;
+    const gate = this.catalogGates.shift() ?? null;
+    if (gate) await gate;
+    if (result instanceof Error) throw result;
     if (this.failCatalog) throw this.failCatalog;
-    return this.catalog;
+    return structuredClone(result);
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number; query?: string; refMode?: string }): Promise<BranchSuggestions> {

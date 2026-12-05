@@ -528,7 +528,12 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
-    const connections = opts.bridge.view();
+    // Snapshots ride the connection list so both pages share one read and never
+    // hit the host until someone explicitly fetches. Liveness stays on the view.
+    const connections = opts.bridge.view().map((connection) => ({
+      ...connection,
+      modelCatalog: opts.store.getModelCatalog(connection.id),
+    }));
     const request = c.get("requestLanguage");
     if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
     const relayUrls = new Map(opts.store.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
@@ -571,7 +576,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const password = chosenPassword(body, target);
     if (password) opts.secrets.set(row.id, password);
     if (target.transport === "relay") opts.secrets.setDaemonKey(row.id, target.daemonPublicKeyB64);
-    return c.json({ connection: opts.bridge.viewOne(row.id) }, 201);
+    return c.json({ connection: presentConnection(opts, row.id) }, 201);
   });
 
   app.patch("/api/connections/:id", async (c) => {
@@ -626,6 +631,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
         if (resetNow) {
           patch.server_id = target.transport === "relay" ? target.serverId : null;
           patch.endpoint_generation = latest.endpoint_generation + 1;
+          opts.store.clearModelCatalog(id);
         }
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
@@ -634,7 +640,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
     if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
-    return c.json({ connection: opts.bridge.viewOne(id) });
+    return c.json({ connection: presentConnection(opts, id) });
   });
 
   app.delete("/api/connections/:id", async (c) => {
@@ -665,14 +671,14 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
       throw error;
     }
-    return c.json({ connection: opts.bridge.viewOne(c.req.param("id")) });
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
 
   app.post("/api/connections/:id/unwatch", async (c) => {
     requireHuman(c, opts.store);
     if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     await opts.bridge.unwatch(c.req.param("id"));
-    return c.json({ connection: opts.bridge.viewOne(c.req.param("id")) });
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
 
   app.get("/api/connections/:id/branches", async (c) => {
@@ -790,6 +796,10 @@ function presentListedTask(store: DeskStore, row: TaskRow) {
     linkCount: links.length,
     waitingOn,
   };
+}
+
+function presentConnection(opts: Pick<DeskAppOptions, "bridge" | "store">, id: string) {
+  return { ...opts.bridge.viewOne(id), modelCatalog: opts.store.getModelCatalog(id) };
 }
 
 function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {

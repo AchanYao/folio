@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { formatWhen } from "@/lib/format";
 import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
@@ -26,6 +27,8 @@ import { ExportTemplateDialog, ImportTemplateDialog } from "./template-share-dia
 type Catalog = ModelCatalog & {
   workspaces: Array<{ id?: string; cwd: string; title: string | null }>;
   projects?: CatalogProject[];
+  fetchedAt?: string;
+  source?: "live" | "snapshot";
 };
 
 type CandidateDraft = { provider: string; modeId: string; thinkingOptionId: string };
@@ -122,7 +125,6 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   const [busy, setBusy] = useState(false);
   const sessionRef = useRef(0);
   const draftRef = useRef(0);
-  const [catalogCache] = useState(() => new Map<string, Catalog>());
   const [dialog, setDialog] = useState<"import" | { exportId: string } | null>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
@@ -226,11 +228,11 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
               editor={editor}
               policyLanguage={editor.importReview ? "zh-CN" : policyLanguage}
               connections={connections}
-              catalogCache={catalogCache}
               busy={busy}
               duplicateName={templates.some((item) => item.name === editor.name.trim())}
               reviewHeading={reviewHeading}
               onChange={updateEditor}
+              onChanged={onChanged}
               onSave={(body) => void run(async () => {
                 const snapshot = editor;
                 const request = { session: sessionRef.current, draft: draftRef.current, templateId: snapshot.id };
@@ -319,11 +321,11 @@ function TemplateForm({
   editor,
   policyLanguage,
   connections,
-  catalogCache,
   busy,
   duplicateName,
   reviewHeading,
   onChange,
+  onChanged,
   onSave,
   onCancel,
   onCopy,
@@ -332,11 +334,11 @@ function TemplateForm({
   editor: EditorState;
   policyLanguage: Language;
   connections: ConnectionDto[];
-  catalogCache: Map<string, Catalog>;
   busy: boolean;
   duplicateName: boolean;
   reviewHeading: React.RefObject<HTMLHeadingElement | null>;
   onChange: (next: EditorState | null | ((current: EditorState | null) => EditorState | null)) => void;
+  onChanged?: () => void;
   onSave: (body: ReturnType<typeof serialize>) => void;
   onCancel: () => void;
   onCopy: () => void;
@@ -345,7 +347,7 @@ function TemplateForm({
   const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();
   const [validationError, setValidationError] = useState<string | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" }>("");
-  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() => Object.fromEntries(catalogCache));
+  const [liveCatalogs, setLiveCatalogs] = useState<Record<string, Catalog>>({});
   const [catalogError, setCatalogError] = useState<{ id: string; message: string } | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogTicket = useRef(0);
@@ -355,25 +357,40 @@ function TemplateForm({
   const catalogBlocked = needsCatalog && !catalogSelectedId;
   const showCatalogControl = needsCatalog || (editor.catalogConnectionId !== "" && catalogSelectedId === "");
   const importing = Boolean(editor.importReview);
-  function rememberCatalog(id: string, payload: Catalog) {
-    catalogCache.set(id, payload);
-    setCatalogs((current) => ({ ...current, [id]: payload }));
+  function catalogFor(id: string): Catalog | null {
+    const snapshot = connections.find((item) => item.id === id)?.modelCatalog ?? null;
+    const live = liveCatalogs[id];
+    if (live && snapshot) return { ...live, fetchedAt: snapshot.fetchedAt, source: "live" };
+    if (live) return live;
+    if (!snapshot) return null;
+    return { providers: snapshot.providers, workspaces: [], fetchedAt: snapshot.fetchedAt, source: "snapshot" };
   }
+  useEffect(() => {
+    setLiveCatalogs((current) => {
+      const ids = Object.keys(current);
+      if (ids.length === 0) return current;
+      let changed = false;
+      const next = { ...current };
+      for (const id of ids) {
+        const connection = connections.find((item) => item.id === id);
+        if (!connection?.modelCatalog) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [connections]);
   function fetchCatalog(id: string) {
     if (!id) return;
-    const cached = catalogCache.get(id);
-    if (cached) {
-      setCatalogs((current) => current[id] ? current : { ...current, [id]: cached });
-      setCatalogError(null);
-      return;
-    }
     const mine = catalogTicket.current + 1;
     catalogTicket.current = mine;
     setCatalogBusy(true);
     setCatalogError(null);
     api.request<Catalog>(`/api/connections/${id}/catalog`).then((payload) => {
       if (mine !== catalogTicket.current) return;
-      rememberCatalog(id, payload);
+      setLiveCatalogs((current) => ({ ...current, [id]: { ...payload, source: "live", fetchedAt: new Date().toISOString() } }));
+      onChanged?.();
     }).catch((err: unknown) => {
       if (mine !== catalogTicket.current) return;
       setCatalogError({ id, message: explainError(err) });
@@ -384,8 +401,6 @@ function TemplateForm({
   function chooseCatalog(id: string) {
     if (!id) return;
     onChange((current) => current ? { ...current, catalogConnectionId: id } : current);
-    const cached = catalogCache.get(id);
-    if (cached) setCatalogs((current) => ({ ...current, [id]: cached }));
   }
   function patchStage(key: string, patch: Partial<StageDraft>) {
     onChange((current) => current ? { ...current, stages: withIsolation(current.stages.map((stage) => stage.key === key ? { ...stage, ...patch } : stage)) } : current);
@@ -460,7 +475,7 @@ function TemplateForm({
             const hints = review?.rebindHints;
             const overrides = hints?.hadConnectionOverride && hints.hadCwdOverride ? "宿主机和目录" : hints?.hadConnectionOverride ? "宿主机" : hints?.hadCwdOverride ? "目录" : "";
             const catalogId = stageCatalogConnectionId(item.connectionId, editor.catalogConnectionId, connectionIds);
-            const catalog = catalogId ? catalogs[catalogId] : undefined;
+            const catalog = catalogId ? catalogFor(catalogId) : null;
             const title = `${position + 1}. ${item.name || "未命名阶段"}`;
             const emptyPool = item.kind === "agent" && !item.candidates.some((candidate) => candidate.provider.trim());
             const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate).length);
@@ -540,7 +555,7 @@ function TemplateForm({
           followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || `阶段 ${(roles.get(index)?.ownerPosition ?? index) + 1}`) : null}
           connections={connections}
           catalogConnectionId={editor.catalogConnectionId}
-          catalogs={catalogs}
+          catalogFor={catalogFor}
           catalogError={catalogError}
           catalogBusy={catalogBusy}
           importing={importing}
@@ -587,7 +602,7 @@ function StageEditor({
   followerName,
   connections,
   catalogConnectionId,
-  catalogs,
+  catalogFor,
   catalogError,
   catalogBusy,
   importing,
@@ -604,7 +619,7 @@ function StageEditor({
   followerName: string | null;
   connections: ConnectionDto[];
   catalogConnectionId: string;
-  catalogs: Record<string, Catalog>;
+  catalogFor: (id: string) => Catalog | null;
   catalogError: { id: string; message: string } | null;
   catalogBusy: boolean;
   importing: boolean;
@@ -617,8 +632,8 @@ function StageEditor({
 }) {
   const agent = stage.kind === "agent";
   const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
-  const catalog = activeConnectionId ? catalogs[activeConnectionId] ?? null : null;
-  const projects = catalogProjects(catalog ?? {});
+  const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
+  const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
   const choices = modelChoices(catalog);
   const rejectTarget = <Field label="默认打回目标">
     <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
@@ -656,12 +671,17 @@ function StageEditor({
               <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
               <div className="pool-tools">
                 {stage.connectionId ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateHostOverridden")}</span> : null}
-                {activeConnectionId && !catalog ? (
-                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : "拉取可用模型"}</Button>
+                {activeConnectionId ? (
+                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : catalog ? "刷新可用模型" : "拉取可用模型"}</Button>
                 ) : null}
               </div>
             </div>
-            {catalogError && catalogError.id === activeConnectionId ? <p className="note bad">{catalogError.message}</p> : null}
+            {catalog?.fetchedAt ? <p className="tiny">上次拉取 {formatWhen(catalog.fetchedAt)}{catalog.source === "snapshot" ? "（已保存的快照，不是当前在线状态）" : ""}</p> : null}
+            {catalogError && catalogError.id === activeConnectionId ? (
+              <p className="note bad" role="alert">{catalog ? `刷新失败，当前仍是上次成功拉取的模型，不是本次实时结果。${catalogError.message}` : catalogError.message}</p>
+            ) : null}
+            {activeConnectionId && !catalog && catalogError?.id !== activeConnectionId ? <p className="tiny">尚未拉取可用模型。</p> : null}
+            {catalog && choices.length === 0 ? <p className="tiny">该宿主机当前无可用模型，仍可手工填写。</p> : null}
             {choices.length > 0 ? (
               <div className="candidate-head" aria-hidden="true">
                 <span>模型 <abbr className="req" title="必填">*</abbr></span>
@@ -699,6 +719,7 @@ function StageEditor({
                   {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </Field>
+              {catalog && catalog.source !== "live" ? <p className="tiny">项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。</p> : null}
               <Field label="选择 Paseo 项目">
                 <select aria-label="选择 Paseo 项目" value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;

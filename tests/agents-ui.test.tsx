@@ -180,7 +180,7 @@ it("discloses the MCP injection consequence next to the switch only while it is 
     id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
     hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
     connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
-    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [],
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
   }] });
   const injection = page().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   const en = /newly created stage agents.*cannot deliver.*approve or send back.*in Folio/i;
@@ -209,6 +209,7 @@ it("re-renders stored host statuses and errors without a language-triggered API 
     hasPassword: false, hasRelayKey: true, watchEnabled: true, injectFolioMcp: true,
     connection: "error", subscription: "none", freshness: "stale", observedAt: timestamp,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
+    modelCatalog: null,
     agents: [{ ...sampleAgent({ title: "用户会话" }), snapshot: "stale", execution: "unconfirmed", label: "快照已过期，执行是否还在无法确认" }],
   };
   const fetch = await mount({ connections: [relay,

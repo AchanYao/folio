@@ -513,28 +513,58 @@ export class PaseoBridge {
   }
 
   async listCatalog(connectionId: string): Promise<PaseoCatalog> {
+    const started = this.requireConnection(connectionId);
+    const generation = started.endpoint_generation;
+    const seq = this.store.reserveModelCatalogFetch(connectionId, generation);
+    if (seq == null) throw this.endpointChanged();
     try {
-      const live = this.runtimes.get(connectionId);
-      if (live?.session && live.connection === "connected") {
+      const catalog = await this.fetchCatalog(connectionId);
+      const saved = this.store.saveModelCatalog({
+        connectionId,
+        endpointGeneration: generation,
+        seq,
+        providers: catalog.providers,
+        fetchedAt: new Date().toISOString(),
+      });
+      if (!saved) {
         const current = this.store.getConnection(connectionId);
-        if (current && live.endpointGeneration === current.endpoint_generation) {
-          this.rememberServerId(connectionId, live.session, live.endpointGeneration);
-        }
-        return this.redactCatalog(await live.session.listCatalog());
+        if (!current || current.endpoint_generation !== generation) throw this.endpointChanged();
       }
-      const connection = this.requireConnection(connectionId);
-      const session = this.opener(this.openConfig(connectionId, connection, `folio-catalog-${connectionId}`, false));
-      try {
-        await session.connect();
-        this.rememberServerId(connectionId, session, connection.endpoint_generation);
-        return this.redactCatalog(await session.listCatalog());
-      } finally {
-        await session.close().catch(() => undefined);
-      }
+      return catalog;
     } catch (error) {
+      if (readExplained(error)?.code === "endpoint_changed") throw error;
       const explained = this.scrub(connectionId, error);
       throw Object.assign(new Error(explained.message), { explained, code: explained.code });
     }
+  }
+
+  private async fetchCatalog(connectionId: string): Promise<PaseoCatalog> {
+    const live = this.runtimes.get(connectionId);
+    if (live?.session && live.connection === "connected") {
+      const current = this.store.getConnection(connectionId);
+      if (current && live.endpointGeneration === current.endpoint_generation) {
+        this.rememberServerId(connectionId, live.session, live.endpointGeneration);
+      }
+      return this.redactCatalog(await live.session.listCatalog());
+    }
+    const connection = this.requireConnection(connectionId);
+    const session = this.opener(this.openConfig(connectionId, connection, `folio-catalog-${connectionId}`, false));
+    try {
+      await session.connect();
+      this.rememberServerId(connectionId, session, connection.endpoint_generation);
+      return this.redactCatalog(await session.listCatalog());
+    } finally {
+      await session.close().catch(() => undefined);
+    }
+  }
+
+  private endpointChanged(): Error {
+    const explained = {
+      code: "endpoint_changed",
+      message: "Paseo 连接已变更，这次目录结果已丢弃。",
+      hint: "请对当前端点重新拉取。",
+    };
+    return Object.assign(new Error(explained.message), { explained, code: explained.code });
   }
 
   async listAllSchedules(connectionId?: string): Promise<HostSchedulesDto[]> {

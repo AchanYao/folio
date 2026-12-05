@@ -609,6 +609,24 @@ export type AgentViewDto = NormalizedAgent & {
   label: string;
 };
 
+/** Redacted provider metadata from the last successful model fetch. */
+export type ModelCatalogProvider = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  status: string;
+  error?: string | null;
+  message?: string | null;
+  modes: Array<{ id: string; label: string }>;
+  models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+};
+
+/** Saved model list for one connection. Not host liveness, and not projects or workspaces. */
+export type ModelCatalogSnapshot = {
+  providers: ModelCatalogProvider[];
+  fetchedAt: string;
+};
+
 export type ConnectionDto = {
   id: string;
   name: string;
@@ -631,6 +649,7 @@ export type ConnectionDto = {
   overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];
+  modelCatalog: ModelCatalogSnapshot | null;
 };
 
 export type ScheduleCadenceDto =
