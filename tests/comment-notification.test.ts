@@ -1,0 +1,419 @@
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import type { CommentDto, NormalizedAgent } from "../shared/types.js";
+import { DeskStore } from "../server/db.js";
+import { openDesk, type OpenedDesk } from "../server/open.js";
+import { presentComment } from "../server/present.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
+
+const desks: (OpenedDesk & { root: string })[] = [];
+const owner = { kind: "human", name: "Owner" } as const;
+const body = "Please rerun the regression.";
+
+afterEach(async () => {
+  for (const desk of desks.splice(0)) {
+    await desk.close();
+    await cleanup(desk.root);
+  }
+});
+
+async function setup({ archive = false, start = true }: { archive?: boolean; start?: boolean } = {}) {
+  const desk = await boot();
+  desks.push(desk);
+  const { store, engine, session, bridge } = desk;
+  const auth = await login(desk.app, desk.passphrase);
+  const connectionId = catalogConnectionFor(store);
+  const request = (method: string, route: string, data?: unknown) => desk.app.request(`http://localhost${route}`, authed(auth, {
+    method, body: data === undefined ? undefined : JSON.stringify(data),
+  }));
+  session.holdWaits = true;
+  await bridge.watch(connectionId);
+  const { project } = await (await request("POST", "/api/projects", { name: "Review", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
+  const { template } = await (await request("POST", "/api/templates", {
+    name: "Review", catalogConnectionId: connectionId, archiveAgentOnStageDeliver: archive,
+    stages: [
+      { kind: "agent", name: "Review", provider: "codex/gpt", autoAdvance: true },
+      { kind: "agent", name: "Verify", provider: "codex/gpt", autoAdvance: true },
+      { kind: "human_only", name: "Approve" }, { kind: "delay", name: "Wait", delaySeconds: 30 },
+    ],
+  })).json();
+  const { task } = await (await request("POST", "/api/tasks", { projectId: project.id, title: "Changes", templateId: template.id })).json();
+  const id = task.id as string;
+  bindTaskSnapshot(store, id, template.id);
+  if (start) await engine.startWorkflow(id, owner);
+  const detail = `/api/tasks/${id}`;
+  const commentPath = `${detail}/comments`;
+  return {
+    ...desk, id, request, connectionId, detail, commentPath, stages: store.listTaskStages(id),
+    run: () => store.getStageRun(store.getTask(id)!.current_run_id!)!,
+    post: (notifyStageId?: string, submissionId?: string) => request("POST", commentPath, { body, notifyStageId, submissionId }),
+    comments: async (): Promise<CommentDto[]> => (await (await request("GET", detail)).json()).comments,
+    patchAgent: (id: string, patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === id ? { ...agent, ...patch } : agent); },
+  };
+}
+
+async function saved(response: Response) {
+  expect(response.status).toBe(201);
+  return (await response.json()).comment;
+}
+
+it("keeps plain text mentions, edits, deletes, Agent REST and MCP comments silent", async () => {
+  const f = await setup();
+  const refresh = f.session.refreshCalls;
+  const target = f.stages[0]!.id;
+  const plain = await saved(await f.request("POST", f.commentPath, { body: "@Review is just text" }));
+  expect(plain.notification).toBeUndefined();
+  expect((await f.request("PATCH", `${f.commentPath}/${plain.id}`, { body: "@Review edited", notifyStageId: target })).status).toBe(200);
+  expect((await f.request("DELETE", `${f.commentPath}/${plain.id}`)).status).toBe(200);
+  const token = bindRunToken(f.store, f.run().id);
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const agent = await f.app.request(`http://localhost/api/agent/v1/tasks/${f.id}/comments`, {
+    method: "POST", headers, body: JSON.stringify({ body: "@Review agent REST", notifyStageId: target }),
+  });
+  expect((await saved(agent)).notification).toBeUndefined();
+  const mcp = await f.app.request("http://localhost/api/agent/v1/mcp", {
+    method: "POST", headers: { ...headers, Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { body: "@Review agent MCP", notifyStageId: target } } }),
+  });
+  expect(mcp.status).toBe(200);
+  expect((await f.comments()).map((c) => c.body)).toEqual(["@Review agent REST", "@Review agent MCP"]);
+  expect(f.session.sends).toEqual([]);
+  expect(f.session.refreshCalls).toBe(refresh);
+});
+
+it("notifies only the newest bound Agent at a past stage, preserves workflow and persists the receipt", async () => {
+  const f = await setup();
+  const first = f.run();
+  await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  const latest = f.run();
+  expect(latest.attempt).toBe(2);
+  expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
+  await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
+  expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
+  const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length];
+  const comment = await saved(await f.post(first.task_stage_id));
+  expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}`, behavior: "steer", text: expect.any(String) }]);
+  for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
+  expect(comment.notification).toEqual({ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" });
+  expect(await f.comments()).toContainEqual(comment);
+  expect([f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
+});
+
+it.each(["running", "closed", "awaiting_delivery"] as const)("steers a current %s stage without mutating its run", async (state) => {
+  const f = await setup();
+  const run = f.run();
+  if (state === "closed") f.patchAgent(run.paseo_agent_id!, { status: "closed", resumable: true });
+  if (state === "awaiting_delivery") {
+    f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
+    await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
+  }
+  const before = f.run();
+  const comment = await saved(await f.post(run.task_stage_id));
+  expect(comment.notification.status).toBe("sent");
+  expect(f.session.sends).toEqual([expect.objectContaining({ id: run.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}` })]);
+  expect(f.run()).toEqual(before);
+  expect(f.session.creates).toHaveLength(1);
+});
+
+it("keeps a comment-started turn parked, and resumes the same run for a later direct Paseo prompt", async () => {
+  const f = await setup();
+  const run = f.run();
+  const agentId = run.paseo_agent_id!;
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
+  await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
+  f.patchAgent(agentId, { status: "idle", activeTurn: null });
+  const before = f.store.getTask(f.id);
+  const accepted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = f.session.send.bind(f.session);
+  const source = vi.spyOn(f.session, "openingPrompt");
+  vi.spyOn(f.session, "send").mockImplementation(async (id, text, options) => {
+    await send(id, text, options);
+    f.patchAgent(agentId, { status: "running", activeTurn: null });
+    f.session.emitAgents();
+    await vi.waitFor(() => expect(source).toHaveBeenCalled());
+    expect(f.run().status).toBe("awaiting_delivery");
+    f.session.submittedPrompts.push({ agentId, clientMessageId: options.messageId, turnId: "comment-turn" });
+    f.patchAgent(agentId, { status: "running", activeTurn: { turnId: "comment-turn", startedAt: null } });
+    f.session.emitAgents();
+    accepted.resolve();
+    await release.promise;
+  });
+  const posting = Promise.resolve(f.post(run.task_stage_id));
+  try {
+    await Promise.race([accepted.promise, posting.then(() => { throw new Error("Comment returned before sending"); })]);
+    expect(f.run().status).toBe("awaiting_delivery");
+    expect(f.store.getTask(f.id)).toEqual(before);
+  } finally { release.resolve(); }
+  const comment = await saved(await posting);
+  expect(comment.notification.status).toBe("sent");
+  // Repeat the running snapshot after acknowledgement (attribution must survive the RPC).
+  f.session.emitAgents();
+  await f.bridge.drain();
+  expect(f.run().status).toBe("awaiting_delivery");
+  expect(f.store.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
+
+  // An error in the detached comment turn must not trigger the workflow's failure path either.
+  f.patchAgent(agentId, { status: "error", lastError: "429 comment turn", activeTurn: null });
+  f.session.emitAgents();
+  await vi.waitFor(() => expect(source).toHaveBeenCalledWith(agentId, expect.objectContaining({ status: "error" })));
+  expect(f.run().error).toBeNull();
+
+  f.session.submittedPrompts.push({ agentId, clientMessageId: "direct-from-paseo", turnId: "person-turn" });
+  f.patchAgent(agentId, { status: "running", lastError: null, activeTurn: { turnId: "person-turn", startedAt: null } });
+  f.session.emitAgents();
+  await vi.waitFor(() => expect(f.run()).toMatchObject({ status: "running", id: run.id }));
+  expect(f.session.sends).toHaveLength(1);
+  expect(f.session.creates).toHaveLength(1);
+  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+});
+
+it("resumes the same direct turn when attribution fails once and the host repeats that running snapshot", async () => {
+  const f = await setup();
+  const run = f.run();
+  const agentId = run.paseo_agent_id!;
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
+  await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
+  f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
+  f.session.emitAgents();
+  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  const read = f.session.openingPrompt.bind(f.session);
+  let humanReads = 0;
+  let statusBeforeProvenRead = "";
+  vi.spyOn(f.session, "openingPrompt").mockImplementation(async (id, snapshot) => {
+    if (snapshot.activeTurn?.turnId !== "person-turn") return read(id, snapshot);
+    humanReads += 1;
+    if (humanReads === 1) throw Object.assign(new Error("timeline timed out"), { code: "DAEMON_REQUEST_TIMEOUT" });
+    statusBeforeProvenRead = f.run().status;
+    return read(id, snapshot);
+  });
+  f.session.submittedPrompts.push({ agentId, clientMessageId: "direct-from-paseo", turnId: "person-turn" });
+  f.patchAgent(agentId, {
+    status: "running", activeTurn: { turnId: "person-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:00.000Z",
+  });
+  f.session.emitAgents();
+  f.session.emitAgents();
+  await vi.waitFor(() => expect(f.run()).toMatchObject({ id: run.id, status: "running" }));
+  expect(statusBeforeProvenRead).toBe("awaiting_delivery");
+  expect(humanReads).toBeGreaterThanOrEqual(2);
+  expect(f.session.pendingWaitCount()).toBe(1);
+  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+  expect(f.session.sends).toEqual([]);
+});
+
+it("checks a newer running snapshot that arrives while attribution is still in flight", async () => {
+  const f = await setup();
+  const run = f.run();
+  const agentId = run.paseo_agent_id!;
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
+  await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
+  f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
+  f.session.emitAgents();
+  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  const firstTurn = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const proof = vi.spyOn(f.session, "openingPrompt").mockImplementation(async (_id, snapshot) => {
+    if (snapshot.activeTurn?.turnId === "comment-turn") {
+      firstTurn.resolve();
+      await releaseFirst.promise;
+      return { messageId: "comment:cmt_prior" };
+    }
+    return { messageId: "direct-from-paseo" };
+  });
+  f.patchAgent(agentId, {
+    status: "running", activeTurn: { turnId: "comment-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:00.000Z",
+  });
+  f.session.emitAgents();
+  await firstTurn.promise;
+  f.patchAgent(agentId, {
+    status: "running", activeTurn: { turnId: "person-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:01.000Z",
+  });
+  f.session.emitAgents();
+  releaseFirst.resolve();
+  await vi.waitFor(() => expect(f.run()).toMatchObject({ id: run.id, status: "running" }));
+  expect(proof.mock.calls.some(([, snapshot]) => snapshot.activeTurn?.turnId === "person-turn")).toBe(true);
+  expect(f.session.pendingWaitCount()).toBe(1);
+  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+  expect(f.session.sends).toEqual([]);
+});
+
+it.each(["comment opener", "missing message id"] as const)("does not resume when a repeated running snapshot is %s", async (kind) => {
+  const f = await setup();
+  const run = f.run();
+  const agentId = run.paseo_agent_id!;
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
+  await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
+  f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
+  f.session.emitAgents();
+  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  const proof = vi.spyOn(f.session, "openingPrompt").mockResolvedValue(kind === "comment opener"
+    ? { messageId: "comment:cmt_prior" } : { messageId: null });
+  f.patchAgent(agentId, {
+    status: "running", activeTurn: { turnId: "person-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:00.000Z",
+  });
+  f.session.emitAgents();
+  await vi.waitFor(() => expect(proof.mock.calls.length).toBeGreaterThanOrEqual(kind === "missing message id" ? 2 : 1));
+  expect(f.run()).toMatchObject({ id: run.id, status: "awaiting_delivery" });
+  expect(f.store.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
+  expect(f.session.sends).toEqual([]);
+});
+
+it.each([false, true])("preserves automatic archive before notification (pending: %s)", async (pending) => {
+  const f = await setup({ archive: true });
+  const run = f.run();
+  const archive = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const directory = f.session.refreshAgent.bind(f.session);
+  const before = f.session.agents.find((agent) => agent.id === run.paseo_agent_id)!;
+  let archivedAt: string | null = null;
+  const archiveAgent = f.session.archiveAgent.bind(f.session);
+  vi.spyOn(f.session, "archiveAgent").mockImplementation(async (id) => {
+    const result = await archiveAgent(id);
+    archivedAt = result.archivedAt;
+    return result;
+  });
+  // The fake drops archived Agents from its directory. A real direct fetch retains archivedAt.
+  vi.spyOn(f.session, "refreshAgent").mockImplementation((id) => id === before.id && archivedAt
+    ? Promise.resolve({ ...before, archivedAt }) : directory(id));
+  if (pending) f.session.archiveAgentHook = () => { started.resolve(); return archive.promise; };
+  try {
+    await f.engine.deliverStage(f.id, run.id, owner, { summary: "Done" });
+    if (pending) await started.promise;
+    else await f.bridge.drain();
+    const comment = await saved(await f.post(run.task_stage_id));
+    expect(comment.notification).toMatchObject({ status: "skipped", reason: pending ? "archiving" : "archived" });
+    expect(await f.comments()).toContainEqual(comment);
+    expect(f.session.sends).toEqual([]);
+  } finally { archive.resolve(); }
+  await f.bridge.drain();
+  expect(f.session.archivedAgents).toEqual([run.paseo_agent_id]);
+  expect((await f.session.refreshAgent(run.paseo_agent_id!))?.archivedAt).toBeTruthy();
+});
+
+it("rejects invalid targets and preserves ordinary commenting on closed tasks", async () => {
+  const f = await setup({ start: false });
+  for (const stageId of [f.stages[2]!.id, f.stages[3]!.id, "stage_not_here"]) {
+    expect((await f.post(stageId)).status).toBe(400);
+  }
+  expect(await f.comments()).toEqual([]);
+  const noAgent = await saved(await f.post(f.stages[0]!.id));
+  expect(noAgent.notification).toMatchObject({ status: "skipped", reason: "no_agent" });
+  await f.engine.closeTask(f.id, owner, { reason: "Closed", expectedRunId: null });
+  expect((await f.post(f.stages[0]!.id)).status).toBe(409);
+  expect((await saved(await f.post())).notification).toBeUndefined();
+  expect(f.session.sends).toEqual([]);
+});
+
+it.each([
+  "offline", "endpoint_changed", "permissions", "agent_missing", "agent_closed", "agent_unknown", "agent_mismatch", "inspection_failed",
+  "rejected", "unconfirmed",
+] as const)("saves and reports %s without fan-out or resend", async (reason) => {
+  const f = await setup();
+  const run = f.run();
+  const agentId = run.paseo_agent_id!;
+  const send = vi.spyOn(f.session, "send");
+  if (reason === "offline") await f.bridge.unwatch(f.connectionId, false);
+  if (reason === "endpoint_changed") f.store.db.prepare("UPDATE connections SET endpoint_generation = endpoint_generation + 1 WHERE id = ?").run(f.connectionId);
+  if (reason === "permissions") f.patchAgent(agentId, { pendingPermissions: [{ id: "approval", name: "edit", kind: "tool", title: null, description: null }] });
+  if (reason === "agent_missing") f.session.agents = [];
+  if (reason === "agent_closed") f.patchAgent(agentId, { status: "closed", resumable: false });
+  if (reason === "agent_unknown") f.patchAgent(agentId, { status: "unknown" });
+  if (reason === "agent_mismatch") f.patchAgent(agentId, { labels: { "folio.task_id": "tsk_other" } });
+  if (reason === "inspection_failed") vi.spyOn(f.session, "refreshAgent").mockRejectedValueOnce(new Error("Bearer never-persist-me"));
+  if (reason === "rejected") f.session.failSend = Object.assign(new Error("Host declined; password=secret-pass; ws://user:pass@loopback/ws; folio_run_secret"), { name: "DaemonRpcError" });
+  if (reason === "unconfirmed") f.session.failSend = Object.assign(new Error("Timed out"), { code: "DAEMON_REQUEST_TIMEOUT" });
+  const comment = await saved(await f.post(run.task_stage_id, "submission_1"));
+  expect(comment.notification).toMatchObject({ status: reason === "rejected" ? "failed" : reason === "unconfirmed" ? "unknown" : "skipped", reason });
+  const duplicate = await f.post(run.task_stage_id, "submission_1");
+  expect(duplicate.ok).toBe(true);
+  expect((await duplicate.json()).comment).toEqual(comment);
+  const persisted = await f.comments();
+  expect(persisted).toEqual([comment]);
+  expect(JSON.stringify(persisted)).not.toMatch(/secret-pass|user:pass|folio_run_secret|never-persist-me/);
+  expect(send).toHaveBeenCalledTimes(reason === "rejected" || reason === "unconfirmed" ? 1 : 0);
+  expect(f.session.permissionCalls).toBe(0);
+});
+
+it.each(["checking", "sending"] as const)("reports in-flight %s, not an unknown result or another send", async (phase) => {
+  const f = await setup();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const inspect = f.session.refreshAgent.bind(f.session);
+  const send = f.session.send.bind(f.session);
+  async function gate() { entered.resolve(); await release.promise; }
+  if (phase === "checking") vi.spyOn(f.session, "refreshAgent").mockImplementationOnce(async (id) => { await gate(); return inspect(id); });
+  else vi.spyOn(f.session, "send").mockImplementationOnce(async (id, text, options) => { await gate(); await send(id, text, options); });
+  const stage = f.run().task_stage_id;
+  const first = Promise.resolve(f.post(stage, "concurrent"));
+  try {
+    // Fail on a missing live lookup instead of waiting indefinitely for the fixture.
+    await Promise.race([entered.promise, first.then(() => { throw new Error("Comment returned without inspecting the target"); })]);
+    const [persisted] = await f.comments();
+    expect(persisted?.body).toBe(body);
+    expect(persisted?.notification).toMatchObject({ status: "pending", phase });
+    expect((await (await f.post(stage, "concurrent")).json()).comment).toEqual(persisted);
+    expect(f.session.sends).toEqual([]);
+  } finally { release.resolve(); }
+  const comment = await saved(await first);
+  expect(f.session.sends).toHaveLength(1);
+  expect(await f.comments()).toEqual([comment]);
+});
+
+it("settles interrupted verification and interrupted sends differently on restart without reissuing either", async () => {
+  const f = await setup({ start: false });
+  const stage = f.stages[0]!;
+  const existing = [];
+  for (const phase of ["checking", "sending"] as const) {
+    const comment = await saved(await f.post());
+    f.store.setCommentNotification(comment.id, { stageId: stage.id, stageName: stage.name, stagePosition: 0, status: "pending", phase });
+    existing.push(comment);
+  }
+  await f.close();
+  desks.splice(desks.findIndex((desk) => desk.root === f.root), 1);
+  const reopened = openDesk({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
+  desks.push({ ...reopened, root: f.root });
+  const comments = reopened.store.listComments(f.id).map(presentComment);
+  expect(comments[0]).toMatchObject({ ...existing[0], notification: { status: "skipped", reason: "inspection_failed" } });
+  expect(comments[1]).toMatchObject({ ...existing[1], notification: { status: "unknown", reason: "unconfirmed" } });
+  expect(f.session.sends).toEqual([]);
+});
+
+it("uses a migrated stage's one-to-one history but rejects the archived stage ID", async () => {
+  const f = await setup();
+  const prior = f.run();
+  const source = f.stages[0]!;
+  f.store.db.prepare("UPDATE task_stages SET previous_agent_stage_id = ? WHERE id = ?").run(source.id, f.stages[1]!.id);
+  f.store.db.prepare("UPDATE task_stages SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), source.id);
+  expect((await f.post(source.id)).status).toBe(400);
+  const comment = await saved(await f.post(f.stages[1]!.id));
+  expect(comment.notification).toEqual({ stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "sent" });
+  expect(f.session.sends).toEqual([expect.objectContaining({ id: prior.paseo_agent_id })]);
+});
+
+it("keeps stored comments intact when a pre-notification database is reopened twice", async () => {
+  const f = await setup({ start: false });
+  const original = await saved(await f.post());
+  f.store.db.exec(`DROP INDEX idx_comments_notify_submission;
+    ALTER TABLE comments DROP COLUMN notification_json;
+    ALTER TABLE comments DROP COLUMN notify_submission_id;`);
+  for (let i = 0; i < 2; i++) {
+    const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
+    try { expect(reopened.listComments(f.id).map(presentComment)).toEqual([original]); }
+    finally { reopened.close(); }
+  }
+  const notification = await saved(await f.post(f.stages[0]!.id, "after_migration"));
+  expect(notification.notification).toMatchObject({ status: "skipped", reason: "no_agent" });
+  expect(await f.comments()).toEqual([original, notification]);
+});
+
+it("never falls back to an earlier Agent when the newest bound Agent is unavailable", async () => {
+  const f = await setup();
+  const first = f.run();
+  await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  const latest = f.run();
+  f.patchAgent(latest.paseo_agent_id!, { archivedAt: "2026-12-01T10:00:00Z" });
+  expect(f.session.agents.some((agent) => agent.id === first.paseo_agent_id && agent.archivedAt === null)).toBe(true);
+  const comment = await saved(await f.post(first.task_stage_id));
+  expect(comment.notification).toMatchObject({ status: "skipped", reason: "archived" });
+  expect(f.session.sends).toEqual([]);
+});

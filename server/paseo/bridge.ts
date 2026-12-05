@@ -470,6 +470,10 @@ export class PaseoBridge {
     return this.requireLiveEndpoint(connectionId, endpointGeneration).matchPromptTurn(agentId, messageId, expected);
   }
 
+  openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) {
+    return this.requireLiveEndpoint(connectionId, endpointGeneration).openingPrompt(snapshot.id, snapshot);
+  }
+
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
     const session = this.requireLive(connectionId);
     return session.waitForFinish(agentId, timeoutMs);

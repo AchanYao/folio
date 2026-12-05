@@ -87,6 +87,7 @@ export function openDesk(
     paseoWebBaseUrl,
   };
   const app = createApp(options);
+  store.settleInterruptedCommentNotifications();
   const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
   return {
     app,

@@ -1,11 +1,11 @@
-import { display, message, type DisplayText, type Language } from "@/lib/messages";
+import { display, message, wrapMessage, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Trash2 } from "lucide-react";
-import type { ActivityDto, CommentDto } from "@shared/types";
+import type { ActivityDto, CommentDto, CommentNotification, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
 import { ActivityMarkdown } from "./activity-markdown";
+import { CommentStageField } from "./comment-stage-field";
 
 type Filter = "all" | "comments" | "flow";
 
@@ -20,12 +21,14 @@ export function ActivityPanel({
   taskId,
   comments,
   activity,
+  stages = [],
   readOnly = false,
   onChanged,
 }: {
   taskId: string;
   comments: CommentDto[];
   activity: ActivityDto[];
+  stages?: Pick<TaskStageDto, "id" | "kind" | "name" | "position">[];
   readOnly?: boolean;
   onChanged: () => void;
 }) {
@@ -33,6 +36,10 @@ export function ActivityPanel({
   const t = useTranslator();
   const [filter, setFilter] = useState<Filter>("all");
   const [body, setBody] = useState("");
+  const [stageId, setStageId] = useState<string | null>(null);
+  const submission = useRef<{ payload: string; id: string } | null>(null);
+  const agentStages = readOnly ? [] : stages.filter((stage) => stage.kind === "agent");
+  const target = agentStages.find((stage) => stage.id === stageId);
   const op = usePending();
   const [error, setError] = useState<DisplayText | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -71,9 +78,21 @@ export function ActivityPanel({
     if (!op.begin()) return;
     setError(null);
     try {
-      await api.request(`/api/tasks/${taskId}/comments`, { method: "POST", body: JSON.stringify({ body: text }) });
+      const payload = { body: text, ...(target ? { notifyStageId: target.id } : {}) };
+      const signature = JSON.stringify(payload);
+      if (target && submission.current?.payload !== signature) {
+        // getRandomValues also works on private, non-HTTPS Folio deployments.
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        submission.current = { payload: signature, id };
+      }
+      const result = await api.request<{ comment: CommentDto }>(`/api/tasks/${taskId}/comments`, {
+        method: "POST", body: JSON.stringify({ ...payload, ...(target && submission.current ? { submissionId: submission.current.id } : {}) }),
+      });
       setBody("");
-      notify(message("commentPosted"));
+      setStageId(null);
+      submission.current = null;
+      const receipt = result.comment?.notification;
+      notify(receipt ? wrapMessage("commentPostedWithNotification", notificationText(receipt)) : message("commentPosted"));
       onChanged();
     } catch (err) {
       setError(errorText(err));
@@ -119,7 +138,7 @@ export function ActivityPanel({
         {rows.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : rows.map((row) => (
           <article key={row.rowKey}>
             {row.kind === "comment" ? (
-              <header className="comment-head">
+              <><header className="comment-head">
                 <div className="tiny comment-meta">{row.actor} · {t("comment")} · {formatWhen(row.at, language)}</div>
                 {!readOnly && editing !== row.commentId ? (
                   <div className="comment-actions" role="group" aria-label={t("commentActions")}>
@@ -134,6 +153,7 @@ export function ActivityPanel({
                   </div>
                 ) : null}
               </header>
+              {row.notification ? <p className="comment-notification tiny" data-status={row.notification.status}>{display(notificationText(row.notification), language)}</p> : null}</>
             ) : <div className="tiny">{row.actor} · {t("workflow")} · {formatWhen(row.at, language)}</div>}
             {!readOnly && row.kind === "comment" && editing === row.commentId ? (
               <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void save(row.commentId); }}>
@@ -148,7 +168,7 @@ export function ActivityPanel({
         ))}
       </div>
       <form className="form-grid" onSubmit={send}>
-        <Field label={t("comment")}><textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("writeToPeopleInLater")} /></Field>
+        <CommentStageField body={body} onBodyChange={setBody} options={agentStages} target={target} onTargetChange={setStageId} />
         <Button type="submit">{t("postComment")}</Button>
       </form>
       {!readOnly && !op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
@@ -240,8 +260,27 @@ function CommentActionHint({ focused, hovered, language }: {
 
 function timeline(comments: CommentDto[], activity: ActivityDto[]) {
   const rows = [
-    ...comments.map((item) => ({ rowKey: `c:${item.id}`, commentId: item.id, at: item.createdAt, actor: item.actorName, body: item.body, kind: "comment" as const })),
+    ...comments.map((item) => ({ rowKey: `c:${item.id}`, commentId: item.id, at: item.createdAt, actor: item.actorName, body: item.body, notification: item.notification, kind: "comment" as const })),
     ...activity.map((item) => ({ rowKey: `a:${item.id}`, at: item.createdAt, actor: item.actorName, body: item.body, kind: "flow" as const })),
   ];
   return rows.sort((left, right) => left.at.localeCompare(right.at));
+}
+
+const skipMessages = {
+  no_agent: "commentNotifyNoAgent", endpoint_changed: "commentNotifyEndpoint", archiving: "commentNotifyArchiving",
+  offline: "commentNotifyOffline", inspection_failed: "commentNotifyInspection", agent_missing: "commentNotifyMissing",
+  archived: "commentNotifyArchived", permissions: "commentNotifyPermissions", agent_closed: "commentNotifyClosedAgent",
+  agent_unknown: "commentNotifyUnknownAgent", agent_mismatch: "commentNotifyMismatch", task_closed: "commentNotifyClosedTask",
+  target_changed: "commentNotifyTargetChanged",
+} satisfies Record<Extract<CommentNotification, { status: "skipped" }>["reason"], MessageKey>;
+
+function notificationText(receipt: CommentNotification) {
+  const stage = `#${receipt.stagePosition + 1} ${receipt.stageName}`;
+  switch (receipt.status) {
+    case "pending": return message(receipt.phase === "checking" ? "commentNotifyChecking" : "commentNotifySending", stage);
+    case "sent": return message("commentNotifySent", stage);
+    case "unknown": return message("commentNotifyUnconfirmed", stage);
+    case "failed": return message("commentNotifyRejected", stage);
+    case "skipped": return message(skipMessages[receipt.reason], stage);
+  }
 }

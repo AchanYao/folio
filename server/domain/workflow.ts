@@ -311,6 +311,7 @@ export class WorkflowEngine {
   private chains = new Map<string, Promise<void>>();
   private agentNotes = new Map<string, AgentNote>();
   private baselines = new Map<string, TurnBaseline>();
+  private unresolvedCommentProofs = new Map<string, string>();
   private observations: WorkflowObservations;
   private deferredTokens = new Map<string, string>();
   private directoryTerminal = new Map<string, string>();
@@ -335,6 +336,10 @@ export class WorkflowEngine {
     this.directoryRetryMs = options?.directoryRetryMs ?? 25;
     this.missingStartRetries = options?.missingStartRetries ?? 2;
     this.observations = new WorkflowObservations(bridge, (event) => this.onObservation(event));
+  }
+
+  hasPendingAgentArchive(runId: string): boolean {
+    return this.archive.hasPendingAgentArchive(runId);
   }
 
   async start(): Promise<void> {
@@ -1603,6 +1608,29 @@ export class WorkflowEngine {
         this.observations.retry(run.id, this.directoryRetryMs);
         return;
       }
+      if (agent && this.needsCommentTurnProof(run, agent)) {
+        const proof = await this.observations.openingPrompt(ticket.connectionId, agent, run.paseo_endpoint_generation ?? 0);
+        const fresh = this.observedRun(run.id);
+        if (this.stopped || !fresh || !this.ownsObservation(fresh, ticket)) return;
+        if (stale()) {
+          if (!this.observations.newerCheck(ticket)) this.observations.retry(run.id, this.directoryRetryMs);
+          return;
+        }
+        // A directory status alone does not distinguish a comment turn from a human resume.
+        const messageId = proof.ok ? proof.value?.messageId : null;
+        if (!messageId) {
+          if (!this.observations.newerCheck(ticket)) this.observations.retry(run.id, this.directoryRetryMs);
+          return;
+        }
+        if (this.observations.newerCheck(ticket)) return;
+        this.unresolvedCommentProofs.delete(run.id);
+        this.observations.clearRetry(run.id);
+        if (this.store.hasCommentTurnDispatch(fresh, messageId)) {
+          this.observations.accept(ticket, agent);
+          this.noteAgent(ticket.connectionId, agent, run.candidate_index);
+          return;
+        }
+      }
       const baseline = run.reuse_baseline_json ? JSON.parse(run.reuse_baseline_json) as ReuseBaseline : null;
       let turnId = agent?.activeTurn?.turnId ?? null;
       if (baseline && agent && !agent.archivedAt && agent.pendingPermissions.length === 0
@@ -2407,6 +2435,17 @@ export class WorkflowEngine {
       if (!run || !sameEndpoint(run, connection) || agent.archivedAt || agent.status === "closed") continue;
       const target = this.observationTarget(run);
       if (!target) continue;
+      if (this.needsCommentTurnProof(run, agent)) {
+        const fingerprint = `${agent.status}\0${agent.updatedAt}\0${agent.activeTurn?.turnId ?? ""}\0${agent.pendingPermissions.map((permission) => permission.id).join(",")}`;
+        const changed = this.noteAgent(connectionId, agent, run.candidate_index);
+        const unresolved = this.unresolvedCommentProofs.get(run.id) === fingerprint;
+        if (changed || (unresolved && !this.observations.verifying(run.id))) {
+          this.unresolvedCommentProofs.set(run.id, fingerprint);
+          this.observations.clearRetry(run.id);
+          void this.observations.verify(target, changed);
+        }
+        continue;
+      }
       if (this.observations.verifying(run.id)) {
         const previous = this.agentNotes.get(`${connectionId}:${agent.id}`);
         const turn = agent.activeTurn?.turnId ?? null;
@@ -2449,6 +2488,12 @@ export class WorkflowEngine {
         );
       }
     }
+  }
+
+  private needsCommentTurnProof(run: StageRunRow, agent: NormalizedAgent): boolean {
+    return (run.status === "awaiting_delivery" || run.status === "waiting_human")
+      && !agent.archivedAt && agent.status !== "closed"
+      && (agent.status !== "idle" || agent.pendingPermissions.length > 0) && this.store.hasCommentTurnDispatch(run);
   }
 
   private trackParkedAgent(run: StageRunRow, agent: NormalizedAgent, ticket: ObservationTicket, note: AgentNote | undefined): boolean {
@@ -3451,6 +3496,7 @@ export class WorkflowEngine {
     this.tracked.delete(runId);
     this.watches.delete(runId);
     this.baselines.delete(runId);
+    this.unresolvedCommentProofs.delete(runId);
     this.observations.forget(runId);
     this.deferredTokens.delete(runId);
     this.directoryTerminal.delete(runId);

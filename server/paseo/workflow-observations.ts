@@ -164,6 +164,10 @@ export class WorkflowObservations {
     return this.readCurrent(connectionId, () => this.bridge.matchPromptTurn(connectionId, agentId, messageId, expected, endpointGeneration));
   }
 
+  openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) {
+    return this.readCurrent(connectionId, () => this.bridge.openingPrompt(connectionId, snapshot, endpointGeneration));
+  }
+
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<Answer<T>> {
     const { generation } = this.link(connectionId);
     if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。", unreachable: true };

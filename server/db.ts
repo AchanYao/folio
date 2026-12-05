@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
 import type {
+  CommentNotification,
   DispatchState,
   LinkRelation,
   ModelCatalogProvider,
@@ -332,6 +333,7 @@ export type CommentRow = {
   actor_name: string;
   body: string;
   created_at: string;
+  notification_json?: string | null;
 };
 
 export type AttachmentRow = {
@@ -792,6 +794,14 @@ export class DeskStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS comment_turn_dispatches (
+        run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        endpoint_generation INTEGER NOT NULL,
+        agent_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, connection_id, endpoint_generation, agent_id, message_id)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS attachments (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -878,6 +888,10 @@ export class DeskStore {
     `);
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
+      this.ensureColumn("comments", "notification_json", "notification_json TEXT");
+      this.ensureColumn("comments", "notify_submission_id", "notify_submission_id TEXT");
+      this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_comments_notify_submission
+        ON comments(task_id, notify_submission_id) WHERE notify_submission_id IS NOT NULL`);
       this.ensureColumn("tasks", "completed_at", "completed_at TEXT");
       this.ensureColumn("tasks", "acceptance_checklist_revision", "acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0");
       this.db.exec(`
@@ -2242,20 +2256,29 @@ export class DeskStore {
   }
 
   latestStageAgent(run: StageRunRow): { candidate: StageRunRow; stageIds: string[] } | null {
+    return this.boundStageAgent(run.task_id, run.task_stage_id, run.id);
+  }
+
+  latestBoundStageAgent(taskId: string, stageId: string): StageRunRow | null {
+    return this.boundStageAgent(taskId, stageId)?.candidate ?? null;
+  }
+
+  private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {
     // Follow only links recorded by migration's one-to-one mapping. Same names or reused positions are not identities.
     const stageIds: string[] = [];
-    let id: string | null = run.task_stage_id;
+    let id: string | null = stageId;
     while (id && !stageIds.includes(id)) {
       const stage = this.getTaskStage(id);
-      if (!stage || stage.task_id !== run.task_id || stage.kind !== "agent") break;
+      if (!stage || stage.task_id !== taskId || stage.kind !== "agent") break;
       stageIds.push(id);
       id = stage.previous_agent_stage_id;
     }
     if (!stageIds.length) return null;
     const candidate = this.db.prepare(`SELECT * FROM stage_runs WHERE task_id = ?
       AND task_stage_id IN (${stageIds.map(() => "?").join(", ")}) AND kind = 'agent' AND paseo_agent_id <> ''
-      AND rowid < (SELECT rowid FROM stage_runs WHERE id = ?) ORDER BY started_at DESC, rowid DESC LIMIT 1`)
-      .get(run.task_id, ...stageIds, run.id) as StageRunRow | undefined;
+      ${beforeRunId === undefined ? "" : "AND rowid < (SELECT rowid FROM stage_runs WHERE id = ?)"}
+      ORDER BY started_at DESC, rowid DESC LIMIT 1`)
+      .get(taskId, ...stageIds, ...(beforeRunId === undefined ? [] : [beforeRunId])) as StageRunRow | undefined;
     return candidate ? { candidate, stageIds } : null;
   }
 
@@ -2367,12 +2390,48 @@ export class DeskStore {
     return (this.db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
   }
 
-  insertComment(row: CommentRow): void {
+  getCommentBySubmission(taskId: string, submissionId: string): CommentRow | null {
+    return (this.db.prepare("SELECT * FROM comments WHERE task_id = ? AND notify_submission_id = ?")
+      .get(taskId, submissionId) as CommentRow | undefined) ?? null;
+  }
+
+  setCommentNotification(id: string, notification: CommentNotification): string {
+    const json = JSON.stringify(notification);
+    this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(json, id);
+    return json;
+  }
+
+  recordCommentTurnDispatch(run: StageRunRow, messageId: string): void {
+    this.db.prepare(`INSERT INTO comment_turn_dispatches (run_id, connection_id, endpoint_generation, agent_id, message_id)
+      VALUES (?, ?, ?, ?, ?)`).run(run.id, run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_agent_id, messageId);
+  }
+
+  removeCommentTurnDispatch(runId: string, messageId: string): void {
+    this.db.prepare("DELETE FROM comment_turn_dispatches WHERE run_id = ? AND message_id = ?").run(runId, messageId);
+  }
+
+  hasCommentTurnDispatch(run: StageRunRow, messageId?: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM comment_turn_dispatches
+      WHERE run_id = ? AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
+      ${messageId === undefined ? "" : "AND message_id = ?"} LIMIT 1`)
+      .get(run.id, run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_agent_id, ...(messageId === undefined ? [] : [messageId])));
+  }
+
+  settleInterruptedCommentNotifications(): void {
+    // Nothing resumes these requests. A crash before dispatch is not an unknown delivery.
+    this.db.prepare(`UPDATE comments SET notification_json = json_remove(json_set(notification_json,
+      '$.status', CASE json_extract(notification_json, '$.phase') WHEN 'sending' THEN 'unknown' ELSE 'skipped' END,
+      '$.reason', CASE json_extract(notification_json, '$.phase') WHEN 'sending' THEN 'unconfirmed' ELSE 'inspection_failed' END), '$.phase')
+      WHERE json_extract(notification_json, '$.status') = 'pending'`).run();
+  }
+
+  insertComment(row: CommentRow, notifySubmissionId?: string): void {
     this.db
       .prepare(
-        "INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at);
+      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at, row.notification_json ?? null, notifySubmissionId ?? null);
   }
 
   deleteComment(id: string): void {

@@ -491,6 +491,17 @@ export type CurrentWorkspaceDto = {
   stageRunId: string;
 };
 
+export type CommentNotificationResult =
+  | { status: "sent" }
+  | { status: "unknown"; reason: "unconfirmed" }
+  | { status: "failed"; reason: "rejected" }
+  | { status: "skipped"; reason: "no_agent" | "endpoint_changed" | "archiving" | "offline" | "inspection_failed"
+      | "agent_missing" | "archived" | "permissions" | "agent_closed" | "agent_unknown" | "agent_mismatch"
+      | "task_closed" | "target_changed" };
+
+export type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
+export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
+
 export type CommentDto = {
   id: string;
   taskId: string;
@@ -499,6 +510,7 @@ export type CommentDto = {
   actorName: string;
   body: string;
   createdAt: string;
+  notification?: CommentNotification;
 };
 
 export type AttachmentDto = {

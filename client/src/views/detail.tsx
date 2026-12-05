@@ -489,7 +489,7 @@ export function TaskDetail({
         <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
       </div>
       <div key={tab} className="view-entry">
-        {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} readOnly={closed} onChanged={onChanged} /> : null}
+        {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} activity={data.activity} stages={data.stages} readOnly={closed} onChanged={onChanged} /> : null}
         {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
         {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} closedUpstreamIds={closedUpstreams.map(({ taskId }) => taskId)} onOpen={onOpenTask}
           onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}

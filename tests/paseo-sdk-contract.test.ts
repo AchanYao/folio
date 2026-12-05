@@ -9,6 +9,7 @@ import {
   CreateAgentRequestMessageSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
+  SendAgentMessageRequestSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
 } from "@getpaseo/protocol/messages";
@@ -38,6 +39,48 @@ afterEach(async () => {
 });
 
 describe("locked Paseo SDK wire contract", () => {
+  it("submits a comment with the stable message ID and non-interrupting steer on the wire", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      await session.send("agt_contract", "Comment from Folio", { messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
+      const request = SendAgentMessageRequestSchema.parse(message(daemon.inbound, "send_agent_message_request"));
+      expect(request).toMatchObject({ agentId: "agt_contract", text: "Comment from Folio", messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it.each(["comment opener", "comment steered into manual turn", "no active turn yet", "terminal comment error", "stale snapshot"] as const)(
+    "reads the admitted turn's opening prompt only (%s)", async (scenario) => {
+      const timestamp = "2026-11-25T00:00:00.000Z";
+      const turnId = "actual-turn";
+      const messageId = "comment:cmt_contract";
+      const terminal = scenario === "terminal comment error";
+      const agent = { ...agentSnapshot(), id: "agt_contract", status: terminal ? "error" : "running", activeTurn: terminal || scenario === "no active turn yet"
+        ? null : { turnId, startedAt: timestamp }, updatedAt: timestamp } as const;
+      const entry = (seq: number, entryTurnId: string, clientMessageId: string) => ({
+        provider: "omp", timestamp, seqStart: seq, seqEnd: seq, sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+        collapsed: ["identity"], turnId: entryTurnId, item: { type: "user_message", text: "test prompt", clientMessageId },
+      });
+      const manual = scenario === "comment steered into manual turn";
+      const entries = [entry(1, "previous-turn", "previous"), ...(manual ? [entry(2, turnId, "direct-from-paseo")] : []), entry(3, turnId, messageId)];
+      const daemon = await host(true, undefined, undefined, { agent, entries });
+      const session = open(daemon.url);
+      try {
+        await session.connect();
+        const snapshot = normalizeAgent(scenario === "stale snapshot" ? { ...agent, updatedAt: "2026-11-24T00:00:00.000Z" } : agent);
+        const expected = scenario === "stale snapshot" || scenario === "no active turn yet" ? null : { messageId: manual ? "direct-from-paseo" : messageId };
+        await expect(session.openingPrompt("agt_contract", snapshot)).resolves.toEqual(expected);
+      } finally {
+        await session.close();
+        await daemon.close();
+      }
+    },
+  );
+
   it.each(["matched", "unrelated", "rejected-start", "changed-turn", "archived"] as const)("correlates a submitted prompt with the live turn (%s)", async (kind) => {
     const messageId = "reuse:run_contract:nonce";
     const timestamp = "2026-11-25T00:00:00.000Z";
@@ -451,6 +494,10 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
           ? { type: "agent_archived", payload: { requestId, agentId: inner.agentId, archivedAt } }
           : { type: "archive_workspace_response", payload: { requestId, workspaceId: inner.workspaceId, archivedAt: inner.workspaceId === "ws_missing" ? null : archivedAt, error: inner.workspaceId === "ws_missing" ? "Workspace not found" : null } };
         reply({ type: "session", message: result });
+        return;
+      }
+      if (inner.type === "send_agent_message_request") {
+        reply({ type: "session", message: { type: "send_agent_message_response", payload: { requestId, agentId: inner.agentId, messageId: inner.messageId, accepted: true, deliveryStatus: "queued", error: null } } });
         return;
       }
       if (inner.type === "fetch_agents_request" && directory) {

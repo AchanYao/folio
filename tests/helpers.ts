@@ -116,6 +116,13 @@ export class FakeSession implements DeskSession {
 
   submittedPrompts: Array<{ agentId: string; clientMessageId: string; turnId?: string }> = [];
 
+  async openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null> {
+    const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
+    const turnId = snapshot.activeTurn?.turnId ?? (snapshot.status === "error" ? prompts.at(-1)?.turnId : null);
+    const prompt = turnId && prompts.find((item) => item.turnId === turnId);
+    return prompt ? { messageId: prompt.clientMessageId } : null;
+  }
+
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
     const agent = await this.refreshAgent(agentId);
     if (!agent || agent.archivedAt) return null;

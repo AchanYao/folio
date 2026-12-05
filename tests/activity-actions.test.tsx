@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CommentDto } from "../shared/types.js";
+import type { CommentDto, TaskStageDto } from "../shared/types.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 
@@ -22,7 +22,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function setup(language: "en" | "zh-CN" = "en") {
+type Stage = Pick<TaskStageDto, "id" | "kind" | "name" | "position">;
+const stages: Stage[] = [
+  { id: "earlier", position: 0, name: "Review", kind: "agent" },
+  { id: "human", position: 1, name: "Human", kind: "human_only" },
+  { id: "current", position: 2, name: "Review", kind: "agent" },
+];
+
+async function setup(language: "en" | "zh-CN" = "en", options: { stages?: Stage[]; readOnly?: boolean; comments?: CommentDto[] } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("{}"));
@@ -30,7 +37,7 @@ async function setup(language: "en" | "zh-CN" = "en") {
   const onChanged = vi.fn();
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
-    taskId={taskId} comments={comments} onChanged={onChanged}
+    taskId={taskId} comments={options.comments ?? comments} stages={options.stages} readOnly={options.readOnly} onChanged={onChanged}
     activity={[{ id: "act_1", taskId, kind: "delivered", actorType: "agent", actorName: "flow actor", body: "A flow record", createdAt }]}
   /></LanguageProvider>));
   const [human, agent, system, flow] = [...document.querySelectorAll("article")];
@@ -56,9 +63,66 @@ function dialog() {
 async function changeDraft(textarea: HTMLTextAreaElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
+    textarea.setSelectionRange(value.length, value.length);
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+function composer() { return document.querySelector<HTMLTextAreaElement>('fieldset > form textarea')!; }
+function options() { return [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]; }
+async function key(textarea: HTMLTextAreaElement, value: string) {
+  await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true })));
+}
+
+it.each([["en", "Post comment"], ["zh-CN", "发送评论"]] as const)("chooses a distinct same-name stage with the keyboard (%s)", async (language, post) => {
+  const { fetch } = await setup(language, { stages });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Please verify @");
+  expect(options().map((option) => option.textContent)).toEqual(["#1Review", "#3Review"]);
+  await key(textarea, "ArrowDown");
+  await key(textarea, "Enter");
+  expect(options()).toHaveLength(0);
+  await click(button(document, post));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify", notifyStageId: "current", submissionId: expect.any(String) });
+});
+
+it("keeps unselected or cleared targets out of the request, including in read-only tasks", async () => {
+  const { fetch } = await setup("en", { stages });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Please verify @");
+  await click(options()[0]!);
+  await click(button(document, "Remove stage notification"));
+  await changeDraft(textarea, "Please verify @Review");
+  await key(textarea, "Escape");
+  expect(options()).toHaveLength(0);
+  await click(button(document, "Post comment"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify @Review" });
+});
+
+it.each([false, true])("keeps @ silent with no eligible stages or a closed task (closed: %s)", async (readOnly) => {
+  const { fetch } = await setup("en", { stages: readOnly ? stages : [stages[1]!], readOnly });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Note @");
+  expect(options()).toHaveLength(0);
+  await click(button(document, "Post comment"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Note @" });
+});
+
+it.each([
+  ["en", { status: "sent" }, "Sent to the Agent session"],
+  ["en", { status: "pending", phase: "checking" }, "Checking Agent status"],
+  ["zh-CN", { status: "pending", phase: "sending" }, "正在发送至 Agent 会话"],
+  ["en", { status: "unknown", reason: "unconfirmed" }, "Check in Paseo"],
+  ["zh-CN", { status: "skipped", reason: "archived" }, "Agent 已归档"],
+  ["zh-CN", { status: "failed", reason: "rejected" }, "宿主机拒绝"],
+] as const)("renders the stored delivery outcome in the timeline (%s, %j)", async (language, result, text) => {
+  await setup(language, { comments: [{ ...comments[0]!, notification: { stageId: "earlier", stageName: "Review", stagePosition: 0, ...result } }] });
+  expect(document.querySelector("article")?.textContent).toContain(text);
+  expect(document.querySelector("article")?.textContent).toContain("Review");
+});
 
 it.each([
   ["en", "Edit comment", "Delete comment", "Confirm deletion", "Cancel", "This cannot be undone."],
