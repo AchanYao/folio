@@ -1359,6 +1359,15 @@ export class DeskStore {
     return this.db.prepare(sql).all(...args) as TaskRow[];
   }
 
+  listTasksByTemplate(templateId: string): TaskRow[] {
+    return this.db.prepare(
+      `SELECT t.*, p.name AS project_name
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.template_id = ?
+       ORDER BY t.created_at ASC, t.id ASC`,
+    ).all(templateId) as TaskRow[];
+  }
+
   getTask(id: string): TaskRow | null {
     return (
       (this.db

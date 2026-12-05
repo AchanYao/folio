@@ -483,6 +483,46 @@ export type TaskTemplateMigrationPreview = {
   warningsByLanguage?: Record<FolioLanguage, string[]>;
 };
 
+export type TemplateTaskMigrationReason = {
+  code: string;
+  message: string;
+  messageByLanguage?: Record<FolioLanguage, string>;
+};
+
+export type TemplateTaskMigrationCounts = {
+  candidates: number;
+  migrated: number;
+  full: number;
+  promptsOnly: number;
+  upToDate: number;
+  skipped: number;
+};
+
+export type TemplateTaskMigrationResult = {
+  taskId: string;
+  title: string;
+  outcome: "migrated" | "up_to_date" | "skipped";
+  scope: MigrationScope | null;
+  reasons: TemplateTaskMigrationReason[];
+};
+
+/** Preview uses `migrated` for a task that will migrate, and includes `planToken`. */
+export type TemplateTaskMigrationPlanItem = TemplateTaskMigrationResult & {
+  planToken: string | null;
+};
+
+export type TemplateTaskMigrationPlan = {
+  templateId: string;
+  counts: TemplateTaskMigrationCounts;
+  results: TemplateTaskMigrationPlanItem[];
+};
+
+export type TemplateTaskMigrationReport = {
+  templateId: string;
+  counts: TemplateTaskMigrationCounts;
+  results: TemplateTaskMigrationResult[];
+};
+
 export type CurrentWorkspaceDto = {
   url: string;
   workspaceId: string;

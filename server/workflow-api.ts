@@ -18,6 +18,7 @@ import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
+import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { notifyCommentStage } from "./domain/comment-notification.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
@@ -174,6 +175,21 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     });
     if (!updated) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, updated) });
+  });
+
+  app.post("/api/templates/:id/task-migration/preview", (c) => {
+    human(c);
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    const migration = planTemplateTaskMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined);
+    return c.json({ migration });
+  });
+
+  app.post("/api/templates/:id/task-migration", async (c) => {
+    const actor = human(c);
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    const body = await readJson(c);
+    const migration = applyTemplateTaskMigration(opts.store, c.req.param("id"), body.entries, actor, request.explicit ? request.language : undefined);
+    return c.json({ migration });
   });
 
   app.delete("/api/templates/:id", (c) => {

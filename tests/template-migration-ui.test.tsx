@@ -589,8 +589,9 @@ describe("template editor stage identity", () => {
     await click("复制");
     await until(() => expect(maybeButton("创建模板")).toBeTruthy());
     await click("创建模板");
-    await until(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
-    const create = calls.find((call) => call.method === "POST")!;
+    const creates = () => calls.filter((call) => call.method === "POST" && call.path === "/api/templates");
+    await until(() => expect(creates()).toHaveLength(1));
+    const create = creates()[0]!;
     for (const stage of create.body?.stages ?? []) expect(stage).not.toHaveProperty("id");
 
     // Editing the created copy sends the new template's own stage ids, not the source ones.
@@ -608,8 +609,8 @@ describe("template editor stage identity", () => {
     setControl("阶段名称", "唯一阶段");
     setControl("阶段类型", "human_only");
     await click("创建模板");
-    await until(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(2));
-    const blank = calls.filter((call) => call.method === "POST")[1]!;
+    await until(() => expect(creates()).toHaveLength(2));
+    const blank = creates()[1]!;
     for (const stage of blank.body?.stages ?? []) expect(stage).not.toHaveProperty("id");
   });
 });

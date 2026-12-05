@@ -441,7 +441,7 @@ describe("template create draft", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
-    const writes = calls.filter((call) => call.method !== "GET");
+    const writes = calls.filter((call) => call.method !== "GET" && !call.path.includes("/task-migration"));
     expect(writes).toHaveLength(2);
     expect(writes[0]).toMatchObject({ method: "POST", path: "/api/templates", body: { name: "先写的标题" } });
     expect(writes[1]?.method).toBe("PATCH");

@@ -1,7 +1,7 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
-import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, ModelCandidate, StageKind, TemplateTaskMigrationPlan, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
@@ -24,6 +24,7 @@ import {
   upsertTemplate,
 } from "./template-catalog";
 import { ExportTemplateDialog, ImportTemplateDialog } from "./template-share-dialogs";
+import { TemplateBatchMigrationDialog } from "./template-batch-migration";
 
 type Catalog = ModelCatalog & {
   workspaces: Array<{ id?: string; cwd: string; title: string | null }>;
@@ -130,6 +131,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   const [dialog, setDialog] = useState<"import" | { exportId: string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string; fromEditor: boolean } | null>(null);
   const deleteTrigger = useRef<HTMLElement | null>(null);
+  const [migrationPlan, setMigrationPlan] = useState<TemplateTaskMigrationPlan | null>(null);
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -199,6 +201,24 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
     }
   }
 
+  async function offerMigration(templateId: string) {
+    try {
+      const plan = await api.request<{ migration?: TemplateTaskMigrationPlan }>(`/api/templates/${templateId}/task-migration/preview`, { method: "POST", body: "{}" });
+      const results = plan.migration?.results;
+      if (!Array.isArray(results)) {
+        notify(message("templateSavedMigrationUnchecked"));
+        return;
+      }
+      if (results.some((item) => item.outcome === "migrated" || item.outcome === "skipped")) {
+        setMigrationPlan(plan.migration ?? null);
+        return;
+      }
+      notify(message("templateSaved"));
+    } catch {
+      notify(message("templateSavedMigrationUnchecked"));
+    }
+  }
+
   return (
     <div className="stack page-wrap wide">
       <header className="page-head">
@@ -248,7 +268,6 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                     : await api.request<{ template: WorkflowTemplateDto }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
                   setTemplates((current) => upsertTemplate(current, saved.template));
                   onChanged?.();
-                  notify(snapshot.importReview ? "已导入为新模板" : message(snapshot.id ? "templateSaved" : "templateCreated"));
                   if (sessionRef.current === request.session) {
                     beforeImport.current = null;
                     setSelectedId(saved.template.id);
@@ -259,6 +278,8 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                     if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id, importReview: undefined };
                     return current;
                   });
+                  if (!snapshot.id || snapshot.importReview) notify(snapshot.importReview ? "已导入为新模板" : message("templateCreated"));
+                  else await offerMigration(saved.template.id);
                 } catch (err) {
                   if (snapshot.importReview && sessionRef.current !== request.session) {
                     notify(explainError(err));
@@ -337,6 +358,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
           setSelectedId((current) => remaining.some((item) => item.id === current) ? current : remaining[0]?.id ?? null);
         }}
       />
+      {migrationPlan ? <TemplateBatchMigrationDialog templateId={migrationPlan.templateId} plan={migrationPlan} language={policyLanguage} onClose={() => setMigrationPlan(null)} /> : null}
     </div>
   );
 }

@@ -2,11 +2,17 @@
 
 [简体中文](workflow-templates.zh-CN.md) · [Back to Workflow tasks](../README.md#workflow-tasks)
 
-A task takes a snapshot of its workflow template when you start the workflow, even if it then waits for a dependency or a concurrency slot. You can choose a template before starting or use the current project's default. Saving or deleting a template does not change an existing snapshot; use explicit template migration where available.
+A task takes a snapshot of its workflow template when you start the workflow, even if it then waits for a dependency or a concurrency slot. You can choose a template before starting or use the current project's default. Deleting a template does not change an existing snapshot.
+
+Saving an existing template in the web UI also leaves snapshots unchanged, then asks you to migrate eligible tasks in one step when at least one bound, unfinished task would fully migrate, would update stage prompts only, or cannot migrate yet. The prompt lists those groups, the first reason a task cannot migrate, and how many are already current. One click migrates only the tasks shown as ready, using the previewed scope. Save only, Esc, and close migrate nothing. If every candidate is already current, or there are none, there is no prompt. Creating, importing, or saving a copy does not prompt. If the check fails, the template stays saved and no task is migrated.
+
+The same rule serves the web prompt and MCP. For each bound task that is not closed, completed, or still unbound, Folio tries full migration. If the snapshot did not change and the only blocks are “no changes” or an open run, the task is already current: a rename, a description edit, or a model-catalog host edit does not count as a snapshot change. Otherwise Folio migrates stage prompts when that scope is allowed. Otherwise it skips the task and keeps both reasons. Closed, completed, and unbound tasks are omitted and are not written.
+
+MCP `update_template` runs that migration after a successful save when `migrateTasks` is omitted or `true`. Pass `migrateTasks: false` to save the template only; later bindings pick up the new template, and existing snapshots stay as they are. A non-boolean `migrateTasks` is rejected and writes nothing. Human and admin REST template updates never migrate tasks.
 
 In the migration preview, expand **Stage prompt changed** on a matched stage to compare the original and updated prompts before confirming. An empty prompt is labeled **No stage prompt**. Confirming updates only this task's snapshot. Future runs use the new prompt, including when you send the task back to a delivered stage; migration itself does not rerun it.
 
-**Full migration** (the default) updates stages, settings, and policies and still requires a safe stopping point. **Stage prompts only** updates prompts on matching stages of the same type, even if a run is open. It preserves stage order, settings, policies, and unlock links and does not send anything to the current session. Updated prompts take effect on future stage execution or re-entry. API callers must confirm with the same scope as the preview.
+**Full migration** (the default) updates stages, settings, and policies and still requires a safe stopping point. **Stage prompts only** updates prompts on matching stages of the same type, even if a run is open. It preserves stage order, settings, policies, and unlock links and does not send anything to the current session. Updated prompts take effect on future stage execution or re-entry. API callers must confirm with the same scope as the preview. A one-click or MCP batch migration does not dispatch, interrupt, or message a running session.
 
 - [Send-back limits and guidance](#send-back)
 - [Paseo auto-archive](#auto-archive)

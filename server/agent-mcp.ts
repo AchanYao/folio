@@ -30,6 +30,7 @@ import { ingestFromBody } from "./domain/events.js";
 import { buildInbox } from "./domain/inbox.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { migrateTemplateTasks } from "./domain/template-batch-migration.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
@@ -214,7 +215,14 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
-  if (name === "update_template") return { template: presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args)) };
+  if (name === "update_template") {
+    if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
+      throw new HttpError(400, "bad_field", "migrateTasks 须为布尔值。", undefined, "migrateTasks must be a boolean.");
+    }
+    const template = presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args));
+    if (args.migrateTasks === false) return { template };
+    return { template, migration: migrateTemplateTasks(opts.store, template.id, actor) };
+  }
   if (name === "delete_template") {
     const deleted = deleteTemplate(opts.store, templateDeleteId(args), {
       actorType: "agent",
@@ -450,7 +458,17 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),
   create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，默认 3，硬上限为其两倍"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符，留空或 null 使用内置英文引导"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，默认关闭；两项同开时仅正常完成须先确认末段 Agent 归档"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，默认关闭") }, ["name", "stages"]),
-  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", { id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，硬上限为其两倍；仅影响新任务"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符；省略保留，空白或 null 恢复内置英文引导；仅影响新任务"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，省略不变；两项同开时仅正常完成须先确认末段 Agent 归档"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，省略不变") }),
+  update_template: schema("更新流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。省略 migrateTasks 或传 true 时，保存后迁移仍绑定该模板且未关闭、未完成的任务；传 false 则只改模板，仅影响之后绑定的新任务。", {
+    id: field("string", "模板 id"), templateId: field("string", "模板 id，与 id 同义"), name: field("string", "模板名"), description: field("string", "说明"),
+    maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，硬上限为其两倍。migrateTasks 为 false 时仅影响新任务；省略或为 true 时随迁移写入仍绑定的任务"),
+    rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符；省略保留，空白或 null 恢复内置英文引导。migrateTasks 为 false 时仅影响新任务；省略或为 true 时随迁移写入仍绑定的任务"),
+    catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"),
+    stages: field("array", "阶段列表", { items: STAGE_ITEM }),
+    archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，省略不变"),
+    archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，省略不变；两项同开时仅正常完成须先确认末段 Agent 归档"),
+    reuseStageAgent: field("boolean", "优先复用同阶段 Agent，省略不变"),
+    migrateTasks: field("boolean", "保存后是否迁移仍绑定该模板、未关闭且未完成的任务。省略默认 true"),
+  }),
   delete_template: schema("删除流程模板。仅 admin。id 与 templateId 至少填一个，运行时校验。", {
     id: field("string", "模板 id"),
     templateId: field("string", "模板 id，与 id 同义"),

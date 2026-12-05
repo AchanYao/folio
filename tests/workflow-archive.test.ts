@@ -889,7 +889,7 @@ describe("workflow template archive settings", () => {
       const response = await f.app.request(`http://localhost/api/agent/v1/${mcp ? "mcp" : `templates${suffix}`}`, {
         method: mcp ? "POST" : method,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(mcp ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id ? "update_template" : "create_template", arguments: { ...body, id } } } : body),
+        body: JSON.stringify(mcp ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id ? "update_template" : "create_template", arguments: { ...body, id, ...(id ? { migrateTasks: false } : {}) } } } : body),
       });
       const data = await response.json();
       return mcp ? JSON.parse(data.result.content[0].text) : data;
