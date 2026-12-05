@@ -766,6 +766,9 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .stage-advanced { border: 1px dashed hsl(var(--border)); border-radius: var(--radius); padding: 6px 8px; }
 .stage-advanced summary { cursor: pointer; font-size: 12px; color: hsl(var(--muted-foreground)); }
 .stage-advanced[open] summary { margin-bottom: 8px; color: hsl(var(--foreground)); }
+.dialog-content .stage-advanced { min-width: 0; }
+.dialog-content .stage-advanced summary { overflow-wrap: anywhere; }
+.dialog-content .stage-advanced summary:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
 .inline-add { display: flex; gap: 6px; align-items: center; width: 100%; }
 .inline-add > input { flex: 1; min-width: 0; width: auto; }
 .inline-add > button { flex: none; }
@@ -1013,6 +1016,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .topbar button, .login-card button, .dialog-content button, .detail-actions button, .seg button, .quiet-action {
     min-height: 44px;
   }
+  .dialog-content .stage-advanced summary { min-height: 44px; padding-block: 12px; }
   .search, .toolbar select, .form-grid input:not([type="checkbox"]):not([type="radio"]), .form-grid select, .login-card input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
   .task-list :is(th, td):nth-child(n+3) { display: none; }
   .table-wrap .task-list { min-width: 0; }

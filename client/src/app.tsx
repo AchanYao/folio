@@ -933,8 +933,11 @@ function CreateDialog({
             {!startNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
-            <Field label={t("nextStep")}><input name="nextAction" /></Field>
-            <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
+            <details className="stage-advanced">
+              <summary>{t("advancedSettings")}</summary>
+              <Field label={t("nextStep")}><input name="nextAction" /></Field>
+              <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
+            </details>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}

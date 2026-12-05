@@ -121,6 +121,37 @@ async function save(field: string, value: string) {
   await click("保存", dialog());
 }
 
+function taskForm() {
+  return dialog().querySelector<HTMLFormElement>("form")!;
+}
+
+function advancedControl(form: ParentNode = taskForm()) {
+  return [...form.querySelectorAll<HTMLElement>("summary, button")].find((item) => {
+    const label = item.textContent?.trim();
+    return label === "高级设置" || label === "Advanced settings";
+  });
+}
+
+function disclosureOpen(control: HTMLElement) {
+  if (control.tagName === "SUMMARY") return (control.parentElement as HTMLDetailsElement | null)?.open === true;
+  return control.getAttribute("aria-expanded") === "true";
+}
+
+/** Closed details and hidden subtrees stay out of sequential focus, including in browsers. */
+function excludedFromTabOrder(control: HTMLElement) {
+  for (let node: HTMLElement | null = control; node; node = node.parentElement) {
+    if (node.hidden) return true;
+    if (node.tagName === "DETAILS" && !(node as HTMLDetailsElement).open) {
+      return !node.querySelector(":scope > summary")?.contains(control);
+    }
+  }
+  return false;
+}
+
+async function toggleAdvanced(control: HTMLElement) {
+  await act(async () => control.click());
+}
+
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
@@ -221,6 +252,10 @@ it.each([
   expect(checkbox.checked).toBe(false);
   if (start) await act(async () => checkbox.click());
   const criteria = "Scan both pages; verify the second stamp.";
+  const advanced = advancedControl(form);
+  expect(advanced, "advanced settings").toBeDefined();
+  expect(disclosureOpen(advanced!)).toBe(false);
+  await toggleAdvanced(advanced!);
   form.querySelector<HTMLInputElement>('input[name="title"]')!.value = title;
   form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = criteria;
   await click(button, form);
@@ -336,4 +371,108 @@ it.each(["skip", "complete"])("can %s across navigation and relogin in the same 
   await click("退出");
   await click("进入 Folio");
   expect(guide()).toBeNull();
+});
+
+it.each([
+  { language: "zh-CN", entry: "新建任务", summary: "高级设置", next: "下一步", criteria: "验收标准" },
+  { language: "zh-CN", entry: "创建第一张任务", summary: "高级设置", next: "下一步", criteria: "验收标准" },
+  { language: "en", entry: "New task", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
+  { language: "en", entry: "Create your first task", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
+])("hides next step and acceptance criteria behind $summary when opening from $entry", async ({ language, entry, summary, next, criteria }) => {
+  localStorage.setItem("folio.interface-language", language);
+  workspace({ count: 1 });
+  await mount();
+  await click(entry);
+  const form = taskForm();
+  const advanced = advancedControl(form)!;
+  expect(advanced.textContent?.trim()).toBe(summary);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(["SUMMARY", "BUTTON"]).toContain(advanced.tagName);
+  for (const name of ["nextAction", "acceptanceCriteria"]) {
+    const field = form.querySelector<HTMLElement>(`[name="${name}"]`)!;
+    expect(excludedFromTabOrder(field)).toBe(true);
+  }
+  for (const selector of ['[aria-label]', 'input[name="title"]', 'textarea[name="description"]', 'input[type="checkbox"]', 'button[type="submit"]']) {
+    for (const field of form.querySelectorAll<HTMLElement>(selector)) {
+      if (field === advanced) continue;
+      if (field.closest("details, [hidden]")) continue;
+      expect(excludedFromTabOrder(field)).toBe(false);
+    }
+  }
+  expect(form.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+  expect(form.textContent).not.toContain(language === "en" ? "Owner" : "负责人");
+  expect(form.textContent).not.toContain(language === "en" ? "Reviewer" : "验收人");
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(true);
+  expect(form.querySelector(`[name="nextAction"]`)?.closest("label")?.textContent).toContain(next);
+  expect(form.querySelector(`[name="acceptanceCriteria"]`)?.closest("label")?.textContent).toContain(criteria);
+  expect(excludedFromTabOrder(form.querySelector<HTMLElement>('[name="nextAction"]')!)).toBe(false);
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(excludedFromTabOrder(form.querySelector<HTMLElement>('[name="acceptanceCriteria"]')!)).toBe(true);
+});
+
+it("submits advanced values after collapsing them again, and empty strings when left closed", async () => {
+  const desk = workspace({ count: 1 });
+  await mount();
+  await click("新建任务", document.querySelector(".topbar"));
+  const form = taskForm();
+  const advanced = advancedControl(form)!;
+  await toggleAdvanced(advanced);
+  form.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value = "Stamp the second page";
+  form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = "Both stamps are visible.";
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(form.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("Stamp the second page");
+  expect(form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("Both stamps are visible.");
+  await save("title", title);
+  expect(desk.taskBody()).toEqual({
+    projectId: "pro_a", title, description: "", templateId: null,
+    nextAction: "Stamp the second page", acceptanceCriteria: "Both stamps are visible.",
+  });
+  expect(desk.taskBody()).not.toHaveProperty("ownerName");
+  expect(desk.taskBody()).not.toHaveProperty("reviewerName");
+  expect(document.querySelector(".detail-page")?.textContent).toContain("Stamp the second page");
+  expect(document.querySelector(".detail-page")?.textContent).toContain("Both stamps are visible.");
+
+  await click("返回任务");
+  await click("新建任务", document.querySelector(".topbar"));
+  const reopened = taskForm();
+  const again = advancedControl(reopened)!;
+  expect(disclosureOpen(again)).toBe(false);
+  expect(reopened.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("");
+  expect(reopened.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("");
+  await save("title", "Second card");
+  expect(desk.writes().filter((url) => url === "/api/tasks")).toHaveLength(2);
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/tasks" && init?.method === "POST").at(-1)?.[1]?.body))).toEqual({
+    projectId: "pro_a", title: "Second card", description: "", templateId: null, nextAction: "", acceptanceCriteria: "",
+  });
+});
+
+it("drops an advanced draft when the new-task dialog is closed and opened again", async () => {
+  workspace({ count: 1 });
+  await mount();
+  await click("新建任务", document.querySelector(".topbar"));
+  const advanced = advancedControl()!;
+  await toggleAdvanced(advanced);
+  taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value = "Keep this draft";
+  taskForm().querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = "Draft criteria";
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(dialog()).toBeNull();
+  await click("创建第一张任务", guide());
+  const reopened = advancedControl()!;
+  expect(disclosureOpen(reopened)).toBe(false);
+  expect(taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("");
+  expect(taskForm().querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("");
+  expect(excludedFromTabOrder(taskForm().querySelector<HTMLElement>('[name="nextAction"]')!)).toBe(true);
+});
+
+it("leaves the new-project dialog without the task advanced settings", async () => {
+  workspace({ count: 0 });
+  await mount();
+  await click("新建项目");
+  const form = taskForm();
+  expect(advancedControl(form)).toBeUndefined();
+  expect(form.querySelector('[name="nextAction"], [name="acceptanceCriteria"], [name="ownerName"], [name="reviewerName"]')).toBeNull();
+  expect(form.querySelector('input[name="name"]')).not.toBeNull();
 });

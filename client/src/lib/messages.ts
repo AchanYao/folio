@@ -225,6 +225,7 @@ const messages = {
   description: ["说明", "Description"],
   nextStep: ["下一步", "Next step"],
   acceptanceCriteria: ["验收标准", "Acceptance criteria"],
+  advancedSettings: ["高级设置", "Advanced settings"],
   human: ["人", "Human"],
   retryStartingWorkflow: ["重试启动流程", "Retry starting workflow"],
   save: ["保存", "Save"],
