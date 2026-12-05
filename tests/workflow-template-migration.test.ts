@@ -1,5 +1,5 @@
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
 import { readStageRuns, readTaskContext } from "../server/agent-ops.js";
 import { DeskStore } from "../server/db.js";
@@ -50,12 +50,12 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
   const id = await create("待迁移");
   const taskPath = `/tasks/${id}`;
   const edit = (stages: object[], extra = {}) => request(`/templates/${template.id}`, "PATCH", { stages, ...extra });
-  const preview = async (): Promise<TaskTemplateMigrationPreview> => {
-    const response = await request(`${taskPath}/template-migration/preview`, "POST");
+  const preview = async (scope?: "full" | "prompts_only"): Promise<TaskTemplateMigrationPreview> => {
+    const response = await request(`${taskPath}/template-migration/preview`, "POST", scope ? { scope } : undefined);
     expect(response.status).toBe(200);
     return response.json();
   };
-  const confirm = (planToken: string | null) => request(`${taskPath}/template-migration`, "POST", { planToken });
+  const confirm = (planToken: string | null, scope?: "full" | "prompts_only") => request(`${taskPath}/template-migration`, "POST", { planToken, scope });
   const stages = () => desk.store.listTaskStages(id);
   const task = () => desk.store.getTask(id)!;
   const runs = () => desk.store.listStageRuns(id);
@@ -111,6 +111,98 @@ async function currentContext(f: Pick<OpenedDesk, "app">, taskId: string, token:
 }
 
 describe("task template migration", () => {
+  it("uses the committed prompt if migration finishes before an in-flight reuse dispatch", async () => {
+    const f = await setup(["Current"], true, false, "/repo", false, { reuseStageAgent: true, prompts: ["OLD-ROLE-MARKER"] });
+    expect((await f.start()).status).toBe(200);
+    const run = f.runs()[0]!;
+    const inspecting = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    vi.spyOn(f.session, "refreshAgent").mockImplementationOnce(async (...args) => {
+      inspecting.resolve();
+      await resume.promise;
+      return refresh(...args);
+    });
+    const reentry = f.request(`${f.taskPath}/stages/${run.task_stage_id}/reject`, "POST", { expectedRunId: run.id, reason: "Retry now" });
+    try {
+      await inspecting.promise;
+      expect(f.runs().at(-1)?.status).toBe("starting");
+      expect((await f.edit([{ ...f.template.stages[0]!, promptTemplate: "NEW-ROLE-MARKER" }])).status).toBe(200);
+      const plan = await f.preview("prompts_only");
+      expect((await f.confirm(plan.planToken, "prompts_only")).status).toBe(200);
+      expect(f.session.sends).toHaveLength(0);
+    } finally {
+      resume.resolve();
+      await reentry;
+    }
+    expect((await reentry).status).toBe(200);
+    expect(f.session.creates).toHaveLength(1);
+    expect(f.session.sends).toEqual([expect.objectContaining({ id: run.paseo_agent_id, text: expect.stringContaining("NEW-ROLE-MARKER") })]);
+    expect(f.session.sends[0]!.text).not.toContain("OLD-ROLE-MARKER");
+  });
+
+  it.each(["NEW-NEXT", ""])("keeps mixed changes out of a running snapshot and applies prompts on advance and reuse (%j)", async (nextPrompt) => {
+    const f = await setup(["Current", "Next", "Removed", "Retyped"], true, false, "/repo", false, {
+      allAgents: true, reuseStageAgent: true, prompts: ["OLD-CURRENT", "OLD-NEXT", "OLD-REMOVED", "OLD-RETYPED"],
+    });
+    const peer = await f.create("Unmigrated peer");
+    const dependent = await f.create("Downstream task");
+    expect((await f.start()).status).toBe(200);
+    const first = f.runs()[0]!;
+    const firstLaunch = f.session.creates[0]!.options;
+    const token = firstLaunch.env!.FOLIO_TOKEN!;
+    expect(await currentContext(f, f.id, token)).toMatchObject({ promptTemplate: "OLD-CURRENT" });
+    const [current, next, , retyped] = f.editStages();
+    const previousStages = f.stages();
+    expect((await f.request(`${f.taskPath}/links`, "POST", { targetTaskId: dependent, relation: "blocks", unlockStageId: previousStages[0]!.id })).status).toBe(201);
+    expect((await f.edit(arrange([
+      { ...next!, promptTemplate: nextPrompt }, { ...human, name: "Added", promptTemplate: "ADDED" },
+      { id: retyped!.id, ...human, name: retyped!.name, promptTemplate: "MUST-NOT-COPY" },
+      { ...current!, promptTemplate: "NEW-CURRENT", name: "Renamed", autoAdvance: true, cwd: "/new-dir", provider: "codex/gpt" },
+    ]), { maxRejects: 9, rejectLimitPrompt: "Different guidance", archiveAgentOnStageDeliver: true,
+      archiveWorkspaceOnWorkflowComplete: true, reuseStageAgent: false })).status).toBe(200);
+    const original = [f.task(), f.runs(), f.store.listTaskLinks(f.id), f.store.listArchivedTaskStages(f.id)];
+    const peerBefore = [f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.listActivity(peer)];
+    const plan = await f.preview("prompts_only");
+    expect(plan).toMatchObject({ canMigrate: true, stageDiff: [
+      { action: "reordered", promptDiff: { before: "OLD-CURRENT", after: "NEW-CURRENT" } },
+      { action: "reordered", promptDiff: { before: "OLD-NEXT", after: nextPrompt } },
+      { action: "removed", promptDiff: null, promptSkipReason: "removed" },
+      { promptDiff: null, promptSkipReason: "kind_changed" }, { action: "added", promptDiff: null, promptSkipReason: "added" },
+    ] });
+    expect(plan.affectedUnlockLinks).toEqual([]);
+    expect((await f.confirm(plan.planToken, "prompts_only")).status).toBe(200);
+    expect([f.task(), f.runs(), f.store.listTaskLinks(f.id), f.store.listArchivedTaskStages(f.id)]).toEqual(original);
+    expect(f.stages()).toEqual([
+      { ...previousStages[0], prompt_template: "NEW-CURRENT", updated_at: expect.any(String) },
+      { ...previousStages[1], prompt_template: nextPrompt, updated_at: expect.any(String) }, ...previousStages.slice(2),
+    ]);
+    expect([f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.listActivity(peer)]).toEqual(peerBefore);
+    expect(f.store.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")?.body).toMatch(/^仅迁移阶段提示词：已更新 2 个阶段（Current、Next）。$/);
+    expect(f.session.creates).toHaveLength(1);
+    expect(f.session.sends).toHaveLength(0);
+
+    await f.engine.deliverStage(f.id, first.id, { kind: "agent", name: "开发", stageRunId: first.id }, { summary: "Original delivery" });
+    expect(f.task().workflow_state).toBe("waiting_human");
+    const delivered = f.runs()[0]!;
+    const [currentStage, nextStage] = f.stages();
+    expect((await f.request(`${f.taskPath}/stages/${currentStage!.id}/approve`, "POST", { expectedRunId: first.id })).status).toBe(200);
+    const nextRun = f.runs()[1]!;
+    expect(nextRun.task_stage_id).toBe(nextStage!.id);
+    expect(await currentContext(f, f.id, f.session.creates[1]!.options.env!.FOLIO_TOKEN!)).toMatchObject({ promptTemplate: nextPrompt });
+    expect((await f.request(`${f.taskPath}/stages/${nextStage!.id}/reject`, "POST", {
+      reason: "Recheck", targetStageId: currentStage!.id, expectedRunId: nextRun.id,
+    })).status).toBe(200);
+    expect(f.session.creates).toHaveLength(2);
+    expect(f.session.sends).toEqual([expect.objectContaining({ id: first.paseo_agent_id, text: expect.stringContaining("NEW-CURRENT") })]);
+    expect(f.session.sends[0]!.text).not.toContain("OLD-CURRENT");
+    expect(await currentContext(f, f.id, token)).toMatchObject({ promptTemplate: "NEW-CURRENT" });
+    expect(f.runs()[0]).toEqual(delivered);
+    expect((await f.request(`/tasks/${peer}/start`, "POST")).status).toBe(200);
+    expect(await currentContext(f, peer, f.session.creates.find(({ options }) => options.env?.FOLIO_TASK_ID === peer)!.options.env!.FOLIO_TOKEN!))
+      .toMatchObject({ promptTemplate: "OLD-CURRENT" });
+  });
+
   it.each(["NEW-A-role", ""])("executes the selected task's migrated prompt %j without changing the peer", async (updatedPrompt) => {
     const f = await setup(["Action"], true, false, "/repo", false, { prompts: ["OLD-A-role"] });
     const stage = f.template.stages[0]!;
@@ -456,7 +548,7 @@ describe("task template migration", () => {
     ["waiting_human", "waiting_human", "parked", "上限"], ["waiting_timer", "waiting_timer", null, "定时"],
     ["awaiting_delivery", "awaiting_delivery", null, "补交付"], ["awaiting_delivery", "awaiting_delivery", "error", "报错"],
     ["blocked", "running", null, "权限"], ["blocked", "running", "transport", "通信"],
-  ] as const)("rejects non-quiescent %s / %s (%s)", async (state, status, flag, message) => {
+  ] as const)("keeps full migration blocked but allows only prompts in %s / %s (%s)", async (state, status, flag, message) => {
     const f = await setup();
     expect((await f.start()).status).toBe(200);
     const run = f.runs()[0]!;
@@ -464,7 +556,8 @@ describe("task template migration", () => {
       ...(flag === "parked" ? { auto_reject_parked: 1 } : {}), ...(flag === "error" ? { error: "执行失败" } : {}),
       ...(flag === "transport" ? { paseo_unreachable_at: "offline" } : {}) });
     f.store.updateTask(f.id, { workflow_state: state, updated_at: "open" });
-    expect((await f.edit(f.editStages().map((stage, index) => index ? stage : { ...stage, promptTemplate: "New role" }))).status).toBe(200);
+    const [a, b, c] = f.editStages();
+    expect((await f.edit(arrange([{ ...a!, promptTemplate: "New role" }, c!, b!]), { maxRejects: 9 })).status).toBe(200);
     const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
     expect(await f.preview()).toMatchObject({ canMigrate: false, hasChanges: true, stageDiff: [
       expect.objectContaining({ promptDiff: { before: "", after: "New role" } }), expect.any(Object), expect.any(Object),
@@ -473,7 +566,90 @@ describe("task template migration", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "migration_unsafe_state" } });
     expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    const plan = await f.preview("prompts_only");
+    expect(plan).toMatchObject({ scope: "prompts_only", canMigrate: true, hasChanges: true, nextStage: null,
+      warnings: expect.arrayContaining([expect.stringMatching(/不会.*热改当前会话.*后续.*重入/)]),
+    });
+    const oldStages = f.stages();
+    f.store.updateStageRun(run.id, { last_message: "refreshed", updated_at: "heartbeat" });
+    f.store.updateTask(f.id, { updated_at: "heartbeat" });
+    const [task, runs] = [f.task(), f.runs()];
+    expect((await f.confirm(plan.planToken, "prompts_only")).status).toBe(200);
+    expect(f.task()).toEqual(task);
+    expect(f.runs()).toEqual(runs);
+    expect(f.stages()).toEqual([{ ...oldStages[0], prompt_template: "New role", updated_at: expect.any(String) }, ...oldStages.slice(1)]);
     expect(f.session.creates).toHaveLength(0);
+    expect(f.session.sends).toHaveLength(0);
+  });
+
+  it("rejects scope/token mismatches and invalidates a prompt plan after a full snapshot replacement", async () => {
+    const f = await setup();
+    expect((await f.edit(f.editStages().map(stage => ({ ...stage, promptTemplate: "v2" })))).status).toBe(200);
+    const full = await f.preview();
+    const prompts = await f.preview("prompts_only");
+    expect(full.planToken).not.toBe(prompts.planToken);
+    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    for (const response of [await f.confirm(full.planToken, "prompts_only"), await f.confirm(prompts.planToken, "full"), await f.confirm(prompts.planToken)]) {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
+    }
+    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect((await f.confirm(full.planToken)).status).toBe(200);
+    const after = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const stale = await f.confirm(prompts.planToken, "prompts_only");
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
+    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(after);
+  });
+
+  it.each(["template", "prompt migration", "closed", "completed"])("invalidates a prompt plan after %s changes", async (change) => {
+    const f = await setup();
+    expect((await f.edit(f.editStages().map(stage => ({ ...stage, promptTemplate: "v2" })))).status).toBe(200);
+    const plan = await f.preview("prompts_only");
+    expect(plan.canMigrate).toBe(true);
+    if (change === "template") expect((await f.edit(f.editStages().map(stage => ({ ...stage, promptTemplate: "v3" })))).status).toBe(200);
+    if (change === "prompt migration") expect((await f.confirm(plan.planToken, "prompts_only")).status).toBe(200);
+    if (change === "closed") expect((await f.request(`${f.taskPath}/close`, "POST", { expectedRunId: null, reason: "Closed meanwhile" })).status).toBe(200);
+    if (change === "completed") f.store.updateTask(f.id, { status: "done", workflow_state: "completed", updated_at: "completed" });
+    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const stale = await f.confirm(plan.planToken, "prompts_only");
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
+    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect(f.session.creates).toHaveLength(0);
+  });
+
+  it.each(["closed", "completed", "unbound", "removed template", "ambiguous"])("rejects prompts_only when %s even with independent prompt changes", async (state) => {
+    const f = await setup();
+    const [a, b, c] = f.editStages();
+    const configured = [{ ...a!, promptTemplate: "v2" }, b!, c!];
+    let taskId = f.id;
+    let code: string;
+    if (state === "closed") {
+      expect((await f.request(`${f.taskPath}/close`, "POST", { expectedRunId: null, reason: "Closed" })).status).toBe(200);
+      code = "migration_task_closed";
+    } else if (state === "completed") {
+      f.store.updateTask(f.id, { status: "done", workflow_state: "completed", updated_at: "completed" });
+      code = "migration_task_completed";
+    } else if (state === "unbound") {
+      const { task } = await (await f.request("/tasks", "POST", { projectId: f.task().project_id, templateId: f.template.id, title: "Unbound" })).json();
+      taskId = task.id;
+      code = "migration_not_bound";
+    } else if (state === "ambiguous") {
+      f.store.db.prepare("UPDATE task_stages SET source_stage_id = NULL WHERE id = ?").run(f.stages()[1]!.id);
+      code = "migration_ambiguous_mapping";
+    } else code = "migration_template_unavailable";
+    expect((await f.edit(arrange(state === "ambiguous" ? [...configured, { ...human, name: b!.name }] : configured))).status).toBe(200);
+    if (state === "removed template") f.store.deleteWorkflowTemplate(f.template.id);
+    const path = `/tasks/${taskId}/template-migration`;
+    const snapshot = () => [f.store.getTask(taskId), f.store.listTaskStages(taskId), f.store.listStageRuns(taskId), f.store.listActivity(taskId)];
+    const before = snapshot();
+    const preview = await f.request(`${path}/preview`, "POST", { scope: "prompts_only" });
+    expect(await preview.json()).toMatchObject({ scope: "prompts_only", canMigrate: false, planToken: null, blockingReasons: [{ code }] });
+    const confirm = await f.request(path, "POST", { scope: "prompts_only", planToken: "not-a-plan" });
+    expect(confirm.status).toBe(409);
+    expect(await confirm.json()).toMatchObject({ error: { code } });
+    expect(snapshot()).toEqual(before);
   });
 
   it.each([{ status: "done" }, { workflow_state: "completed" }] as const)("rejects already finished task: %o", async (patch) => {

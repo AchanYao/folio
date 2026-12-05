@@ -442,7 +442,11 @@ export type StageRunDto = {
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
 
+export const MIGRATION_SCOPES = ["full", "prompts_only"] as const;
+export type MigrationScope = typeof MIGRATION_SCOPES[number];
+
 export type TaskTemplateMigrationPreview = {
+  scope: MigrationScope;
   canMigrate: boolean;
   hasChanges: boolean;
   planToken: string | null;
@@ -455,6 +459,7 @@ export type TaskTemplateMigrationPreview = {
     configurationChanged: boolean;
     otherConfigurationChanged: boolean;
     promptDiff: { before: string; after: string } | null;
+    promptSkipReason?: "added" | "removed" | "kind_changed";
     resultStatus: "delivered" | "pending" | "archived_history" | null;
   }[];
   nextStage: MigrationStage | null;

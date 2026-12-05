@@ -1947,6 +1947,11 @@ export class DeskStore {
     return stage?.archived_at === null ? stage : null;
   }
 
+  updateActiveStagePrompt(taskId: string, stageId: string, prompt: string, timestamp: string): void {
+    this.db.prepare("UPDATE task_stages SET prompt_template = ?, updated_at = ? WHERE task_id = ? AND id = ? AND archived_at IS NULL")
+      .run(prompt, timestamp, taskId, stageId);
+  }
+
   insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
     this.transaction(() => {
       this.insertTask(row);

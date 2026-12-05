@@ -6,6 +6,8 @@ A task takes a snapshot of its workflow template when you start the workflow, ev
 
 In the migration preview, expand **Stage prompt changed** on a matched stage to compare the original and updated prompts before confirming. An empty prompt is labeled **No stage prompt**. Confirming updates only this task's snapshot. Future runs use the new prompt, including when you send the task back to a delivered stage; migration itself does not rerun it.
 
+**Full migration** (the default) updates stages, settings, and policies and still requires a safe stopping point. **Stage prompts only** updates prompts on matching stages of the same type, even if a run is open. It preserves stage order, settings, policies, and unlock links and does not send anything to the current session. Updated prompts take effect on future stage execution or re-entry. API callers must confirm with the same scope as the preview.
+
 - [Send-back limits and guidance](#send-back)
 - [Paseo auto-archive](#auto-archive)
 - [Reusing a stage Agent](#reuse-stage-agent)

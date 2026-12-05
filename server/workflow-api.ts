@@ -314,16 +314,17 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
-  app.post("/api/tasks/:id/template-migration/preview", (c) => {
+  app.post("/api/tasks/:id/template-migration/preview", async (c) => {
     human(c);
     const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
-    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined));
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), body.scope, request.explicit ? request.language : undefined));
   });
 
   app.post("/api/tasks/:id/template-migration", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
-    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 

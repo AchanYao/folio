@@ -9,7 +9,7 @@ import { Templates } from "../client/src/views/templates.js";
 import type { StageRunDto, TaskDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
 import type { TaskTemplateMigrationPreview } from "../shared/types.js";
 
-type Call = { method: string; path: string; body: { planToken?: string; stages?: Array<Record<string, unknown>> } | null };
+type Call = { method: string; path: string; body: { scope?: Preview["scope"]; planToken?: string; stages?: Array<Record<string, unknown>> } | null };
 type Preview = TaskTemplateMigrationPreview;
 
 const request = api.request.bind(api);
@@ -192,6 +192,7 @@ function body(): {
 
 function preview(overrides: Partial<Preview> = {}): Preview {
   return {
+    scope: "full",
     canMigrate: true,
     hasChanges: true,
     planToken: "plan_1",
@@ -286,6 +287,51 @@ function migrateCalls(calls: Call[]) {
 }
 
 describe("template migration ui", () => {
+  it("discards out-of-order previews and retries a stale plan in the selected scope", async () => {
+    const full = Promise.withResolvers<Preview>();
+    const scoped = Promise.withResolvers<Preview>();
+    let attempts = 0;
+    const calls = stub((call) => {
+      if (call.path.endsWith("/template-migration/preview")) {
+        if (call.body?.scope === "full") return full.promise;
+        attempts += 1;
+        return attempts === 1 ? scoped.promise : preview({ scope: "prompts_only", planToken: "prompt-fresh" });
+      }
+      if (call.path.endsWith("/template-migration")) {
+        if (attempts === 1) throw new ApiError(409, "migration_stale_plan", "预览已过期");
+        return body();
+      }
+      return body();
+    });
+    await render(mount(), createElement(TaskDetail, detailProps()));
+    await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
+    await click("迁移模板版本");
+    const select = dialog()!.querySelector<HTMLSelectElement>("select")!;
+    expect(select.value).toBe("full");
+    expect(button("确认迁移").disabled).toBe(true);
+    await act(async () => { select.value = "prompts_only"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(button("确认迁移").disabled).toBe(true);
+    await act(async () => scoped.resolve(preview({ scope: "prompts_only", planToken: "prompt-old" })));
+    await until(() => expect(button("确认迁移").disabled).toBe(false));
+    await act(async () => full.resolve(preview({ canMigrate: false, planToken: null })));
+    expect(button("确认迁移").disabled).toBe(false);
+    expect(dialog()?.textContent).not.toContain("策略变化");
+    expect(dialog()?.textContent).not.toContain("待解锁依赖");
+    await click("确认迁移");
+    await until(() => expect(dialog()?.textContent).toContain("预览已过期"));
+    expect(button("确认迁移").disabled).toBe(true);
+    await click("重新预览");
+    await until(() => expect(button("确认迁移").disabled).toBe(false));
+    await click("确认迁移");
+    await until(() => expect(dialog()).toBeNull());
+    expect(migrateCalls(calls).map(({ body }) => body)).toEqual([
+      { scope: "prompts_only", planToken: "prompt-old" }, { scope: "prompts_only", planToken: "prompt-fresh" },
+    ]);
+    expect(calls.filter(({ path }) => path.endsWith("/template-migration/preview")).map(({ body }) => body)).toEqual([
+      { scope: "full" }, { scope: "prompts_only" }, { scope: "prompts_only" },
+    ]);
+  });
+
   it("scopes before/after prompt text to changed stages and switches labels without changing the original text", async () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
     const plan = preview({ warnings: ["已交付阶段「开发」的配置有更新，不会重跑；原交付保留在历史中。"] });
@@ -436,7 +482,7 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(1));
-    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1" } });
+    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1", scope: "full" } });
     await until(() => expect(dialog()).toBeNull());
     await until(() => expect(changed).toBe(1));
     expect(calls.filter((call) => call.method === "GET" && call.path === "/api/tasks/tsk_1")).toHaveLength(readsBefore + 1);
@@ -473,7 +519,7 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(2));
-    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2" });
+    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2", scope: "full" });
     await until(() => expect(dialog()).toBeNull());
   });
 

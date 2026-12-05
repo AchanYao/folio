@@ -2200,9 +2200,11 @@ export class WorkflowEngine {
     const nonce = randomBytes(16).toString("base64url");
     const now = this.stamp();
     const latestTask = this.store.getTask(task.id) ?? task;
+    // Prompt-only migration can commit while reuse is awaiting the host checks above.
+    const latestStage = this.store.getTaskStage(run.task_stage_id) ?? stage;
     const prompt = `The task has re-entered "${stage.name}" (attempt ${run.attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${run.id}.`
       + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "")
-      + "\n\n" + this.buildPrompt(latestTask, stage, this.store.getProject(task.project_id)?.name ?? "", run.id, inject);
+      + "\n\n" + this.buildPrompt(latestTask, latestStage, this.store.getProject(task.project_id)?.name ?? "", run.id, inject);
     const prepared = this.store.transaction(() => {
       if (!stillCurrent() || !sameDispatchSettings()) return false;
       // The old turn has the same bearer as its successor. Reserve its token ID,

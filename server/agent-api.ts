@@ -429,13 +429,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {
     requireAdmin(c, "forbidden");
-    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id")));
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), c.req.query("scope")));
   });
 
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJson(c);
-    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 

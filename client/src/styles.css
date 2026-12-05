@@ -765,6 +765,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
 .close-task-impacts { display: grid; gap: 6px; margin: 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
 .migration-dialog { display: flex; flex-direction: column; width: min(600px, calc(100vw - 24px)); overflow: hidden; }
+.migration-scope { display: grid; gap: 4px; margin-bottom: 12px; font-size: 13px; }
+.migration-scope select { width: 100%; min-width: 0; }
 .migration-next { margin-bottom: 12px; }
 .migration-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .migration-stages { display: grid; list-style: none; margin: 0; padding: 0; }
