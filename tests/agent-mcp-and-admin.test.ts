@@ -354,6 +354,43 @@ describe("agent mcp and admin", () => {
     expect(desk.store.getTask(taskId)).toEqual(before);
   });
 
+  it.each(["REST", "MCP"] as const)("archives an eligible closed Workspace through Admin %s", async (transport) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Archive on close", await connect(desk, auth));
+    const response = await humanJson(desk, auth, "POST", "/api/templates", {
+      name: "Archive on close", catalogConnectionId: catalogConnectionFor(desk.store),
+      stages: [stage("Implement", "agent", 0)], archiveWorkspaceOnWorkflowComplete: true, archiveAgentOnStageDeliver: true,
+    });
+    expect(response.status).toBe(201);
+    const template = (await response.json()).template.id;
+    const taskId = await makeTask(desk, auth, project, "No longer needed", template);
+    const admin = await issueToken(desk, auth, "Archive on close");
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const run = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
+    expect(run.paseo_workspace_id).toBeTruthy();
+    const args = { taskId, expectedRunId: run.id, reason: "Vendor shipped it" };
+    let result: unknown;
+    if (transport === "REST") {
+      const closed = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/close`, args);
+      expect(closed.status).toBe(200);
+      result = await closed.json();
+    } else {
+      const closed = await rpc(desk, admin, 1, "tools/call", { name: "close_task", arguments: args });
+      expect(toolStatus(closed.body)).toBe(200);
+      result = JSON.parse(closed.body.result!.content![0]!.text!);
+    }
+    expect(result).toMatchObject({ task: { status: "closed", workflowState: "closed" }, remoteNotice: {
+      remoteStopped: false, workspaceArchiveOnClose: true,
+    } });
+    await desk.bridge.drain();
+    expect(session.archivedWorkspaces).toEqual([run.paseo_workspace_id]);
+    expect(session.archivedAgents).toEqual([]);
+    expect(desk.store.listActivity(taskId)).toContainEqual(expect.objectContaining({ kind: "paseo_workspace_archived" }));
+  });
+
   it("keeps existing artifacts read-only through human and agent REST and MCP after closure", async () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);

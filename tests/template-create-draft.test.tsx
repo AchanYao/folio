@@ -111,7 +111,7 @@ describe("template create draft", () => {
       return input;
     };
     const agent = () => checkbox("阶段交付后自动归档 Agent");
-    const workspace = () => checkbox("流程完成后自动归档 Workspace");
+    const workspace = () => checkbox("完成或关闭后自动归档 Workspace");
     const reuse = () => checkbox("优先复用同阶段 Agent");
     const hint = (input: HTMLInputElement) => document.getElementById(input.getAttribute("aria-describedby") ?? "");
     const hintText = (input: HTMLInputElement) => hint(input)?.textContent;
@@ -144,13 +144,12 @@ describe("template create draft", () => {
     expect(hintText(reuse())).toContain("已归档 Agent 不复用");
     await expectRuleLink(agent(), "workflow-templates.zh-CN.md", "auto-archive");
     await act(async () => { workspace().click(); });
-    expect(hintText(workspace())).toMatch(/完成后归档.*新建.*Workspace.*Agent.*终端.*移除 worktree.*不重试.*打回复用.*Paseo 恢复/);
-    expect(hintText(workspace())).not.toMatch(/核对|看不到/);
-    expect(hintText(workspace())).toMatch(/末段 Agent.*未确认归档.*跳过/);
+    expect(hintText(workspace())).toMatch(/正常完成或直接关闭.*专属 Workspace.*Agent.*终端.*移除受管 worktree.*不重试.*Paseo 恢复/);
+    expect(hintText(workspace())).toMatch(/仅正常完成.*末段 Agent.*归档未确认.*跳过/);
     await expectRuleLink(workspace(), "workflow-templates.zh-CN.md", "auto-archive");
     await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
     const enAgent = checkbox("Archive Agent after stage delivery");
-    const enWorkspace = checkbox("Archive Workspace on workflow completion");
+    const enWorkspace = checkbox("Archive Workspace on completion or closure");
     const enReuse = checkbox("Prefer reusing the stage Agent");
     expect(hintText(enAgent)).toMatch(/archives.*Agent.*delivery.*no retr/i);
     expect(hintText(enWorkspace)).toMatch(/removes.*worktree.*restore.*Paseo.*reuse/i);
@@ -176,7 +175,7 @@ describe("template create draft", () => {
     await act(async () => { button("创建模板").click(); });
     expect(host.textContent).toContain("阶段交付后自动归档 Agent");
     expect(host.textContent).toContain("优先复用同阶段 Agent");
-    expect(host.textContent).not.toContain("流程完成后自动归档 Workspace");
+    expect(host.textContent).not.toContain("完成或关闭后自动归档 Workspace");
     expect(desk.store.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 1 },
     ]);
@@ -184,7 +183,7 @@ describe("template create draft", () => {
     expect([agent().checked, workspace().checked]).toEqual([true, false]);
     await act(async () => { agent().click(); workspace().click(); });
     await act(async () => { button("保存模板").click(); });
-    expect(host.textContent).toContain("流程完成后自动归档 Workspace");
+    expect(host.textContent).toContain("完成或关闭后自动归档 Workspace");
     expect(desk.store.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
     ]);

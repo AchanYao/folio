@@ -204,6 +204,8 @@ export type CloseRemoteNotice = {
   agentId: string | null;
   hostName: string | null;
   remoteStopped: false;
+  /** Policy for an open task; whether the close requested an archive check for a closed task. Not a Paseo receipt. */
+  workspaceArchiveOnClose: boolean;
 };
 
 export type BlockedDependent = {

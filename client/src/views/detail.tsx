@@ -368,10 +368,11 @@ export function TaskDetail({
             {closed && <>
               <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
               <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
-              {data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
-                <p>{t("closedRemoteWarning")}</p>
-                <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
-              </div>}
+              {data.closePreview?.remoteNotice.workspaceArchiveOnClose ? <p className="note">{t("closedWorkspaceNotice")}</p>
+                : data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
+                  <p>{t("closedRemoteWarning")}</p>
+                  <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
+                </div>}
             </>}
             {action.next && <p className="decision-next">{action.next}</p>}
             {!closed && stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}

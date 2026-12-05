@@ -148,6 +148,25 @@ describe("workflow M2 final close", () => {
     expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
   });
 
+  it("rejects direct start of an idle legacy Done task without changing the terminal record", async () => {
+    const session = new FakeSession();
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Legacy completion", null, 1);
+    const template = await makeTemplate(desk, auth, [stage("验收", "human_only", 0, [])]);
+    const id = await makeTask(desk, auth, project, "旧完成边界", template);
+    desk.store.updateTask(id, { status: "done", updated_at: desk.store.getTask(id)!.updated_at });
+    const before = desk.store.getTask(id);
+    expect(before).toMatchObject({ status: "done", workflow_state: "idle", current_run_id: null });
+
+    const response = await json(desk, auth, "POST", `/api/tasks/${id}/start`, {});
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "already_done" } });
+    expect(desk.store.getTask(id)).toEqual(before);
+    expect(desk.store.listStageRuns(id)).toEqual([]);
+  });
+
   it("queues a legacy Done task after its dependency clears, then starts it once in FIFO order", async () => {
     const session = new FakeSession();
     session.holdWaits = true;

@@ -106,7 +106,9 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
   cleanups.push(async () => off());
   const response = await f.close(id, { reason: "Scoping found no implementation needed", expectedRunId: runId });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ task: { status: "closed", workflowState: "closed" } });
+  expect(await response.json()).toMatchObject({ task: { status: "closed", workflowState: "closed" }, remoteNotice: {
+    hadActiveAgent: true, remoteStopped: false, workspaceArchiveOnClose: true,
+  } });
   await f.bridge.drain();
   expect(f.store.listTaskStages(id).map((stage) => stage.status)).toEqual(["skipped", "pending"]);
   expect(f.store.listStageRuns(id)).toMatchObject([{ id: runId, status: "canceled" }]);
@@ -116,7 +118,8 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
   expect(kinds).not.toContain("stage_delivered");
   expect(events).toEqual(["task.closed"]);
   expect(f.session.archivedAgents).toEqual([]);
-  expect(f.session.archivedWorkspaces).toEqual([]);
+  expect(f.session.archivedWorkspaces).toEqual([f.store.getStageRun(runId)?.paseo_workspace_id]);
+  expect(kinds).toContain("paseo_workspace_archived");
 });
 
 it("adds nullable close metadata to an existing SQLite file without changing rows or references", async () => {

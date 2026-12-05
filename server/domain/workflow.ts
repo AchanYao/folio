@@ -442,6 +442,9 @@ export class WorkflowEngine {
       agentId: run?.paseo_agent_id ?? null,
       hostName: run?.connection_id ? this.store.getConnection(run.connection_id)?.name ?? null : null,
       remoteStopped: false,
+      workspaceArchiveOnClose: isTaskClosed(task)
+        ? this.store.hasActivity(task.id, `act_close_archive_${task.id}`, "task_closed")
+        : task.archive_workspace_on_workflow_complete === 1,
     };
   }
 
@@ -490,7 +493,12 @@ export class WorkflowEngine {
       this.store.updateTask(taskId, {
         status: "closed", workflow_state: "closed", current_run_id: null, closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
       });
-      this.activity(taskId, actor, "task_closed", remoteNotice.hadActiveAgent ? `${reason}\n\n外部 Paseo Agent 未自动停止。` : reason);
+      const notice = remoteNotice.workspaceArchiveOnClose
+        ? "已按设置请求检查本任务新建的专属 Workspace 是否可归档。归档可能一并收起其中的 Agent 与终端；结果以活动记录为准。"
+        : remoteNotice.hadActiveAgent ? "外部 Paseo Agent 未自动停止。" : "";
+      // Mark this closure so historical closed tasks with the same policy do not claim a check was requested.
+      this.activity(taskId, actor, "task_closed", notice ? `${reason}\n\n${notice}` : reason, now,
+        remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
       this.store.closePendingExternalStarts(taskId);
       return { task: presentTask(this.requireTask(taskId)), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
     });
@@ -498,6 +506,7 @@ export class WorkflowEngine {
       this.advanceTurnGeneration(runId);
       this.forgetRun(runId);
     }
+    this.archive.enqueueClose(taskId);
     emitFolioEvent({ type: "task.closed", taskId, at: now });
     await this.drainWaitingSlots(result.task.projectId, { deferRemote: true });
     return result;
@@ -3303,8 +3312,7 @@ export class WorkflowEngine {
     return [{ provider: stage.provider, modeId: stage.mode_id, thinkingOptionId: stage.thinking_option_id }];
   }
 
-  private activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at = this.stamp()): string {
-    const id = newId("act");
+  private activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at = this.stamp(), id = newId("act")): string {
     this.store.insertActivity({
       id,
       task_id: taskId,

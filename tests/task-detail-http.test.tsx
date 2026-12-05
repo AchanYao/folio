@@ -495,6 +495,30 @@ it("closes a live task with an honest Paseo notice and retains its history on re
   expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求");
 });
 
+it("explains configured Workspace cleanup in both languages before and after closing", async () => {
+  const { tasks, store } = await openDeskPage();
+  const task = tasks.unreachable;
+  store.updateTask(task.id, { archive_workspace_on_workflow_complete: 1, updated_at: store.getTask(task.id)!.updated_at });
+  await openBoardTask(task);
+  await click(() => button("关闭任务"));
+  expect(openDialog().textContent).toContain("Agent 与终端");
+  expect(openDialog().textContent).toContain("未提交改动");
+  expect(openDialog().textContent).not.toContain("不会自动停止外部 Paseo Agent");
+  await click(() => button("取消"));
+  await chooseLanguage("en", topbar());
+  await click(() => button("Close task"));
+  expect(openDialog().textContent).toContain("Agents and terminals");
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "Keep the decision"));
+  await click(() => button("Confirm close"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("Keep the decision"));
+  await mount();
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("See the activity log"));
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("was not stopped automatically");
+  await chooseLanguage("zh-CN", topbar());
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("活动记录");
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已归档");
+});
+
 it("keeps existing comments read-only after close while allowing follow-up notes", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id } = tasks.unreachable;

@@ -39,7 +39,11 @@ export function CloseTaskDialog({ task, preview, pending, onCancel, onConfirm, o
       onConfirm(trimmed);
     }}>
       <p className="break"><strong>{task.title}</strong></p>
-      {preview?.remoteNotice.hadActiveAgent && <p className="note">{t("closeRemoteWarning")}</p>}
+      {task.archiveWorkspaceOnWorkflowComplete ? <div className="note">
+        <p>{t("closeWorkspaceWarning")}</p>
+        <p><strong>{t("closeWorkspaceLoss")}</strong> {t("closeWorkspaceImpact")}</p>
+        <p>{t("closeWorkspaceResultHint")}</p>
+      </div> : preview?.remoteNotice.hadActiveAgent && <p className="note">{t("closeRemoteWarning")}</p>}
       {preview && preview.blockedDependents.length > 0 && <div className="note">
         <p>{t("closeBlockedDependents")}</p>
         <ul className="close-task-impacts">{preview.blockedDependents.map((item) => <li key={item.taskId}>
