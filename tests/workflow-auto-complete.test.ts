@@ -1799,6 +1799,170 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(plainDone.status).toBe(200);
     expect(desk.store.getTask(plainId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
   });
+
+  it("does not treat a failed run's block as human-held when a full project queues the retry", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "失败后排队", connectionId, 1);
+    const templateId = await makeTemplate(desk, auth, [stage("归档", "agent_auto", 0)]);
+    const taskId = await makeTask(desk, auth, project, "纯失败后重做", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const failedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
+    expect(failedRun).not.toBe("");
+    endAgentForRun(session, desk, failedRun);
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "failed");
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: failedRun });
+    expect(desk.store.getStageRun(failedRun)).toMatchObject({ status: "error" });
+    expect(desk.store.getStageRun(failedRun)?.error ?? "").toContain("已归档");
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "stage_failed")).toBe(true);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_blocked")).toBe(false);
+
+    const holder = await makeTask(desk, auth, project, "占槽", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
+    await until(() => desk.store.getTask(holder)?.workflow_state === "running");
+    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: failedRun,
+    });
+    expect(rejected.status).toBe(200);
+    expect(desk.store.getTask(taskId)).toMatchObject({
+      status: "in_progress",
+      workflow_state: "waiting_slot",
+      current_run_id: null,
+    });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_blocked" || row.kind === "human_unblocked")).toBe(false);
+    expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
+
+    const holderRun = desk.store.getTask(holder)?.current_run_id ?? "";
+    expect((await agent(desk, bindRunToken(desk.store, holderRun, "占槽"), "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "running");
+    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    expect(runId).not.toBe("");
+    expect(runId).not.toBe(failedRun);
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
+    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+
+    await setPaseoLink(session, desk, connectionId, "disconnected");
+    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_blocked")).toBe(false);
+
+    await setPaseoLink(session, desk, connectionId, "connected");
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "running" && desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+
+    const events: string[] = [];
+    const stop = onFolioEvent((event) => {
+      if (event.taskId === taskId) events.push(event.type);
+    });
+    const delivered = await agent(desk, bindRunToken(desk.store, runId, "归档"), "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "重做后归档" });
+    stop();
+    expect(delivered.status).toBe(200);
+    expect(await delivered.json()).toMatchObject({ task: { status: "done", workflowState: "completed", currentRunId: null } });
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "重做后归档" });
+    expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(true);
+    expect(events).toContain("workflow.completed");
+    expect(liveTokens(desk, taskId)).toBe(0);
+  });
+
+  it("keeps a human block through failure, a full-slot retry, and a short outage until a person clears it", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "人工受阻后排队", connectionId, 1);
+    const templateId = await makeTemplate(desk, auth, [stage("归档", "agent_auto", 0)]);
+    const taskId = await makeTask(desk, auth, project, "人设受阻后重做", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const failedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
+    expect(failedRun).not.toBe("");
+    const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
+    expect(marked.status).toBe(200);
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: failedRun });
+    endAgentForRun(session, desk, failedRun);
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "failed");
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: failedRun });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(true);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
+
+    const holder = await makeTask(desk, auth, project, "占槽", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
+    await until(() => desk.store.getTask(holder)?.workflow_state === "running");
+    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
+      reason: "远端已终止，需重做", expectedRunId: failedRun,
+    });
+    expect(rejected.status).toBe(200);
+    expect(desk.store.getTask(taskId)).toMatchObject({
+      status: "blocked",
+      workflow_state: "waiting_slot",
+      current_run_id: null,
+    });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(true);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
+
+    const holderRun = desk.store.getTask(holder)?.current_run_id ?? "";
+    expect((await agent(desk, bindRunToken(desk.store, holderRun, "占槽"), "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "running");
+    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    expect(runId).not.toBe("");
+    expect(runId).not.toBe(failedRun);
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
+    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.humanBlockMarked(taskId)).toBe(true);
+
+    await setPaseoLink(session, desk, connectionId, "disconnected");
+    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(true);
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
+
+    await setPaseoLink(session, desk, connectionId, "connected");
+    await until(() => desk.store.getTask(taskId)?.workflow_state === "running" && desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
+    expect(desk.store.humanBlockMarked(taskId)).toBe(true);
+    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
+
+    const token = bindRunToken(desk.store, runId, "归档");
+    const events: string[] = [];
+    const stop = onFolioEvent((event) => {
+      if (event.taskId === taskId) events.push(event.type);
+    });
+    const denied = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "受阻不该结单" });
+    const humanDenied = await json(desk, auth, "POST", `/api/tasks/${taskId}/accept`, { expectedRunId: runId });
+    stop();
+    expect(denied.status).toBe(409);
+    expect(await errorCode(denied)).toBe("workflow_blocked");
+    expect(humanDenied.status).toBe(409);
+    expect(await errorCode(humanDenied)).toBe("workflow_blocked");
+    expect(events).not.toContain("workflow.completed");
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
+    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.listActivity(taskId).some((row) => row.kind === "accepted" || row.kind === "human_unblocked")).toBe(false);
+
+    const cleared = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" });
+    expect(cleared.status).toBe(200);
+    expect(desk.store.humanBlockMarked(taskId)).toBe(false);
+    const finished = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "解除后归档" });
+    expect(finished.status).toBe(200);
+    expect(await finished.json()).toMatchObject({ task: { status: "done", workflowState: "completed", currentRunId: null } });
+    expect(desk.store.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(liveTokens(desk, taskId)).toBe(0);
+  });
 });
 
 async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"): Promise<void> {
@@ -2214,6 +2378,18 @@ function endAgentForRun(session: FakeSession, desk: OpenedDesk, runId: string): 
   agent.archivedAt = "2026-11-23T06:00:00.000Z";
   agent.updatedAt = "2026-11-23T06:00:00.000Z";
   session.emitAgents();
+}
+
+async function setPaseoLink(
+  session: FakeSession,
+  desk: OpenedDesk,
+  connectionId: string,
+  status: "connected" | "disconnected",
+): Promise<void> {
+  session.state = status === "disconnected"
+    ? { status, reason: "Transport closed (code 1006)" }
+    : { status: "connected" };
+  await desk.bridge.pollOnce(connectionId);
 }
 
 async function until(ready: () => boolean | Promise<boolean>): Promise<void> {

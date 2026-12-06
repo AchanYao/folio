@@ -1289,7 +1289,14 @@ export class WorkflowEngine {
     const needsSlot = !human && !delay;
     const full = needsSlot && project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     if (full && queueWithoutRun) {
-      const queued = task.status === "done" ? "backlog" : task.status;
+      // 失败、权限和中断写下的 blocked 不是人工受阻。原样带进 waiting_slot 后，humanBlockHeld 会把它当成人工受阻，出队和对账都清不掉，末段交付被 workflow_blocked 挡住。
+      const queued = task.status === "done"
+        ? "backlog"
+        : this.humanBlockHeld(task)
+          ? "blocked"
+          : task.status === "blocked"
+            ? "in_progress"
+            : task.status;
       this.store.updateTask(task.id, {
         workflow_state: "waiting_slot",
         status: queued,
