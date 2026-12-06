@@ -469,3 +469,19 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
 export function bindTaskSnapshot(store: DeskStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
   store.transaction(() => store.bindTaskTemplate(taskId, templateId, now));
 }
+
+export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
+
+export function expectedStartupPrompt(taskId: string, title: string, promptTemplate: string): string {
+  const lead = `Task ID: ${taskId}\nTitle: ${title}\n\n${STAGE_FIRST_READ}`;
+  if (promptTemplate.trim() === "") return lead;
+  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+}
+
+export function expectedReusePrompt(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
+  const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
+    + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
+  const lead = `${header}\n\n${STAGE_FIRST_READ}`;
+  if (promptTemplate.trim() === "") return lead;
+  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+}

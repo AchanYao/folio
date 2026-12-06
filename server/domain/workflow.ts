@@ -18,10 +18,9 @@ import type { CreateAgentOptions, CreatedAgent, WaitReceipt } from "../paseo/off
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
 import { classifyStart } from "./events.js";
-import { rejectLimitGuidance } from "./reject-guidance.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
-import { buildTaskHistoryXml, PROMPT_HISTORY_LIMIT, truncateUtf16, type HistoryComment, type HistoryRun } from "./task-history.js";
+import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
 
 const QUOTA = /429|rate[\s_-]*limit|quota|usage limit|insufficient_quota|too many requests|credit|limit exceeded|overloaded|529/i;
@@ -2342,12 +2341,9 @@ export class WorkflowEngine {
     const payload = JSON.stringify(dispatch);
     const nonce = randomBytes(16).toString("base64url");
     const now = this.stamp();
-    const latestTask = this.store.getTask(task.id) ?? task;
     // Prompt-only migration can commit while reuse is awaiting the host checks above.
     const latestStage = this.store.getTaskStage(run.task_stage_id) ?? stage;
-    const prompt = `The task has re-entered "${stage.name}" (attempt ${run.attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${run.id}.`
-      + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "")
-      + "\n\n" + this.buildPrompt(latestTask, latestStage, this.store.getProject(task.project_id)?.name ?? "", run.id, inject);
+    const prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, latestStage.prompt_template);
     const prepared = this.store.transaction(() => {
       if (!stillCurrent() || !sameDispatchSettings()) return false;
       // The old turn has the same bearer as its successor. Reserve its token ID,
@@ -3174,6 +3170,10 @@ export class WorkflowEngine {
     // toolPolicy outright, so only send preapprovals when the mode would otherwise ask.
     const unattended = selected.modeId != null && selected.modeId === getUnattendedModeId(selected.provider.split("/")[0] ?? "");
     const tools = this.stageTools(task, stage);
+    // Callers load `stage` before host checks. A prompt-only migration can commit
+    // during that wait, so the opening text is the row at this create call.
+    // Other fields stay on the passed stage; this does not retarget the launch.
+    const promptTemplate = this.store.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
     const env: Record<string, string> = {
       FOLIO_BASE_URL: this.agentBaseUrl,
       FOLIO_TASK_ID: task.id,
@@ -3184,7 +3184,7 @@ export class WorkflowEngine {
       provider: selected.provider,
       cwd,
       title: truncateUtf16(`[${shortTaskId(task.id)}] ${stage.name} - ${task.title}`, TITLE_UNITS),
-      prompt: `Task ID: ${task.id}\nTitle: ${normalizedTitle}\n\nFirst read this task's compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.`,
+      prompt: startupPrompt(task.id, normalizedTitle, promptTemplate),
       modeId: selected.modeId ?? null,
       thinkingOptionId: selected.thinkingOptionId ?? null,
       idempotencyKey: `${run.id}:${nonce}`,
@@ -3221,67 +3221,12 @@ export class WorkflowEngine {
     return this.store.getConnection(connectionId)?.inject_folio_mcp !== 0;
   }
 
-  private buildPrompt(task: TaskRow, stage: TaskStageRow, projectName: string, excludeRunId: string, inject: boolean): string {
-    const tools = this.stageTools(task, stage);
-    const runs = this.historyRuns(task.id, excludeRunId);
-    const comments = this.historyComments(task.id);
-    const history = buildTaskHistoryXml({
-      inject,
-      runs: runs.items,
-      runTotal: runs.total,
-      comments: comments.items,
-      commentTotal: comments.total,
-    });
-    const attachments = this.store
-      .listAttachments(task.id)
-      .map((row) => (inject
-        ? `- Attachment: ${row.filename} (GET /api/agent/v1/tasks/${task.id}/attachments/${row.id})`
-        : `- Attachment: ${row.filename}`))
-      .join("\n");
-    const artifacts = this.store
-      .listArtifacts(task.id)
-      .map((row) => `- Link: ${row.label} ${row.href}`)
-      .join("\n");
-    const links = this.store
-      .listTaskLinks(task.id)
-      .map((link) => this.linkLine(task.id, link, inject))
-      .join("\n");
-    const mode = "Complete this stage independently and end your reply with a clear delivery summary.";
-    return [
-      `Task ${task.id} ${task.title}`,
-      `Project: ${projectName}`,
-      task.description ? `Description: ${task.description}` : "",
-      task.acceptance_criteria ? `Acceptance criteria: ${task.acceptance_criteria}` : "",
-      `Current stage: ${stage.name} (${stage.kind})`,
-      mode,
-      stage.prompt_template ? `Role instructions: ${stage.prompt_template}` : "",
-      rejectLimitGuidance(task, inject, tools.includes("reject_stage")),
-      history,
-      attachments ? `Attachments:\n${attachments}` : "Attachments: None",
-      inject
-        ? `Attachment downloads: For this task, use GET /api/agent/v1/tasks/${task.id}/attachments/<attId>. For read-only access to directly linked tasks, use GET /api/agent/v1/tasks/${task.id}/linked/<linkedTaskId>/attachments/<attId> or MCP get_linked_task. Do not put tokens in prompts.`
-        : "",
-      artifacts ? `External artifacts:\n${artifacts}` : "",
-      links ? `Linked tasks:\n${links}` : "Linked tasks: None",
-      inject ? this.rejectHint(task, stage) : "",
-      inject ? this.editTaskHint(stage) : "",
-      inject ? `Tools: MCP folio (${tools.join(", ")}). You can also deliver via POST ${this.agentBaseUrl}/api/agent/v1/tasks/${task.id}/deliver.` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-  }
-
   private stageTools(task: TaskRow, stage: TaskStageRow): string[] {
     const tools: string[] = [...STAGE_TOOLS];
     const earlier = this.store.listTaskStages(task.id).some((item) => item.position < stage.position);
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
     return tools;
-  }
-
-  private editTaskHint(stage: TaskStageRow): string {
-    if (stage.allow_agent_edit_task !== 1) return "";
-    return "You can call update_task to edit the task requirements (title, description, and acceptanceCriteria only). A reason is required and changes are recorded automatically.";
   }
 
   private assertRunCanEditContent(actor: { taskId: string; stageRunId: string; tokenId: string }): { task: TaskRow; run: StageRunRow; stage: TaskStageRow } {
@@ -3311,78 +3256,6 @@ export class WorkflowEngine {
       throw new HttpError(403, "agent_edit_task_disabled", "当前阶段未开启允许 Agent 编辑任务需求正文的权限。");
     }
     return { task, run, stage };
-  }
-
-  private rejectHint(task: TaskRow, stage: TaskStageRow): string {
-    if (!this.stageTools(task, stage).includes("reject_stage")) return "";
-    const target = stage.default_reject_position == null
-      ? null
-      : this.store.listTaskStages(task.id).find((item) => item.position === stage.default_reject_position);
-    const aim = target && target.position < stage.position
-      ? `Omitting targetStageId sends the task back to "${target.name}".`
-      : "Supply targetStageId.";
-    const hardLimit = rejectHardLimit(task.max_rejects);
-    return `You can call reject_stage to send the task back to an earlier stage. ${aim} Send-backs so far: ${task.auto_reject_count}; guidance threshold: ${task.max_rejects}; hard limit: ${hardLimit}. Once the hard limit is reached, further automatic send-backs are blocked and handed to a human.`;
-  }
-
-  private linkLine(taskId: string, link: TaskLinkRow, inject: boolean): string {
-    const peerId = link.source_task_id === taskId ? link.target_task_id : link.source_task_id;
-    const peer = this.store.getTask(peerId);
-    const stage = peer?.current_stage_id ? this.store.getTaskStage(peer.current_stage_id) : null;
-    const delivered = peer
-      ? this.store.listStageRuns(peer.id).filter((run) => run.status === "delivered").at(-1)
-      : undefined;
-    const files = peer
-      ? this.store
-          .listAttachments(peer.id)
-          .map((row) => row.filename)
-          .join(", ")
-      : "";
-    const projectName = peer?.project_name ?? "";
-    const download = inject ? `; read-only download: GET /api/agent/v1/tasks/${taskId}/linked/${peerId}/attachments/<attId>` : "";
-    return `- ${link.relation} ${peer?.title ?? peerId} Project: ${projectName || "Unknown"} Status: ${peer?.status ?? "unknown"} Stage: ${stage?.name ?? "None"}${delivered?.delivery_summary ? ` Latest delivery: ${delivered.delivery_summary}` : ""}${files ? ` Attachments: ${files}` : ""}${download}`;
-  }
-
-  private historyRuns(taskId: string, excludeRunId: string): { total: number; items: HistoryRun[] } {
-    const rows = this.store.listStageRuns(taskId).filter((item) => item.id !== excludeRunId);
-    return {
-      total: rows.length,
-      items: rows.slice(-PROMPT_HISTORY_LIMIT).map((item) => {
-        const host = item.connection_id ? this.store.getConnection(item.connection_id)?.name ?? "" : "";
-        return {
-          id: item.id,
-          stage: this.store.getTaskStage(item.task_stage_id)?.name ?? item.task_stage_id,
-          attempt: item.attempt,
-          status: item.status,
-          at: item.finished_at ?? item.started_at,
-          agent: item.paseo_agent_id,
-          host: host.length > 0 ? host : null,
-          deliverySummary: item.delivery_summary,
-          error: item.error,
-        };
-      }),
-    };
-  }
-
-  private historyComments(taskId: string): { total: number; items: HistoryComment[] } {
-    const rows = this.store.listComments(taskId);
-    return {
-      total: rows.length,
-      items: rows.slice(-PROMPT_HISTORY_LIMIT).map((comment) => {
-        const linked = comment.stage_run_id ? this.store.getStageRun(comment.stage_run_id) : null;
-        const host = linked?.connection_id ? this.store.getConnection(linked.connection_id)?.name ?? "" : "";
-        return {
-          id: comment.id,
-          actorType: comment.actor_type,
-          actor: comment.actor_name,
-          at: comment.created_at,
-          stageRunId: comment.stage_run_id,
-          agent: linked?.paseo_agent_id ?? null,
-          host: host.length > 0 ? host : null,
-          body: comment.body,
-        };
-      }),
-    };
   }
 
   private issueToken(run: StageRunRow, stage: TaskStageRow, now: string): string {
@@ -3786,6 +3659,23 @@ function continuationText(reason: string, lastMessage: string | null, inject: bo
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
+
+function appendStageInstructions(lead: string, promptTemplate: string): string {
+  if (promptTemplate.trim() === "") return lead;
+  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+}
+
+function startupPrompt(taskId: string, normalizedTitle: string, promptTemplate: string): string {
+  return appendStageInstructions(`Task ID: ${taskId}\nTitle: ${normalizedTitle}\n\n${STAGE_FIRST_READ}`, promptTemplate);
+}
+
+function reuseContinuation(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
+  const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
+    + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
+  return appendStageInstructions(`${header}\n\n${STAGE_FIRST_READ}`, promptTemplate);
 }
 
 function parseHistory(raw: string): ModelSwitchEvent[] {

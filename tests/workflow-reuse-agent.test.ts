@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/types.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { authed, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, login, sampleAgent } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
 afterEach(async () => {
@@ -53,8 +53,8 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   return { ...desk, request, connectionId, id, first, agentId, token, mcp, call, current, reject, remote, template, project };
 }
 
-it.each([true, false])("sends English reuse instructions around original task and history content (injection: %s)", async (inject) => {
-  const role = "角色 Brief：按原文执行。";
+it.each([true, false])("sends only the re-entry note, first read, and stage prompt on reuse (injection: %s)", async (inject) => {
+  const role = "角色 Brief：按原文执行。\n保留 <原文> & \"引号\"";
   const custom = "先读定稿。\nKeep this wording,  including spaces.";
   const f = await setup(true, [
     { name: "定稿", kind: "agent", provider: "codex/gpt" },
@@ -69,7 +69,9 @@ it.each([true, false])("sends English reuse instructions around original task an
   const token = f.session.creates.at(-1)?.options.env?.FOLIO_TOKEN;
   await f.engine.deliverStage(id, original.id, human, { summary: "首轮 Done" });
   const description = "说明 line 1\n第二行 & 原文";
-  expect((await f.request(`/tasks/${id}`, "PATCH", { description, acceptanceCriteria: "可验收 Criteria" })).status).toBe(200);
+  const acceptance = `可验收 Criteria\n${"长验收。".repeat(250)}LONGAC_TAIL`;
+  const longDescription = `${description}\n${"长说明。".repeat(400)}LONGDESC_TAIL`;
+  expect((await f.request(`/tasks/${id}`, "PATCH", { description: longDescription, acceptanceCriteria: acceptance })).status).toBe(200);
   const { task: peer } = await (await f.request("/tasks", "POST", { projectId: f.project.id, title: "参考 Peer" })).json();
   expect((await f.request(`/tasks/${id}/links`, "POST", { targetTaskId: peer.id, relation: "relates_to" })).status).toBe(201);
   const at = "2025-01-01T00:00:00.000Z";
@@ -96,45 +98,45 @@ it.each([true, false])("sends English reuse instructions around original task an
   expect(f.session.creates).toHaveLength(2);
   expect(f.session.sends).toHaveLength(1);
   const text = f.session.sends[0]!.text;
-  expect(text).toContain(`The task has re-entered "实现 Stage" (attempt 2).`);
-  expect(text).toContain(`Current run ID: ${resumed.id}.`);
-  expect(text).toContain(`Task ${id} 原任务\nProject: 复用\nDescription: ${description}\nAcceptance criteria: 可验收 Criteria`);
-  expect(text).toContain(`Current stage: 实现 Stage (agent)`);
-  expect(text).toContain(`Role instructions: ${role}`);
-  expect(text).toContain(`\n${custom}\n<task-history`);
-  expect(text).toContain("<summary>首轮 Done</summary>");
-  expect(text).toContain("<reason>补测 &lt;最新&gt; &amp; Verify</reason>");
-  expect(text).toContain(`length="${longComment.length}">混合 &amp; ${"字".repeat(194)}…`);
-  expect(text).not.toContain("😀结尾");
-  expect(text).toMatch(/<runs total="\d+" shown="20" omitted="[1-9]\d*">\n<omitted count="\d+">\d+ earlier runs omitted/);
-  expect(text).toMatch(/<comments total="\d+" shown="20" omitted="[1-9]\d*">\n<omitted count="\d+">\d+ earlier comments omitted/);
-  expect(text).not.toContain("historical comment 0");
-  expect(text).toContain("Attachments:\n- Attachment: 附件 Data.txt");
-  expect(text).toContain("External artifacts:\n- Link: 产物 Build https://example.test/work");
-  expect(text).toContain("Linked tasks:\n- relates_to 参考 Peer Project: 复用 Status: backlog Stage: None Attachments: 关联 Notes.txt");
+  expect(text).toBe(expectedReusePrompt("实现 Stage", 2, resumed.id, inject, role));
+  expect(text).not.toMatch(/说明 line 1|可验收 Criteria|Current stage:|<task-history|Attachments:|External artifacts:|Linked tasks:|Tools:|MCP folio|REJECT THRESHOLD|update_task|补测 <最新>|定稿通过|首轮 Done|historical comment|附件 Data|关联 Notes|产物 Build|参考 Peer/);
+  expect(text).not.toContain(custom);
+  expect(text).not.toContain(longDescription);
+  expect(text).not.toContain(acceptance);
+  expect(text).not.toContain("LONGDESC_TAIL");
+  expect(text).not.toContain("LONGAC_TAIL");
+  expect(text).toContain(role);
   if (inject) {
     expect(text).toMatch(/omit stageRunId.*FOLIO_STAGE_RUN_ID/);
-    expect(text).toContain("Attachment downloads:");
-    expect(text).toContain("MCP folio");
-    expect(text).toMatch(/Omitting targetStageId.*定稿/);
-    expect(text).toMatch(/update_task.*reason is required/);
     expect(text).not.toContain(token!);
+    expect(await f.call("get_task_context", { mode: "stage" }, token)).toMatchObject({
+      task: { description: longDescription, acceptanceCriteria: acceptance },
+      rejection: { reason },
+    });
     await f.call("deliver_stage", { summary: "复用后交付" }, token);
   } else {
-    expect(text.split("\n\n", 1)[0]).not.toMatch(/stageRunId|FOLIO_STAGE_RUN_ID/);
     expect(text).not.toMatch(/MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs|folio_run_|desk_/);
+    const issued = await (await f.request("/tokens", "POST", { name: "首读" })).json() as { secret: string };
+    const context = await f.call("get_task_context", { taskId: id, mode: "stage" }, issued.secret);
+    expect(context.rejection.reason).toBe(reason);
+    expect(context.task).toMatchObject({ description: longDescription, acceptanceCriteria: acceptance });
     await f.engine.deliverStage(id, resumed.id, human, { summary: "复用后交付" });
   }
   expect(f.store.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");
 });
 
-it("keeps tool names out of the uninjected default send-back threshold guidance", async () => {
+it("keeps tool names out of the uninjected reuse message", async () => {
   const f = await setup(true, undefined, { maxRejects: 1 }, false);
   await f.reject();
-  const text = f.session.sends[0]?.text;
-  expect(text).toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
-  expect(text).toMatch(/stop without delivering this stage/i);
-  expect(text).not.toMatch(/deliver_stage|reject_stage/);
+  const resumed = f.current();
+  const text = f.session.sends[0]!.text;
+  expect(text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, false, ""));
+  expect(text).not.toMatch(/REJECT THRESHOLD|deliver_stage|reject_stage|stageRunId|FOLIO_STAGE_RUN_ID/);
+  const issued = await (await f.request("/tokens", "POST", { name: "阈值" })).json() as { secret: string };
+  const context = await f.call("get_task_context", { taskId: f.id, mode: "stage" }, issued.secret);
+  expect(context.rejection.reason).toBe("请补最新回归");
+  expect(context.rules.rejectLimitGuidance).toMatch(/stop without delivering this stage/i);
+  expect(context.rules.rejectLimitGuidance).not.toMatch(/deliver_stage|reject_stage/);
 });
 
 it.each([false, true])("uses the dispatch-time count for a reused Agent (reset during lookup: %s)", async (reset) => {
@@ -162,10 +164,10 @@ it.each([false, true])("uses the dispatch-time count for a reused Agent (reset d
   }
   expect(f.session.creates).toHaveLength(1);
   expect(f.session.sends).toHaveLength(1);
-  const text = f.session.sends[0]!.text;
-  const important = "[IMPORTANT — REJECT THRESHOLD REACHED]";
-  if (reset) expect(text).not.toContain(important);
-  else expect(text).toContain(`${important}\nThis task has been sent back 1 times (guidance threshold: 1; hard limit: 2).`);
+  const resumed = f.current();
+  expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, true, ""));
+  expect(f.session.sends[0]!.text).not.toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
+  expect(f.store.getTask(f.id)?.auto_reject_count).toBe(reset ? 0 : 1);
 });
 
 it.each([false, true])("keeps costs from the same Agent without charging its baseline twice (refresh omits usage: %s)", async (missingRefreshUsage) => {
@@ -237,10 +239,15 @@ it.each(["idle", "closed", "error", "running", "initializing"] as const)("refres
   const second = f.current();
   expect(f.session.refreshCalls).toBeGreaterThan(refreshed);
   expect(f.session.creates.map(({ agentId }) => agentId)).toEqual([f.agentId]);
-  expect(f.session.sends).toEqual([expect.objectContaining({ id: f.agentId, behavior: "interrupt", text: expect.stringContaining("请补最新回归") })]);
-  expect(f.session.sends[0]!.text).toContain("更新后的任务");
-  expect(f.session.sends[0]!.text).toContain(second.id);
-  expect(f.session.sends[0]!.text).toMatch(/<task-history[\s\S]*<summary>首轮完成<\/summary>[\s\S]*<reason>请补最新回归<\/reason>[\s\S]*<\/task-history>/);
+  expect(f.session.sends).toEqual([expect.objectContaining({
+    id: f.agentId, behavior: "interrupt", text: expectedReusePrompt("执行", 2, second.id, true, ""),
+  })]);
+  expect(f.session.sends[0]!.text).not.toContain("请补最新回归");
+  expect(f.session.sends[0]!.text).not.toContain("更新后的任务");
+  expect(f.session.sends[0]!.text).not.toContain("<task-history");
+  expect(await f.call("get_task_context", { mode: "stage" })).toMatchObject({
+    task: { title: "更新后的任务" }, rejection: { reason: "请补最新回归" },
+  });
   expect(second).toMatchObject({ paseo_agent_id: f.agentId, status: "running", attempt: 2 });
   expect(await f.call("add_comment", { body: "续跑记录" })).toMatchObject({ comment: { stageRunId: second.id } });
   await f.call("deliver_stage", { summary: "续跑完成" });
@@ -502,7 +509,8 @@ it.each(["can still receive messages", "waiting for permission"])("reconciles an
     expect(armed.spawn_nonce).toBeTruthy();
     expect(armed.reuse_dispatch_json).toBeTruthy();
     const admitted = f.session.sends.find(({ id }) => id === agentB)!;
-    expect(admitted.text).toContain("请重做 B");
+    expect(admitted.text).toBe(expectedReusePrompt("执行", armed.attempt, armed.id, true, ""));
+    expect(admitted.text).not.toContain("请重做 B");
     expect((await f.mcp("get_task_context", {}, tokenB)).status).toBe(401);
 
     unblockScan.resolve();

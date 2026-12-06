@@ -9,7 +9,7 @@ import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from ".
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
 
 const DELIVERY_DETAIL = "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。";
 const PARK_ACTIVITY = "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。";
@@ -930,12 +930,24 @@ describe("unified agent stage", () => {
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
     expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
-    expect(offPrompt.split("\n")).toEqual([
-      `Task ID: ${taskId}`,
-      "Title: 切换",
-      "",
-      'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.',
-    ]);
+    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换", "开发角色"));
+    expect(onPrompt).toBe(expectedStartupPrompt(onOptions.env!.FOLIO_TASK_ID!, "切换", "开发角色"));
+  });
+
+  it("omits the stage-instructions block when the stage prompt is empty", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "空提示", connectionId, 0);
+    const templateId = await makeTemplate(desk, auth, [{ ...stage("开发", 0), promptTemplate: "   " }]);
+    const taskId = await makeTask(desk, auth, project, "空白", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const prompt = session.creates[0]?.options.prompt ?? "";
+    expect(prompt).toBe(expectedStartupPrompt(taskId, "空白", ""));
+    expect(prompt.split("\n")).toHaveLength(4);
+    expect(prompt).not.toContain("Stage instructions:");
   });
 
   it("writes the clarify role prompt only when the standard template is inserted", () => {

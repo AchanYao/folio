@@ -4,7 +4,7 @@ import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } fro
 import { readStageRuns, readTaskContext } from "../server/agent-ops.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
-import { authed, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
 
 const opened: (OpenedDesk & { root: string })[] = [];
 
@@ -137,8 +137,47 @@ describe("task template migration", () => {
     }
     expect((await reentry).status).toBe(200);
     expect(f.session.creates).toHaveLength(1);
-    expect(f.session.sends).toEqual([expect.objectContaining({ id: run.paseo_agent_id, text: expect.stringContaining("NEW-ROLE-MARKER") })]);
+    const resumed = f.runs().at(-1)!;
+    expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("Current", resumed.attempt, resumed.id, true, "NEW-ROLE-MARKER"));
     expect(f.session.sends[0]!.text).not.toContain("OLD-ROLE-MARKER");
+  });
+
+  it("sends the prompt committed during worktree verification of a cross-provider rebuild", async () => {
+    const f = await setup(["Probe"], true, true, "/repo", true, { prompts: ["OLD-PROBE"] });
+    f.session.createdWorkspaceId = null;
+    f.session.revealWorkspaceId = "ws_probe";
+    expect((await f.start()).status).toBe(200);
+    expect(f.session.creates[0]!.options.prompt).toContain("OLD-PROBE");
+    const inspecting = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const refresh = f.session.refreshAgent.bind(f.session);
+    let refreshes = 0;
+    vi.spyOn(f.session, "refreshAgent").mockImplementation(async (...args) => {
+      refreshes += 1;
+      // The quota snapshot inspects first. Worktree verification is the next refresh.
+      if (refreshes === 2) {
+        inspecting.resolve();
+        await resume.promise;
+      }
+      return refresh(...args);
+    });
+    f.session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: "中断" });
+    try {
+      await inspecting.promise;
+      expect((await f.edit([{ ...f.template.stages[0]!, promptTemplate: "NEW-PROBE" }])).status).toBe(200);
+      const plan = await f.preview("prompts_only");
+      expect((await f.confirm(plan.planToken, "prompts_only")).status).toBe(200);
+      expect(f.stages()[0]?.prompt_template).toBe("NEW-PROBE");
+      expect(f.session.creates).toHaveLength(1);
+    } finally {
+      resume.resolve();
+    }
+    await expect.poll(() => f.session.creates.length).toBe(2);
+    const prompt = f.session.creates[1]!.options.prompt ?? "";
+    expect(prompt).toBe(expectedStartupPrompt(f.id, "待迁移", "NEW-PROBE"));
+    expect(prompt).not.toContain("OLD-PROBE");
+    expect(f.session.creates[1]!.options).toMatchObject({ provider: "omp/viate/grok-4.7", workspaceId: "ws_probe" });
+    expect(await currentContext(f, f.id, f.session.creates[1]!.options.env!.FOLIO_TOKEN!)).toMatchObject({ promptTemplate: "NEW-PROBE" });
   });
 
   it.each(["NEW-NEXT", ""])("keeps mixed changes out of a running snapshot and applies prompts on advance and reuse (%j)", async (nextPrompt) => {
@@ -189,12 +228,14 @@ describe("task template migration", () => {
     expect((await f.request(`${f.taskPath}/stages/${currentStage!.id}/approve`, "POST", { expectedRunId: first.id })).status).toBe(200);
     const nextRun = f.runs()[1]!;
     expect(nextRun.task_stage_id).toBe(nextStage!.id);
+    expect(f.session.creates[1]!.options.prompt).toBe(expectedStartupPrompt(f.id, "待迁移", nextPrompt));
     expect(await currentContext(f, f.id, f.session.creates[1]!.options.env!.FOLIO_TOKEN!)).toMatchObject({ promptTemplate: nextPrompt });
     expect((await f.request(`${f.taskPath}/stages/${nextStage!.id}/reject`, "POST", {
       reason: "Recheck", targetStageId: currentStage!.id, expectedRunId: nextRun.id,
     })).status).toBe(200);
     expect(f.session.creates).toHaveLength(2);
-    expect(f.session.sends).toEqual([expect.objectContaining({ id: first.paseo_agent_id, text: expect.stringContaining("NEW-CURRENT") })]);
+    const returned = f.runs().at(-1)!;
+    expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("Current", returned.attempt, returned.id, true, "NEW-CURRENT"));
     expect(f.session.sends[0]!.text).not.toContain("OLD-CURRENT");
     expect(await currentContext(f, f.id, token)).toMatchObject({ promptTemplate: "NEW-CURRENT" });
     expect(f.runs()[0]).toEqual(delivered);
@@ -267,7 +308,7 @@ describe("task template migration", () => {
     expect(review.task_stage_id).toBe(pending!.id);
     const reviewLaunch = f.session.creates[1]!.options;
     expect(await currentContext(f, f.id, reviewLaunch.env!.FOLIO_TOKEN!)).toMatchObject({ promptTemplate: "NEW-REVIEW-role" });
-    expect(reviewLaunch.prompt ?? "").not.toContain("OLD-REVIEW-role");
+    expect(reviewLaunch.prompt).toBe(expectedStartupPrompt(f.id, "待迁移", "NEW-REVIEW-role"));
 
     expect((await f.request(`${f.taskPath}/stages/${pending!.id}/reject`, "POST", {
       targetStageId: delivered!.id, reason: "Recheck delivery", expectedRunId: review.id,
@@ -277,12 +318,12 @@ describe("task template migration", () => {
     if (reuseStageAgent) {
       expect(f.session.creates).toHaveLength(2);
       expect(reentry.paseo_agent_id).toBe(first.paseo_agent_id);
-      expect(f.session.sends).toEqual([expect.objectContaining({ id: first.paseo_agent_id, text: expect.stringContaining("NEW-DELIVERY-role") })]);
+      expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("Delivery", reentry.attempt, reentry.id, true, "NEW-DELIVERY-role"));
       expect(f.session.sends[0]!.text).not.toContain("OLD-DELIVERY-role");
     } else {
       expect(f.session.creates).toHaveLength(3);
       expect(reentry.paseo_agent_id).not.toBe(first.paseo_agent_id);
-      expect(f.session.creates[2]!.options.prompt ?? "").not.toContain("OLD-DELIVERY-role");
+      expect(f.session.creates[2]!.options.prompt).toBe(expectedStartupPrompt(f.id, "待迁移", "NEW-DELIVERY-role"));
     }
     const token = reuseStageAgent ? firstToken : f.session.creates[2]!.options.env!.FOLIO_TOKEN!;
     expect(await currentContext(f, f.id, token)).toMatchObject({ promptTemplate: "NEW-DELIVERY-role" });
