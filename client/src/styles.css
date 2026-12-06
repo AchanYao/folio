@@ -803,6 +803,21 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   padding: 16px;
   box-shadow: 0 8px 24px hsl(var(--dialog-shadow));
 }
+.dialog-content.import-dialog { width: min(640px, calc(100vw - 24px)); }
+.import-source { margin: 0; overflow-wrap: anywhere; }
+.import-dialog select,
+.import-dialog input { width: 100%; min-width: 0; }
+.import-preview {
+  max-height: min(40vh, 16rem);
+  overflow: auto;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 8px;
+  font-size: 12px;
+}
 .dialog-title { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
 .dialog-desc { margin: 0 0 12px; color: hsl(var(--muted-foreground)); font-size: 13px; }
 .closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }

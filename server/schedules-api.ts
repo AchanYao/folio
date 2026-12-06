@@ -4,6 +4,7 @@ import { HttpError } from "./errors.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readJsonObject } from "./http-body.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
+import { attachImportedTasks, confirmScheduleRunTask, previewScheduleRunTask } from "./paseo/schedule-import.js";
 import type { ScheduleCreateInput, ScheduleUpdateInput } from "./paseo/schedule-session.js";
 import { splitProviderModel } from "./paseo/schedule-session.js";
 
@@ -14,7 +15,7 @@ const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d
 export function mountScheduleApi<E extends { Variables: object }>(
   app: Hono<E>,
   opts: { store: DeskStore; bridge: PaseoBridge },
-  human: (c: Context<E>) => void,
+  human: (c: Context<E>, forceWriteChecks?: boolean) => { name: string },
 ): void {
   app.get("/api/schedules", async (c) => {
     human(c);
@@ -75,7 +76,24 @@ export function mountScheduleApi<E extends { Variables: object }>(
   app.get("/api/connections/:id/schedules/:scheduleId/logs", async (c) => {
     human(c);
     requireConnection(opts.store, c.req.param("id"));
-    return c.json({ runs: await opts.bridge.scheduleLogs(c.req.param("id"), c.req.param("scheduleId")) });
+    const connectionId = c.req.param("id");
+    const scheduleId = c.req.param("scheduleId");
+    const runs = await opts.bridge.scheduleLogs(connectionId, scheduleId);
+    return c.json({ runs: attachImportedTasks(opts.store, connectionId, scheduleId, runs) });
+  });
+
+  app.get("/api/connections/:id/schedules/:scheduleId/runs/:runId/task-preview", async (c) => {
+    human(c, true);
+    requireConnection(opts.store, c.req.param("id"));
+    return c.json(await previewScheduleRunTask(opts, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId")));
+  });
+
+  app.post("/api/connections/:id/schedules/:scheduleId/runs/:runId/task", async (c) => {
+    const actor = human(c);
+    requireConnection(opts.store, c.req.param("id"));
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
+    const result = await confirmScheduleRunTask(opts, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId"), body, actor.name);
+    return c.json({ created: result.created, deduplicated: result.deduplicated, task: result.task }, result.created ? 201 : 200);
   });
 
   app.patch("/api/connections/:id/schedules/:scheduleId", async (c) => {

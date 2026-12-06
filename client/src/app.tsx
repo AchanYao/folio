@@ -673,7 +673,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 setRevision((value) => value + 1);
               }} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
-              {view === "schedules" ? <Schedules connections={connections} /> : null}
+              {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={openTask} /> : null}
             </ChineseManagementBody> : null}
           </div>
         </section>

@@ -97,6 +97,19 @@ export type ActivityRow = {
   created_at: string;
 };
 
+export type ScheduleRunImportTask = {
+  connection_id: string;
+  schedule_id: string;
+  run_id: string;
+  task_id: string;
+  created_at: string;
+  title: string;
+  project_id: string;
+  project_name: string;
+  status: TaskStatus;
+  workflow_state: WorkflowState;
+};
+
 export type ConnectionRow = {
   id: string;
   name: string;
@@ -886,6 +899,16 @@ export class DeskStore {
         ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_external_events_key ON external_events(source_type, external_key);
     `);
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_run_imports (
+          connection_id TEXT NOT NULL,
+          schedule_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, schedule_id, run_id)
+        );
+      `);
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
       this.ensureColumn("comments", "notification_json", "notification_json TEXT");
@@ -1311,6 +1334,10 @@ export class DeskStore {
       );
   }
 
+  touchProject(id: string, updatedAt: string): boolean {
+    return this.db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(updatedAt, id).changes === 1;
+  }
+
   deleteProject(id: string): void {
     const tx = this.db.transaction(() => {
       const tasks = this.listTasks({ projectId: id });
@@ -1416,6 +1443,32 @@ export class DeskStore {
         row.reuse_stage_agent ?? 0,
         row.status === "done" ? row.completed_at ?? null : null,
       );
+  }
+
+  getScheduleRunImport(connectionId: string, scheduleId: string, runId: string): ScheduleRunImportTask | null {
+    const row = this.scheduleRunImportQuery("AND i.run_id = ?").get(connectionId, scheduleId, runId) as ScheduleRunImportTask | undefined;
+    return row ?? null;
+  }
+
+  listScheduleRunImports(connectionId: string, scheduleId: string): ScheduleRunImportTask[] {
+    return this.scheduleRunImportQuery("").all(connectionId, scheduleId) as ScheduleRunImportTask[];
+  }
+
+  insertScheduleRunImport(row: { connection_id: string; schedule_id: string; run_id: string; task_id: string; created_at: string }): void {
+    this.db.prepare(
+      "INSERT INTO schedule_run_imports(connection_id, schedule_id, run_id, task_id, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(row.connection_id, row.schedule_id, row.run_id, row.task_id, row.created_at);
+  }
+
+  private scheduleRunImportQuery(extra: string) {
+    return this.db.prepare(
+      `SELECT i.connection_id, i.schedule_id, i.run_id, i.task_id, i.created_at,
+              t.title, t.project_id, t.status, t.workflow_state, p.name AS project_name
+       FROM schedule_run_imports i
+       JOIN tasks t ON t.id = i.task_id
+       JOIN projects p ON p.id = t.project_id
+       WHERE i.connection_id = ? AND i.schedule_id = ? ${extra}`,
+    );
   }
 
   updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name" | "acceptance_checklist_revision">> & { updated_at: string }): void {

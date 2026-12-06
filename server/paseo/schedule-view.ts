@@ -167,6 +167,10 @@ function redactMcpValue(value: unknown, secrets: readonly string[]): unknown {
 }
 
 function redactText(value: string, secrets: readonly string[]): string {
+  return redactScheduleText(value, secrets);
+}
+
+export function redactScheduleText(value: string, secrets: readonly string[]): string {
   return redactSensitiveText(redactEmbeddedUrls(value), secrets);
 }
 

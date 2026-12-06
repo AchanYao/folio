@@ -706,8 +706,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   mountWorkflowApi(app, opts, (c) => requireHuman(c, opts.store));
   mountHumanEventApi(app, { store: opts.store, secrets: opts.secrets, engine: opts.engine }, (c) => requireHuman(c, opts.store));
-  mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c) => {
-    requireHuman(c, opts.store);
+  mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c, forceWriteChecks) => {
+    return requireHuman(c, opts.store, forceWriteChecks === true);
   });
   mountAgentApi(app, opts);
 
@@ -874,9 +874,9 @@ function booleanOrUndefined(value: unknown, label: string): boolean | undefined 
   return value;
 }
 
-function requireHuman(c: Context, store: DeskStore): Human {
+function requireHuman(c: Context, store: DeskStore, forceWriteChecks = false): Human {
   const session = requireSession(c, store);
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+  if (forceWriteChecks || (c.req.method !== "GET" && c.req.method !== "HEAD")) {
     assertOrigin(c);
     assertCsrf(c, session.csrf);
   }

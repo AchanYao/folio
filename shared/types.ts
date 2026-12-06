@@ -736,6 +736,48 @@ export type ScheduleRunDto = {
   workspaceId: string | null;
   output: string | null;
   error: string | null;
+  importedTask?: ScheduleImportedTaskDto;
+};
+
+export type ScheduleImportedTaskDto = {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+};
+
+export type ScheduleRunTaskPreviewDto = {
+  existingTask: ScheduleImportedTaskDto | null;
+  source: {
+    connectionId: string;
+    connectionName: string;
+    scheduleId: string;
+    scheduleName: string | null;
+    runId: string;
+    status: ScheduleRunDto["status"] | null;
+    scheduledFor: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    agentId: string | null;
+    workspaceId: string | null;
+  };
+  draft: { title: string; description: string };
+  truncation: {
+    truncated: boolean;
+    originalOutputLength: number;
+    savedOutputLength: number;
+    maxDescriptionLength: number;
+  };
+  /** Null when the run is already imported. Otherwise binds confirm to this exact description. */
+  previewToken: string | null;
+};
+
+export type ScheduleRunTaskResultDto = {
+  created: boolean;
+  deduplicated: boolean;
+  task: TaskDto;
 };
 
 export type ScheduleSummaryDto = {
