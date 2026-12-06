@@ -20,6 +20,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 type Stage = Pick<TaskStageDto, "id" | "kind" | "name" | "position">;
@@ -27,9 +28,16 @@ const stages: Stage[] = [
   { id: "earlier", position: 0, name: "Review", kind: "agent" },
   { id: "human", position: 1, name: "Human", kind: "human_only" },
   { id: "current", position: 2, name: "Review", kind: "agent" },
+  { id: "unbound", position: 3, name: "Unbound", kind: "agent" },
 ];
 
-async function setup(language: "en" | "zh-CN" = "en", options: { stages?: Stage[]; readOnly?: boolean; comments?: CommentDto[] } = {}) {
+async function setup(language: "en" | "zh-CN" = "en", options: {
+  stages?: Stage[];
+  readOnly?: boolean;
+  comments?: CommentDto[];
+  commentStageIds?: string[];
+  activity?: boolean;
+} = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("{}"));
@@ -37,11 +45,12 @@ async function setup(language: "en" | "zh-CN" = "en", options: { stages?: Stage[
   const onChanged = vi.fn();
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
-    taskId={taskId} comments={options.comments ?? comments} stages={options.stages} readOnly={options.readOnly} onChanged={onChanged}
-    activity={[{ id: "act_1", taskId, kind: "delivered", actorType: "agent", actorName: "flow actor", body: "A flow record", createdAt }]}
+    taskId={taskId} comments={options.comments ?? comments} stages={options.stages ?? stages}
+    commentStageIds={options.commentStageIds} readOnly={options.readOnly} onChanged={onChanged}
+    activity={options.activity === false ? [] : [{ id: "act_1", taskId, kind: "delivered", actorType: "agent", actorName: "flow actor", body: "A flow record", createdAt }]}
   /></LanguageProvider>));
-  const [human, agent, system, flow] = [...document.querySelectorAll("article")];
-  return { human, agent, system, flow, fetch, onChanged };
+  const [human, agent, system] = [...document.querySelectorAll<HTMLElement>("article.activity-bubble")];
+  return { human: human!, agent: agent!, system: system!, fetch, onChanged };
 }
 
 function button(root: ParentNode, name: string) {
@@ -50,7 +59,7 @@ function button(root: ParentNode, name: string) {
   return match;
 }
 
-async function click(el: HTMLButtonElement) {
+async function click(el: HTMLElement) {
   await act(async () => el.click());
 }
 
@@ -68,47 +77,71 @@ async function changeDraft(textarea: HTMLTextAreaElement, value: string) {
   });
 }
 
-function composer() { return document.querySelector<HTMLTextAreaElement>('fieldset > form textarea')!; }
-function options() { return [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]; }
-async function key(textarea: HTMLTextAreaElement, value: string) {
-  await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true })));
+function composer() { return document.querySelector<HTMLTextAreaElement>("fieldset > form textarea")!; }
+function stageOptions() { return [...document.querySelectorAll<HTMLButtonElement>('[role="option"][data-stage-id]')]; }
+function allOption() { return document.querySelector<HTMLButtonElement>('[role="option"][data-action="all"]'); }
+function chips() { return [...document.querySelectorAll<HTMLButtonElement>(".comment-target[data-stage-id]")]; }
+function feed() { return document.querySelector<HTMLElement>(".activity")!; }
+async function key(textarea: HTMLTextAreaElement, value: string, init: KeyboardEventInit & { isComposing?: boolean } = {}) {
+  const event = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...init });
+  if (init.isComposing) Object.defineProperty(event, "isComposing", { value: true });
+  await act(async () => textarea.dispatchEvent(event));
+  return event;
 }
 
 it.each([["en", "Post comment"], ["zh-CN", "发送评论"]] as const)("chooses a distinct same-name stage with the keyboard (%s)", async (language, post) => {
-  const { fetch } = await setup(language, { stages });
+  const { fetch } = await setup(language, { commentStageIds: ["earlier", "current"] });
   const textarea = composer();
   await act(async () => textarea.focus());
   await changeDraft(textarea, "Please verify @");
-  expect(options().map((option) => option.textContent)).toEqual(["#1Review", "#3Review"]);
+  expect(stageOptions().map((option) => option.textContent)).toEqual(["#1Review", "#3Review"]);
+  expect(allOption()).not.toBeNull();
   await key(textarea, "ArrowDown");
   await key(textarea, "Enter");
-  expect(options()).toHaveLength(0);
+  expect(stageOptions()).toHaveLength(0);
+  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["current"]);
+  expect(fetch).not.toHaveBeenCalled();
   await click(button(document, post));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify", notifyStageId: "current", submissionId: expect.any(String) });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify", notifyStageIds: ["current"], submissionId: expect.any(String) });
 });
 
-it("keeps unselected or cleared targets out of the request, including in read-only tasks", async () => {
-  const { fetch } = await setup("en", { stages });
+it("keeps independently removable chips and All adds every eligible Agent stage", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
   const textarea = composer();
   await act(async () => textarea.focus());
-  await changeDraft(textarea, "Please verify @");
-  await click(options()[0]!);
-  await click(button(document, "Remove stage notification"));
-  await changeDraft(textarea, "Please verify @Review");
-  await key(textarea, "Escape");
-  expect(options()).toHaveLength(0);
+  await changeDraft(textarea, "Roll out @");
+  expect(stageOptions().map((option) => option.dataset.stageId)).toEqual(["earlier", "current"]);
+  await click(allOption()!);
+  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["earlier", "current"]);
+  expect(chips().every((chip) => chip.textContent?.includes("Review"))).toBe(true);
+  expect(chips().some((chip) => chip.dataset.stageId === "human" || chip.dataset.stageId === "unbound")).toBe(false);
+
+  await click(chips().find((chip) => chip.dataset.stageId === "earlier")!);
+  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["current"]);
+  await changeDraft(textarea, "Roll out");
   await click(button(document, "Post comment"));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify @Review" });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Roll out", notifyStageIds: ["current"], submissionId: expect.any(String) });
 });
 
-it.each([false, true])("keeps @ silent with no eligible stages or a closed task (closed: %s)", async (readOnly) => {
-  const { fetch } = await setup("en", { stages: readOnly ? stages : [stages[1]!], readOnly });
+it("keeps @ silent with no eligible stages and hides the composer on a closed task", async () => {
+  const open = await setup("en", { stages: [stages[1]!] });
   const textarea = composer();
   await act(async () => textarea.focus());
   await changeDraft(textarea, "Note @");
-  expect(options()).toHaveLength(0);
+  expect(stageOptions()).toHaveLength(0);
+  expect(allOption()).toBeNull();
   await click(button(document, "Post comment"));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Note @" });
+  expect(JSON.parse(String(open.fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Note @", submissionId: expect.any(String) });
+
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await setup("en", { readOnly: true, commentStageIds: ["earlier", "current"] });
+  expect(document.querySelector("fieldset.activity-panel")?.getAttribute("data-read-only")).toBe("true");
+  expect(document.querySelector(".comment-composer")).toBeNull();
+  expect(document.querySelector("fieldset > form textarea")).toBeNull();
+  expect(document.querySelectorAll(".activity button[aria-label='Edit comment'], .activity button[aria-label='Delete comment']")).toHaveLength(0);
+  expect(document.querySelector(".activity")?.textContent).toContain("human author");
+  expect(document.querySelector(".activity")?.textContent).toContain("Original Markdown");
 });
 
 it.each([
@@ -119,16 +152,143 @@ it.each([
   ["zh-CN", { status: "skipped", reason: "archived" }, "Agent 已归档"],
   ["zh-CN", { status: "failed", reason: "rejected" }, "宿主机拒绝"],
 ] as const)("renders the stored delivery outcome in the timeline (%s, %j)", async (language, result, text) => {
-  await setup(language, { comments: [{ ...comments[0]!, notification: { stageId: "earlier", stageName: "Review", stagePosition: 0, ...result } }] });
-  expect(document.querySelector("article")?.textContent).toContain(text);
-  expect(document.querySelector("article")?.textContent).toContain("Review");
+  await setup(language, { comments: [{ ...comments[0]!, notifications: [{ stageId: "earlier", stageName: "Review", stagePosition: 0, ...result }] }] });
+  expect(document.querySelector("article.activity-bubble")?.textContent).toContain(text);
+  expect(document.querySelector("article.activity-bubble")?.textContent).toContain("Review");
+});
+
+it("renders one receipt row per notified stage", async () => {
+  await setup("en", {
+    comments: [{
+      ...comments[0]!,
+      notifications: [
+        { stageId: "earlier", stageName: "Review", stagePosition: 0, status: "sent" },
+        { stageId: "current", stageName: "Review", stagePosition: 2, status: "skipped", reason: "archived" },
+      ],
+    }],
+  });
+  const rows = [...document.querySelectorAll<HTMLElement>(".comment-notification")];
+  expect(rows.map((row) => [row.dataset.stageId, row.dataset.status])).toEqual([["earlier", "sent"], ["current", "skipped"]]);
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "#1 Review · Sent to the Agent session",
+    "#3 Review · Not sent: the Agent is archived.",
+  ]);
+});
+
+it("groups consecutive comments by the same author inside a short window and aligns by actor", async () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 5, 1, 10, minutes)).toISOString();
+  const grouped: CommentDto[] = [
+    { ...comments[0]!, id: "c1", body: "first", createdAt: at(0) },
+    { ...comments[0]!, id: "c2", body: "second", createdAt: at(1) },
+    { ...comments[0]!, id: "c3", body: "much later", createdAt: at(12) },
+    { ...comments[1]!, id: "c4", body: "agent reply", createdAt: at(13) },
+    { ...comments[2]!, id: "c5", body: "system reply", createdAt: at(13) },
+  ];
+  await setup("en", { comments: grouped, activity: false });
+  const groups = [...document.querySelectorAll<HTMLElement>(".activity-group")];
+  expect(groups).toHaveLength(4);
+  expect(groups.map((group) => group.dataset.actorKind)).toEqual(["human", "human", "agent", "system"]);
+  expect(groups.map((group) => group.dataset.align)).toEqual(["right", "right", "left", "left"]);
+  expect(groups.map((group) => group.querySelectorAll("article.activity-bubble").length)).toEqual([2, 1, 1, 1]);
+  expect(document.querySelectorAll(".comment-meta")).toHaveLength(4);
+  expect(document.querySelectorAll('article.activity-bubble[data-first-in-group="true"]')).toHaveLength(4);
+  expect(document.querySelectorAll('article.activity-bubble[data-first-in-group="false"]')).toHaveLength(1);
+  const bubbles = [...document.querySelectorAll<HTMLElement>("article.activity-bubble")].map((bubble) => bubble.dataset.commentId);
+  expect(bubbles).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+  const text = feed().textContent ?? "";
+  expect(text.match(/human author/g)).toHaveLength(2);
+  expect(text.match(/agent author/g)).toHaveLength(1);
+  expect(text.match(/system author/g)).toHaveLength(1);
+  expect(text).toContain("first");
+  expect(text).toContain("second");
+});
+
+it("keeps workflow rows centered and outside comment groups", async () => {
+  await setup("en", { comments: [comments[0]!] });
+  const flow = document.querySelector<HTMLElement>(".activity-flow")!;
+  expect(flow.dataset.align).toBe("center");
+  expect(flow.textContent).toContain("flow actor · Workflow");
+  expect(flow.querySelector("article, .activity-bubble")).toBeNull();
+  expect(flow.closest(".activity-group")).toBeNull();
+});
+
+it("sends plain comments with a stable submission id and never adds stage ids", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "network down" } }), { status: 500 }));
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Plain note");
+  await click(button(document, "Post comment"));
+  await vi.waitFor(() => expect(document.querySelector(".note.bad")?.textContent).toContain("network down"));
+  const first = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(first).toEqual({ body: "Plain note", submissionId: expect.any(String) });
+  expect(first).not.toHaveProperty("notifyStageIds");
+
+  await click(button(document, "Post comment"));
+  const second = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
+  expect(second).toEqual({ body: "Plain note", submissionId: first.submissionId });
+
+  await changeDraft(textarea, "Plain note edited");
+  await click(button(document, "Post comment"));
+  const third = JSON.parse(String(fetch.mock.calls[2]?.[1]?.body));
+  expect(third.body).toBe("Plain note edited");
+  expect(third.submissionId).not.toBe(first.submissionId);
+});
+
+it("sends through the keyboard but leaves Shift+Enter and IME composition alone", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier"] });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Line");
+
+  const shifted = await key(textarea, "Enter", { shiftKey: true });
+  expect(shifted.defaultPrevented).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+
+  await key(textarea, "Enter", { isComposing: true });
+  expect(fetch).not.toHaveBeenCalled();
+
+  const enter = await key(textarea, "Enter");
+  expect(enter.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Line", submissionId: expect.any(String) });
+});
+
+it("keeps the workflow-only filter and draft when posting fails", async () => {
+  const { fetch, onChanged } = await setup();
+  await click(button(document, "Workflow activity"));
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Post failed" } }), { status: 500 }));
+  await changeDraft(composer(), "Keep this draft");
+  await click(button(document, "Post comment"));
+  expect(button(document, "Workflow activity").getAttribute("aria-pressed")).toBe("true");
+  expect(feed().textContent).toContain("A flow record");
+  expect(feed().textContent).not.toContain("Original Markdown");
+  expect(composer().value).toBe("Keep this draft");
+  expect(document.querySelector(".note.bad")?.textContent).toContain("Post failed");
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+it("scrolls the bounded feed to the latest comment on open and after sending", async () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
+  await setup("en", { comments: Array.from({ length: 60 }, (_, index) => ({ ...comments[0]!, id: `bulk_${index}`, createdAt: new Date(Date.UTC(2026, 5, 1, 10, 0, index)).toISOString() })) });
+  expect(feed().scrollTop).toBe(1200);
+  expect(composer().closest(".activity")).toBeNull();
+  feed().scrollTop = 0;
+
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Newest");
+  await click(button(document, "Post comment"));
+  await vi.waitFor(() => expect(feed().scrollTop).toBe(1200));
+  height.mockRestore();
 });
 
 it.each([
   ["en", "Edit comment", "Delete comment", "Confirm deletion", "Cancel", "This cannot be undone."],
   ["zh-CN", "编辑评论", "删除评论", "确认删除", "取消", "此操作无法撤销。"],
 ] as const)("shows separate, localized header actions only for comments (%s)", async (language, edit, remove, confirm, cancel, warning) => {
-  const { human, agent, system, flow, fetch } = await setup(language);
+  const { human, agent, system, fetch } = await setup(language);
+  const flow = document.querySelector<HTMLElement>(".activity-flow")!;
   for (const row of [human, agent, system]) {
     const head = row.querySelector("header")!;
     const group = head.querySelector('[role="group"]')!;

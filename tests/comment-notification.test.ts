@@ -35,6 +35,7 @@ async function setup({ archive = false, start = true }: { archive?: boolean; sta
       { kind: "agent", name: "Review", provider: "codex/gpt", autoAdvance: true },
       { kind: "agent", name: "Verify", provider: "codex/gpt", autoAdvance: true },
       { kind: "human_only", name: "Approve" }, { kind: "delay", name: "Wait", delaySeconds: 30 },
+      { kind: "agent", name: "Archive", provider: "codex/gpt" },
     ],
   })).json();
   const { task } = await (await request("POST", "/api/tasks", { projectId: project.id, title: "Changes", templateId: template.id })).json();
@@ -46,7 +47,7 @@ async function setup({ archive = false, start = true }: { archive?: boolean; sta
   return {
     ...desk, id, request, connectionId, detail, commentPath, stages: store.listTaskStages(id),
     run: () => store.getStageRun(store.getTask(id)!.current_run_id!)!,
-    post: (notifyStageId?: string, submissionId?: string) => request("POST", commentPath, { body, notifyStageId, submissionId }),
+    post: (stageId?: string, submissionId?: string) => request("POST", commentPath, { body, notifyStageIds: stageId ? [stageId] : undefined, submissionId }),
     comments: async (): Promise<CommentDto[]> => (await (await request("GET", detail)).json()).comments,
     patchAgent: (id: string, patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === id ? { ...agent, ...patch } : agent); },
   };
@@ -62,18 +63,18 @@ it("keeps plain text mentions, edits, deletes, Agent REST and MCP comments silen
   const refresh = f.session.refreshCalls;
   const target = f.stages[0]!.id;
   const plain = await saved(await f.request("POST", f.commentPath, { body: "@Review is just text" }));
-  expect(plain.notification).toBeUndefined();
-  expect((await f.request("PATCH", `${f.commentPath}/${plain.id}`, { body: "@Review edited", notifyStageId: target })).status).toBe(200);
+  expect(plain.notifications).toBeUndefined();
+  expect((await f.request("PATCH", `${f.commentPath}/${plain.id}`, { body: "@Review edited", notifyStageIds: [target] })).status).toBe(200);
   expect((await f.request("DELETE", `${f.commentPath}/${plain.id}`)).status).toBe(200);
   const token = bindRunToken(f.store, f.run().id);
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const agent = await f.app.request(`http://localhost/api/agent/v1/tasks/${f.id}/comments`, {
-    method: "POST", headers, body: JSON.stringify({ body: "@Review agent REST", notifyStageId: target }),
+    method: "POST", headers, body: JSON.stringify({ body: "@Review agent REST", notifyStageIds: [target] }),
   });
-  expect((await saved(agent)).notification).toBeUndefined();
+  expect((await saved(agent)).notifications).toBeUndefined();
   const mcp = await f.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST", headers: { ...headers, Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { body: "@Review agent MCP", notifyStageId: target } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { body: "@Review agent MCP", notifyStageIds: [target] } } }),
   });
   expect(mcp.status).toBe(200);
   expect((await f.comments()).map((c) => c.body)).toEqual(["@Review agent REST", "@Review agent MCP"]);
@@ -92,11 +93,119 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
   const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length];
   const comment = await saved(await f.post(first.task_stage_id));
-  expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}`, behavior: "steer", text: expect.any(String) }]);
+  expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}:${first.task_stage_id}`, behavior: "steer", text: expect.any(String) }]);
   for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
-  expect(comment.notification).toEqual({ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" });
+  expect(comment.notifications).toEqual([{ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" }]);
   expect(await f.comments()).toContainEqual(comment);
   expect([f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
+});
+
+it.each([false, true])("delivers to the latest selected bindings, coalescing shared sessions (shared: %s)", async (shared) => {
+  const f = await setup();
+  const first = f.run();
+  await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  const latest = f.run();
+  await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
+  const current = f.run();
+  if (shared) f.store.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
+  const stages = [latest.task_stage_id, current.task_stage_id];
+  const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)];
+  expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual(stages);
+  const post = () => f.request("POST", f.commentPath, { body, notifyStageIds: [...stages, stages[0]], submissionId: "same-action" });
+  const comment = await saved(await post());
+  expect(comment.notifications).toEqual(stages.map((stageId) => expect.objectContaining({ stageId, status: "sent" })));
+  expect((await (await post()).json()).comment).toEqual(comment);
+  expect((await f.comments()).filter((row) => row.actorType === "human" && row.body === body)).toEqual([comment]);
+  expect(f.session.sends.map(({ id, behavior, messageId }) => ({ id, behavior, messageId }))).toEqual([
+    { id: latest.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[0]}` },
+    ...(shared ? [] : [{ id: current.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` }]),
+  ]);
+  expect([f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)]).toEqual(before);
+});
+
+it("keeps independent receipts when another selected stage has pending permissions; rejects an invalid whole submission", async () => {
+  const f = await setup();
+  const first = f.run();
+  await f.engine.deliverStage(f.id, first.id, owner, { summary: "Done" });
+  const current = f.run();
+  f.patchAgent(first.paseo_agent_id!, { pendingPermissions: [{ id: "approval", name: "edit", kind: "tool", title: null, description: null }] });
+  const notifyStageIds = [first.task_stage_id, current.task_stage_id];
+  const before = await f.comments();
+  expect((await f.request("POST", f.commentPath, { body, notifyStageIds: [...notifyStageIds, f.stages[2]!.id] })).status).toBe(400);
+  expect(await f.comments()).toEqual(before);
+  expect(f.session.sends).toEqual([]);
+  const comment = await saved(await f.request("POST", f.commentPath, { body, notifyStageIds }));
+  expect(comment.notifications).toEqual([
+    expect.objectContaining({ stageId: first.task_stage_id, status: "skipped", reason: "permissions" }),
+    expect.objectContaining({ stageId: current.task_stage_id, status: "sent" }),
+  ]);
+  expect(f.session.sends.map((send) => send.id)).toEqual([current.paseo_agent_id]);
+  expect(await f.comments()).toContainEqual(comment);
+});
+
+it.each(["permissions", "rejected", "unknown"] as const)("persists all three outcomes when a target is archived and another is %s", async (fault) => {
+  const f = await setup();
+  const initial = f.run();
+  await f.engine.deliverStage(f.id, initial.id, owner, { summary: "Done" });
+  const active = f.run();
+  const thirdStage = f.stages[4]!;
+  const archiveId = "archive-fixture";
+  f.store.insertStageRun({ ...initial, id: "run_archived_fixture", task_stage_id: thirdStage.id, status: "delivered", paseo_agent_id: archiveId });
+  f.session.agents.push({ ...f.session.agents.find((agent) => agent.id === active.paseo_agent_id)!, id: archiveId, archivedAt: "2026-12-05T00:00:00Z" });
+  if (fault === "permissions") {
+    f.patchAgent(active.paseo_agent_id!, { pendingPermissions: [{ id: "approval", name: "edit", kind: "tool", title: null, description: null }] });
+  }
+  const send = f.session.send.bind(f.session);
+  vi.spyOn(f.session, "send").mockImplementation(async (id, message, options) => {
+    if (id === active.paseo_agent_id) {
+      throw Object.assign(new Error("Bearer dont-persist password=secret"), fault === "unknown" ? { code: "DAEMON_REQUEST_TIMEOUT" } : { name: "DaemonRpcError" });
+    }
+    await send(id, message, options);
+  });
+  const comment = await saved(await f.request("POST", f.commentPath,
+    { body, notifyStageIds: [initial.task_stage_id, thirdStage.id, active.task_stage_id] }));
+  expect(comment.notifications).toMatchObject([
+    { stageId: initial.task_stage_id, status: "sent" },
+    { stageId: thirdStage.id, status: "skipped", reason: "archived" },
+    { stageId: active.task_stage_id, status: fault === "permissions" ? "skipped" : fault === "unknown" ? "unknown" : "failed",
+      reason: fault === "unknown" ? "unconfirmed" : fault },
+  ]);
+  expect(f.session.send).toHaveBeenCalledTimes(fault === "permissions" ? 1 : 2);
+  expect(f.session.sends.map(({ id }) => id)).toEqual([initial.paseo_agent_id]);
+  expect(f.session.archiveAgentHook).toBeUndefined();
+  expect(f.session.permissionCalls).toBe(0);
+  expect(JSON.stringify(comment.notifications)).not.toMatch(/dont-persist|secret/);
+  expect(await f.comments()).toContainEqual(comment);
+});
+
+it("reserves ordinary comments once even when overlapping requests have no targets", async () => {
+  const f = await setup();
+  const refreshCalls = f.session.refreshCalls;
+  const responses = await Promise.all([f.post(undefined, "plain"), f.post(undefined, "plain")]);
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 201]);
+  const replies = await Promise.all(responses.map((response) => response.json()));
+  expect(replies[0].comment).toEqual(replies[1].comment);
+  expect(await f.comments()).toEqual([replies[0].comment]);
+  expect(f.session.refreshCalls).toBe(refreshCalls);
+  expect(f.session.sends).toEqual([]);
+});
+
+it.each(["closure", "archived stage"] as const)("replays a saved notification after %s without sending again", async (change) => {
+  const f = await setup();
+  const run = f.run();
+  const stageId = run.task_stage_id;
+  const comment = await saved(await f.post(stageId, "retry-original"));
+  if (change === "closure") {
+    await f.engine.closeTask(f.id, owner, { reason: "Closed", expectedRunId: run.id });
+  } else {
+    f.store.db.prepare("UPDATE task_stages SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), stageId);
+  }
+  const replay = await f.post(stageId, "retry-original");
+  expect(replay.status).toBe(200);
+  expect((await replay.json()).comment).toEqual(comment);
+  expect((await f.post(stageId, "new-action")).status).toBe(change === "closure" ? 409 : 400);
+  expect(await f.comments()).toContainEqual(comment);
+  expect(f.session.sends).toHaveLength(1);
 });
 
 it.each(["running", "closed", "awaiting_delivery"] as const)("steers a current %s stage without mutating its run", async (state) => {
@@ -109,8 +218,8 @@ it.each(["running", "closed", "awaiting_delivery"] as const)("steers a current %
   }
   const before = f.run();
   const comment = await saved(await f.post(run.task_stage_id));
-  expect(comment.notification.status).toBe("sent");
-  expect(f.session.sends).toEqual([expect.objectContaining({ id: run.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}` })]);
+  expect(comment.notifications[0].status).toBe("sent");
+  expect(f.session.sends).toEqual([expect.objectContaining({ id: run.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${run.task_stage_id}` })]);
   expect(f.run()).toEqual(before);
   expect(f.session.creates).toHaveLength(1);
 });
@@ -146,7 +255,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
     expect(f.store.getTask(f.id)).toEqual(before);
   } finally { release.resolve(); }
   const comment = await saved(await posting);
-  expect(comment.notification.status).toBe("sent");
+  expect(comment.notifications[0].status).toBe("sent");
   // Repeat the running snapshot after acknowledgement (attribution must survive the RPC).
   f.session.emitAgents();
   await f.bridge.drain();
@@ -281,7 +390,7 @@ it.each([false, true])("preserves automatic archive before notification (pending
     if (pending) await started.promise;
     else await f.bridge.drain();
     const comment = await saved(await f.post(run.task_stage_id));
-    expect(comment.notification).toMatchObject({ status: "skipped", reason: pending ? "archiving" : "archived" });
+    expect(comment.notifications).toMatchObject([{ status: "skipped", reason: pending ? "archiving" : "archived" }]);
     expect(await f.comments()).toContainEqual(comment);
     expect(f.session.sends).toEqual([]);
   } finally { archive.resolve(); }
@@ -290,17 +399,17 @@ it.each([false, true])("preserves automatic archive before notification (pending
   expect((await f.session.refreshAgent(run.paseo_agent_id!))?.archivedAt).toBeTruthy();
 });
 
-it("rejects invalid targets and preserves ordinary commenting on closed tasks", async () => {
+it("rejects invalid targets, permits an unbound stage receipt, and keeps closed tasks read-only", async () => {
   const f = await setup({ start: false });
   for (const stageId of [f.stages[2]!.id, f.stages[3]!.id, "stage_not_here"]) {
     expect((await f.post(stageId)).status).toBe(400);
   }
   expect(await f.comments()).toEqual([]);
   const noAgent = await saved(await f.post(f.stages[0]!.id));
-  expect(noAgent.notification).toMatchObject({ status: "skipped", reason: "no_agent" });
+  expect(noAgent.notifications).toMatchObject([{ status: "skipped", reason: "no_agent" }]);
   await f.engine.closeTask(f.id, owner, { reason: "Closed", expectedRunId: null });
   expect((await f.post(f.stages[0]!.id)).status).toBe(409);
-  expect((await saved(await f.post())).notification).toBeUndefined();
+  expect((await f.post()).status).toBe(409);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -323,7 +432,7 @@ it.each([
   if (reason === "rejected") f.session.failSend = Object.assign(new Error("Host declined; password=secret-pass; ws://user:pass@loopback/ws; folio_run_secret"), { name: "DaemonRpcError" });
   if (reason === "unconfirmed") f.session.failSend = Object.assign(new Error("Timed out"), { code: "DAEMON_REQUEST_TIMEOUT" });
   const comment = await saved(await f.post(run.task_stage_id, "submission_1"));
-  expect(comment.notification).toMatchObject({ status: reason === "rejected" ? "failed" : reason === "unconfirmed" ? "unknown" : "skipped", reason });
+  expect(comment.notifications).toMatchObject([{ status: reason === "rejected" ? "failed" : reason === "unconfirmed" ? "unknown" : "skipped", reason }]);
   const duplicate = await f.post(run.task_stage_id, "submission_1");
   expect(duplicate.ok).toBe(true);
   expect((await duplicate.json()).comment).toEqual(comment);
@@ -350,7 +459,7 @@ it.each(["checking", "sending"] as const)("reports in-flight %s, not an unknown 
     await Promise.race([entered.promise, first.then(() => { throw new Error("Comment returned without inspecting the target"); })]);
     const [persisted] = await f.comments();
     expect(persisted?.body).toBe(body);
-    expect(persisted?.notification).toMatchObject({ status: "pending", phase });
+    expect(persisted?.notifications).toMatchObject([{ status: "pending", phase }]);
     expect((await (await f.post(stage, "concurrent")).json()).comment).toEqual(persisted);
     expect(f.session.sends).toEqual([]);
   } finally { release.resolve(); }
@@ -365,7 +474,9 @@ it("settles interrupted verification and interrupted sends differently on restar
   const existing = [];
   for (const phase of ["checking", "sending"] as const) {
     const comment = await saved(await f.post());
-    f.store.setCommentNotification(comment.id, { stageId: stage.id, stageName: stage.name, stagePosition: 0, status: "pending", phase });
+    const receipt = { stageId: stage.id, stageName: stage.name, stagePosition: 0, status: "pending", phase } as const;
+    if (phase === "checking") f.store.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(receipt), comment.id);
+    else f.store.setCommentNotifications(comment.id, [receipt, { ...receipt, stageId: f.stages[1]!.id, status: "sent" }]);
     existing.push(comment);
   }
   await f.close();
@@ -373,8 +484,10 @@ it("settles interrupted verification and interrupted sends differently on restar
   const reopened = openDesk({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
   desks.push({ ...reopened, root: f.root });
   const comments = reopened.store.listComments(f.id).map(presentComment);
-  expect(comments[0]).toMatchObject({ ...existing[0], notification: { status: "skipped", reason: "inspection_failed" } });
-  expect(comments[1]).toMatchObject({ ...existing[1], notification: { status: "unknown", reason: "unconfirmed" } });
+  expect(comments[0]).toMatchObject({ ...existing[0], notifications: [{ status: "skipped", reason: "inspection_failed" }] });
+  expect(comments[1]).toMatchObject({ ...existing[1], notifications: [{ status: "unknown", reason: "unconfirmed" }, { status: "sent" }] });
+  reopened.store.settleInterruptedCommentNotifications();
+  expect(reopened.store.listComments(f.id).map(presentComment)).toEqual(comments);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -386,7 +499,8 @@ it("uses a migrated stage's one-to-one history but rejects the archived stage ID
   f.store.db.prepare("UPDATE task_stages SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), source.id);
   expect((await f.post(source.id)).status).toBe(400);
   const comment = await saved(await f.post(f.stages[1]!.id));
-  expect(comment.notification).toEqual({ stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "sent" });
+  expect(comment.notifications).toEqual([{ stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "sent" }]);
+  expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual([f.stages[1]!.id]);
   expect(f.session.sends).toEqual([expect.objectContaining({ id: prior.paseo_agent_id })]);
 });
 
@@ -402,7 +516,7 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
     finally { reopened.close(); }
   }
   const notification = await saved(await f.post(f.stages[0]!.id, "after_migration"));
-  expect(notification.notification).toMatchObject({ status: "skipped", reason: "no_agent" });
+  expect(notification.notifications).toMatchObject([{ status: "skipped", reason: "no_agent" }]);
   expect(await f.comments()).toEqual([original, notification]);
 });
 
@@ -414,6 +528,6 @@ it("never falls back to an earlier Agent when the newest bound Agent is unavaila
   f.patchAgent(latest.paseo_agent_id!, { archivedAt: "2026-12-01T10:00:00Z" });
   expect(f.session.agents.some((agent) => agent.id === first.paseo_agent_id && agent.archivedAt === null)).toBe(true);
   const comment = await saved(await f.post(first.task_stage_id));
-  expect(comment.notification).toMatchObject({ status: "skipped", reason: "archived" });
+  expect(comment.notifications).toMatchObject([{ status: "skipped", reason: "archived" }]);
   expect(f.session.sends).toEqual([]);
 });

@@ -576,7 +576,27 @@ it("explains configured Workspace cleanup in both languages before and after clo
   expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已归档");
 });
 
-it("keeps existing comments read-only after close while allowing follow-up notes", async () => {
+it("shows the newly posted comment when sending from the workflow-only filter", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  await openBoardTask(tasks.unreachable);
+  await click(() => button("流程节点"));
+  expect(button("流程节点")?.getAttribute("aria-pressed")).toBe("true");
+  const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
+  const text = "流程筛选中发出的新评论";
+  await act(async () => setTextarea(field, text));
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await until(() => expect(requests).toContainEqual({
+    method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
+    body: { body: text, submissionId: expect.any(String) },
+  }));
+  await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-bubble:last-child")?.textContent ?? "").toContain(text));
+  expect(button("全部")?.getAttribute("aria-pressed")).toBe("true");
+  expect(field.value).toBe("");
+  expect(store.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
+});
+
+it("hides the composer and comment actions after close while keeping the history read-only", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id } = tasks.unreachable;
   const commentsPath = `/api/tasks/${id}/comments`;
@@ -585,6 +605,10 @@ it("keeps existing comments read-only after close while allowing follow-up notes
   await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, original));
   await click(() => button("发送评论"));
   await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  expect(requests).toContainEqual({
+    method: "POST", pathname: commentsPath, status: 201,
+    body: { body: original, submissionId: expect.any(String) },
+  });
   const commentPath = `${commentsPath}/${store.listComments(id).find((row) => row.body === original)!.id}`;
   const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
   expect(document.querySelectorAll(actions)).toHaveLength(2);
@@ -596,17 +620,17 @@ it("keeps existing comments read-only after close while allowing follow-up notes
   await mount();
   await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
   expect.soft(document.querySelectorAll(actions)).toHaveLength(0);
+  expect.soft(document.querySelector(".comment-composer")).toBeNull();
+  expect.soft(document.querySelector(".activity textarea")).toBeNull();
+  expect.soft(document.querySelector("fieldset.activity-panel")?.getAttribute("data-read-only")).toBe("true");
+  expect.soft(button("发送评论")).toBeUndefined();
 
+  await expect.soft(api.request(commentsPath, { method: "POST", body: JSON.stringify({ body: "补记 · Follow-up after closure" }) }))
+    .rejects.toMatchObject({ status: 409, code: "task_closed" });
   await expect.soft(api.request(commentPath, { method: "PATCH", body: JSON.stringify({ body: "changed after close" }) }))
     .rejects.toMatchObject({ status: 409, code: "task_closed" });
   await expect.soft(api.request(commentPath, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
-
-  const followUp = "补记 · Follow-up after closure";
-  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, followUp));
-  await click(() => button("发送评论"));
-  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(followUp));
-  expect(requests).toContainEqual({ method: "POST", pathname: commentsPath, body: { body: followUp }, status: 201 });
-  expect(store.listComments(id).map((comment) => comment.body)).toEqual(expect.arrayContaining([original, followUp]));
+  expect(store.listComments(id).map((comment) => comment.body)).toEqual([original]);
 });
 
 it("keeps an unsent detail comment when the sidebar is toggled and the language and theme change", async () => {

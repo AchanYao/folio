@@ -10,7 +10,7 @@ import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/
 import { summarizeTaskCost } from "./domain/task-cost.js";
 import { dispatchTask } from "./domain/dispatch.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
-import { assertTaskNotClosed } from "./domain/task-closure.js";
+import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
@@ -766,6 +766,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
+    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),

@@ -7,12 +7,14 @@ import { useTranslator } from "@/lib/language";
 type Stage = Pick<TaskStageDto, "id" | "name" | "position">;
 type Mention = { start: number; end: number; query: string };
 
-export function CommentStageField({ body, onBodyChange, options, target, onTargetChange }: {
+export function CommentStageField({ body, onBodyChange, options, selected, onSelect, onRemove, onAddAll }: {
   body: string;
   onBodyChange: (body: string) => void;
   options: Stage[];
-  target: Stage | undefined;
-  onTargetChange: (id: string | null) => void;
+  selected: Stage[];
+  onSelect: (id: string) => void;
+  onRemove: (id: string) => void;
+  onAddAll: () => void;
 }) {
   const t = useTranslator();
   const menuId = useId();
@@ -22,8 +24,12 @@ export function CommentStageField({ body, onBodyChange, options, target, onTarge
   const [mention, setMention] = useState<Mention | null>(null);
   const [index, setIndex] = useState(0);
   const matches = mention ? options.filter((stage) => stage.name.toLowerCase().includes(mention.query.toLowerCase())) : [];
-  const active = matches[index] ?? matches[0];
-  const activeId = active && `${menuId}-${active.id}`;
+  const selectedIds = new Set(selected.map((stage) => stage.id));
+  const unselected = options.filter((stage) => !selectedIds.has(stage.id));
+  const canAddAll = mention?.query === "" && unselected.length > 0;
+  const entries = [...matches.map((stage) => ({ kind: "stage" as const, stage })), ...(canAddAll ? [{ kind: "all" as const }] : [])];
+  const active = entries[index] ?? entries[0];
+  const activeId = active && (active.kind === "stage" ? `${menuId}-${active.stage.id}` : `${menuId}-all`);
 
   useLayoutEffect(() => {
     if (restoreCaret.current === null) return;
@@ -52,7 +58,16 @@ export function CommentStageField({ body, onBodyChange, options, target, onTarge
     if (!mention) return;
     restoreCaret.current = mention.start;
     onBodyChange(body.slice(0, mention.start) + body.slice(mention.end));
-    onTargetChange(stage.id);
+    onSelect(stage.id);
+    setMention(null);
+    input.current?.focus({ preventScroll: true });
+  }
+
+  function chooseAll() {
+    if (!mention) return;
+    restoreCaret.current = mention.start;
+    onBodyChange(body.slice(0, mention.start) + body.slice(mention.end));
+    onAddAll();
     setMention(null);
     input.current?.focus({ preventScroll: true });
   }
@@ -61,6 +76,14 @@ export function CommentStageField({ body, onBodyChange, options, target, onTarge
     <div className="comment-stage-field" onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget)) setMention(null);
     }}>
+      {selected.length > 0 ? <div className="comment-targets" role="group" aria-label={t("commentStageTargets")}>
+        {selected.map((stage) => <button key={stage.id} type="button" className="comment-target comment-target-remove"
+          data-stage-id={stage.id} aria-label={t("commentStageClearNamed", stage.position + 1, stage.name)}
+          onClick={() => onRemove(stage.id)}>
+          <span>#{stage.position + 1} {stage.name}</span>
+          <X size={13} aria-hidden="true" />
+        </button>)}
+      </div> : null}
       <Field label={t("comment")} hint={options.length ? t("commentStageHint") : undefined}>
         <textarea ref={input} value={body} placeholder={t("writeToPeopleInLater")}
           aria-controls={active ? menuId : undefined} aria-activedescendant={activeId} aria-autocomplete={options.length ? "list" : undefined}
@@ -75,35 +98,42 @@ export function CommentStageField({ body, onBodyChange, options, target, onTarge
           }}
           onClick={() => setMention(null)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || !mention) return;
+            // Safari can report a composing Enter as keyCode 229 without isComposing.
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (!active) {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+              return;
+            }
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
               setMention(null);
-            } else if (active && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            } else if (active && !event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
-              const next = matches.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1);
-              setIndex((next + matches.length) % matches.length);
-            } else if (active && event.key === "Enter") {
+              const next = entries.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1);
+              setIndex((next + entries.length) % entries.length);
+            } else if (active && !event.shiftKey && event.key === "Enter") {
               event.preventDefault();
-              choose(active);
+              if (active.kind === "stage") choose(active.stage);
+              else chooseAll();
             } else if (event.key !== "Shift" && event.key !== "Enter" && event.key.length !== 1 && event.key !== "Backspace" && event.key !== "Delete") {
               setMention(null);
             }
           }} />
       </Field>
       {active ? <div id={menuId} ref={menu} className="comment-stage-options" role="listbox" aria-label={t("commentStageList")}>
-        {matches.map((stage) => <button key={stage.id} id={`${menuId}-${stage.id}`} type="button" role="option"
-          aria-selected={stage.id === active.id} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(stage)}>
+        {matches.map((stage) => <button key={stage.id} id={`${menuId}-${stage.id}`} type="button" role="option" data-stage-id={stage.id}
+          aria-selected={active.kind === "stage" && stage.id === active.stage.id} tabIndex={-1}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => choose(stage)}>
           <span className="tiny">#{stage.position + 1}</span><span>{stage.name}</span>
         </button>)}
-      </div> : null}
-      {target ? <div className="comment-stage-target">
-        <span>{t("commentStageTarget", target.position + 1, target.name)}</span>
-        <button type="button" aria-label={t("commentStageClear")} onClick={() => {
-          onTargetChange(null);
-          input.current?.focus();
-        }}><X size={14} aria-hidden="true" /></button>
+        {canAddAll ? <button id={`${menuId}-all`} type="button" role="option" data-action="all"
+          aria-selected={active.kind === "all"} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={chooseAll}>
+          <span className="tiny" aria-hidden="true">…</span><span>{t("commentStageAllNamed")}</span>
+        </button> : null}
       </div> : null}
     </div>
   );

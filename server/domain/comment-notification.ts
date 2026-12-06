@@ -1,5 +1,5 @@
-import type { CommentNotificationResult, CommentNotificationTarget } from "@shared/types.js";
-import type { CommentRow, DeskStore, TaskRow, TaskStageRow } from "../db.js";
+import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
+import type { CommentRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { commandFailureKind } from "../paseo/explain.js";
@@ -12,15 +12,58 @@ function skipped(reason: SkippedReason): CommentNotificationResult {
   return { status: "skipped", reason };
 }
 
-export async function notifyCommentStage(
-  { store, bridge, engine }: { store: DeskStore; bridge: PaseoBridge; engine: WorkflowEngine },
-  task: TaskRow, stage: TaskStageRow, comment: CommentRow, target: CommentNotificationTarget,
+type DeliveryContext = { store: DeskStore; bridge: PaseoBridge; engine: WorkflowEngine };
+type BoundRun = StageRunRow & { paseo_agent_id: string };
+type BoundStage = { index: number; stage: TaskStageRow; run: BoundRun };
+type ReceiptStatus = CommentNotificationResult | { status: "pending"; phase: "sending" };
+
+export function pendingCommentReceipt(stage: TaskStageRow): CommentNotification {
+  return { stageId: stage.id, stageName: stage.name, stagePosition: stage.position, status: "pending", phase: "checking" };
+}
+
+export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, comment: CommentRow, stages: TaskStageRow[]): Promise<CommentNotification[]> {
+  const receipts = stages.map(pendingCommentReceipt);
+  const groups = new Map<string, BoundStage[]>();
+  const update = (index: number, status: ReceiptStatus) => {
+    const { stageId, stageName, stagePosition } = receipts[index]!;
+    receipts[index] = { stageId, stageName, stagePosition, ...status };
+  };
+  for (const [index, stage] of stages.entries()) {
+    const run = ctx.store.latestBoundStageAgent(task.id, stage.id);
+    if (!run?.paseo_agent_id) {
+      update(index, skipped("no_agent"));
+      continue;
+    }
+    // Distinct workflow runs can reference the same Paseo session. Only that exact endpoint + Agent can share a send.
+    const key = JSON.stringify([run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_agent_id]);
+    const entry = { index, stage, run: { ...run, paseo_agent_id: run.paseo_agent_id } };
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  ctx.store.setCommentNotifications(comment.id, receipts);
+  await Promise.all([...groups.values()].map(async (group) => {
+    const result = await deliverCommentGroup(ctx, task, comment, group, (entries, status) => {
+      for (const entry of entries) update(entry.index, status);
+      ctx.store.setCommentNotifications(comment.id, receipts);
+    });
+    for (const entry of group) {
+      const receipt = receipts[entry.index]!;
+      if (receipt.status === "pending") update(entry.index, result);
+    }
+    ctx.store.setCommentNotifications(comment.id, receipts);
+  }));
+  return receipts;
+}
+
+async function deliverCommentGroup(
+  { store, bridge, engine }: DeliveryContext,
+  task: TaskRow, comment: CommentRow, group: BoundStage[], publish: (entries: BoundStage[], status: ReceiptStatus) => void,
 ): Promise<CommentNotificationResult> {
-  const run = store.latestBoundStageAgent(task.id, stage.id);
-  if (!run?.paseo_agent_id) return skipped("no_agent");
+  const { run } = group[0]!;
   const connection = run.connection_id ? store.getConnection(run.connection_id) : null;
   if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
-  if (engine.hasPendingAgentArchive(run.id)) return skipped("archiving");
+  if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))) return skipped("archiving");
   if (!bridge.isLive(connection.id)) return skipped("offline");
 
   let agent;
@@ -42,25 +85,36 @@ export async function notifyCommentStage(
   // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
   const currentTask = store.getTask(task.id);
   if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
-  const currentStage = store.getTaskStage(stage.id);
-  const latest = store.latestBoundStageAgent(task.id, stage.id);
-  if (!currentStage || currentStage.archived_at !== null || !store.getComment(comment.id)
-    || latest?.id !== run.id || latest.paseo_agent_id !== run.paseo_agent_id || latest.connection_id !== run.connection_id
-    || latest.paseo_endpoint_generation !== run.paseo_endpoint_generation) return skipped("target_changed");
+  if (!store.getComment(comment.id)) return skipped("target_changed");
   if (!sameEndpoint(run, store.getConnection(connection.id))) return skipped("endpoint_changed");
-  if (engine.hasPendingAgentArchive(run.id)) return skipped("archiving");
+  const eligible: BoundStage[] = [];
+  const unbound: BoundStage[] = [];
+  const changed: BoundStage[] = [];
+  for (const entry of group) {
+    const stage = store.getTaskStage(entry.stage.id);
+    const latest = stage?.archived_at === null && store.latestBoundStageAgent(task.id, stage.id);
+    if (latest === null) unbound.push(entry);
+    else if (latest && latest.id === entry.run.id && latest.paseo_agent_id === run.paseo_agent_id && sameEndpoint(latest, connection)) eligible.push(entry);
+    else changed.push(entry);
+  }
+  if (unbound.length) publish(unbound, skipped("no_agent"));
+  if (changed.length) publish(changed, skipped("target_changed"));
+  if (!eligible.length) return skipped("target_changed");
+  const current = currentTask.current_run_id ? store.getStageRun(currentTask.current_run_id) : null;
+  const guardedRun = current && current.paseo_agent_id === run.paseo_agent_id && sameEndpoint(current, connection) ? current : null;
+  if (eligible.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
+    || (guardedRun && engine.hasPendingAgentArchive(guardedRun.id))) return skipped("archiving");
 
   const text = redactSensitiveText(
-    `Folio comment ${comment.id}\nTask: ${task.title} (${task.id})\nStage: ${stage.name}\nComment by: ${comment.actor_name}\n\n${comment.body}`,
+    `Folio comment ${comment.id}\nTask: ${task.title} (${task.id})\nStages: ${eligible.map(({ stage }) => `#${stage.position + 1} ${stage.name}`).join(", ")}\nComment by: ${comment.actor_name}\n\n${comment.body}`,
     bridge.knownSecrets(),
   );
-  const messageId = `comment:${comment.id}`;
+  const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;
   // Keep the send's identity independently of the visible comment (which can be deleted).
   // The host can publish a turn before it acknowledges the request, or after a restart.
-  const guard = currentTask.current_run_id === run.id;
   store.transaction(() => {
-    store.setCommentNotification(comment.id, { ...target, status: "pending", phase: "sending" });
-    if (guard) store.recordCommentTurnDispatch(run, messageId);
+    publish(eligible, { status: "pending", phase: "sending" });
+    if (guardedRun) store.recordCommentTurnDispatch(guardedRun, messageId);
   });
   try {
     await bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation);
@@ -68,7 +122,7 @@ export async function notifyCommentStage(
   } catch (error) {
     // Store only allowlisted reasons, never remote error strings or credentials.
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);
-    if (guard && outcome !== "unknown") store.removeCommentTurnDispatch(run.id, messageId);
+    if (guardedRun && outcome !== "unknown") store.removeCommentTurnDispatch(guardedRun.id, messageId);
     switch (outcome) {
       case "not_sent": return skipped(sameEndpoint(run, store.getConnection(connection.id)) ? "offline" : "endpoint_changed");
       case "rejected": return { status: "failed", reason: "rejected" };

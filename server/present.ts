@@ -273,7 +273,7 @@ export function presentComment(row: CommentRow): CommentDto {
     actorName: row.actor_name,
     body: row.body,
     createdAt: row.created_at,
-    ...(row.notification_json ? { notification: JSON.parse(row.notification_json) } : {}),
+    ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
   };
 }
 

@@ -2487,10 +2487,8 @@ export class DeskStore {
       .get(taskId, submissionId) as CommentRow | undefined) ?? null;
   }
 
-  setCommentNotification(id: string, notification: CommentNotification): string {
-    const json = JSON.stringify(notification);
-    this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(json, id);
-    return json;
+  setCommentNotifications(id: string, notifications: CommentNotification[]): void {
+    this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), id);
   }
 
   recordCommentTurnDispatch(run: StageRunRow, messageId: string): void {
@@ -2511,10 +2509,18 @@ export class DeskStore {
 
   settleInterruptedCommentNotifications(): void {
     // Nothing resumes these requests. A crash before dispatch is not an unknown delivery.
-    this.db.prepare(`UPDATE comments SET notification_json = json_remove(json_set(notification_json,
-      '$.status', CASE json_extract(notification_json, '$.phase') WHEN 'sending' THEN 'unknown' ELSE 'skipped' END,
-      '$.reason', CASE json_extract(notification_json, '$.phase') WHEN 'sending' THEN 'unconfirmed' ELSE 'inspection_failed' END), '$.phase')
-      WHERE json_extract(notification_json, '$.status') = 'pending'`).run();
+    this.transaction(() => {
+      this.db.exec(`UPDATE comments SET notification_json = json_array(json(notification_json))
+        WHERE json_type(notification_json) = 'object'`);
+      this.db.exec(`UPDATE comments SET notification_json = (
+        SELECT json_group_array(json(CASE WHEN json_extract(receipt.value, '$.status') = 'pending' THEN
+          json_remove(json_set(receipt.value,
+            '$.status', CASE json_extract(receipt.value, '$.phase') WHEN 'sending' THEN 'unknown' ELSE 'skipped' END,
+            '$.reason', CASE json_extract(receipt.value, '$.phase') WHEN 'sending' THEN 'unconfirmed' ELSE 'inspection_failed' END), '$.phase')
+          ELSE receipt.value END) ORDER BY receipt.key)
+        FROM json_each(comments.notification_json) AS receipt
+      ) WHERE EXISTS (SELECT 1 FROM json_each(comments.notification_json) WHERE json_extract(value, '$.status') = 'pending')`);
+    });
   }
 
   insertComment(row: CommentRow, notifySubmissionId?: string): void {

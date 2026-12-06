@@ -18,7 +18,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import { newId } from "./crypto.js";
-import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, TaskStageRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
+import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
 import type { AttachmentRow } from "./db.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
@@ -31,7 +31,7 @@ import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/temp
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
-import { notifyCommentStage } from "./domain/comment-notification.js";
+import { notifyCommentStages, pendingCommentReceipt } from "./domain/comment-notification.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
 import {
@@ -214,39 +214,40 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const taskId = c.req.param("id");
     const commentBody = text(body.body, "评论", 1, 20000);
-    const notifyStageId = body.notifyStageId == null ? "" : text(body.notifyStageId, "通知阶段", 0, 120);
-    const submissionId = notifyStageId && body.submissionId != null ? text(body.submissionId, "提交 ID", 1, 120) : undefined;
-    const { task, row, stage, target, replay } = opts.store.transaction(() => {
+    const rawTargets = body.notifyStageIds ?? [];
+    if (body.notifyStageId !== undefined || !Array.isArray(rawTargets) || rawTargets.length > 30) {
+      throw new HttpError(400, "invalid_notify_stage", "通知目标必须是至多 30 个阶段 ID 的列表。", undefined, "Notification targets must be a list of up to 30 stage IDs.");
+    }
+    const notifyStageIds = [...new Set(rawTargets.map((id) => text(id, "通知阶段", 1, 120)))];
+    const submissionId = body.submissionId == null ? undefined : text(body.submissionId, "提交 ID", 1, 120);
+    const { task, row, stages, replay } = opts.store.transaction(() => {
       const task = requireTask(opts.store, taskId);
+      // Replaying a saved submission only reads its receipt, even if a target is no longer writable.
       if (submissionId) {
         const existing = opts.store.getCommentBySubmission(task.id, submissionId);
-        if (existing) return { task, row: existing, stage: null, target: null, replay: true };
+        if (existing) return { task, row: existing, stages: [], replay: true };
       }
-      let stage: TaskStageRow | null = null;
-      if (notifyStageId) {
-        assertTaskNotClosed(task);
-        stage = opts.store.getTaskStage(notifyStageId);
+      assertTaskNotClosed(task);
+      const stages = notifyStageIds.map((id) => {
+        const stage = opts.store.getTaskStage(id);
         if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || stage.archived_at !== null) {
           throw new HttpError(400, "invalid_notify_stage", "请选择本任务的 Agent 阶段。", undefined, "Select an Agent stage on this task.");
         }
-      }
-      const target = stage && { stageId: stage.id, stageName: stage.name, stagePosition: stage.position };
+        return stage;
+      });
       const row: CommentRow = {
         id: newId("cmt"), task_id: task.id, stage_run_id: null, actor_type: "human", actor_name: actor.name,
         body: commentBody, created_at: new Date().toISOString(),
         // Reserve the submission before any network call. An interrupted process must not retry it.
-        notification_json: target ? JSON.stringify({ ...target, status: "pending", phase: "checking" }) : null,
+        notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
       };
       opts.store.insertComment(row, submissionId);
-      return { task, row, stage, target, replay: false };
+      return { task, row, stages, replay: false };
     });
     if (replay) return c.json({ comment: presentComment(row) }, 200);
     publishComment(row);
-    if (stage && target) {
-      const result = await notifyCommentStage(opts, task, stage, row, target);
-      row.notification_json = opts.store.setCommentNotification(row.id, { ...target, ...result });
-    }
-    return c.json({ comment: presentComment(row) }, 201);
+    const notifications = stages.length ? await notifyCommentStages(opts, task, row, stages) : undefined;
+    return c.json({ comment: { ...presentComment(row), ...(notifications && { notifications }) } }, 201);
   });
 
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {

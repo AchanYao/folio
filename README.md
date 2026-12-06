@@ -271,7 +271,9 @@ After editing a template, use 「迁移模板版本」 in a single task's workfl
 
 In 「活动与评论」, comments and workflow history display Markdown, including pipe tables. Wide tables scroll within the comment or workflow entry. Editing a comment still shows the original text. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
 
-In a new comment, type `@` and select one Agent stage to notify. Folio saves the comment and tries once to reach the latest Agent bound to that stage, without requesting an interruption. A turn started by the notification does not resume a workflow waiting for delivery. Plain comments do not notify anyone. The receipt distinguishes checking or sending from the final outcome: accepted by the host, not sent, or unconfirmed. Folio does not retry or reopen archived sessions.
+Comments appear as a conversation, with the newest messages at the bottom. Press Enter to post or Shift+Enter for a new line. Type `@` to select one or more previously run Agent stages, or select all eligible stages. Remove a stage's tag to exclude it. Folio saves the comment first and attempts one non-interrupting send to each distinct latest Agent. Receipts under the comment report each stage's outcome, not whether the Agent has read it. Plain comments notify no one. Folio does not retry, reopen archived sessions, or resume a workflow waiting for delivery just because a comment started a turn.
+
+Posting successfully from the workflow-only filter switches to **All** so the new comment and its receipts are visible. If posting fails, Folio keeps the filter and draft.
 
 Workflow templates can independently archive each stage's Paseo Agent after successful delivery and archive the task's dedicated Paseo Workspaces when the workflow completes. Both are off by default; bound tasks keep their snapshot settings. Workspace archival also archives its Agents and terminals, and Paseo removes managed worktree directories. Folio skips archival if it detects shared use or cannot confirm ownership or complete the sharing check against Paseo's public Agent directory (for example, if the directory exceeds the single-response limit of 200).
 
@@ -297,7 +299,7 @@ The older attach-and-dispatch path, for a task with no workflow:
    If a workflow has since started, a late result goes into dispatch history without changing the task status.
 5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
-Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. You can still add a follow-up comment. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
+Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. The comment feed is read-only. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
 
 ## How agents report
 

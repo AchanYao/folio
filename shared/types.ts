@@ -580,7 +580,7 @@ export type CommentDto = {
   actorName: string;
   body: string;
   createdAt: string;
-  notification?: CommentNotification;
+  notifications?: CommentNotification[];
 };
 
 export type AttachmentDto = {
