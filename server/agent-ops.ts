@@ -8,6 +8,7 @@ import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import { publishComment } from "./events/bus.js";
 import {
   presentArtifact,
@@ -181,11 +182,12 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
   const commentRows = store.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
+  const stages = store.listTaskStages(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   const context = {
     task: presentTask(task),
-    stages: store.listTaskStages(taskId).map(presentTaskStage),
+    stages: stages.map(presentTaskStage),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
@@ -218,9 +220,10 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     },
   };
   if (full) {
-    if (linkedFrom && !linkedFrom.allowEvidence) return context;
+    const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.listArchivedTaskStages(taskId)], new Date());
+    if (linkedFrom && !linkedFrom.allowEvidence) return { ...context, costSummary };
     const evidences = listEvidence(store, taskId);
-    return { ...context, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
+    return { ...context, costSummary, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
   }
   const current = runRows.find(({ id }) => id === task.current_run_id);
   const currentRun = current ? { id: current.id, status: current.status, taskStageId: current.task_stage_id } : null;

@@ -44,7 +44,7 @@ it("exports only the committed portable definition and imports it into a second 
     { ...baseStage, name: "开发", kind: "agent", promptTemplate: "开发提示词原文", allowAgentEditTask: true, autoAdvance: false, isolateWorkspace: true, modelCandidates: [
       { provider: "codex/model-a", modeId: "plan", thinkingOptionId: "high" },
       { provider: "omp/viate/model-b", modeId: "edit", thinkingOptionId: "low" },
-    ], connectionId: host.id, cwd: "/source-private/repo" },
+    ], connectionId: host.id, cwd: "/source-private/repo", timeoutSeconds: 127, timeoutEscalation: "inbox_and_notify" },
     { ...baseStage, name: "相对等候", kind: "delay", position: 1, delaySeconds: 127 },
     { ...baseStage, name: "绝对等候", kind: "delay", position: 2, waitUntil: "2035-01-02T03:04:05.000Z" },
     { ...baseStage, name: "每天等候", kind: "delay", position: 3, waitUntilTime: "09:30", waitTimezone: "America/New_York" },

@@ -237,6 +237,30 @@ describe("workflow engine", () => {
     expect(await context.json()).toMatchObject({ handoff: { fromProvider: "omp/viate/grok-4.7", toProvider: "omp/cursor/grok-4.7", reason: "quota exceeded", lastMessage: "中断" } });
   });
 
+  it.each([false, true])("keeps session usage correctly through failover (respawn: %s)", async (respawn) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    session.failSwitch = respawn;
+    const desk = await bootFlow(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7", "omp/cursor/grok-4.7"]);
+    const reported = (inputTokens: number, used: number, totalCostUsd: number | null) => ({
+      inputTokens, cachedInputTokens: null, outputTokens: null, totalCostUsd, contextWindowUsedTokens: used, contextWindowMaxTokens: 100,
+    });
+    session.releaseWait({ status: "error", error: "quota exceeded", lastMessage: null, lastUsage: reported(50, 75, 0), usageUpdatedAt: "2026-12-01T10:00:00.000Z" });
+    await until(async () => (await load(desk, auth, taskId)).runs[0]?.candidateIndex === 1);
+    const currentAgentId = session.creates.at(-1)?.agentId;
+    session.agents = session.agents.map((agent) => agent.id === currentAgentId ? { ...agent,
+      updatedAt: "2026-12-01T11:00:00.000Z", lastUsage: reported(respawn ? 17 : 61, 20, respawn ? null : 0),
+    } : agent);
+    session.emitAgents();
+    const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+    expect(await response.json()).toMatchObject({
+      costSummary: { inputTokens: respawn ? 67 : 61, totalCostUsd: 0, outputTokens: null, contextWindow: { usedTokens: 20, ratio: 0.2 } },
+      runs: [{ usage: { inputTokens: respawn ? 67 : 61, totalCostUsd: 0 }, candidateIndex: 1 }],
+    });
+  });
+
   it("respawns across providers, revokes the old run token, and does not switch in place", async () => {
     const session = new FakeSession();
     session.holdWaits = true;

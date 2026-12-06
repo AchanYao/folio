@@ -1,7 +1,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SaxesParser } from "saxes";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
@@ -105,25 +105,35 @@ describe("task history and stage context", () => {
     expect(filled.payload.links[0]).not.toHaveProperty("peerAttachments");
     const mcpStage = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
     expect(toolJson(mcpStage.body)).toEqual(filled.payload);
-    const mcpFull = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "full" } });
-    const restFull = await agentJson(desk, token, "GET", `${path}?mode=full`);
-    const full = await restFull.json();
-    expect(toolJson(mcpFull.body)).toEqual(full);
-    expect(full).toMatchObject({ commentsMeta: { total: 100, shown: 20 }, runsMeta: { total: 61, shown: 20 } });
+    // Both full responses include time spent in the active run as of the read.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const mcpFull = await rpc(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "full" } });
+      const restFull = await agentJson(desk, token, "GET", `${path}?mode=full`);
+      const full = await restFull.json();
+      expect(toolJson(mcpFull.body)).toEqual(full);
+      expect(full).toMatchObject({ commentsMeta: { total: 100, shown: 20 }, runsMeta: { total: 61, shown: 20 } });
+      expect(full.costSummary).toMatchObject({ inputTokens: null });
+    } finally { vi.useRealTimers(); }
     const defaultResponse = await agentJson(desk, token, "GET", path);
     const defaultText = await defaultResponse.text();
     expect(Buffer.byteLength(defaultText)).toBeLessThanOrEqual(48 * 1024);
-    expect(JSON.parse(defaultText)).toMatchObject({ contextMeta: { mode: "default", truncated: true } });
+    const bounded = JSON.parse(defaultText);
+    expect(bounded).toMatchObject({ contextMeta: { mode: "default", truncated: true } });
+    expect(bounded).not.toHaveProperty("costSummary");
     const comment = await rpc(desk, token, "tools/call", { name: "get_task_comments", arguments: { commentId: "cmt_load_0" } });
     const run = await rpc(desk, token, "tools/call", { name: "get_stage_runs", arguments: { runId: "run_load_0" } });
     const peer = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId } });
     expect(toolJson(comment.body)).toMatchObject({ comment: { body: history } });
     expect(toolJson(run.body)).toMatchObject({ run: { deliverySummary: history, error: history } });
     expect(toolJson(peer.body)).toMatchObject({ task: { id: peerId }, attachmentsMeta: { total: 75, shown: 50, omitted: 25, hasMore: true } });
-    const peerFull = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId, mode: "full" } });
-    expect(toolJson(peerFull.body)).toMatchObject({ task: { id: peerId }, attachments: expect.arrayContaining([expect.objectContaining({ id: "att_peer_74" })]) });
-    const restPeerFull = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/linked/${peerId}?mode=full`);
-    expect(await restPeerFull.json()).toEqual(toolJson(peerFull.body));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const peerFull = await rpc(desk, token, "tools/call", { name: "get_linked_task", arguments: { linkedTaskId: peerId, mode: "full" } });
+      expect(toolJson(peerFull.body)).toMatchObject({ task: { id: peerId }, attachments: expect.arrayContaining([expect.objectContaining({ id: "att_peer_74" })]) });
+      const restPeerFull = await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/linked/${peerId}?mode=full`);
+      expect(await restPeerFull.json()).toEqual(toolJson(peerFull.body));
+    } finally { vi.useRealTimers(); }
     const peerRun = await agentJson(desk, await issue(desk, auth, "管理员"), "GET", `/api/agent/v1/tasks/${peerId}/runs/run_peer_long`);
     expect(await peerRun.json()).toMatchObject({ run: { deliverySummary: delivery } });
   });
@@ -277,9 +287,12 @@ describe("task history and stage context", () => {
       }
     }
     const { tool, ...fullArgs } = extreme.readMore.full;
-    const continued = toolJson((await call(runToken, tool, fullArgs)).body);
-    expect(continued).toMatchObject({ task: { description, acceptanceCriteria }, stages: stages.map(({ id }, index) => ({ id, promptTemplate: prompts[index] })) });
-    expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(continued);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const continued = toolJson((await call(runToken, tool, fullArgs)).body);
+      expect(continued).toMatchObject({ task: { description, acceptanceCriteria }, stages: stages.map(({ id }, index) => ({ id, promptTemplate: prompts[index] })) });
+      expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(continued);
+    } finally { vi.useRealTimers(); }
     expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({ task: { description, acceptanceCriteria }, currentStage: { promptTemplate: prompt } });
     expect(JSON.parse(await read(admin, ""))).toMatchObject({ task: { description, acceptanceCriteria } });
     desk.store.revokeRunTokens(currentRun.id, timestamp);
@@ -301,9 +314,10 @@ describe("task history and stage context", () => {
     const admin = await issue(desk, auth, "管理员");
     const path = `/api/agent/v1/tasks/${taskId}/context`;
     const packed = await (await agentJson(desk, admin, "GET", path)).json();
-    const { evidences, acceptanceChecklist, ...full } = await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json();
+    const { evidences, acceptanceChecklist, costSummary, ...full } = await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json();
     expect(evidences).toEqual([]);
     expect(acceptanceChecklist).toMatchObject([{ text: "人能验收", checked: false }]);
+    expect(costSummary).toMatchObject({ inputTokens: null });
     expect(packed).not.toHaveProperty("evidences");
     expect(packed).not.toHaveProperty("acceptanceChecklist");
     expect(packed).toMatchObject({

@@ -141,6 +141,8 @@ function body(): {
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "delivered",
     createdAt,
     updatedAt: createdAt,
@@ -173,6 +175,10 @@ function body(): {
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
     paseoWorkspaceId: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,
@@ -639,6 +645,8 @@ function templateFixture(): WorkflowTemplateDto {
       waitTimezone: null,
       defaultRejectPosition: null,
       allowAgentEditTask: false,
+      timeoutSeconds: null,
+      timeoutEscalation: null,
       createdAt,
       updatedAt: createdAt,
     };

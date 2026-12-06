@@ -7,8 +7,9 @@ import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow, TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import { dispatchTask } from "./domain/dispatch.js";
-import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
+import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
@@ -741,6 +742,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const store = opts.store;
   const task = requireTask(store, id);
   const stages = store.listTaskStages(id);
+  const archivedStages = store.listArchivedTaskStages(id);
   const runs = store.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
   const artifacts = store.listArtifacts(id);
@@ -751,6 +753,8 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   });
   return {
     task: presentTask(task),
+    costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
+    ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
@@ -762,7 +766,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
-    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
+    archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),

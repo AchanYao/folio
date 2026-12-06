@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { DeskStore, DispatchRow, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
-import { closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, UNRECONCILED_SPAWN_KIND } from "./workflow.js";
+import { closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND } from "./workflow.js";
 import { isTaskClosed } from "./task-closure.js";
 
 type InboxReason = InboxItemDto["reason"];
@@ -72,6 +72,7 @@ const RANK: Record<InboxReason, number> = {
   execution_error: 1,
   needs_check: 2,
   awaiting_delivery: 2,
+  stage_timeout: 2,
   awaiting_review: 3,
 };
 const RISK_RANK: Record<InboxRejectRiskDto["level"], number> = { none: 0, soft_limit: 1, hard_limit: 2 };
@@ -84,6 +85,7 @@ type InboxCore = {
   reason: InboxReason;
   detail: LocalizedDetail;
   updatedAt: string;
+  timeout?: InboxItemDto["timeout"];
 };
 
 export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItemDto[] {
@@ -117,11 +119,24 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
         }
         : PASEO_UNREACHABLE_DETAIL));
     }
-    if (!unreachable && (dispatches.some((row) => row.state === "permission") || task.workflow_state === "blocked")) {
+    const permission = !unreachable && (dispatches.some((row) => row.state === "permission") || task.workflow_state === "blocked"
+      || (currentRun?.status === "running" && observedPermissions(store, currentRun).length > 0));
+    if (permission) {
       candidates.push(item(task, "permission", {
         "zh-CN": "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。",
         en: "A Paseo permission or turn needs a human to handle it in Paseo; Folio will not approve on your behalf.",
       }));
+    }
+    if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"
+      && currentRun.status === "running" && currentRun.auto_reject_parked !== 1 && currentRun.timeout_escalated_at
+      && currentRun.task_stage_id === task.current_stage_id) {
+      const stage = store.getActiveTaskStage(currentRun.task_stage_id);
+      candidates.push({ ...item(task, "stage_timeout", {
+        "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
+        en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
+      }), timeout: {
+        runId: currentRun.id, escalatedAt: currentRun.timeout_escalated_at, mode: stage?.timeout_escalation ?? "inbox",
+      } });
     }
     if (!unreachable && task.workflow_state !== "failed" && task.workflow_state !== "blocked" && task.status === "blocked") {
       candidates.push(item(task, "blocked", { "zh-CN": "任务受阻。", en: "The task is blocked." }));
@@ -235,6 +250,7 @@ function enrich(
     projectName: chosen.projectName,
     status: chosen.status,
     reason: chosen.reason,
+    ...(chosen.timeout ? { timeout: chosen.timeout } : {}),
     updatedAt: chosen.updatedAt,
     detail: language === undefined ? detail["zh-CN"] : detail[language],
     ...(language === undefined ? {} : { detailByLanguage: detail }),
@@ -269,6 +285,7 @@ function waitingStart(
   const runUpdate = run?.updated_at ?? task.updated_at;
   switch (reason) {
     case "paseo_unreachable": return run?.paseo_unreachable_at ?? runUpdate;
+    case "stage_timeout": return run?.timeout_escalated_at ?? runUpdate;
     case "upstream_closed": {
       let earliest = task.updated_at;
       let earliestMs = Infinity;

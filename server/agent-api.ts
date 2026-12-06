@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import type { TaskStatus } from "@shared/types.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import type { DeskAgentActor, FolioActor, FolioVariables } from "./actors.js";
 import {
   approveTaskStage,
@@ -532,17 +533,21 @@ function taskDetail(store: DeskStore, id: string) {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   const evidences = listEvidence(store, id);
+  const stages = store.listTaskStages(id);
+  const archivedStages = store.listArchivedTaskStages(id);
+  const runs = store.listStageRuns(id);
   return {
     task: presentTask(task),
     evidences,
     acceptanceChecklist: buildChecklist(store, task, evidences),
+    costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     artifacts: store.listArtifacts(id).map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
-    stages: store.listTaskStages(id).map(presentTaskStage),
-    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
-    runs: store.listStageRuns(id).map(presentStageRun),
+    stages: stages.map(presentTaskStage),
+    archivedStages: archivedStages.map(presentTaskStage),
+    runs: runs.map(presentStageRun),
     comments: store.listComments(id).map(presentComment),
     attachments: store.listAttachments(id).map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),

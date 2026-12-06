@@ -2,7 +2,18 @@ import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
-import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
+import {
+  FOLIO_LANGUAGE_HEADER,
+  MAX_JSON_BYTES,
+  normalizeStageModels,
+  STAGE_TIMEOUT_MAX_SECONDS,
+  STAGE_TIMEOUT_MIN_SECONDS,
+  type LinkStageDto,
+  type ModelCandidate,
+  type StageKind,
+  type TaskLinkDto,
+  type TimeoutEscalationMode,
+} from "@shared/types.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
@@ -404,8 +415,30 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const targetStageId = body.targetStageId === undefined || body.targetStageId === null || body.targetStageId === ""
       ? c.req.param("stageId")
       : text(body.targetStageId, "打回阶段", 1, 80);
+    const candidateIndex = candidateIndexOf(body.candidateIndex);
+    if (candidateIndex !== undefined) {
+      const current = opts.store.getActiveTaskStage(c.req.param("stageId"));
+      if (targetStageId !== c.req.param("stageId") || current?.kind !== "agent") {
+        throw new HttpError(400, "bad_field", "只有重派当前 Agent 阶段才能指定候选模型序号。");
+      }
+    }
     const reason = text(body.reason, "打回原因", 1, 4000);
-    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId, expectedUnreconciled });
+    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, {
+      reason, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
+    });
+    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+  });
+
+  app.post("/api/tasks/:id/stages/:stageId/timeout/snooze", async (c) => {
+    const actor = human(c);
+    const body = await readJson(c);
+    const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
+    const expectedRunId = text(body.expectedRunId, "运行", 1, 80);
+    const extendSeconds = extendSecondsOf(body.extendSeconds);
+    await opts.engine.snoozeTimeout(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, {
+      expectedRunId, ...(extendSeconds === undefined ? {} : { extendSeconds }),
+    });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
@@ -575,7 +608,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints"]);
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints", "timeoutSeconds", "timeoutEscalation"]);
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
         throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
       }
@@ -631,6 +664,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
     const position = record.position === undefined ? index : positionOf(record.position);
     if (kind === "delay") assertDelayHasNoExecutionConfig(record);
     const timers = timerConfigOf(kind, record);
+    const timeout = timeoutPolicyOf(kind, record);
     if (kind === "delay" && record.autoAdvance === false) {
       throw new HttpError(400, "bad_field", "定时阶段不能关闭自动推进。");
     }
@@ -663,6 +697,8 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       auto_advance: kind === "delay" ? 1 : autoAdvanceOf(record.autoAdvance),
       default_reject_position: defaultRejectPositionOf(record.defaultRejectPosition),
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
+      timeout_seconds: timeout.timeout_seconds,
+      timeout_escalation: timeout.timeout_escalation,
     };
   });
   const positions = stages.map((stage) => stage.position).sort((left, right) => left - right);
@@ -836,6 +872,47 @@ function timerConfigOf(kind: StageKind, record: Record<string, unknown>): {
 function delaySecondsOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_DELAY_SECONDS) {
     throw new HttpError(400, "bad_field", "相对延时必须是 1 到 365 天的整数秒。");
+  }
+  return value;
+}
+
+function timeoutPolicyOf(kind: StageKind, record: Record<string, unknown>): {
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
+} {
+  const seconds = record.timeoutSeconds;
+  const rawMode = record.timeoutEscalation;
+  if (seconds === undefined || seconds === null) {
+    if (rawMode !== undefined && rawMode !== null) {
+      throw new HttpError(400, "bad_field", "配置超时升级提醒方式前请先设置超时秒数。");
+    }
+    return { timeout_seconds: null, timeout_escalation: null };
+  }
+  if (kind !== "agent") {
+    throw new HttpError(400, "bad_field", "只有 Agent 阶段可以配置超时升级。");
+  }
+  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+    throw new HttpError(400, "bad_field", "超时秒数必须是 60 到 30 天的整数。");
+  }
+  const mode = rawMode ?? "inbox";
+  if (mode !== "inbox" && mode !== "inbox_and_notify") {
+    throw new HttpError(400, "bad_field", "超时升级提醒方式只能是 inbox 或 inbox_and_notify。");
+  }
+  return { timeout_seconds: seconds, timeout_escalation: mode };
+}
+
+function candidateIndexOf(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "bad_field", "候选模型序号必须是从 0 开始的整数。");
+  }
+  return value;
+}
+
+function extendSecondsOf(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < STAGE_TIMEOUT_MIN_SECONDS || value > STAGE_TIMEOUT_MAX_SECONDS) {
+    throw new HttpError(400, "bad_field", "延后秒数必须是 60 到 30 天的整数。");
   }
   return value;
 }

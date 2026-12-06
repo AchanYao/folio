@@ -392,6 +392,8 @@ const STAGE_ITEM: JsonField = {
     waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
     waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
     waitTimezone: { type: "string", description: "IANA 时区，默认 Asia/Shanghai" },
+    timeoutSeconds: { type: ["number", "null"], description: "Agent 阶段超时升级阈值，60 到 2592000 的整数秒；省略或 null 表示不启用" },
+    timeoutEscalation: { type: ["string", "null"], description: "超时升级提醒方式：inbox 或 inbox_and_notify；配置阈值后省略默认 inbox，null 表示不配置" },
   },
 };
 

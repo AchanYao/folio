@@ -75,3 +75,13 @@ The two options are independent and off by default. Archival runs after delivery
 3. Choose **确认导入并保存** (Confirm import and save) to create a new template. An existing template with the same name is not overwritten. Cancelling saves nothing, and importing never changes tasks or starts a workflow. Select the imported template when creating a task; the task takes its snapshot when you start the workflow.
 
 The 1 MiB limit applies to the exchange JSON, not the local settings added during review. Only `folio.workflow-template` version 1 is supported. Cross-version compatibility is not guaranteed.
+
+## Reminders for long-running Agent stages
+
+In an Agent stage's advanced settings, leave the time limit empty to disable it, or set a limit from 1 minute to 30 days. The policy is copied when the task starts its workflow. Use template migration to apply a changed policy to a task that already has a workflow snapshot.
+
+Folio starts the timeout clock when the run first enters **Running**, not while it is queued or waiting for the initial Agent to start. An overdue run appears in the inbox and in task detail. It keeps running with the same token; Folio does not restart, cancel, or approve it. A disconnected host or pending Paseo permission takes precedence. Open the workspace in Paseo, choose **Keep waiting** to defer the reminder by one interval, or explicitly send the stage back. When restarting the current Agent stage, you can select a configured model candidate. Browser notifications require an open Folio page, the template's notification option, and your opt-in; the inbox still works without them.
+
+Task detail reports token usage, cost, and context only as supplied by Paseo. Unreported cost, a reported `$0.00`, and a positive charge below display precision (`<$0.0001`) are distinct. Coverage counts indicate partial data; cumulative Agent runtime excludes separate human and delay stages, while total workflow time includes them.
+
+Usage includes human messages sent in Paseo while the Agent session is bound to the current run. Folio subtracts the pre-reuse baseline so previous usage is not counted twice. An older or partial refresh cannot lower a cumulative baseline already reported for that session. Recording session usage does not accept a turn's output or advance the workflow.

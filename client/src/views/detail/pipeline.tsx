@@ -6,7 +6,7 @@ import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
+import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
 import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
 
 export function Pipeline({
@@ -129,8 +129,31 @@ function number(value: number) { return String(value).padStart(2, "0"); }
 function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
+  const usage = run.usage;
+  const token = (value: number | null) => value === null ? t("notReported") : formatTokenCount(value);
+  const contextRatio = usage && usage.contextWindowUsedTokens !== null && usage.contextWindowMaxTokens
+    ? usage.contextWindowUsedTokens / usage.contextWindowMaxTokens : null;
   return <div className="run-info">
     <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button>}</span></div>
+    {usage ? (
+      <div className="kv run-usage">
+        <span>{t("usageTokenTitle")}</span>
+        <span className="break">{t("runUsageLine", token(usage.inputTokens), token(usage.cachedInputTokens), token(usage.outputTokens))}</span>
+        <span>{t("usageCost")}</span>
+        <span className="mono">{usage.totalCostUsd === null ? t("usageCostUnavailable") : formatUsd(usage.totalCostUsd)}</span>
+        {usage.contextWindowUsedTokens !== null ? <>
+          <span>{t("usageContextWindow")}</span>
+          <span className="mono">
+            {formatTokenCount(usage.contextWindowUsedTokens)}
+            {usage.contextWindowMaxTokens === null ? "" : ` / ${formatTokenCount(usage.contextWindowMaxTokens)}`}
+            {contextRatio === null || !Number.isFinite(contextRatio) ? "" : ` (${formatPercent(contextRatio)})`}
+          </span>
+        </> : null}
+      </div>
+    ) : null}
+    <p>{t("runElapsed", formatDuration(elapsedMs(run.startedAt, run.finishedAt)))}</p>
+    {run.timeoutEscalationCount > 0 ? <p>{t("runTimeoutCount", run.timeoutEscalationCount)}</p> : null}
+    {run.timeoutSnoozedUntil ? <p>{t("runTimeoutSnoozedUntil", formatWhen(run.timeoutSnoozedUntil, language))}</p> : null}
     {run.wakeAt && <p>{t("scheduledWakeTime", formatWhen(run.wakeAt, language), formatWhen(run.wakeAt, language, "absolute"))}</p>}
     {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
     {[...new Set([run.deliverySummary, run.lastMessage, errorShownAbove ? null : run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}

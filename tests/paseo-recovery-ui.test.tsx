@@ -657,6 +657,8 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "active",
     createdAt,
     updatedAt: createdAt,
@@ -689,6 +691,10 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
     paseoWorkspaceId: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,

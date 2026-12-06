@@ -1,6 +1,6 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
-import type { NormalizedAgent, RunStatus } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
 import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
@@ -88,6 +88,8 @@ export type WaitReceipt = {
   lastMessage: string | null;
   turnId?: string | null;
   finalActivity?: FinalActivity | null;
+  lastUsage?: AgentUsageDto;
+  usageUpdatedAt?: string;
 };
 
 export type CreateAgentOptions = {
@@ -838,5 +840,6 @@ export function finishFromWait(result: {
     lastMessage: result.lastMessage,
     ...(turnId ? { turnId } : {}),
     ...(finalActivity ? { finalActivity } : {}),
+    ...(finalAgent?.lastUsage ? { lastUsage: finalAgent.lastUsage, usageUpdatedAt: finalAgent.updatedAt } : {}),
   };
 }

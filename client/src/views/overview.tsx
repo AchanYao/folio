@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
+import { enableNotifications, notificationPermission, notificationsEnabled, type NotificationPermissionState } from "@/lib/notifications";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 
 const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
@@ -25,6 +26,7 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   execution_error: "continueInPaseoOrApprove",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
   upstream_closed: "resolveClosedDependency",
+  stage_timeout: "stageTimeoutNext",
 };
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
@@ -65,6 +67,9 @@ export function Overview({
   const [editing, setEditing] = useState<ProjectDto | null>(null);
   const [deleting, setDeleting] = useState<ProjectDto | null>(null);
   const [restoreEditor, setRestoreEditor] = useState<ProjectDto | null>(null);
+  const [permission, setPermission] = useState<NotificationPermissionState>(notificationPermission);
+  const [notifyEnabled, setNotifyEnabled] = useState(notificationsEnabled);
+  const [notifyBusy, setNotifyBusy] = useState(false);
   const editingOpen = editing !== null;
   useEffect(() => {
     if (!editingOpen) return;
@@ -84,6 +89,17 @@ export function Overview({
     return (Number.isNaN(first) ? Infinity : first) - (Number.isNaN(second) ? Infinity : second) || 0;
   }) : sort === "impact" ? [...inbox].sort((a, b) => b.blockedDependentsCount - a.blockedDependentsCount) : inbox;
   const now = Date.now();
+  const notifyOffered = inbox.some((item) => item.reason === "stage_timeout" && item.timeout?.mode === "inbox_and_notify");
+  async function askForNotifications() {
+    if (notifyBusy) return;
+    setNotifyBusy(true);
+    try {
+      setPermission(await enableNotifications());
+      setNotifyEnabled(notificationsEnabled());
+    } finally {
+      setNotifyBusy(false);
+    }
+  }
   return (
     <div className="stack page-wrap">
       {onboarding ? (
@@ -110,6 +126,12 @@ export function Overview({
                 <button key={value} type="button" aria-pressed={sort === value} onClick={() => setSort(value)}>{t(inboxSorts[value])}</button>
               ))}
             </div>
+          ) : null}
+          {notifyOffered && notifyEnabled && permission === "granted" ? <span className="tiny">{t("notificationsEnabled")}</span> : notifyOffered && permission !== "unsupported" ? (
+            <Button type="button" variant="outline" size="sm" disabled={notifyBusy || permission === "denied"}
+              title={t("notificationsHelp")} onClick={() => void askForNotifications()}>
+              {permission === "denied" ? t("notificationsBlocked") : t("notificationsEnable")}
+            </Button>
           ) : null}
         </header>
         {inbox.length === 0 ? (

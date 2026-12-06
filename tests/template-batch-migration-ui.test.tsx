@@ -294,6 +294,7 @@ function templateFixture(): WorkflowTemplateDto {
     id, templateId: "tpl_1", position, name, kind: "human_only", promptTemplate: "", connectionId: null, cwd: null,
     provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: false, autoAdvance: false,
     delaySeconds: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
+    timeoutSeconds: null, timeoutEscalation: null,
     allowAgentEditTask: false, createdAt, updatedAt: createdAt,
   });
   return {

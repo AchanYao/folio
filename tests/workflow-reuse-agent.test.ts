@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/types.js";
+import { finishFromWait } from "../server/paseo/official.js";
 import { authed, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
@@ -165,6 +166,64 @@ it.each([false, true])("uses the dispatch-time count for a reused Agent (reset d
   const important = "[IMPORTANT — REJECT THRESHOLD REACHED]";
   if (reset) expect(text).not.toContain(important);
   else expect(text).toContain(`${important}\nThis task has been sent back 1 times (guidance threshold: 1; hard limit: 2).`);
+});
+
+it.each([false, true])("keeps costs from the same Agent without charging its baseline twice (refresh omits usage: %s)", async (missingRefreshUsage) => {
+  const f = await setup();
+  const snapshot = (inputTokens: number, used: number, at: string) => {
+    f.remote({ lastUsage: { inputTokens, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
+      contextWindowUsedTokens: used, contextWindowMaxTokens: 100 }, updatedAt: at });
+    f.session.emitAgents();
+  };
+  snapshot(24, 80, "2026-12-01T10:00:00.000Z");
+  if (missingRefreshUsage) f.remote({ lastUsage: null });
+  await f.reject();
+  expect(f.current().paseo_agent_id).toBe(f.agentId);
+  snapshot(41, 15, "2026-12-01T11:00:00.000Z");
+  const context = await f.call("get_task_context", { mode: "full" });
+  expect(context.runs).toEqual([
+    expect.objectContaining({ id: f.first.id, usage: expect.objectContaining({ inputTokens: 24, totalCostUsd: 0 }) }),
+    expect.objectContaining({ id: f.current().id, usage: expect.objectContaining({ inputTokens: 17, totalCostUsd: 0 }) }),
+  ]);
+  expect(context.costSummary).toMatchObject({ inputTokens: 41, totalCostUsd: 0, outputTokens: null,
+    contextWindow: { usedTokens: 15, ratio: 0.15 }, rejects: { totalRejects: 1 },
+    usageCoverage: { totalAgentRuns: 2, reportedTokenRuns: 2, reportedCostRuns: 2 } });
+  expect(await f.call("get_task_context", { mode: "stage" })).not.toHaveProperty("costSummary");
+  const response = await f.request(`/tasks/${f.id}`, "GET");
+  expect((await response.json()).costSummary).toMatchObject({ inputTokens: 41, totalCostUsd: 0 });
+});
+
+it.each(["stale", "newer", "newer partial"] as const)("keeps the previous run's recorded counters when choosing a %s reuse baseline", async (refresh) => {
+  const f = await setup();
+  const usage = { inputTokens: 24, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
+    contextWindowUsedTokens: 12, contextWindowMaxTokens: 100 };
+  f.remote({ updatedAt: "2026-01-01T18:35:01Z", lastUsage: usage });
+  f.session.emitAgents();
+  f.session.releaseWait(finishFromWait({ status: "idle", error: null, lastMessage: null, final: {
+    id: f.agentId, status: "idle", updatedAt: "2026-01-01T18:35:03Z", lastUsage: { ...usage, inputTokens: 41, totalCostUsd: 0.25 },
+  } }));
+  await expect.poll(() => f.current().status).toBe("awaiting_delivery");
+  const before = await (await f.request(`/tasks/${f.id}`, "GET")).json();
+  expect(before.costSummary).toMatchObject({ inputTokens: 41, totalCostUsd: 0.25 });
+
+  // The new inspect can lag the wait final; newer pre-bind usage, if reported, is not part of either run.
+  const priorTokens = refresh === "stale" ? 41 : 45;
+  const priorCost = refresh === "newer" ? 0.375 : 0.25;
+  f.remote({ updatedAt: refresh === "stale" ? "2026-01-01T18:35:02Z" : "2026-01-01T18:35:04Z",
+    lastUsage: { ...usage, inputTokens: refresh === "stale" ? 24 : 45, totalCostUsd: refresh === "newer partial" ? null : refresh === "newer" ? 0.375 : 0 } });
+  await f.reject();
+  const second = f.current();
+  expect(second.paseo_agent_id).toBe(f.agentId);
+  f.remote({ updatedAt: "2026-01-01T18:35:05Z", lastUsage: { ...usage, inputTokens: 50, totalCostUsd: 0.5, contextWindowUsedTokens: 9 } });
+  f.session.emitAgents();
+
+  const detail = await (await f.request(`/tasks/${f.id}`, "GET")).json();
+  expect(detail.runs).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: f.first.id, usage: expect.objectContaining({ inputTokens: 41, totalCostUsd: 0.25 }) }),
+    expect.objectContaining({ id: second.id, usage: expect.objectContaining({ inputTokens: 50 - priorTokens, totalCostUsd: 0.5 - priorCost }) }),
+  ]));
+  expect(detail.costSummary).toMatchObject({ inputTokens: 41 + 50 - priorTokens, totalCostUsd: 0.25 + 0.5 - priorCost,
+    outputTokens: null, contextWindow: { usedTokens: 9 } });
 });
 
 it.each(["idle", "closed", "error", "running", "initializing"] as const)("refreshes and delivers to the same %s Agent with its original token", async (status) => {
@@ -693,6 +752,103 @@ it("does not park a reused run on the interrupted turn's anonymous idle receipt"
   expect(f.current()).toMatchObject({ status: "running", paseo_agent_id: f.agentId, last_message: null });
   expect(f.session.creates).toHaveLength(1);
 });
+
+it.each([
+  "new anonymous", "in-flight check", "directory during refresh", "directory during proof",
+  "live before idle proof", "identified during live check",
+  "old anonymous", "different turn", "different prompt", "different prompt after retry",
+  "anonymous error", "unproved anonymous error", "late previous binding",
+] as const)(
+  "accounts by session binding while keeping independent execution proof (%s)", async (scenario) => {
+    const f = await setup();
+    const usage = { inputTokens: 24, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
+      contextWindowUsedTokens: 12, contextWindowMaxTokens: 100 };
+    f.remote({ lastUsage: usage, status: "running", activeTurn: { turnId: "previous", startedAt: "2026-01-01" },
+      updatedAt: "2026-01-01T00:01:00Z" });
+    f.session.emitAgents();
+    await f.reject();
+    const reusedId = f.current().id;
+    const error = scenario === "anonymous error" || scenario === "unproved anonymous error" ? "worker exited" : null;
+    const foreignPrompt = scenario === "different prompt" || scenario === "different prompt after retry" || scenario === "unproved anonymous error";
+    f.session.submittedPrompts.push({ agentId: f.agentId,
+      clientMessageId: foreignPrompt && scenario !== "different prompt after retry" ? "human-message" : f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
+    const liveCheck = scenario === "live before idle proof" || scenario === "identified during live check";
+    f.remote({ status: liveCheck ? "running" : error ? "error" : "idle", lastError: error, updatedAt: "2026-01-01T00:03:00Z",
+      activeTurn: liveCheck ? { turnId: "folio-dispatch", startedAt: "2026-01-01T00:02:00Z" } : null });
+    const matchPromptTurn = f.session.matchPromptTurn.bind(f.session);
+    const proof = vi.spyOn(f.session, "matchPromptTurn");
+    const directoryCheck = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const refreshGoesStale = scenario === "directory during refresh" || scenario === "different prompt after retry";
+    const proofGoesStale = scenario === "directory during proof";
+    const ignored = { status: "idle", error: null, lastMessage: null } as const;
+    await expect.poll(() => f.session.pendingWaitCount()).toBe(2);
+    try {
+      if (scenario === "in-flight check") {
+        const refresh = f.session.refreshAgent.bind(f.session);
+        vi.spyOn(f.session, "refreshAgent").mockImplementationOnce(async (id) => {
+          entered.resolve();
+          await directoryCheck.promise;
+          return refresh(id);
+        });
+        f.session.emitAgents();
+        await entered.promise;
+      } else if (refreshGoesStale) {
+        const refresh = f.session.refreshAgent.bind(f.session);
+        vi.spyOn(f.session, "refreshAgent").mockImplementationOnce(async (id) => {
+          const stale = await refresh(id);
+          entered.resolve();
+          await directoryCheck.promise;
+          return stale;
+        });
+      } else if (proofGoesStale) {
+        proof.mockImplementationOnce(async (...args) => {
+          const stale = await matchPromptTurn(...args);
+          entered.resolve();
+          await directoryCheck.promise;
+          return stale;
+        });
+      }
+      const finish = finishFromWait({ status: error ? "error" : "idle", error, lastMessage: "unattributed output", final: {
+        id: f.agentId, status: error ? "error" : "idle", updatedAt: scenario === "old anonymous" ? "2026-01-01T00:00:30Z" : "2026-01-01T00:04:00Z",
+        activeTurn: scenario === "different turn" ? { turnId: "previous" }
+          : scenario === "identified during live check" ? { turnId: "folio-dispatch" } : null,
+        lastUsage: { ...usage, inputTokens: 41, contextWindowUsedTokens: 19 },
+      } });
+      // Same Agent ID and newer counters are not enough for the previous run's waiter.
+      const oldBinding = scenario === "late previous binding";
+      f.session.releaseWait(oldBinding ? finish : ignored);
+      f.session.releaseWait(oldBinding ? ignored : finish);
+      if (refreshGoesStale || proofGoesStale) {
+        await entered.promise;
+        if (foreignPrompt) f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "unrelated", turnId: "another-turn" });
+        f.remote({ updatedAt: "2026-01-01T00:03:30Z" });
+        f.session.emitAgents();
+      }
+      await setImmediate();
+    } finally { directoryCheck.resolve(); }
+    if (liveCheck) {
+      await expect.poll(() => f.session.pendingWaitCount()).toBe(1);
+      expect(f.current().status).toBe("running");
+      if (scenario === "live before idle proof") {
+        const stillLive = await (await f.request(`/tasks/${f.id}`, "GET")).json();
+        expect(stillLive.costSummary.inputTokens).toBe(41);
+        f.remote({ status: "idle", activeTurn: null, updatedAt: "2026-01-01T00:03:30Z" });
+        f.session.emitAgents();
+      }
+    }
+    const staysRunning = foreignPrompt || scenario === "identified during live check";
+    if (foreignPrompt) await expect.poll(() => proof.mock.calls.length).toBeGreaterThan(0);
+    if (!staysRunning) await expect.poll(() => f.current().status).toBe("awaiting_delivery");
+    const detail = await (await f.request(`/tasks/${f.id}`, "GET")).json();
+    const accepted = scenario !== "old anonymous" && scenario !== "late previous binding";
+    expect(detail.costSummary.inputTokens).toBe(accepted ? 41 : 24);
+    expect(detail.runs.find((run: { id: string }) => run.id === reusedId)).toMatchObject({
+      status: staysRunning ? "running" : "awaiting_delivery", lastMessage: null,
+      usage: { inputTokens: accepted ? 17 : 0, contextWindowUsedTokens: accepted ? 19 : 12 },
+    });
+  },
+);
 
 it("verifies anonymous 429 receipts without dropping real 429 fallback on reuse", async () => {
   const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "omp/backup" }] }]);

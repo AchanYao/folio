@@ -7,7 +7,8 @@ export type RebindHints = { hadConnectionOverride?: boolean; hadCwdOverride?: bo
 type PortableStageBase = Pick<WorkflowStageDto, "position" | "name" | "promptTemplate" | "defaultRejectPosition" | "allowAgentEditTask">;
 
 export type PortableStage = PortableStageBase & (
-  | { kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; rebindHints?: RebindHints }
+  | ({ kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; rebindHints?: RebindHints }
+    & Partial<Pick<WorkflowStageDto, "timeoutSeconds" | "timeoutEscalation">>)
   | { kind: "human_only" }
   | ({ kind: "delay" } & ({ delaySeconds: number } | { waitUntil: string } | { waitUntilTime: string; waitTimezone?: string }))
 );
@@ -56,6 +57,7 @@ function portableStage(stage: WorkflowStageDto): PortableStage {
       autoAdvance: stage.autoAdvance,
       isolateWorkspace: stage.isolateWorkspace,
       modelCandidates: normalizeStageModels(stage).modelCandidates,
+      ...(stage.timeoutSeconds != null ? { timeoutSeconds: stage.timeoutSeconds, timeoutEscalation: stage.timeoutEscalation ?? "inbox" } : {}),
       ...(Object.keys(hints).length ? { rebindHints: hints } : {}),
     };
   }

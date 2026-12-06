@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
@@ -265,12 +265,16 @@ describe("inject folio mcp", () => {
             readMore: { full: { tool: "get_task_context", taskId, mode: "full" } },
           });
           expect(await mcp()).toEqual(bounded);
-          const full = await rest("full");
-          fullBaseline ??= full;
-          expect(full).toEqual(fullBaseline);
-          expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
-          expect(full).not.toHaveProperty("readMore");
-          expect(await mcp("full")).toEqual(full);
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(new Date(desk.store.getStageRun(runId!)!.started_at));
+          try {
+            const full = await rest("full");
+            fullBaseline ??= full;
+            expect(full).toEqual(fullBaseline);
+            expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
+            expect(full).not.toHaveProperty("readMore");
+            expect(await mcp("full")).toEqual(full);
+          } finally { vi.useRealTimers(); }
         }
       }
 

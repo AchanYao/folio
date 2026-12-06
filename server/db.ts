@@ -14,6 +14,7 @@ import type {
   StageRunStatus,
   TaskStageStatus,
   TaskStatus,
+  TimeoutEscalationMode,
   WorkflowState,
 } from "@shared/types.js";
 import { newId } from "./crypto.js";
@@ -218,6 +219,8 @@ export type WorkflowStageRow = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -244,6 +247,8 @@ export type TaskStageRow = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -299,6 +304,10 @@ export type StageRunRow = {
   finished_at: string | null;
   updated_at: string;
   auto_reject_parked: number;
+  usage_json?: string | null;
+  timeout_escalated_at?: string | null;
+  timeout_snoozed_until?: string | null;
+  timeout_escalation_count?: number;
 };
 
 export type StageRejection = {
@@ -310,6 +319,7 @@ export type StageRejection = {
   actorName: string;
   reason: string;
   at: string;
+  candidateIndex?: number;
 };
 
 export type ModelRespawnHandoff = {
@@ -424,6 +434,8 @@ export type WorkflowStageInput = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds?: number | null;
+  timeout_escalation?: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -435,6 +447,7 @@ export type WorkflowStageInput = {
 export const STAGE_CONFIG_COLUMNS = [
   "name", "kind", "prompt_template", "connection_id", "cwd", "provider", "mode_id", "thinking_option_id",
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
+  "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
@@ -496,6 +509,8 @@ const STAGE_COLUMNS = {
         model_candidates_json TEXT NOT NULL DEFAULT '[]',
         isolate_workspace INTEGER NOT NULL DEFAULT 0,
         delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
         wait_until TEXT,
         wait_until_time TEXT,
         wait_timezone TEXT,
@@ -521,6 +536,8 @@ const STAGE_COLUMNS = {
         model_candidates_json TEXT NOT NULL DEFAULT '[]',
         isolate_workspace INTEGER NOT NULL DEFAULT 0,
         delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
         wait_until TEXT,
         wait_until_time TEXT,
         wait_timezone TEXT,
@@ -559,6 +576,10 @@ const STAGE_COLUMNS = {
         reuse_dispatch_json TEXT,
         reuse_baseline_json TEXT,
         agent_token_id TEXT,
+        usage_json TEXT,
+        timeout_escalated_at TEXT,
+        timeout_snoozed_until TEXT,
+        timeout_escalation_count INTEGER NOT NULL DEFAULT 0,
         cwd TEXT,
         wake_at TEXT,
         delivery_summary TEXT,
@@ -1132,6 +1153,14 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "reuse_dispatch_json", "reuse_dispatch_json TEXT");
     this.ensureColumn("stage_runs", "reuse_baseline_json", "reuse_baseline_json TEXT");
     this.ensureColumn("stage_runs", "agent_token_id", "agent_token_id TEXT");
+    this.ensureColumn("stage_runs", "usage_json", "usage_json TEXT");
+    this.ensureColumn("stage_runs", "timeout_escalated_at", "timeout_escalated_at TEXT");
+    this.ensureColumn("stage_runs", "timeout_snoozed_until", "timeout_snoozed_until TEXT");
+    this.ensureColumn("stage_runs", "timeout_escalation_count", "timeout_escalation_count INTEGER NOT NULL DEFAULT 0");
+    for (const table of ["workflow_stages", "task_stages"]) {
+      this.ensureColumn(table, "timeout_seconds", "timeout_seconds INTEGER");
+      this.ensureColumn(table, "timeout_escalation", "timeout_escalation TEXT");
+    }
     this.ensureColumn("task_links", "unlock_stage_id", "unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL");
     this.ensureColumn("workflow_templates", "catalog_connection_id", "catalog_connection_id TEXT");
     for (const table of ["workflow_templates", "tasks"]) {
@@ -1171,7 +1200,7 @@ export class DeskStore {
     const now = new Date().toISOString();
     const keep = this.db.prepare("UPDATE tasks SET current_run_id = ? WHERE id = ?");
     const cancel = this.db.prepare(
-      "UPDATE stage_runs SET status = 'canceled', finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ?",
+      "UPDATE stage_runs SET status = 'canceled', timeout_escalated_at = NULL, timeout_snoozed_until = NULL, finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ?",
     );
     const revoke = this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE stage_run_id = ? AND revoked_at IS NULL");
     for (const run of open) {
@@ -2204,7 +2233,8 @@ export class DeskStore {
        ON CONFLICT(id) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}, updated_at = excluded.updated_at`,
     );
     for (const stage of stages) {
-      insert.run({ ...stage, id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
+      insert.run({ ...stage, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
+        id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
 
@@ -2718,8 +2748,13 @@ export class DeskStore {
         | "paseo_runtime_collected"
         | "paseo_unreachable_at"
         | "paseo_unreachable_reason"
+        | "started_at"
         | "finished_at"
         | "auto_reject_parked"
+        | "usage_json"
+        | "timeout_escalated_at"
+        | "timeout_snoozed_until"
+        | "timeout_escalation_count"
       >
     > & { updated_at: string },
   ): void {
@@ -2728,6 +2763,13 @@ export class DeskStore {
     const next = { ...current, ...patch };
     if (next.status !== "starting" || next.unreconciled_nonce !== next.spawn_nonce) next.unreconciled_nonce = null;
     if (next.status !== "starting") next.reuse_dispatch_json = null;
+    if (next.status !== "running" || next.auto_reject_parked === 1) {
+      next.timeout_escalated_at = null;
+    }
+    // A replacement or resumed Agent can continue under the same run ID and deferral.
+    if (next.auto_reject_parked === 1 || next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
+      next.timeout_snoozed_until = null;
+    }
     if (next.status !== "starting" && next.status !== "running") {
       next.paseo_unreachable_at = null;
       next.paseo_unreachable_reason = null;
@@ -2736,8 +2778,9 @@ export class DeskStore {
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
-         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ? WHERE id = ?`,
+         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
+         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
+         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -2761,6 +2804,7 @@ export class DeskStore {
         next.delivered_by,
         next.last_message,
         next.error,
+        next.started_at,
         next.finished_at,
         next.updated_at,
         next.auto_reject_parked,
@@ -2772,6 +2816,10 @@ export class DeskStore {
         next.workspace_restore_suggested ?? 0,
         next.paseo_session_failure ?? null,
         current.paseo_agent_id === next.paseo_agent_id ? next.paseo_runtime_collected ?? 0 : 0,
+        next.usage_json ?? null,
+        next.timeout_escalated_at ?? null,
+        next.timeout_snoozed_until ?? null,
+        next.timeout_escalation_count ?? 0,
         id,
       );
   }
@@ -2806,6 +2854,18 @@ export class DeskStore {
          ORDER BY wake_at ASC, id ASC`,
       )
       .all(nowIso) as StageRunRow[];
+  }
+
+  listStageTimeoutCandidates(nowIso: string): StageRunRow[] {
+    return this.db.prepare(`SELECT r.* FROM stage_runs r
+      JOIN tasks t ON t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
+      JOIN task_stages s ON s.id = r.task_stage_id AND s.kind = 'agent' AND s.archived_at IS NULL
+      WHERE r.kind = 'agent' AND r.status = 'running' AND t.workflow_state = 'running'
+        AND s.timeout_seconds IS NOT NULL AND r.paseo_unreachable_at IS NULL
+        AND r.auto_reject_parked = 0 AND r.timeout_escalated_at IS NULL
+        AND (r.timeout_snoozed_until IS NULL OR r.timeout_snoozed_until <= ?)
+        AND unixepoch(r.started_at) + s.timeout_seconds <= unixepoch(?)`)
+      .all(nowIso, nowIso) as StageRunRow[];
   }
 
   runningRunForAgent(agentId: string): StageRunRow | null {

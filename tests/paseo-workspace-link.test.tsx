@@ -390,6 +390,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "active",
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -422,6 +424,10 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     autoRejectParked: false,
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,

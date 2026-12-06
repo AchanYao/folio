@@ -34,6 +34,9 @@ export function isWorkflowState(value: string): value is WorkflowState {
 }
 
 export type StageKind = "agent" | "human_only" | "delay";
+export type TimeoutEscalationMode = "inbox" | "inbox_and_notify";
+export const STAGE_TIMEOUT_MIN_SECONDS = 60;
+export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
 
 export type TaskStageStatus = "pending" | "active" | "delivered" | "rejected" | "skipped";
 
@@ -113,6 +116,24 @@ export type AgentLifecycle = (typeof AGENT_LIFECYCLES)[number];
 
 export type AttentionReason = "finished" | "error" | "permission";
 
+export type AgentUsageDto = {
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  totalCostUsd: number | null;
+  contextWindowUsedTokens: number | null;
+  contextWindowMaxTokens: number | null;
+};
+
+export type StageRunUsageDto = AgentUsageDto & { observedAt: string | null };
+
+export type TaskCostSummaryDto = Pick<AgentUsageDto, "inputTokens" | "cachedInputTokens" | "outputTokens" | "totalCostUsd"> & {
+  usageCoverage: { totalAgentRuns: number; reportedTokenRuns: number; reportedCostRuns: number };
+  contextWindow: { usedTokens: number; maxTokens: number | null; ratio: number | null; runId: string; stageName: string; observedAt: string | null } | null;
+  duration: { activeRunMs: number; wallClockMs: number | null };
+  rejects: { totalRejects: number; currentAutoRejectCount: number; softLimit: number; hardLimit: number };
+};
+
 export type NormalizedAgent = {
   id: string;
   title: string | null;
@@ -140,6 +161,7 @@ export type NormalizedAgent = {
   /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
   resumable?: boolean;
   labels?: Record<string, string>;
+  lastUsage?: AgentUsageDto | null;
 };
 
 export type RunStatus = "idle" | "error" | "permission" | "timeout";
@@ -355,6 +377,8 @@ export type WorkflowStageDto = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   delaySeconds: number | null;
+  timeoutSeconds: number | null;
+  timeoutEscalation: TimeoutEscalationMode | null;
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
@@ -396,6 +420,8 @@ export type TaskStageDto = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   delaySeconds: number | null;
+  timeoutSeconds: number | null;
+  timeoutEscalation: TimeoutEscalationMode | null;
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
@@ -438,6 +464,10 @@ export type StageRunDto = {
   paseoUnreachableAt: string | null;
   paseoUnreachableReason: string | null;
   paseoWorkspaceId: string | null;
+  usage: StageRunUsageDto | null;
+  timeoutEscalatedAt: string | null;
+  timeoutSnoozedUntil: string | null;
+  timeoutEscalationCount: number;
 };
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
@@ -833,7 +863,8 @@ export type InboxItemDto = {
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed" | "stage_timeout";
+  timeout?: { runId: string; escalatedAt: string; mode: TimeoutEscalationMode };
   detail: string;
   /** Present only for an explicit supported language header on `/api/inbox`. */
   detailByLanguage?: { "zh-CN": string; en: string };

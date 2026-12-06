@@ -225,6 +225,23 @@ async function reconnect(desk: Desk, connectionId: string): Promise<void> {
   await tick();
 }
 
+it("keeps session usage from the current connection generation, not a delayed old wait", async () => {
+  const desk = await bootControlled(new ControlledSession());
+  const { auth, connectionId, taskId } = await startAgentTask(desk);
+  const remote = desk.session.agents[0]!;
+  const lastUsage = { inputTokens: 24, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
+    contextWindowUsedTokens: 12, contextWindowMaxTokens: 100 };
+  await disconnect(desk, connectionId);
+  desk.session.agents = [{ ...remote, updatedAt: "2026-01-01T00:02:00Z", lastUsage }];
+  await reconnect(desk, connectionId);
+  desk.session.resolveWait({ status: "idle", error: null, lastMessage: "old connection output",
+    lastUsage: { ...lastUsage, inputTokens: 99 }, usageUpdatedAt: "2026-01-01T00:04:00Z" });
+  desk.session.resolveCheck(desk.session.agents[0]!);
+  await until(() => desk.store.getTask(taskId)?.workflow_state === "running");
+  const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+  expect(await response.json()).toMatchObject({ costSummary: { inputTokens: 24 }, runs: [{ status: "running", lastMessage: null }] });
+});
+
 it.each(["running", "paseo_unreachable", "awaiting_delivery"] as const)("direct close fences wait, directory and check receipts from %s", async (state) => {
   const desk = await bootControlled(new ControlledSession());
   const fixture = await startAgentTask(desk, ["omp/viate/grok-4.7", "omp/viate/gpt-5.3-codex"]);

@@ -15,6 +15,7 @@ import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText } from "@/lib/labels";
 import { pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { notifyStageTimeouts } from "@/lib/notifications";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
@@ -402,6 +403,10 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   }, [searchOpen]);
 
   const inboxCount = inbox.length;
+  // Reuses the inbox poll; the seen key keeps reloads and other tabs quiet.
+  useEffect(() => {
+    void notifyStageTimeouts(inbox);
+  }, [inbox]);
   const liveCount = useMemo(() => connections.filter((item) => item.freshness === "live").length, [connections]);
   const searchQuery = query.trim();
   const searchReady = searchPhase === "ready" && searchFor.length > 0 && searchFor === searchQuery && searchFor === debouncedQuery.trim();

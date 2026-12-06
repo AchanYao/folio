@@ -24,7 +24,7 @@ import {
   ScheduleRunOnceRequestSchema,
   ScheduleUpdateRequestSchema,
 } from "@getpaseo/protocol/schedule/rpc-schemas";
-import { openLiveSession, type DeskSession } from "../server/paseo/official.js";
+import { finishFromWait, openLiveSession, type DeskSession } from "../server/paseo/official.js";
 import { normalizeAgent } from "../server/paseo/normalize.js";
 import { truncateUtf16 } from "../server/domain/task-history.js";
 type Host = { url: string; inbound: Array<Record<string, unknown>>; close: () => Promise<void> };
@@ -47,6 +47,34 @@ describe("locked Paseo SDK wire contract", () => {
       await session.send("agt_contract", "Comment from Folio", { messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
       const request = SendAgentMessageRequestSchema.parse(message(daemon.inbound, "send_agent_message_request"));
       expect(request).toMatchObject({ agentId: "agt_contract", text: "Comment from Folio", messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("keeps valid zero and partial usage in both snapshots and finish receipts", () => {
+    const final = { id: "agt_contract", lastUsage: { inputTokens: 42, cachedInputTokens: -1,
+      outputTokens: Number.POSITIVE_INFINITY, totalCostUsd: 0, contextWindowUsedTokens: 9 } };
+    const usage = { inputTokens: 42, cachedInputTokens: null, outputTokens: null,
+      totalCostUsd: 0, contextWindowUsedTokens: 9, contextWindowMaxTokens: null };
+    expect(normalizeAgent(final)).toMatchObject({ lastUsage: usage });
+    expect(finishFromWait({ final, status: "idle", error: null, lastMessage: null })).toMatchObject({ lastUsage: usage });
+    expect(normalizeAgent({ id: final.id }).lastUsage).toBeUndefined();
+  });
+
+  it("receives the usage counters from the pinned SDK over the live snapshot channel", async () => {
+    const daemon = await host(true, undefined, (id) => ({
+      agent: { ...agentSnapshot(), id, lastUsage: { inputTokens: 73, cachedInputTokens: 0, contextWindowUsedTokens: 12, contextWindowMaxTokens: 200 } },
+      project: null, error: null,
+    }));
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      await expect(session.refreshAgent("agt_contract")).resolves.toMatchObject({
+        lastUsage: { inputTokens: 73, cachedInputTokens: 0, outputTokens: null, totalCostUsd: null,
+          contextWindowUsedTokens: 12, contextWindowMaxTokens: 200 },
+      });
     } finally {
       await session.close();
       await daemon.close();

@@ -1,7 +1,7 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
-import type { ConnectionDto, ModelCandidate, StageKind, TemplateTaskMigrationPlan, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS, type ConnectionDto, type ModelCandidate, type StageKind, type TemplateTaskMigrationPlan, type WorkflowStageDto, type WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
@@ -58,6 +58,9 @@ type StageDraft = {
   waitUntilEdited: boolean;
   waitUntilTime: string;
   waitTimezone: string;
+  timeoutAmount: string;
+  timeoutUnit: "seconds" | "minutes" | "hours" | "days";
+  timeoutEscalation: "inbox" | "inbox_and_notify";
 };
 
 type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
@@ -606,7 +609,7 @@ function TemplateForm({
     const stages = [];
     for (const [position, item] of editor.stages.entries()) {
       try {
-        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null));
+        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null, policyLanguage));
       } catch (err) {
         setStageKey(item.key);
         setInvalidKey(item.key);
@@ -869,7 +872,7 @@ function StageEditor({
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
           <details className="stage-advanced">
-            <summary>{advancedSummary(stage, followerName, connections, projects, earlier)}</summary>
+            <summary lang={policyLanguage}>{advancedSummary(stage, followerName, connections, projects, earlier, policyLanguage)}</summary>
             <div className="stack">
               <Field label="覆写 Paseo 宿主机连接">
                 <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
@@ -900,6 +903,31 @@ function StageEditor({
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文</label>
               {rejectTarget}
+              <div className="split" lang={policyLanguage}>
+                <Field label={translate(policyLanguage, "templateTimeoutThreshold")} hint={translate(policyLanguage, "templateTimeoutRange")}>
+                  <input aria-label={translate(policyLanguage, "templateTimeoutThreshold")} type="text" inputMode="numeric"
+                    placeholder={translate(policyLanguage, "templateTimeoutDisabled")} value={stage.timeoutAmount}
+                    onChange={(event) => onChange({ timeoutAmount: event.target.value })} />
+                </Field>
+                <Field label={translate(policyLanguage, "templateTimeoutUnit")}>
+                  <select aria-label={translate(policyLanguage, "templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
+                    onChange={(event) => onChange({ timeoutUnit: event.target.value as StageDraft["timeoutUnit"] })}>
+                    <option value="seconds">{translate(policyLanguage, "templateTimeoutSeconds")}</option>
+                    <option value="minutes">{translate(policyLanguage, "templateTimeoutMinutes")}</option>
+                    <option value="hours">{translate(policyLanguage, "templateTimeoutHours")}</option>
+                    <option value="days">{translate(policyLanguage, "templateTimeoutDays")}</option>
+                  </select>
+                </Field>
+              </div>
+              {stage.timeoutAmount.trim() !== "" ? (
+                <Field label={translate(policyLanguage, "templateTimeoutEscalation")}>
+                  <select aria-label={translate(policyLanguage, "templateTimeoutEscalation")} value={stage.timeoutEscalation}
+                    onChange={(event) => onChange({ timeoutEscalation: event.target.value as StageDraft["timeoutEscalation"] })}>
+                    <option value="inbox">{translate(policyLanguage, "templateTimeoutInbox")}</option>
+                    <option value="inbox_and_notify">{translate(policyLanguage, "templateTimeoutInboxNotify")}</option>
+                  </select>
+                </Field>
+              ) : null}
             </div>
           </details>
         </>
@@ -1012,18 +1040,23 @@ function sanitizeOnSwitch(catalog: Catalog | null, candidate: CandidateDraft): C
   };
 }
 
-function advancedSummary(stage: StageDraft, followerName: string | null, connections: ConnectionDto[], projects: CatalogProject[], earlier: StageDraft[]): string {
+function advancedSummary(stage: StageDraft, followerName: string | null, connections: ConnectionDto[], projects: CatalogProject[], earlier: StageDraft[], language: Language): string {
   const tags: string[] = [];
-  if (stage.connectionId) tags.push(connections.find((item) => item.id === stage.connectionId)?.name ?? "指定宿主机");
-  if (stage.cwd.trim()) tags.push(projects.find((item) => item.rootPath === stage.cwd)?.name ?? "自定义目录");
-  if (followerName) tags.push("沿用 worktree");
+  if (stage.connectionId) tags.push(connections.find((item) => item.id === stage.connectionId)?.name ?? translate(language, "templateStageHostOverride"));
+  if (stage.cwd.trim()) tags.push(projects.find((item) => item.rootPath === stage.cwd)?.name ?? translate(language, "templateStageCustomDir"));
+  if (followerName) tags.push(translate(language, "templateStageReuseWorktree"));
   else if (stage.isolateWorkspace) tags.push("worktree");
-  if (!stage.autoAdvance) tags.push("不自动推进");
+  if (!stage.autoAdvance) tags.push(translate(language, "templateStageNoAutoAdvance"));
   const target = earlier.find((item) => item.key === stage.defaultRejectKey);
-  if (target) tags.push(`默认打回至${target.name || "未命名阶段"}`);
-  if (stage.allowAgentEditTask) tags.push("允许改需求");
-  if (tags.length === 0) return "高级设置";
-  return `高级设置（已覆写：${tags.join(" · ")}）`;
+  if (target) tags.push(translate(language, "templateStageDefaultSendBack", target.name || translate(language, "templateStageUnnamed")));
+  if (stage.allowAgentEditTask) tags.push(translate(language, "templateStageCanEditTask"));
+  if (stage.timeoutAmount.trim()) {
+    const unit = { seconds: "templateTimeoutSeconds", minutes: "templateTimeoutMinutes", hours: "templateTimeoutHours", days: "templateTimeoutDays" } as const;
+    tags.push(translate(language, "templateTimeoutSummary", stage.timeoutAmount, translate(language, unit[stage.timeoutUnit])));
+    if (stage.timeoutEscalation === "inbox_and_notify") tags.push(translate(language, "templateTimeoutNotifySummary"));
+  }
+  return tags.length === 0 ? translate(language, "templateStageAdvanced")
+    : translate(language, "templateStageAdvancedOverrides", tags.join(" · "));
 }
 
 type LocalTimeIssue = "templateInvalidLocalTime" | "templateLocalTimeGap" | "templateLocalTimeOverlap";
@@ -1120,6 +1153,9 @@ function blankStage(kind: StageKind): StageDraft {
     waitUntilEdited: false,
     waitUntilTime: "09:00",
     waitTimezone: "Asia/Shanghai",
+    timeoutAmount: "",
+    timeoutUnit: "minutes",
+    timeoutEscalation: "inbox",
   };
 }
 
@@ -1208,6 +1244,12 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     modeId: item.modeId ?? "",
     thinkingOptionId: item.thinkingOptionId ?? "",
   }));
+  if ("timeoutSeconds" in stage && typeof stage.timeoutSeconds === "number") {
+    const split = splitTimeout(stage.timeoutSeconds);
+    draft.timeoutAmount = split.amount;
+    draft.timeoutUnit = split.unit;
+  }
+  if ("timeoutEscalation" in stage && stage.timeoutEscalation) draft.timeoutEscalation = stage.timeoutEscalation;
   if ("delaySeconds" in stage && stage.delaySeconds) {
     draft.delayMode = "relative";
     const split = splitDelay(stage.delaySeconds);
@@ -1233,6 +1275,14 @@ function splitDelay(seconds: number): { amount: string; unit: StageDraft["delayU
   return { amount: String(seconds), unit: "seconds" };
 }
 
+/** Keeps valid server seconds untouched when they do not divide evenly. */
+function splitTimeout(seconds: number): { amount: string; unit: StageDraft["timeoutUnit"] } {
+  if (seconds % 86400 === 0) return { amount: String(seconds / 86400), unit: "days" };
+  if (seconds % 3600 === 0) return { amount: String(seconds / 3600), unit: "hours" };
+  if (seconds % 60 === 0) return { amount: String(seconds / 60), unit: "minutes" };
+  return { amount: String(seconds), unit: "seconds" };
+}
+
 function serialize(editor: EditorState, connectionIds: readonly string[], stages: ReturnType<typeof stagePayload>[]) {
   return {
     name: editor.name.trim(),
@@ -1247,7 +1297,7 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
   };
 }
 
-function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null) {
+function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null, policyLanguage: Language) {
   const name = stage.name.trim();
   if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
   if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
@@ -1309,10 +1359,23 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     if (seen.has(key)) throw new Error("候选模型不能重复。");
     seen.add(key);
   }
+  let timeoutSeconds: number | null = null;
+  if (stage.timeoutAmount.trim()) {
+    const amount = Number(stage.timeoutAmount);
+    const factor = stage.timeoutUnit === "days" ? 86400 : stage.timeoutUnit === "hours" ? 3600 : stage.timeoutUnit === "minutes" ? 60 : 1;
+    const seconds = amount * factor;
+    if (!Number.isFinite(amount) || !Number.isInteger(seconds)
+      || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+      throw new Error(translate(policyLanguage, "templateTimeoutRange"));
+    }
+    timeoutSeconds = seconds;
+  }
   return {
     ...base,
     connectionId: stage.connectionId || null,
     cwd: stage.cwd || null,
+    timeoutSeconds,
+    timeoutEscalation: timeoutSeconds === null ? null : stage.timeoutEscalation,
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,
