@@ -4,9 +4,10 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
+import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 
-const DONE_BOARD_PREVIEW_LIMIT = 5;
+const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
 
 export function Board({
   tasks,
@@ -14,6 +15,7 @@ export function Board({
   projectId,
   status,
   onlyWaiting,
+  onlyFinished,
   inboxCount,
   query,
   mode,
@@ -23,9 +25,10 @@ export function Board({
   onProject,
   onStatus,
   onOnlyWaiting,
+  onOnlyFinished,
   onOpenInbox,
   onMode,
-  onDoneHistory,
+  onFinishedHistory,
   onOpen,
   onClearQuery,
   onClearFilters,
@@ -36,6 +39,7 @@ export function Board({
   projectId: string;
   status: string;
   onlyWaiting: boolean;
+  onlyFinished: boolean;
   inboxCount: number;
   query: string;
   mode: "board" | "list";
@@ -45,9 +49,10 @@ export function Board({
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
+  onOnlyFinished: (finished: boolean) => void;
   onOpenInbox: () => void;
   onMode: (mode: "board" | "list") => void;
-  onDoneHistory: () => void;
+  onFinishedHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
   onClearFilters: () => void;
@@ -62,6 +67,7 @@ export function Board({
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
     onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
+    onlyFinished ? { id: "finished", label: t("finishedLane"), clear: () => onOnlyFinished(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
   const updating = phase === "loading" && tasks.length > 0;
@@ -98,7 +104,7 @@ export function Board({
             <span aria-hidden="true">×</span>
           </button>
         ))}
-        {filters.length > 1 || onlyWaiting ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
+        {filters.length > 1 || onlyWaiting || onlyFinished ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
       </div>
       {error && tasks.length > 0 ? (
         <p className="note bad">{display(error, language)} <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button></p>
@@ -169,47 +175,54 @@ export function Board({
         </div>
       ) : (
         <div className="board" aria-busy={phase === "loading"}>
-          {TASK_STATUSES.map((column) => {
+          {ACTIVE_BOARD_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
-            const preview = column === "done" ? items.sort((a, b) =>
-              (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt) ||
-              b.updatedAt.localeCompare(a.updatedAt),
-            ).slice(0, DONE_BOARD_PREVIEW_LIMIT) : items;
-            const hiddenCount = items.length - preview.length;
-            return (
-              <section key={column} className="column" data-status={column} aria-label={taskStatusLabel(column, language)}>
-                <header>
-                  <strong>{taskStatusLabel(column, language)}</strong>
-                  <span>{items.length}</span>
-                </header>
-                <p className="tiny">{taskStatusHint(column, language)}</p>
-                <div className="cards">
-                  {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
-                  {preview.map((task) => (
-                    <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
-                      <div className="task-card-top">
-                        <span className="tiny">{task.projectName}</span>
-                      </div>
-                      <h3>{task.title}</h3>
-                      {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
-                      <TaskMarks task={task} />
-                    </button>
-                  ))}
-                  {hiddenCount > 0 ? (
-                    <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
-                      onClick={() => {
-                        onDoneHistory();
-                        listModeButton.current?.focus({ preventScroll: true });
-                      }}>{t("viewAllDone", hiddenCount)}</Button>
-                  ) : null}
-                </div>
-              </section>
-            );
+            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), items, items, false);
           })}
+          {finishedColumn()}
         </div>
       )}
     </div>
   );
+
+  function finishedColumn() {
+    const finished = tasks.filter((task) => task.status === "done" || task.status === "closed").sort(compareFinishedDesc);
+    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, finished.slice(0, FINISHED_BOARD_PREVIEW_LIMIT), true);
+  }
+
+  function lane(key: string, label: string, hint: string, items: TaskDto[], preview: TaskDto[], outcome: boolean) {
+    const hiddenCount = items.length - preview.length;
+    return (
+      <section key={key} className="column" data-status={key} aria-label={label}>
+        <header>
+          <strong>{label}</strong>
+          <span>{items.length}</span>
+        </header>
+        <p className="tiny">{hint}</p>
+        <div className="cards">
+          {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
+          {preview.map((task) => (
+            <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
+              <div className="task-card-top">
+                <span className="tiny">{task.projectName}</span>
+                {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
+              </div>
+              <h3>{task.title}</h3>
+              {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
+              <TaskMarks task={task} />
+            </button>
+          ))}
+          {hiddenCount > 0 ? (
+            <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
+              onClick={() => {
+                onFinishedHistory();
+                listModeButton.current?.focus({ preventScroll: true });
+              }}>{t("viewAllDone", hiddenCount)}</Button>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
 }
 
 function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {

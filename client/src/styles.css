@@ -393,13 +393,12 @@ select { width: auto; max-width: 100%; }
 .column header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 8px; }
 .column header strong { font-size: 12px; }
 .column header span { color: hsl(var(--muted-foreground)); font-size: 12px; }
-.column[data-status="done"] header strong { color: hsl(var(--success)); }
-.column[data-status="closed"] header strong { color: hsl(var(--muted-foreground)); }
 .column .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .done-history { overflow-wrap: anywhere; }
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
-.task-card-top { display: flex; min-width: 0; }
+.task-card-top { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .task-card-top .tiny { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card-top .chip { flex: none; max-width: 100%; }
 .task-next {
   margin: 0;
   font-size: 12px;

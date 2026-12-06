@@ -100,6 +100,8 @@ function board(extra: {
   phase?: "error";
   error?: string;
   onClearFilters?: () => void;
+  onlyFinished?: boolean;
+  onOnlyFinished?: (finished: boolean) => void;
 } = {}) {
   return createElement(Board, {
     tasks: [task()],
@@ -107,6 +109,7 @@ function board(extra: {
     projectId: "",
     status: "",
     onlyWaiting: false,
+    onlyFinished: false,
     inboxCount: 0,
     query: "",
     mode: "board",
@@ -116,9 +119,10 @@ function board(extra: {
     onProject: () => {},
     onStatus: () => {},
     onOnlyWaiting: () => {},
+    onOnlyFinished: () => {},
     onOpenInbox: () => {},
     onMode: () => {},
-    onDoneHistory: () => {},
+    onFinishedHistory: () => {},
     onOpen: () => {},
     onClearQuery: () => {},
     onClearFilters: () => {},
@@ -148,7 +152,7 @@ function defer(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-it.each(["zh-CN", "en"] as const)("renders the six task lanes and filters in %s", async (language) => {
+it.each(["zh-CN", "en"] as const)("renders five board lanes and six status filters in %s", async (language) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mount(createElement(LanguageProvider, null, createElement(LanguageSelect), board()));
   const select = document.querySelector<HTMLSelectElement>("select[aria-label='界面语言']")!;
@@ -156,17 +160,22 @@ it.each(["zh-CN", "en"] as const)("renders the six task lanes and filters in %s"
     select.value = language;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  const labels = language === "en"
+  const columns = language === "en"
+    ? ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Finished"]
+    : ["待办", "进行中", "受阻", "待验收", "已结单"];
+  const statuses = language === "en"
     ? ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"]
     : ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"];
   const lanes = [...document.querySelectorAll(".board .column")];
-  expect(lanes.map((lane) => lane.getAttribute("aria-label"))).toEqual(labels);
-  expect(lanes.map((lane) => lane.querySelector("header span")?.textContent)).toEqual(["1", "0", "0", "0", "0", "0"]);
-  expect(lanes.map((lane) => lane.querySelectorAll(".task-card").length)).toEqual([1, 0, 0, 0, 0, 0]);
+  expect(lanes.map((lane) => lane.getAttribute("aria-label"))).toEqual(columns);
+  expect(lanes.map((lane) => lane.getAttribute("data-status"))).toEqual(["backlog", "in_progress", "blocked", "awaiting_review", "finished"]);
+  expect(lanes.at(-1)?.querySelector("p")?.textContent).toBe(language === "en" ? "Done and closed" : "已完成与已关闭");
+  expect(lanes.map((lane) => lane.querySelector("header span")?.textContent)).toEqual(["1", "0", "0", "0", "0"]);
+  expect(lanes.map((lane) => lane.querySelectorAll(".task-card").length)).toEqual([1, 0, 0, 0, 0]);
   expect([...document.querySelectorAll(".column-empty")].map((node) => node.textContent))
-    .toEqual(Array(5).fill(language === "en" ? "No tasks" : "没有任务"));
+    .toEqual(Array(4).fill(language === "en" ? "No tasks" : "没有任务"));
   expect([...document.querySelectorAll(`select[aria-label='${language === "en" ? "Status" : "状态"}'] option`)]
-    .slice(1).map((option) => option.textContent)).toEqual(labels);
+    .slice(1).map((option) => option.textContent)).toEqual(statuses);
 });
 
 async function tick(ms = 0) {
@@ -597,22 +606,64 @@ describe("board search and filters", () => {
     expect(document.querySelector<HTMLTextAreaElement>(".detail-page textarea")?.value).toBe("Keep this unsent comment");
   });
 
-  it.each([0, 1, 5, 6, 44])("previews only the most recently completed tasks (%i total)", (total) => {
+  it.each([0, 1, 5, 6, 44])("previews the five most recently finished tasks (%i done)", (total) => {
     const done = Array.from({ length: total }, (_, i) => task({
       id: `done-${i + 1}`, status: "done",
       completedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
       updatedAt: i === 0 ? "2026-03-01T00:00:00.000Z" : new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
     }));
-    const closed = Array.from({ length: 6 }, (_, i) => task({ id: `closed-${i}`, status: "closed" }));
-    mount(board({ tasks: [...done, ...closed, task()] }));
-    const column = document.querySelector('.column[data-status="done"]')!;
+    mount(board({ tasks: [...done, task()] }));
+    const column = document.querySelector('.column[data-status="finished"]')!;
     expect(column.querySelector("header span")?.textContent).toBe(String(total));
     expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id")))
       .toEqual(Array.from({ length: Math.min(total, 5) }, (_, i) => `done-${total - i}`));
     expect(column.querySelector(".column-empty")?.textContent ?? null).toBe(total === 0 ? "没有任务" : null);
     expect([...column.querySelectorAll("button:not(.task-card)")].map((button) => button.textContent))
       .toEqual(total > 5 ? [`查看全部（还有 ${total - 5} 条）`] : []);
-    expect(document.querySelectorAll('.column[data-status="closed"] .task-card')).toHaveLength(6);
+    expect(document.querySelector('.column[data-status="done"], .column[data-status="closed"]')).toBeNull();
+  });
+
+  it("labels done and closed cards and does not let a later edit outrank a recorded finish time", () => {
+    const tasks = [
+      task({ id: "done-old-edited", status: "done", title: "旧完成", completedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z", nextAction: "仍显示" }),
+      task({ id: "closed-newer", status: "closed", title: "新关闭", closedAt: "2026-03-01T00:00:00.000Z", updatedAt: "2026-03-01T00:00:00.000Z", nextAction: "不要出现" }),
+      task({ id: "done-tie", status: "done", completedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-02T00:00:00.000Z", nextAction: "" }),
+      task({ id: "closed-tie", status: "closed", closedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-02T00:00:00.000Z", nextAction: "不要出现" }),
+      task({ id: "done-earlier-edit", status: "done", completedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-01T00:00:00.000Z", nextAction: "" }),
+      task({ id: "missing-newest-edit", status: "done", completedAt: null, updatedAt: "2026-09-01T00:00:00.000Z", nextAction: "" }),
+      task({ id: "missing-b", status: "closed", closedAt: "", updatedAt: "2026-04-01T00:00:00.000Z" }),
+      task(),
+    ];
+    mount(board({ tasks }));
+    const column = document.querySelector('.column[data-status="finished"]')!;
+    expect(column.querySelector("header span")?.textContent).toBe("7");
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id"))).toEqual([
+      "closed-newer", "done-tie", "closed-tie", "done-earlier-edit", "done-old-edited",
+    ]);
+    const closed = column.querySelector('[data-task-id="closed-newer"]')!;
+    expect(closed.querySelector(".task-outcome")?.textContent).toBe("已关闭");
+    expect(closed.querySelector(".task-outcome")?.getAttribute("data-kind")).toBe("closed");
+    expect(closed.textContent).not.toContain("不要出现");
+    const done = column.querySelector('[data-task-id="done-old-edited"]')!;
+    expect(done.querySelector(".task-outcome")?.textContent).toBe("已完成");
+    expect(done.querySelector(".task-outcome")?.getAttribute("data-kind")).toBe("done");
+    expect(done.textContent).toContain("仍显示");
+    expect(column.querySelector("button.done-history")?.textContent).toBe("查看全部（还有 2 条）");
+    expect(document.querySelectorAll(".column")).toHaveLength(5);
+  });
+
+  it("offers clear filters for a finished-history chip on its own", () => {
+    const onOnlyFinished = vi.fn();
+    const onClearFilters = vi.fn();
+    mount(board({ tasks: [], onlyFinished: true, onOnlyFinished, onClearFilters }));
+    const chip = [...document.querySelectorAll<HTMLButtonElement>(".chip-remove")].find((item) => item.textContent?.includes("已结单"));
+    expect(chip?.getAttribute("aria-label")).toBe("移除筛选 已结单");
+    act(() => { chip?.click(); });
+    expect(onOnlyFinished).toHaveBeenCalledWith(false);
+    const clear = [...document.querySelectorAll<HTMLButtonElement>(".filter-bar button")].find((item) => item.textContent === "清除筛选");
+    expect(clear).toBeTruthy();
+    act(() => { clear?.click(); });
+    expect(onClearFilters).toHaveBeenCalledOnce();
   });
 
   it("opens all matching Done tasks and restores list context and focus on either detail return path", async () => {
@@ -641,7 +692,7 @@ describe("board search and filters", () => {
     const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
     const statusSelect = () => document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
     const waiting = () => document.querySelector<HTMLButtonElement>(".waiting-filter")!;
-    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="done"] button:not(.task-card)');
+    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button:not(.task-card)');
     const setSearch = async (value: string) => {
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
@@ -655,10 +706,10 @@ describe("board search and filters", () => {
       waiting().click();
     });
     await setSearch("历史 1");
-    expect(document.querySelector('.column[data-status="done"] header span')?.textContent).toBe("11");
+    expect(document.querySelector('.column[data-status="finished"] header span')?.textContent).toBe("11");
     expect(overflow()?.textContent).toBe("查看全部（还有 6 条）");
     await setSearch("历史 44");
-    expect(document.querySelectorAll('.column[data-status="done"] .task-card')).toHaveLength(1);
+    expect(document.querySelectorAll('.column[data-status="finished"] .task-card')).toHaveLength(1);
     expect(overflow()).toBeNull();
     await setSearch("历史");
     expect(overflow()?.textContent).toBe("查看全部（还有 39 条）");
@@ -670,7 +721,8 @@ describe("board search and filters", () => {
     const row = () => document.querySelector<HTMLElement>('tr[data-task-id="done-1"]');
     const expectList = () => {
       expect(window.location.pathname + window.location.search).toBe("/tasks");
-      expect(statusSelect().value).toBe("done");
+      expect(statusSelect().value).toBe("");
+      expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(true);
       expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
       expect(waiting().getAttribute("aria-pressed")).toBe("true");
       expect(input.value).toBe("历史");
@@ -705,6 +757,119 @@ describe("board search and filters", () => {
     expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
     expect(card?.textContent).toContain("修栏杆");
     expect(card?.textContent).toContain("先量尺寸");
+  });
+
+  it("reopens done and closed history together, then leaves that filter from the status menu or clear", async () => {
+    const fills = [1, 2, 3, 4].map((n) => task({
+      id: `fill-${n}`, status: "done", title: `填充 ${n}`, nextAction: "",
+      completedAt: `2026-05-0${n}T00:00:00.000Z`, updatedAt: `2026-05-0${n}T00:00:00.000Z`,
+    }));
+    const closedNew = task({ id: "closed-new", status: "closed", title: "新关闭", nextAction: "不要出现", closedAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" });
+    const doneOld = task({ id: "done-old", status: "done", title: "旧完成", completedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z" });
+    const closedOld = task({ id: "closed-old", status: "closed", title: "旧关闭", closedAt: null, updatedAt: "2026-09-01T00:00:00.000Z", nextAction: "不要出现" });
+    const backlog = task({ id: "backlog", title: "待办事项" });
+    const all = [backlog, closedNew, ...fills, doneOld, closedOld];
+    const detail = (item: TaskDto) => Response.json({ task: item, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+    const fetch = vi.fn(async (raw: string) => {
+      const url = new URL(raw, window.location.origin);
+      if (url.pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (url.pathname === "/api/tasks") {
+        return Response.json({ tasks: all.filter((item) =>
+          (!url.searchParams.has("projectId") || item.projectId === url.searchParams.get("projectId")) &&
+          (!url.searchParams.has("status") || item.status === url.searchParams.get("status")) &&
+          item.title.includes(url.searchParams.get("q") ?? "")) });
+      }
+      if (url.pathname === "/api/tasks/closed-old") return detail(closedOld);
+      if (url.pathname === "/api/tasks/done-old") return detail(doneOld);
+      return resourceResponse(url.pathname);
+    });
+    window.history.replaceState(null, "", "/tasks");
+    vi.stubGlobal("fetch", fetch);
+    mount(createElement(App));
+    await tick();
+    const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
+    act(() => {
+      projectSelect.value = "prj_1";
+      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    const column = document.querySelector('.column[data-status="finished"]')!;
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id"))).toEqual([
+      "closed-new", "fill-4", "fill-3", "fill-2", "fill-1",
+    ]);
+    expect(column.querySelector('[data-task-id="closed-new"] .task-outcome')?.textContent).toBe("已关闭");
+    expect(column.querySelector('[data-task-id="closed-new"]')?.textContent).not.toContain("不要出现");
+    expect(document.querySelector('[data-task-id="done-old"]')).toBeNull();
+    expect(document.querySelector('[data-task-id="closed-old"]')).toBeNull();
+    const overflow = column.querySelector<HTMLButtonElement>("button.done-history")!;
+    expect(overflow.textContent).toBe("查看全部（还有 2 条）");
+    expect(overflow.type).toBe("button");
+    const depth = window.history.length;
+    const content = document.querySelector<HTMLElement>(".content")!;
+    content.scrollTop = 48;
+    act(() => { overflow.click(); });
+    await tick();
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".list tbody tr")];
+    const row = (id: string) => document.querySelector<HTMLElement>(`tr[data-task-id="${id}"]`);
+    expect(window.history.length).toBe(depth);
+    expect(window.location.pathname + window.location.search).toBe("/tasks");
+    expect(content.scrollTop).toBe(0);
+    expect(document.activeElement?.textContent).toBe("列表");
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='状态']")?.value).toBe("");
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
+    expect(rows().map((item) => item.getAttribute("data-task-id"))).toEqual(expect.arrayContaining(["done-old", "closed-old", "closed-new"]));
+    expect(rows().some((item) => item.getAttribute("data-task-id") === "backlog")).toBe(false);
+    expect(row("done-old")?.querySelector(".chip")?.textContent).toBe("已完成");
+    expect(row("closed-old")?.querySelector(".chip")?.textContent).toBe("已关闭");
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status="))).toBe(false);
+
+    const openAndReturn = async (id: string, browserBack: boolean) => {
+      act(() => { row(id)?.click(); });
+      await tick();
+      expect(window.location.pathname).toBe(`/tasks/${id}`);
+      act(() => {
+        if (browserBack) window.history.back();
+        else [...document.querySelectorAll("button")].find((button) => button.textContent === "返回任务")?.click();
+      });
+      await tick();
+      expect(document.activeElement).toBe(row(id));
+      expect(document.querySelector<HTMLSelectElement>("select[aria-label='状态']")?.value).toBe("");
+      expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(true);
+    };
+    await openAndReturn("closed-old", false);
+    await openAndReturn("done-old", true);
+
+    const statusSelect = document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
+    act(() => {
+      statusSelect.value = "closed";
+      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    expect(statusSelect.value).toBe("closed");
+    expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(false);
+    expect(rows().map((item) => item.getAttribute("data-task-id")).sort()).toEqual(["closed-new", "closed-old"]);
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status=closed"))).toBe(true);
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status=finished"))).toBe(false);
+
+    act(() => { [...document.querySelectorAll("button")].find((button) => button.textContent === "看板")?.click(); });
+    await tick();
+    const doneOnly = document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button.done-history');
+    expect(doneOnly).toBeNull();
+    act(() => {
+      statusSelect.value = "";
+      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    const again = document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button.done-history')!;
+    act(() => { again.click(); });
+    await tick();
+    const clear = [...document.querySelectorAll("button")].find((button) => button.textContent === "清除筛选");
+    expect(clear).toBeTruthy();
+    act(() => { clear?.click(); });
+    await tick();
+    expect(document.querySelector('tr[data-task-id="backlog"]')).not.toBeNull();
+    expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(false);
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("");
   });
 
   it("marks only the selected board card as active", () => {

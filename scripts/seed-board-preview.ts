@@ -38,6 +38,7 @@ try {
   addTask("middle", "in_progress", identifier,
     `${sha} https://example.test/${identifier}${" 回读变更并核对交付记录。".repeat(16)}`, 0, ref);
   addTask("closed", "closed", "已关闭样例 · Closed fixture", "", 0);
+  addTask("closed_old", "closed", "旧关闭 · ClosedNeedle", "", 45);
   addTask("title", "done", identifier, "验证长标题的全部字符都能折行。", 1);
   addTask("next", "done", "长下一步 · Preview SHA", sha, 2);
   addTask("chip", "done", "长引用 · External ref", "验证长引用完整可读。", 3, ref);
@@ -46,6 +47,17 @@ try {
   }
   addTask("last", "done", "旧任务 · HistoryNeedle", "验证预览外历史可回查。", 44);
   desk.store.updateTask("tsk_board_last", { next_action: "近期改过属性", updated_at: "2026-02-01T00:00:00.000Z" });
+  const stampClosed = (id: string, order: number, updatedAt?: string) => {
+    const timestamp = new Date(Date.UTC(2026, 0, 1, 0, 0, -order)).toISOString();
+    desk.store.updateTask(`tsk_board_${id}`, {
+      closed_at: timestamp,
+      closed_by: "Preview Owner",
+      close_reason: "布局回归：决定不做",
+      updated_at: updatedAt ?? timestamp,
+    });
+  };
+  stampClosed("closed", 0);
+  stampClosed("closed_old", 45, "2026-03-01T00:00:00.000Z");
   console.log(`[folio] 预览库：${dataDir}；无需口令。`);
 } finally {
   await desk.close();

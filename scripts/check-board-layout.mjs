@@ -14,19 +14,27 @@ assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loop
 const playwright = await import(path.resolve(playwrightModule, "index.mjs"));
 const sizes = [[1920, 1080], [2200, 1080], [1440, 900], [1280, 800], [1024, 800], [961, 800], [960, 800], [768, 844], [390, 844], [375, 844]];
 const tolerance = 0.6; // Subpixel DOMRects versus integer CSSOM scroll dimensions.
-const preview = ["title", "next", "chip", "done_4", "done_5"].map((id) => `tsk_board_${id}`);
+const preview = ["closed", "title", "next", "chip", "done_4"].map((id) => `tsk_board_${id}`);
 const languages = [
-  { lang: "zh-CN", labels: ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"],
-    history: "查看全部（还有 39 条）", board: "看板", list: "列表", project: "项目", status: "状态", back: "返回任务", searchResults: "在任务板查看 1 条" },
-  { lang: "en", labels: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
-    history: "View all (39 more)", board: "Board", list: "List", project: "Project", status: "Status", back: "Back to tasks", searchResults: "View on task board (1)" },
+  { lang: "zh-CN",
+    columns: ["待办", "进行中", "受阻", "待验收", "已结单"],
+    statuses: ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"],
+    hint: "已完成与已关闭", doneLabel: "已完成", closedLabel: "已关闭", finishedChip: "已结单",
+    history: "查看全部（还有 41 条）", filteredHistory: "查看全部（还有 39 条）",
+    board: "看板", list: "列表", project: "项目", status: "状态", back: "返回任务", searchResults: "在任务板查看 1 条" },
+  { lang: "en",
+    columns: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Finished"],
+    statuses: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
+    hint: "Done and closed", doneLabel: "Done", closedLabel: "Closed", finishedChip: "Finished",
+    history: "View all (41 more)", filteredHistory: "View all (39 more)",
+    board: "Board", list: "List", project: "Project", status: "Status", back: "Back to tasks", searchResults: "View on task board (1)" },
 ];
 
 for (const engine of ["chromium", "webkit"]) {
   await test(`${engine}: Done preview, history and board layout`, async (t) => {
     const browser = await playwright[engine].launch();
     try {
-      for (const { lang, labels, history, board: boardLabel, list, project, status, back, searchResults } of languages) {
+      for (const { lang, columns, statuses, hint, doneLabel, closedLabel, finishedChip, history, filteredHistory, board: boardLabel, list, project, status, back, searchResults } of languages) {
         for (const [width, height] of sizes) await t.test(`${lang} ${width}×${height}`, async (subtest) => {
           const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN", colorScheme: "light" });
           try {
@@ -34,12 +42,17 @@ for (const engine of ["chromium", "webkit"]) {
             await page.goto(new URL("/tasks", base).href);
             await page.getByLabel("界面语言").selectOption(lang);
             const board = page.locator(".board");
-            const done = board.locator('.column[data-status="done"]');
+            const done = board.locator('.column[data-status="finished"]');
             const entry = done.getByRole("button", { name: history, exact: true });
             await entry.waitFor();
-            assert.equal(await done.locator("header span").textContent(), "44");
+            assert.equal(await board.locator('.column[data-status="done"], .column[data-status="closed"]').count(), 0);
+            assert.equal(await done.locator("header span").textContent(), "46");
+            assert.equal(await done.locator("> p").textContent(), hint);
             assert.equal(await done.locator("button:not(.task-card)").count(), 1);
             assert.deepEqual(await done.locator(".task-card").evaluateAll((cards) => cards.map((card) => card.dataset.taskId)), preview);
+            assert.equal(await done.locator('[data-task-id="tsk_board_closed"] .chip').textContent(), closedLabel);
+            assert.equal(await done.locator('[data-task-id="tsk_board_closed"] .task-next').count(), 0);
+            assert.equal(await done.locator('[data-task-id="tsk_board_title"] .chip').textContent(), doneLabel);
             assert.equal(await done.locator(".cards > :last-child").textContent(), history);
 
             const stacked = width <= 960;
@@ -107,11 +120,11 @@ for (const engine of ["chromium", "webkit"]) {
             }, { stacked, tolerance });
 
             const g = geometry;
-            subtest.diagnostic(`Done=44/5/39; board=${g.client}/${g.extent} x=${g.scrollLeft}; lanes=${g.columnWidths.join(",")} overflow=${g.columnOverflow.join(",")}; contentOverflow=${g.contentOverflow}; pageHeight=${g.pageHeight}; verticalScroll=${g.bottom}; historyTarget=${g.entryHeight}px`);
-            assert.deepEqual(g.labels, labels);
-            assert.deepEqual(g.counts, [1, 1, 0, 0, 5, 1]);
-            const gaps = (labels.length - 1) * 8;
-            const gridMin = labels.length * 200 + gaps;
+            subtest.diagnostic(`Finished=46/5/41; board=${g.client}/${g.extent} x=${g.scrollLeft}; lanes=${g.columnWidths.join(",")} overflow=${g.columnOverflow.join(",")}; contentOverflow=${g.contentOverflow}; pageHeight=${g.pageHeight}; verticalScroll=${g.bottom}; historyTarget=${g.entryHeight}px`);
+            assert.deepEqual(g.labels, columns);
+            assert.deepEqual(g.counts, [1, 1, 0, 0, 5]);
+            const gaps = (columns.length - 1) * 8;
+            const gridMin = columns.length * 200 + gaps;
             assert.equal(g.extent, stacked ? g.client : Math.max(gridMin, g.client), "board width must come from lanes, not card text");
             assert.ok(g.columnOverflow.every((value) => value <= 0), "no lane scrolls horizontally");
             assert.ok(g.contentOverflow <= 0, "main content does not scroll horizontally");
@@ -126,7 +139,7 @@ for (const engine of ["chromium", "webkit"]) {
               assert.ok(g.columnWidths.every((value) => Math.abs(value - g.client) <= tolerance));
               assert.ok(g.columnTops.every((top, index, tops) => index === 0 || top > tops[index - 1]));
             } else {
-              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - gaps) / labels.length)) <= tolerance));
+              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - gaps) / columns.length)) <= tolerance));
               assert.ok(g.columnTops.every((top) => top === g.columnTops[0]));
               if (width >= 1920) {
                 assert.equal(g.wrapWidth, 1600);
@@ -151,22 +164,22 @@ for (const engine of ["chromium", "webkit"]) {
               for (const theme of ["light", "dark"]) {
                 if (theme === "dark") await page.getByRole("button", { name: english ? "Switch to dark mode" : "切换到深色模式", exact: true }).click();
                 assert.equal(await root.getAttribute("data-theme"), theme);
-                assert.deepEqual(await board.locator(".column").evaluateAll((lanes) => lanes.map((lane) => lane.getAttribute("aria-label"))), labels);
-                assert.deepEqual((await statusFilter.locator("option").allTextContents()).slice(1), labels);
+                assert.deepEqual(await board.locator(".column").evaluateAll((lanes) => lanes.map((lane) => lane.getAttribute("aria-label"))), columns);
+                assert.deepEqual((await statusFilter.locator("option").allTextContents()).slice(1), statuses);
                 if (theme === "dark" && screenshots) {
                   await board.scrollIntoViewIfNeeded();
                   await page.screenshot({ path: path.join(screenshots, `board-${engine}-${lang}-${width}-dark.png`) });
                 }
                 await listMode.click();
                 await backlog.waitFor();
-                assert.equal(await backlog.locator(".chip").first().textContent(), labels[0]);
+                assert.equal(await backlog.locator(".chip").first().textContent(), columns[0]);
                 await backlog.click();
                 await page.getByRole("tab", { name: english ? "Properties" : "属性", exact: true }).click();
                 await page.getByRole("button", { name: english ? "Edit properties" : "编辑属性", exact: true }).click();
                 const edit = page.locator('select[name="status"]');
                 await edit.waitFor();
                 assert.equal(await edit.inputValue(), "backlog");
-                assert.deepEqual(await edit.locator("option").allTextContents(), labels.slice(0, 4));
+                assert.deepEqual(await edit.locator("option").allTextContents(), statuses.slice(0, 4));
                 await page.getByRole("button", { name: english ? "Cancel" : "取消", exact: true }).click();
                 await page.getByRole("button", { name: back, exact: true }).click();
                 await boardMode.click();
@@ -181,7 +194,8 @@ for (const engine of ["chromium", "webkit"]) {
               if (width === 1280) await statusFilter.selectOption("done");
               await search.fill("Board history");
               await page.locator(".chip-remove").filter({ hasText: "Board history" }).waitFor();
-              await entry.waitFor();
+              const filteredEntry = done.getByRole("button", { name: filteredHistory, exact: true });
+              await filteredEntry.waitFor();
               if (stacked) {
                 assert.equal(await board.locator('.column[data-status="backlog"]').isVisible(), false, "filtered empty lanes stay hidden on narrow screens");
               }
@@ -190,12 +204,13 @@ for (const engine of ["chromium", "webkit"]) {
                 await done.locator(".task-card").last().focus();
                 // macOS WebKit's default Tab policy skips buttons; Option+Tab includes them.
                 await page.keyboard.press(engine === "webkit" ? "Alt+Tab" : "Tab");
-                await entry.and(page.locator(":focus")).waitFor();
+                await filteredEntry.and(page.locator(":focus")).waitFor();
                 await page.keyboard.press(width === 1280 ? "Enter" : "Space");
               } else {
-                await entry.click();
+                await filteredEntry.click();
               }
               await oldRow.waitFor();
+              assert.equal(await oldRow.locator(".chip").first().textContent(), doneLabel);
               assert.equal(await page.evaluate(() => globalThis.history.length), initialHistoryLength);
               assert.equal(await page.locator(".content").evaluate((node) => node.scrollTop), 0);
               await listMode.and(page.locator(":focus")).waitFor();
@@ -207,19 +222,36 @@ for (const engine of ["chromium", "webkit"]) {
                 else await page.getByRole("button", { name: back, exact: true }).click();
                 await oldRow.and(page.locator(":focus")).waitFor();
                 assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/tasks");
-                assert.equal(await statusFilter.inputValue(), "done");
+                assert.equal(await statusFilter.inputValue(), width === 1280 ? "done" : "");
+                if (width === 1280) assert.equal(await page.locator(".chip-remove").filter({ hasText: finishedChip }).count(), 0);
+                else await page.locator(".chip-remove").filter({ hasText: finishedChip }).waitFor();
                 assert.equal(await projectFilter.inputValue(), "prj_board_preview");
                 assert.equal(await search.inputValue(), "Board history");
                 assert.equal(await page.locator(".list tbody tr").count(), 44);
               }
               if (width === 1920 || width === 390) {
+                await page.locator(".chip-remove").filter({ hasText: "Board history" }).click();
+                const closedRow = page.locator('.list tr[data-task-id="tsk_board_closed_old"]');
+                const closedDetail = page.locator(".detail").getByRole("heading", { name: "旧关闭 · ClosedNeedle" });
+                await closedRow.waitFor();
+                assert.equal(await closedRow.locator(".chip").first().textContent(), closedLabel);
+                for (const browserBack of [false, true]) {
+                  await closedRow.click();
+                  await closedDetail.waitFor();
+                  assert.equal(new URL(page.url()).pathname, "/tasks/tsk_board_closed_old");
+                  if (browserBack) await page.goBack();
+                  else await page.getByRole("button", { name: back, exact: true }).click();
+                  await closedRow.and(page.locator(":focus")).waitFor();
+                  assert.equal(await statusFilter.inputValue(), "");
+                  await page.locator(".chip-remove").filter({ hasText: finishedChip }).waitFor();
+                }
                 await page.getByRole("button", { name: boardLabel, exact: true }).click();
                 await entry.waitFor();
                 assert.equal(await oldCard.count(), 0);
                 await page.getByRole("button", { name: english ? "Overview" : "总览", exact: true }).click();
                 const row = page.locator(".project-table tbody tr").filter({ hasText: "Board Layout Preview" });
                 await row.waitFor();
-                assert.deepEqual((await row.locator("td").allTextContents()).slice(3, 5), [`${labels[1]} 1`, `${labels[3]} 0`]);
+                assert.deepEqual((await row.locator("td").allTextContents()).slice(3, 5), [`${statuses[1]} 1`, `${statuses[3]} 0`]);
                 await search.fill("HistoryNeedle");
                 const hit = page.getByRole("option", { name: new RegExp(oldTitle) });
                 await hit.click();

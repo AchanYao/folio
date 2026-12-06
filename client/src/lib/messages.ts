@@ -403,6 +403,8 @@ const messages = {
   loadingTasks: ["正在读取任务…", "Loading tasks…"],
   taskCount: ["{0} 条任务", "{0} tasks", "{0} task"],
   viewAllDone: ["查看全部（还有 {0} 条）", "View all ({0} more)"],
+  finishedLane: ["已结单", "Finished"],
+  finishedLaneHint: ["已完成与已关闭", "Done and closed"],
   removeFilter: ["移除筛选 {0}", "Remove filter: {0}"],
   clearFilters: ["清除筛选", "Clear filters"],
   couldNotLoadTasks: ["任务列表读取失败", "Could not load tasks"],

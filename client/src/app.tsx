@@ -170,6 +170,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
   const [onlyWaiting, setOnlyWaiting] = useState(false);
+  const [onlyFinished, setOnlyFinished] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
   const [revision, setRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -364,6 +365,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
   const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting);
   const boardTasks = taskListAligned ? tasks : [];
+  const visibleTasks = onlyFinished ? boardTasks.filter((item) => item.status === "done" || item.status === "closed") : boardTasks;
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
 
@@ -396,12 +398,14 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
   }
 
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     setStatus(next);
     navigate("board");
     contentRef.current?.scrollTo({ top: 0 });
@@ -419,9 +423,9 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     navigate("board");
   }
 
-  function showDoneHistory() {
+  function showFinishedHistory() {
     setMode("list");
-    setStatus("done");
+    setOnlyFinished(status !== "done" && status !== "closed");
     contentRef.current?.scrollTo({ top: 0 });
   }
 
@@ -435,6 +439,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     showOnBoard();
   }
 
@@ -442,6 +447,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     openTask(id, trigger);
   }
 
@@ -635,11 +641,12 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
             ) : null}
             {view === "board" && !taskId ? (
               <Board
-                tasks={boardTasks}
+                tasks={visibleTasks}
                 projects={projects}
                 projectId={projectId}
                 status={status}
                 onlyWaiting={onlyWaiting}
+                onlyFinished={onlyFinished}
                 inboxCount={inboxCount}
                 query={query}
                 mode={mode}
@@ -647,11 +654,12 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 phase={boardPhase}
                 error={boardError}
                 onProject={setProjectId}
-                onStatus={setStatus}
+                onStatus={(next) => { setStatus(next); setOnlyFinished(false); }}
                 onOnlyWaiting={setOnlyWaiting}
+                onOnlyFinished={setOnlyFinished}
                 onOpenInbox={() => { navigate("overview", null, inboxHeadingHash); setSearchOpen(false); }}
                 onMode={setMode}
-                onDoneHistory={showDoneHistory}
+                onFinishedHistory={showFinishedHistory}
                 onOpen={openTask}
                 onClearQuery={clearQuery}
                 onClearFilters={clearFilters}

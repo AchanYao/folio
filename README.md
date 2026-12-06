@@ -12,7 +12,7 @@ After signing in, use the moon or sun button next to **Language** to switch betw
 
 On desktop, use the button next to **Folio** to collapse the sidebar into icons or expand it again. Your browser remembers the choice, even after signing out. On smaller screens, the bottom navigation stays the same.
 
-The board shows the five most recently completed tasks in **Done**, with a count of all matches. **View all** opens the matching Done tasks in List view without clearing your other filters.
+The board’s **Finished** column lists done and closed tasks together, shows the combined count, and previews the five most recently finished. Each card is labeled Done or Closed. **View all** opens that matching history in List view without clearing your other filters. When no single status is selected, the list keeps both results under a removable Finished filter. Done and Closed stay separate in the status menu.
 
 ## Install and run Folio
 
