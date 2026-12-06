@@ -421,6 +421,20 @@ select { width: auto; max-width: 100%; }
 }
 .task-card:hover { border-color: hsl(var(--foreground) / 0.25); }
 .task-card[data-active="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.task-card[data-dragging="true"] { opacity: 0.55; }
+.task-card[data-starting="true"] { opacity: 0.72; }
+.board[data-dragging="true"] { cursor: grabbing; user-select: none; }
+.column[data-drop-target="true"] {
+  background: hsl(var(--accent));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary));
+}
+.column[data-drop-active="true"] {
+  background: hsl(var(--accent));
+  box-shadow: inset 0 0 0 2px hsl(var(--primary));
+}
+.drop-hint { margin: 0 0 6px; color: hsl(var(--primary)); font-size: 12px; }
+.board-start-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.board-start-note p { margin: 0; }
 .task-card h3 { margin: 2px 0; font-size: 13px; line-height: 1.35; font-weight: 600; }
 .task-card h3, .task-next { text-wrap: pretty; }
 .task-card :is(h3, .task-next, .chip) { overflow-wrap: anywhere; }

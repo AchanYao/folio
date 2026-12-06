@@ -18,7 +18,7 @@ import { pagePath, parsePagePath, type View } from "@/lib/page-route";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
-import { Board } from "./views/board";
+import { Board, type BoardStartResult } from "./views/board";
 import { TaskDetail } from "./views/detail";
 import { Events } from "./views/events";
 import { Login } from "./views/login";
@@ -43,6 +43,39 @@ function readOnboarding(): OnboardingResult | null {
 
 function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean): string {
   return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}`;
+}
+
+type StartHold = { task: TaskDto; minSeq: number };
+
+function mergeStartedTask(listed: TaskDto, started: TaskDto): TaskDto {
+  return {
+    ...listed,
+    ...started,
+    projectName: started.projectName || listed.projectName,
+    currentStageName: started.currentStageName ?? listed.currentStageName,
+    currentStageKind: started.currentStageKind ?? listed.currentStageKind,
+    currentStagePosition: started.currentStagePosition ?? listed.currentStagePosition,
+    stageCount: started.stageCount ?? listed.stageCount,
+    linkCount: started.linkCount ?? listed.linkCount,
+    waitingOn: started.waitingOn ?? (started.workflowState === "waiting_dependencies" ? listed.waitingOn : undefined),
+  };
+}
+
+function overlayStartHolds(incoming: TaskDto[], seq: number, holds: Map<string, StartHold>) {
+  const drop: string[] = [];
+  const seen = new Set(incoming.map((item) => item.id));
+  for (const [id, hold] of holds) {
+    if (!seen.has(id) && seq >= hold.minSeq) drop.push(id);
+  }
+  const tasks = incoming.map((item) => {
+    const hold = holds.get(item.id);
+    if (!hold || seq < hold.minSeq || item.updatedAt < hold.task.updatedAt) {
+      return hold ? mergeStartedTask(item, hold.task) : item;
+    }
+    drop.push(item.id);
+    return item;
+  });
+  return { tasks, drop };
 }
 
 export function App() {
@@ -206,6 +239,9 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const onboardingTrigger = useRef<HTMLButtonElement | null>(null);
   const returnFocusTaskRef = useRef<string | null>(null);
   const taskSeq = useRef(0);
+  const startHolds = useRef(new Map<string, StartHold>());
+  const startHoldDrops = useRef<string[]>([]);
+  const startingTasks = useRef(new Set<string>());
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
   const composing = useRef(false);
@@ -264,7 +300,11 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
         if (stop || seq !== taskSeq.current) return;
         tasksKeyRef.current = key;
-        setTasks(taskData.tasks);
+        setTasks(() => {
+          const applied = overlayStartHolds(taskData.tasks, seq, startHolds.current);
+          startHoldDrops.current.push(...applied.drop);
+          return applied.tasks;
+        });
         setTasksFor(key);
         setTasksPhase("ready");
         setTasksError(null);
@@ -290,6 +330,11 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
       window.clearInterval(timer);
     };
   }, [humanName, onExpired, revision, debouncedQuery, projectId, status, onlyWaiting, taskReload, view, taskId]);
+
+  useEffect(() => {
+    if (startHoldDrops.current.length === 0) return;
+    for (const id of startHoldDrops.current.splice(0)) startHolds.current.delete(id);
+  }, [tasks]);
 
   useEffect(() => {
     if (!humanName) return;
@@ -493,6 +538,59 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     }
   }
 
+  async function reloadBoardTasks() {
+    const seq = ++taskSeq.current;
+    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
+    const params = new URLSearchParams();
+    if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+    if (projectId) params.set("projectId", projectId);
+    if (status) params.set("status", status);
+    if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
+    const taskData = await api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`);
+    if (seq !== taskSeq.current) return;
+    tasksKeyRef.current = key;
+    setTasks(() => {
+      const applied = overlayStartHolds(taskData.tasks, seq, startHolds.current);
+      startHoldDrops.current.push(...applied.drop);
+      return applied.tasks;
+    });
+    setTasksFor(key);
+    setTasksPhase("ready");
+    setTasksError(null);
+  }
+
+  async function startTaskFromBoard(taskId: string): Promise<BoardStartResult> {
+    if (startingTasks.current.has(taskId)) return { ok: false, status: 0, code: "duplicate", message: message("boardStartStarting") };
+    startingTasks.current.add(taskId);
+    try {
+      const started = await api.request<{ task: TaskDto }>(`/api/tasks/${taskId}/start`, { method: "POST", body: "{}" });
+      const task = started.task;
+      taskSeq.current += 1;
+      startHolds.current.set(task.id, { task, minSeq: taskSeq.current + 1 });
+      setTasks((current) => current.map((item) => item.id === task.id ? mergeStartedTask(item, task) : item));
+      setRevision((value) => value + 1);
+      return { ok: true, task };
+    } catch (err) {
+      if (!(err instanceof ApiError)) return { ok: false, status: 0, code: "network", message: errorText(err) };
+      if (err.status === 401) return { ok: false, status: err.status, code: err.code, message: err.displayText };
+      let refreshFailed = false;
+      if (err.status === 404 || err.status === 409) {
+        try {
+          taskSeq.current += 1;
+          await reloadBoardTasks();
+        } catch (refreshErr) {
+          if (refreshErr instanceof ApiError && refreshErr.status === 401) {
+            return { ok: false, status: refreshErr.status, code: refreshErr.code, message: refreshErr.displayText };
+          }
+          refreshFailed = true;
+        }
+      }
+      return { ok: false, status: err.status, code: err.code, message: err.displayText, refreshFailed };
+    } finally {
+      startingTasks.current.delete(taskId);
+    }
+  }
+
   const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
   const sidebarAction = t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar");
   const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
@@ -664,6 +762,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 onClearQuery={clearQuery}
                 onClearFilters={clearFilters}
                 onRetry={() => setTaskReload((value) => value + 1)}
+                onStartTask={startTaskFromBoard}
               />
             ) : null}
             {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
