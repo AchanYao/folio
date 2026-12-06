@@ -25,7 +25,7 @@ describe("workflow template deletion", () => {
     const desk = await boot();
     opened.push(desk);
     const auth = await login(desk.app, desk.passphrase);
-    desk.store.setSetting("human_name", "阿禅");
+    desk.store.setSetting("human_name", "测试负责人");
     const templateId = await makeTemplate(desk, auth, "将被删除");
     const otherId = await makeTemplate(desk, auth, "另一模板");
     const replacementId = await makeTemplate(desk, auth, "替代模板");
@@ -82,7 +82,7 @@ describe("workflow template deletion", () => {
     desk.store.updateTask(doneId, { status: "done", completed_at: now, updated_at: now });
     const closedId = await makeTask(desk, auth, projectId, "已关闭", null);
     bindTaskSnapshot(desk.store, closedId, templateId);
-    desk.store.updateTask(closedId, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "阿禅", close_reason: "结束", updated_at: now });
+    desk.store.updateTask(closedId, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试负责人", close_reason: "结束", updated_at: now });
     const boundIds = [runningId, waitingId, doneId, closedId];
     const beforeStages = Object.fromEntries(boundIds.map((id) => [id, desk.store.listTaskStages(id)]));
 
@@ -185,7 +185,7 @@ describe("workflow template deletion", () => {
       subject_id: templateId,
       subject_name: "将被删除",
       actor_type: "human",
-      actor_name: "阿禅",
+      actor_name: "测试负责人",
       actor_token_id: null,
       entry: "human_rest",
     });
@@ -201,7 +201,7 @@ describe("workflow template deletion", () => {
       templateId,
       templateName: "将被删除",
       actorType: "human",
-      actorName: "阿禅",
+      actorName: "测试负责人",
       actorTokenId: null,
       entry: "human_rest",
       affected: body.affected,
