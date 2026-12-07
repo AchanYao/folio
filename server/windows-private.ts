@@ -1,9 +1,10 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { readWindowsUserSid, windowsNative, type WindowsHandle, type WindowsNative } from "./windows-native.js";
+import { nonLoopbackLockFile } from "./site-instance.js";
 
 const sensitiveFiles = ["folio-server.json", "folio-server.log", "owner-passphrase.txt", "secrets.json",
-  "desk.sqlite", "desk.sqlite-wal", "desk.sqlite-shm", ".folio-runtime.sqlite", "attachments"];
+  "desk.sqlite", "desk.sqlite-wal", "desk.sqlite-shm", ".folio-runtime.sqlite", nonLoopbackLockFile, "attachments"];
 const systemSid = Buffer.from("010100000000000512000000", "hex"); // S-1-5-18
 const adminsSid = Buffer.from("01020000000000052000000020020000", "hex"); // S-1-5-32-544
 const windowsAclError = "Windows 数据目录或敏感文件的访问权限不安全。请使用当前用户专用的本地 NTFS 目录（例如默认目录），或检查目录及文件的 ACL。";

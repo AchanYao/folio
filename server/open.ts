@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SDK_PIN } from "@shared/types.js";
 import { createApp, type DeskAppOptions } from "./app.js";
-import { hashSecret, newPassphrase } from "./crypto.js";
+import { hashSecret } from "./crypto.js";
 import { hasDemoDataSegment } from "./data-dir.js";
 import { DeskStore } from "./db.js";
 import { seedDemoIfEmpty } from "./demo.js";
@@ -14,6 +14,7 @@ import { WorkflowEngine } from "./domain/workflow.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
 import { allowedRequestHosts, resolvePaseoWebBaseUrl } from "./url.js";
+import { observeSitePassphrase } from "./site-passphrase.js";
 import { createAttachmentStorage, drainPendingAttachmentDeletes, rememberAttachmentBackend, stopPendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 
 export type OpenedDesk = {
@@ -34,6 +35,7 @@ export function openDesk(
     opener?: (config: OpenConfig) => DeskSession;
     waitTimeoutMs?: number;
     serveClient?: boolean;
+    listenHost?: string;
     storage?: AttachmentStorage;
     now?: () => Date;
     timerPollMs?: number;
@@ -47,7 +49,7 @@ export function openDesk(
   mkdirSync(dataDir, { recursive: true });
   if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
   const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
-  ensureOwner(store, dataDir, demo);
+  if (demo) ensureDemoOwner(store, dataDir);
   if (!store.getSetting("human_name")) store.setSetting("human_name", "负责人");
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
@@ -85,6 +87,8 @@ export function openDesk(
     paseoWebBaseUrl,
   };
   const app = createApp(options);
+  store.settleInterruptedCommentNotifications();
+  const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
   return {
     app,
     store,
@@ -95,6 +99,7 @@ export function openDesk(
     demo,
     start: () => startDesk(bridge, engine),
     close: async () => {
+      stopPassphraseObserver?.();
       await engine.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
@@ -138,19 +143,11 @@ function assertDataDir(demo: boolean, dataDir: string): void {
   }
 }
 
-function ensureOwner(store: DeskStore, dataDir: string, demo: boolean): void {
+function ensureDemoOwner(store: DeskStore, dataDir: string): void {
   const file = path.join(dataDir, "owner-passphrase.txt");
-  if (demo) {
-    const passphrase = "demo-owner";
-    store.setSetting("owner_hash", hashSecret(passphrase));
-    writeSecret(file, `${passphrase}\n`);
-    return;
-  }
-  if (store.getSetting("owner_hash") && exists(file)) return;
-  const passphrase = newPassphrase();
+  const passphrase = "demo-owner";
   store.setSetting("owner_hash", hashSecret(passphrase));
   writeSecret(file, `${passphrase}\n`);
-  console.log(`[folio] 本机口令已写入 ${file}`);
 }
 
 function writeSecret(file: string, contents: string): void {
@@ -159,14 +156,5 @@ function writeSecret(file: string, contents: string): void {
     chmodSync(file, 0o600);
   } catch {
     /* restricted filesystem */
-  }
-}
-
-function exists(file: string): boolean {
-  try {
-    readFileSync(file);
-    return true;
-  } catch {
-    return false;
   }
 }

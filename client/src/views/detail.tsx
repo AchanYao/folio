@@ -1,16 +1,19 @@
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { notify, usePending } from "@/components/ui/feedback";
+import { ResourceError, notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import { type AcceptanceAction, type ActivityDto, type ArtifactDto, type AssociationDto, type AttachmentDto, type CloseTaskResult, type CommentDto, type ConnectionDto, type CurrentWorkspaceDto, type DispatchDto, type ProjectDto, type StageRunDto, type TaskDto, type TaskLinkDto, type TaskStageDto } from "@shared/types";
+import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
+import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
-import { formatWhen, newIdempotencyKey } from "@/lib/format";
+import { elapsedMs, formatDuration, formatWhen, newIdempotencyKey, quoteTitle } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { ActivityPanel } from "./detail/activity";
+import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "./detail/acceptance";
 import { CloseTaskDialog, type ClosePreview } from "./detail/close-task";
+import { CostCard } from "./detail/cost-card";
 import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
@@ -21,6 +24,9 @@ import { detailStatus } from "./detail/status";
 type DetailPayload = {
   task: TaskDto;
   acceptanceAction: AcceptanceAction | null;
+  acceptanceChecklist?: AcceptanceChecklistItemDto[];
+  acceptanceChecklistRevision?: number;
+  evidencePack?: EvidencePackDto;
   artifacts: ArtifactDto[];
   activity: ActivityDto[];
   associations: AssociationDto[];
@@ -29,9 +35,12 @@ type DetailPayload = {
   archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
   comments: CommentDto[];
+  commentStageIds?: string[];
   attachments: AttachmentDto[];
   links: TaskLinkDto[];
   currentWorkspace: CurrentWorkspaceDto | null;
+  costSummary: TaskCostSummaryDto | null;
+  paseoPermissionPending?: boolean;
   closePreview?: ClosePreview;
   closedUpstreams?: { taskId: string; title: string }[];
 };
@@ -56,6 +65,7 @@ const REJECT_STATES: Record<string, true> = {
 
 const workflowNotices: Partial<Record<string, MessageKey>> = {
   start: "workflowStartRequested", approve: "stageApprovalSubmitted", reject: "sendBackSubmitted", accept: "taskAccepted",
+  snooze: "stageTimeoutSnoozed",
 };
 
 const OPEN_RUN: Record<string, true> = {
@@ -68,10 +78,17 @@ const OPEN_RUN: Record<string, true> = {
 
 type RejectDraft = { taskId: string; stageId: string; expectedRunId: string | null; expectedUnreconciled: boolean; reason: string };
 
+function isAutoClosingFinalAgent(task: TaskDto, current: TaskStageDto | null, last: TaskStageDto | undefined) {
+  return current?.id === last?.id && current?.kind === "agent" && current.autoAdvance && current.status !== "delivered"
+    && task.status !== "closed" && task.status !== "done" && task.workflowState !== "closed" && task.workflowState !== "completed";
+}
+
 export function TaskDetail({
   taskId,
   projects,
   connections,
+  templates = [],
+  templateResource,
   revision,
   onChanged,
   onClose,
@@ -80,6 +97,8 @@ export function TaskDetail({
   taskId: string;
   projects: ProjectDto[];
   connections: ConnectionDto[];
+  templates?: WorkflowTemplateDto[];
+  templateResource?: { loaded: boolean; error: DisplayText | null; retry: () => void };
   revision: number;
   onChanged: () => void;
   onClose: () => void;
@@ -92,6 +111,8 @@ export function TaskDetail({
   const [tab, setTab] = useState<Tab>("activity");
   const [posting, setPosting] = useState(false);
   const [summary, setSummary] = useState("");
+  const [handoffStageId, setHandoffStageId] = useState<string | null>(null);
+  const pendingHandoff = useRef<string | null>(null);
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | "stale" | null>(null);
   const [targetStageId, setTargetStageId] = useState("");
   const [key] = useState(newIdempotencyKey);
@@ -117,11 +138,28 @@ export function TaskDetail({
         draft.taskId !== task.id || draft.stageId !== task.currentStageId || draft.expectedRunId !== task.currentRunId
         || draft.expectedUnreconciled !== Boolean(run?.unreconciled)
       ) ? "stale" : draft);
+      const target = pendingHandoff.current;
+      if (target) {
+        // The first GET can fail or be superseded by a poll or revision reload.
+        // Let the first winning snapshot settle the successful POST's handoff.
+        pendingHandoff.current = null;
+        const final = payload.stages.at(-1);
+        if (task.currentStageId === target && final?.id === target && isAutoClosingFinalAgent(task, final, final)) {
+          setHandoffStageId(target);
+          setSummary("");
+          setError(null);
+        } else {
+          setError(task.status === "done" || task.workflowState === "completed" ? null : message("handoffNotConfirmed"));
+        }
+      } else setHandoffStageId((stageId) => stageId === task.currentStageId ? stageId : null);
       setData(payload);
       if (!held) setWorkspaceHold(false);
       return true;
     } catch (err: unknown) {
-      if (showError && fetchSeq.current === seq) setError(errorText(err));
+      if (fetchSeq.current === seq) {
+        if (pendingHandoff.current) setError(message("stateReloadFailed"));
+        else if (showError) setError(errorText(err));
+      }
       return false;
     }
   }, [taskId]);
@@ -159,8 +197,24 @@ export function TaskDetail({
 
   const workflow = usePending();
   const closeOperation = usePending();
+  const checkOperation = usePending();
+  async function checkItem(itemKey: string, checked: boolean, expectedRevision: number) {
+    if (!checkOperation.begin()) return;
+    try {
+      await api.request(`/api/tasks/${encodeURIComponent(taskId)}/acceptance-checks/${encodeURIComponent(itemKey)}`, {
+        method: "PUT", body: JSON.stringify({ checked, expectedRevision }),
+      });
+      if (!await refreshDetail(false)) notify(message("stateReloadFailed"));
+    } catch (err) {
+      notify(errorText(err));
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409) && !await refreshDetail(false)) {
+        notify(message("stateReloadFailed"));
+      }
+    } finally { checkOperation.end(); }
+  }
   async function submitClose(reason: string) {
     if (!closeDraft || !closeOperation.begin()) return;
+    pendingHandoff.current = null;
     setError(null);
     try {
       const result = await api.request<CloseTaskResult>(`/api/tasks/${encodeURIComponent(closeDraft.task.id)}/close`, {
@@ -186,6 +240,7 @@ export function TaskDetail({
   }
   async function resetRejectCount() {
     if (!data || !workflow.begin()) return;
+    pendingHandoff.current = null;
     setError(null);
     try {
       await api.request(`/api/tasks/${data.task.id}/reject-count/reset`, { method: "POST", body: "{}" });
@@ -196,18 +251,22 @@ export function TaskDetail({
       setError(errorText(err));
     } finally { workflow.end(); }
   }
-  async function act(path: string, body?: unknown) {
+  async function act(path: string, body?: unknown, handoffTarget?: string) {
     if (!workflow.begin()) return;
     setPosting(true);
     suppressWorkspace.current = true;
     setWorkspaceHold(true);
     fetchSeq.current += 1;
     setError(null);
+    setHandoffStageId(null);
+    pendingHandoff.current = null;
     let conflict: ApiError | null = null;
     const action = path.split("/").pop() ?? "";
     try {
       await api.request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
-      notify(message(workflowNotices[action] ?? "actionSubmitted"));
+      if (handoffTarget) pendingHandoff.current = handoffTarget;
+      else notify(message(action === "approve" && autoClosing
+        ? "manualStageCompletionSubmitted" : workflowNotices[action] ?? "actionSubmitted"));
       setRejectDraft(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -239,8 +298,10 @@ export function TaskDetail({
   const canClose = !closed && task.status !== "done" && task.workflowState !== "completed";
   const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
   const stages = data.stages;
+  const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
+  const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
-  const last = stages[stages.length - 1] ?? null;
+  const last = stages.at(-1);
   const run = data.runs.find((item) => item.id === task.currentRunId) ?? null;
   const canAdvance = Boolean(current && current.id !== last?.id && run && OPEN_RUN[run.status] && APPROVE_STATES[task.workflowState]);
   const nextPending = current ? stages.find((stage) => stage.position > current.position && stage.status === "pending") : null;
@@ -249,24 +310,41 @@ export function TaskDetail({
   const showReject = !closed && Boolean(current && REJECT_STATES[task.workflowState]);
   const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
   const workspace = workspaceHold || closed ? null : data.currentWorkspace;
+  // A timeout reminder must never outrank an outage or a permission block.
+  const timeoutActive = Boolean(run?.timeoutEscalatedAt && run.status === "running" && current && !closed
+    && task.workflowState === "running" && !run.autoRejectParked && !paseoUnreachable && !data.paseoPermissionPending);
   const approval = data.acceptanceAction?.kind === "approve_final_stage" ? data.acceptanceAction : null;
   const acceptance = data.acceptanceAction?.kind === "accept_task" ? data.acceptanceAction : null;
+  const autoClosing = isAutoClosingFinalAgent(task, current, last);
+  const handoffTarget = current?.kind === "human_only" && nextPending?.id === last?.id
+    && last?.kind === "agent" && last.autoAdvance ? last.id : undefined;
+  const connectionId = run?.connectionId ?? current?.connectionId ?? projects.find((project) => project.id === task.projectId)?.defaultConnectionId;
+  const matchedConnection = connections.find((connection) => connection.id === connectionId);
+  const mcpInjected = matchedConnection ? matchedConnection.injectFolioMcp : null;
+  const mcpDisabled = autoClosing && mcpInjected === false;
   const rejectPlain = stages.length === 0 && task.status === "awaiting_review";
   const stageId = approval?.stageId ?? task.currentStageId;
-  const primary: MessageKey | null = approval ? "accept"
+  const primary: MessageKey | null = autoClosing ? null : approval ? "accept"
     : advanceDelivered ? "advanceToNextStage"
     : canAdvance ? (task.workflowState === "waiting_timer" ? "skipWaitAdvance" : "approveAdvance") : null;
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
-    sendBack: showReject || rejectPlain, paseoUnreachable, language, t });
+    sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected,
+    finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
-  const bodyFields = [
-    ["description", task.description],
-    ["acceptanceCriteria", task.acceptanceCriteria],
-  ] as const;
-  const visibleBodyFields = bodyFields.filter(([, text]) => text.trim());
+  const items = data.acceptanceChecklist ?? parseAcceptanceChecklist(task.acceptanceCriteria).map((item) => ({
+    ...item, checked: false, checkedBy: null, checkedAt: null, latestEvidenceStatus: null,
+  }));
+  const evidenceWarningVisible = !closed && !paseoUnreachable && Boolean(primary || approval || acceptance || showReject || rejectPlain);
+  const checklistRevision = data.acceptanceChecklistRevision;
+  function openRejectDraft(preferCurrent: boolean) {
+    if (!current) return;
+    if (preferCurrent) setTargetStageId(current.id);
+    else if (rejectDraft === "stale") setTargetStageId(prior[0]?.id ?? "");
+    setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
+  }
   return (
     <div className="detail detail-page page-wrap">
       <header className="task-detail-heading">
@@ -278,6 +356,7 @@ export function TaskDetail({
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
         </div>
       </header>
+      {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
       <div className="task-detail-overview">
         <div className="task-detail-actions">
           <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
@@ -285,11 +364,45 @@ export function TaskDetail({
               {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
               <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
             </div>
-            <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
+            {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
+            {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
               {task.workflowState === "waiting_dependencies" && closedUpstreams.length
-                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => language === "en" ? `“${title}”` : `「${title}」`).join(language === "en" ? ", " : "、"))
+                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
                 : action.detail}
-            </p>
+            </p>}
+            {timeoutActive && run && current && (
+              <div className="timeout-warning" role="alert">
+                <strong>{t("stageTimeoutTitle")}</strong>
+                <p>{t("stageTimeoutBody",
+                  formatDuration(elapsedMs(run.startedAt, run.finishedAt)),
+                  current.timeoutSeconds === null ? t("notSpecified") : formatDuration(current.timeoutSeconds * 1000))}</p>
+                <p className="tiny">
+                  {t("stageTimeoutEscalatedAt", formatWhen(run.timeoutEscalatedAt!, language, "absolute"))}
+                  {" · "}{t("runTimeoutCount", run.timeoutEscalationCount)}
+                </p>
+                <div className="detail-actions">
+                  <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflow.pending || posting}
+                    onClick={() => void act(`/api/tasks/${task.id}/stages/${current.id}/timeout/snooze`, { expectedRunId: run.id })}>
+                    {t("stageTimeoutSnooze")}
+                  </Button>
+                  {showReject ? (
+                    <Button type="button" size="sm" variant="outline" aria-expanded={Boolean(rejectDraft)}
+                      disabled={workflow.pending || closeOperation.pending}
+                      onClick={() => rejectDraft && targetStageId === current.id ? setRejectDraft(null) : openRejectDraft(true)}>
+                      {t("stageTimeoutReroute")}
+                    </Button>
+                  ) : null}
+                  {workspace ? (
+                    <Button size="sm" variant="ghost" asChild>
+                      <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
+                        <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}
+                      </a>
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            )}
+            {mcpDisabled && <p>{t("finalAgentMcpDisabled")}</p>}
             {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
               {waitingOn.map((link) => <li key={link.id}>
                 <button type="button" className="linkish" onClick={() => onOpenTask(link.peer.id)}>{link.peer.title || link.peer.id}</button>
@@ -303,24 +416,33 @@ export function TaskDetail({
             {closed && <>
               <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
               <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
-              {data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
-                <p>{t("closedRemoteWarning")}</p>
-                <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
-              </div>}
+              {data.closePreview?.remoteNotice.workspaceArchiveOnClose ? <p className="note">{t("closedWorkspaceNotice")}</p>
+                : data.closePreview?.remoteNotice.hadActiveAgent && <div className="note">
+                  <p>{t("closedRemoteWarning")}</p>
+                  <p className="tiny break">{[data.closePreview.remoteNotice.hostName, data.closePreview.remoteNotice.agentId].filter(Boolean).join(" · ")}</p>
+                </div>}
             </>}
-            {action.next && <p className="decision-next">{action.next}</p>}
+            {action.next && !timeoutActive && <p className="decision-next">{action.next}</p>}
             {!closed && stages.length === 0 && task.nextAction && <p className="break">{task.nextAction}</p>}
             {posting && <p role="status">{t("submitting")}</p>}
             {error && <p className="note bad" role="alert">{display(error, language)}</p>}
             {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
+            {evidenceWarningVisible && data.evidencePack && <EvidenceWarning pack={data.evidencePack} items={items} />}
             {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
               <WorkflowBar
+                key={autoClosing ? `${task.currentStageId}:${task.currentRunId}:${paseoUnreachable}` : "standard"}
                 task={task}
                 stageCount={stages.length}
+                unbound={unbound}
+                templates={templates}
+                templatesReady={templateResource ? templateResource.loaded && !templateResource.error : true}
+                projectDefaultTemplateId={projectDefaultTemplateId}
                 primary={primary}
                 stageId={stageId}
                 approval={approval}
                 acceptance={acceptance}
+                autoClosing={autoClosing}
+                handoffTarget={handoffTarget}
                 showReject={showReject}
                 rejectPlain={rejectPlain}
                 paseoUnreachable={paseoUnreachable}
@@ -328,11 +450,7 @@ export function TaskDetail({
                 summary={summary}
                 onSummary={setSummary}
                 rejectDraft={rejectDraft === "stale" ? null : rejectDraft}
-                onRejectOpen={() => {
-                  if (!current) return;
-                  if (rejectDraft === "stale") setTargetStageId(prior[0]?.id ?? "");
-                  setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
-                }}
+                onRejectOpen={() => openRejectDraft(false)}
                 onRejectClose={() => setRejectDraft(null)}
                 prior={prior}
                 targetStageId={targetStageId || current?.id || ""}
@@ -348,7 +466,7 @@ export function TaskDetail({
               <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
             </div>}
           </section>
-          {workspace ? (
+          {workspace && !timeoutActive ? (
             <div className="chips workspace-link">
               <Button variant="outline" size="sm" asChild>
                 <a
@@ -363,12 +481,12 @@ export function TaskDetail({
             </div>
           ) : null}
         </div>
-        {visibleBodyFields.length > 0 && <section className="task-detail-body">
-          {visibleBodyFields.map(([label, text]) => <div key={label}>
-            <h3>{t(label)}</h3>
-            <p className="break">{text}</p>
-          </div>)}
-        </section>}
+        {(task.description.trim() || items.length > 0) && <div className="task-detail-body">
+          {task.description.trim() && <div><h3>{t("description")}</h3><p className="break">{task.description}</p></div>}
+          <AcceptanceChecklist items={items} readOnly={closed || checklistRevision === undefined}
+            pending={checkOperation.pending || workflow.pending || closeOperation.pending}
+            onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
+        </div>}
       </div>
       {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
         onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
@@ -382,11 +500,15 @@ export function TaskDetail({
           </div>
         </section>
       ) : null}
+      {data.evidencePack && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
+        showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
+        runs={data.runs} stages={[...stages, ...data.archivedStages ?? []]} artifacts={data.artifacts} attachments={data.attachments} />}
+      <CostCard summary={data.costSummary} currentRunId={task.currentRunId} />
       <Pipeline
         stages={stages}
         reuseStageAgent={task.reuseStageAgent}
         readOnly={closed}
-        migrationAction={!closed && task.templateId ? (
+        migrationAction={!closed && task.templateId && stages.length > 0 ? (
           <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
             onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
         ) : null}
@@ -411,22 +533,26 @@ export function TaskDetail({
         <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
         <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
       </div>
-      {tab === "activity" ? <ActivityPanel taskId={task.id} comments={data.comments} activity={data.activity} readOnly={closed} onChanged={onChanged} /> : null}
-      {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
-      {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} closedUpstreamIds={closedUpstreams.map(({ taskId }) => taskId)} onOpen={onOpenTask}
-        onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
-      {tab === "props" ? (
-        <PropertiesPanel
-          task={task}
-          stages={stages}
-          projects={projects}
-          connections={connections}
-          associations={data.associations}
-          dispatches={data.dispatches}
-          idempotencyKey={key}
-          onChanged={onChanged}
-        />
-      ) : null}
+      <div key={tab} className="view-entry">
+        {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} activity={data.activity} stages={data.stages} commentStageIds={data.commentStageIds} readOnly={closed} onChanged={onChanged} /> : null}
+        {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
+        {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} closedUpstreamIds={closedUpstreams.map(({ taskId }) => taskId)} onOpen={onOpenTask}
+          onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
+        {tab === "props" ? (
+          <PropertiesPanel
+            task={task}
+            stages={stages}
+            projects={projects}
+            connections={connections}
+            templates={templates}
+            templatesReady={templateResource?.loaded ?? true}
+            associations={data.associations}
+            dispatches={data.dispatches}
+            idempotencyKey={key}
+            onChanged={onChanged}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -434,10 +560,16 @@ export function TaskDetail({
 function WorkflowBar({
   task,
   stageCount,
+  unbound,
+  templates,
+  templatesReady,
+  projectDefaultTemplateId,
   primary,
   stageId,
   approval,
   acceptance,
+  autoClosing,
+  handoffTarget,
   showReject,
   rejectPlain,
   paseoUnreachable,
@@ -455,10 +587,16 @@ function WorkflowBar({
 }: {
   task: TaskDto;
   stageCount: number;
+  unbound: boolean;
+  templates: WorkflowTemplateDto[];
+  templatesReady: boolean;
+  projectDefaultTemplateId: string | null;
   primary: MessageKey | null;
   stageId: string | null;
   approval: Extract<AcceptanceAction, { kind: "approve_final_stage" }> | null;
   acceptance: Extract<AcceptanceAction, { kind: "accept_task" }> | null;
+  autoClosing: boolean;
+  handoffTarget?: string;
   showReject: boolean;
   rejectPlain: boolean;
   paseoUnreachable: boolean;
@@ -472,21 +610,104 @@ function WorkflowBar({
   targetStageId: string;
   onTarget: (value: string) => void;
   onReason: (value: string) => void;
-  onAct: (path: string, body?: unknown) => Promise<void>;
+  onAct: (path: string, body?: unknown, handoffTarget?: string) => Promise<void>;
 }) {
   const t = useTranslator();
+  const [interventionOpen, setInterventionOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualSummary, setManualSummary] = useState("");
+  const [templateChoice, setTemplateChoice] = useState<string | null>(null);
+  const interventionId = useId();
+  const manualRef = useRef<HTMLButtonElement>(null);
+  const rejectRef = useRef<HTMLButtonElement>(null);
   const state = task.workflowState;
+  const templateIds = new Set(templates.map((item) => item.id));
+  const preferredTemplateId = task.templateId && templateIds.has(task.templateId) ? task.templateId
+    : !task.templateId && projectDefaultTemplateId && templateIds.has(projectDefaultTemplateId) ? projectDefaultTemplateId
+    : "";
+  const selectedTemplateId = templateChoice ?? preferredTemplateId;
+  const deletedPreference = templatesReady && Boolean(task.templateId) && !templateIds.has(task.templateId!);
+  const [candidateIndex, setCandidateIndex] = useState<number | null>(null);
+  const candidateStage = prior.find((stage) => stage.id === targetStageId);
+  const candidateChoices = candidateStage && candidateStage.id === task.currentStageId && candidateStage.kind === "agent"
+    ? candidateStage.modelCandidates : [];
+  const chosenCandidate = candidateIndex !== null && candidateChoices[candidateIndex] ? candidateIndex : null;
+  const draftOpen = Boolean(rejectDraft);
+  const draftRunId = rejectDraft?.expectedRunId;
+  useEffect(() => { setCandidateIndex(null); }, [draftOpen, draftRunId]);
+  useEffect(() => {
+    // The timeout banner can open the shared send-back draft directly.
+    if (rejectDraft) setInterventionOpen(true);
+  }, [rejectDraft]);
   return (
     <section className="section">
-      {state === "idle" && stageCount > 0 ? (
+      {unbound ? (
+        <div className="form-grid start-workflow">
+          {deletedPreference && !templateIds.has(selectedTemplateId) ? <p className="note bad" role="status">{t("templatePreferenceDeleted")}</p> : null}
+          <Field label={t("workflowTemplate")}>
+            <select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
+              <option value="">{t("selectWorkflowTemplate")}</option>
+              {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
+              {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
+            </select>
+          </Field>
+          <div className="detail-actions">
+            <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
+              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId })}>{t("startWorkflow")}</Button>
+          </div>
+        </div>
+      ) : state === "idle" && stageCount > 0 ? (
         <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>{t("startWorkflow")}</Button>
       ) : null}
       {paseoUnreachable ? (
         <div className="detail-actions unavailable-actions" role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
-          <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
-          <Button type="button" variant="outline" disabled>{t("accept")}</Button>
-          <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
+          {autoClosing ? <Button type="button" variant="outline" disabled>{t("workflowIntervention")}</Button> : <>
+            <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
+            <Button type="button" variant="outline" disabled>{t("accept")}</Button>
+            <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
+          </>}
         </div>
+      ) : autoClosing ? (approval || showReject) && (
+        <>
+          <Button type="button" variant="outline" aria-expanded={interventionOpen} aria-controls={interventionId} onClick={() => {
+            if (interventionOpen) {
+              setManualOpen(false);
+              setManualSummary("");
+              if (rejectDraft) onRejectClose();
+            }
+            setInterventionOpen(!interventionOpen);
+          }}>{t("workflowIntervention")}</Button>
+          {interventionOpen && <div id={interventionId} className="workflow-intervention">
+            <div className="detail-actions">
+              {approval && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
+                if (rejectDraft) onRejectClose();
+                setManualOpen(!manualOpen);
+              }}>{t("manualStageCompletion")}</Button>}
+              {showReject && <Button ref={rejectRef} type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={() => {
+                setManualOpen(false);
+                if (rejectDraft) onRejectClose();
+                else onRejectOpen();
+              }}>{t("sendBack")}</Button>}
+            </div>
+            {approval && manualOpen && <form className="form-grid" onSubmit={(event) => {
+              event.preventDefault();
+              void onAct(`/api/tasks/${task.id}/stages/${approval.stageId}/approve`, { summary: manualSummary, expectedRunId: approval.expectedRunId });
+            }}>
+              <p>{t("manualStageCompletionHelp")}</p>
+              <Field label={t("manualDeliveryNote")}>
+                <textarea rows={2} className="workflow-summary" value={manualSummary} onChange={(event) => setManualSummary(event.target.value)} />
+              </Field>
+              <div className="detail-actions">
+                <Button type="button" variant="outline" onClick={() => {
+                  setManualOpen(false);
+                  setManualSummary("");
+                  manualRef.current?.focus();
+                }}>{t("cancel")}</Button>
+                <Button type="submit">{t("confirmManualStageCompletion")}</Button>
+              </div>
+            </form>}
+          </div>}
+        </>
       ) : (primary || showReject) ? (
         <div className="form-grid">
           {primary ? (
@@ -499,7 +720,7 @@ function WorkflowBar({
               <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
                 summary,
                 expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
-              })}>{t(primary)}</Button>
+              }, primary === "approveAdvance" ? handoffTarget : undefined)}>{t(primary)}</Button>
             ) : null}
             {showReject ? (
               <Button type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={rejectDraft ? onRejectClose : onRejectOpen}>{t("sendBack")}</Button>
@@ -507,7 +728,7 @@ function WorkflowBar({
           </div>
         </div>
       ) : null}
-      {!paseoUnreachable && showReject && rejectDraft ? (
+      {!paseoUnreachable && showReject && rejectDraft && (!autoClosing || interventionOpen) ? (
         <form className="form-grid reject-form" onSubmit={(event) => {
           event.preventDefault();
           const effectiveTarget = prior.find((stage) => stage.id === targetStageId)?.id;
@@ -517,16 +738,31 @@ function WorkflowBar({
             reason: rejectDraft.reason,
             expectedRunId: rejectDraft.expectedRunId,
             expectedUnreconciled: rejectDraft.expectedUnreconciled,
+            ...(chosenCandidate === null ? {} : { candidateIndex: chosenCandidate }),
           });
         }}>
           <Field label={t("sendBackTo")}>
-            <select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => onTarget(event.target.value)}>
+            <select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => {
+              onTarget(event.target.value);
+              setCandidateIndex(null);
+            }}>
               {prior.map((stage) => <option key={stage.id} value={stage.id}>{stage.position + 1}. {stage.name}</option>)}
             </select>
           </Field>
+          {candidateChoices.length > 1 ? (
+            <Field label={t("stageTimeoutCandidate")}>
+              <select value={chosenCandidate ?? ""} onChange={(event) => setCandidateIndex(event.target.value === "" ? null : Number(event.target.value))}>
+                {candidateChoices.map((candidate, index) => (
+                  <option key={`${candidate.provider}-${index}`} value={index === 0 ? "" : index}>
+                    {index === 0 ? t("stageTimeoutCandidateDefault", candidate.provider) : t("stageTimeoutCandidateOption", index + 1, candidate.provider)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
           <ConstraintField label={t("sendBackReason")}><textarea required value={rejectDraft.reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
           <div className="detail-actions">
-            <Button type="button" variant="outline" onClick={onRejectClose}>{t("cancel")}</Button>
+            <Button type="button" variant="outline" onClick={() => { onRejectClose(); rejectRef.current?.focus(); }}>{t("cancel")}</Button>
             <Button type="submit" variant="danger">{t("confirmSendBack")}</Button>
           </div>
         </form>

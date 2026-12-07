@@ -7,15 +7,15 @@ import { api } from "../client/src/lib/api.js";
 
 let root: Root | undefined;
 
-async function mount(pathname: string, signedIn = true) {
+async function mount(pathname: string, signedIn = true, authRequired = true) {
   window.history.replaceState(null, "", pathname);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let authorized = signedIn;
   const fetch = vi.fn(async (url: string) => {
-    if (url === "/api/meta") return Response.json({ demo: false });
+    if (url === "/api/meta") return Response.json({ demo: false, authRequired });
     if (url === "/api/auth/login") authorized = true;
-    if (!authorized) return Response.json({}, { status: 401 });
-    if (url === "/api/auth/me" || url === "/api/auth/login") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (!authorized) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
+    if (url === "/api/auth/me" || url === "/api/auth/login") return Response.json({ csrf: "csrf", humanName: "Owner", authRequired });
     if (url === "/api/auth/logout") {
       authorized = false;
       return Response.json({});
@@ -33,7 +33,12 @@ async function mount(pathname: string, signedIn = true) {
   document.body.append(host);
   const view = root = createRoot(host);
   await act(async () => view.render(<App />));
-  return { host, fetch, expire: () => { authorized = false; } };
+  return {
+    host, fetch,
+    expire: () => { authorized = false; },
+    enablePassphrase: () => { authRequired = true; authorized = false; },
+    establishSharedSession: () => { authorized = true; },
+  };
 }
 
 function activeNavigation() {
@@ -105,6 +110,37 @@ it.each(["/tasks/tsk_nonexistent", "/hosts"])("preserves %s across login and log
     expect(location.pathname).toBe(pathname);
     expect(host.querySelector(".login-card")).not.toBeNull();
   }
+});
+
+it("enters /hosts without a sign-out control until passphrase protection is enabled", async () => {
+  const { host, enablePassphrase } = await mount("/hosts", true, false);
+  expect(activeNavigation()).toBe("宿主机");
+  expect(host.querySelector(".login-card")).toBeNull();
+  expect([...host.querySelectorAll("button")].map((button) => button.textContent)).not.toContain("退出");
+  enablePassphrase();
+  await act(async () => {
+    await expect(api.request("/api/profile", { method: "PATCH" })).rejects.toMatchObject({ status: 401 });
+  });
+  expect(host.querySelector(".login-card")).not.toBeNull();
+  expect(location.pathname).toBe("/hosts");
+  await click("进入 Folio");
+  expect(activeNavigation()).toBe("宿主机");
+  expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toContain("退出");
+});
+
+it("does not ask for a new session while another tab holds the bootstrap lock", async () => {
+  const firstTab = Promise.withResolvers<void>();
+  const request = vi.fn(async (_name: string, _options: LockOptions, callback: () => Promise<unknown>) => {
+    await firstTab.promise;
+    return callback();
+  });
+  vi.stubGlobal("navigator", { languages: ["zh-CN"], locks: { request } });
+  const { host, establishSharedSession } = await mount("/hosts", false, false);
+  expect(host.querySelector(".login-card")).toBeNull();
+  expect(host.querySelector(".topbar")).toBeNull();
+  establishSharedSession();
+  await act(async () => firstTab.resolve());
+  expect(activeNavigation()).toBe("宿主机");
 });
 
 it("preserves the task route when an existing resource poll detects session expiry", async () => {

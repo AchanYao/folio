@@ -1,7 +1,7 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ConnectionDto, HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/types";
+import type { ConnectionDto, HostSchedulesDto, ProjectDto, ScheduleDetailDto, ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto, ScheduleSummaryDto, ScheduleTargetDto, TaskStatus } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -10,6 +10,7 @@ import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
+import { message, type LocalizedText } from "@/lib/messages";
 
 type Catalog = ModelCatalog & {
   projects?: CatalogProject[];
@@ -48,7 +49,27 @@ type ConfirmTarget = {
 const SCHEDULE_STATUS = { active: "已启用", paused: "已暂停", completed: "已完成" } as const;
 const RUN_STATUS = { running: "运行中", succeeded: "已成功", failed: "失败" } as const;
 
-export function Schedules({ connections }: { connections: ConnectionDto[] }) {
+const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  backlog: "待办",
+  in_progress: "进行中",
+  blocked: "受阻",
+  awaiting_review: "待验收",
+  done: "已完成",
+  closed: "已关闭",
+};
+
+type ImportDialog = {
+  connectionId: string;
+  scheduleId: string;
+  runId: string;
+  phase: "loading" | "ready" | "error";
+  error: string | null;
+  preview: ScheduleRunTaskPreviewDto | null;
+  projectId: string;
+  title: string;
+};
+
+export function Schedules({ connections, projects = [], onOpenTask }: { connections: ConnectionDto[]; projects?: ProjectDto[]; onOpenTask?: (id: string) => void }) {
   const [hosts, setHosts] = useState<HostSchedulesDto[]>([]);
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -64,10 +85,13 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState<ImportDialog | null>(null);
   const selectedRef = useRef(selected);
   const selectionVersion = useRef(0);
   const detailSeq = useRef(0);
   const logsSeq = useRef(0);
+  const importSeq = useRef(0);
+  const importTrigger = useRef<HTMLButtonElement | null>(null);
   selectedRef.current = selected;
 
   const schedules = useMemo(() => hosts.flatMap((host) => host.schedules), [hosts]);
@@ -171,7 +195,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
     setSelected({ connectionId: item.connectionId, id: item.id });
   }
 
-  async function commit(write: () => Promise<void>, success: string, refresh: () => Promise<void>) {
+  async function commit(write: () => Promise<void>, success: LocalizedText, refresh: () => Promise<void>) {
     setBusy(true);
     setError(null);
     setRefreshError(null);
@@ -209,6 +233,68 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
       scheduleId: view.id,
       scheduleName: scheduleTitle(view),
     });
+  }
+
+  async function openImport(run: ScheduleRunDto) {
+    if (!selected) return;
+    const seq = ++importSeq.current;
+    const target = { connectionId: selected.connectionId, scheduleId: selected.id, runId: run.id };
+    setImporting({ ...target, phase: "loading", error: null, preview: null, projectId: "", title: "" });
+    try {
+      const headers = new Headers();
+      if (api.csrf) headers.set("x-desk-csrf", api.csrf);
+      const preview = await api.request<ScheduleRunTaskPreviewDto>(
+        `/api/connections/${target.connectionId}/schedules/${target.scheduleId}/runs/${target.runId}/task-preview`,
+        { headers },
+      );
+      if (importSeq.current !== seq) return;
+      setImporting({ ...target, phase: "ready", error: null, preview, projectId: "", title: preview.draft.title });
+    } catch (err) {
+      if (importSeq.current !== seq) return;
+      setImporting({ ...target, phase: "error", error: explainError(err), preview: null, projectId: "", title: "" });
+    }
+  }
+
+  async function confirmImport() {
+    if (!importing?.preview || importing.preview.existingTask || !importing.preview.previewToken || !importing.projectId || importing.title.trim().length === 0) return;
+    const current = importing;
+    const previewToken = importing.preview.previewToken;
+    setBusy(true);
+    try {
+      const result = await api.request<ScheduleRunTaskResultDto>(
+        `/api/connections/${current.connectionId}/schedules/${current.scheduleId}/runs/${current.runId}/task`,
+        { method: "POST", body: JSON.stringify({ projectId: current.projectId, title: current.title, previewToken }) },
+      );
+      rememberImport(current, result.task);
+      if (result.deduplicated) notify(`未重复创建。已有待办在项目「${result.task.projectName}」。`);
+      importSeq.current += 1;
+      setImporting(null);
+      onOpenTask?.(result.task.id);
+    } catch (err) {
+      setImporting((item) => item && item.runId === current.runId ? { ...item, error: explainError(err) } : item);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function rememberImport(current: ImportDialog, task: ScheduleRunTaskResultDto["task"]) {
+    const importedTask: ScheduleImportedTaskDto = {
+      id: task.id,
+      title: task.title,
+      projectId: task.projectId,
+      projectName: task.projectName,
+      status: task.status,
+      workflowState: task.workflowState,
+    };
+    setLogBundle((bundle) => {
+      if (!bundle || bundle.key !== `${current.connectionId}:${current.scheduleId}`) return bundle;
+      return { ...bundle, runs: bundle.runs.map((item) => item.id === current.runId ? { ...item, importedTask } : item) };
+    });
+  }
+
+  function closeImport() {
+    importSeq.current += 1;
+    setImporting(null);
   }
 
   return (
@@ -281,11 +367,11 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                   {view.status === "paused" ? (
                     <Button type="button" variant="outline" disabled={busy} onClick={() => void commit(async () => {
                       await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/resume`, { method: "POST", body: "{}" });
-                    }, "已恢复。", () => refreshAfterWrite(selected))}>恢复</Button>
+                    }, message("scheduleResumed"), () => refreshAfterWrite(selected))}>恢复</Button>
                   ) : (
                     <Button type="button" variant="outline" disabled={busy || view.status === "completed"} onClick={() => void commit(async () => {
                       await api.request(`/api/connections/${view.connectionId}/schedules/${view.id}/pause`, { method: "POST", body: "{}" });
-                    }, "已暂停。", () => refreshAfterWrite(selected))}>暂停</Button>
+                    }, message("schedulePaused"), () => refreshAfterWrite(selected))}>暂停</Button>
                   )}
                   <Button type="button" variant="outline" disabled={busy} onClick={() => ask("run-once")}>立即运行</Button>
                   <Button type="button" variant="outline" disabled={busy} onClick={() => { if (view) setEditor({ mode: "edit", target: view }); }}>编辑</Button>
@@ -328,6 +414,16 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                     <p className="muted">触发 {formatWhen(run.scheduledFor)} · Agent {run.agentId || "无"}</p>
                     {run.output ? <details><summary>输出</summary><pre className="break">{run.output}</pre></details> : null}
                     {run.error ? <details><summary>错误</summary><pre className="break">{run.error}</pre></details> : null}
+                    {run.importedTask ? (
+                      <div className="detail-actions">
+                        <span className="muted">已建待办 · {TASK_STATUS_LABEL[run.importedTask.status]} · {run.importedTask.projectName}</span>
+                        <Button type="button" size="sm" variant="outline" onClick={() => onOpenTask?.(run.importedTask?.id ?? "")}>打开任务</Button>
+                      </div>
+                    ) : run.status === "succeeded" && run.output?.trim() ? (
+                      <div className="detail-actions">
+                        <Button type="button" size="sm" onClick={(event) => { importTrigger.current = event.currentTarget; void openImport(run); }}>转为待办</Button>
+                      </div>
+                    ) : null}
                   </article>
                 )) : null}
               </section>
@@ -344,7 +440,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
           onClose={() => setEditor(null)}
           onSaved={async (connectionId, id) => {
             setEditor(null);
-            notify("定时任务已保存");
+            notify(message("scheduleSaved"));
             setError(null);
             setRefreshError(null);
             const same = selectedRef.current?.connectionId === connectionId && selectedRef.current.id === id;
@@ -381,7 +477,7 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
                     return;
                   }
                   await api.request(`/api/connections/${target.connectionId}/schedules/${target.scheduleId}/run-once`, { method: "POST", body: "{}" });
-                }, target.action === "delete" ? "已删除。" : "已触发立即运行。", async () => {
+                }, message(target.action === "delete" ? "scheduleDeleted" : "scheduleRunTriggered"), async () => {
                   setConfirm(null);
                   if (target.action === "delete") {
                     if (selectedRef.current?.connectionId === target.connectionId && selectedRef.current.id === target.scheduleId) {
@@ -398,7 +494,91 @@ export function Schedules({ connections }: { connections: ConnectionDto[] }) {
           </div>
         ) : null}
       </Dialog>
+      <Dialog
+        open={importing !== null}
+        onOpenChange={(open) => { if (!open && !busy) closeImport(); }}
+        onCloseAutoFocus={(event) => {
+          const trigger = importTrigger.current;
+          if (!trigger) return;
+          event.preventDefault();
+          trigger.focus();
+        }}
+        className="import-dialog"
+        title="转为待办"
+        description="确认后只在所选项目创建一条未启动待办，不会自动开始，也不会改动定时任务。"
+      >
+        {importing ? (
+          <div className="form-grid">
+            {importing.phase === "loading" ? <p className="muted">正在核对这次运行并生成预览…</p> : null}
+            {importing.error ? <p className="note bad" role="status">{importing.error}</p> : null}
+            {importing.preview ? <ImportPreview importing={importing} projects={projects} busy={busy} onProject={(projectId) => setImporting((item) => item ? { ...item, projectId } : item)} onTitle={(title) => setImporting((item) => item ? { ...item, title } : item)} onCancel={closeImport} onConfirm={() => void confirmImport()} onOpen={() => { const id = importing.preview?.existingTask?.id; closeImport(); if (id) onOpenTask?.(id); }} /> : importing.phase === "error" ? (
+              <div className="detail-actions">
+                <Button type="button" variant="outline" onClick={closeImport}>取消</Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Dialog>
     </div>
+  );
+}
+
+function ImportPreview({
+  importing,
+  projects,
+  busy,
+  onProject,
+  onTitle,
+  onCancel,
+  onConfirm,
+  onOpen,
+}: {
+  importing: ImportDialog;
+  projects: ProjectDto[];
+  busy: boolean;
+  onProject: (projectId: string) => void;
+  onTitle: (title: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+  onOpen: () => void;
+}) {
+  const preview = importing.preview;
+  if (!preview) return null;
+  const existing = preview.existingTask;
+  return (
+    <>
+      <p className="import-source">宿主机：{preview.source.connectionName}（{preview.source.connectionId}）</p>
+      <p className="import-source">定时任务：{preview.source.scheduleName || "未命名"}（{preview.source.scheduleId}）</p>
+      <p className="import-source">运行：{preview.source.runId}</p>
+      {existing ? <p className="note" role="status">这条运行已经有待办「{existing.title}」，在项目「{existing.projectName}」，不会重复创建。</p> : (
+        <>
+          <label className="field">
+            <span className="field-label">项目</span>
+            <select aria-label="选择项目" value={importing.projectId} onChange={(event) => onProject(event.target.value)}>
+              <option value="">请选择项目</option>
+              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+          </label>
+          {projects.length === 0 ? <p className="note">还没有项目，无法创建待办。</p> : null}
+          <label className="field">
+            <span className="field-label">标题</span>
+            <input aria-label="待办标题" value={importing.title} onChange={(event) => onTitle(event.target.value)} />
+          </label>
+          <p className="muted">确认后不会自动启动。</p>
+        </>
+      )}
+      {busy ? <p className="note" role="status">正在创建待办…</p> : null}
+      {preview.truncation.truncated ? (
+        <p className="note" role="status">输出已截断：原脱敏输出 {preview.truncation.originalOutputLength} 个字符，保留 {preview.truncation.savedOutputLength} 个字符。下方是将保存的全文。</p>
+      ) : null}
+      <pre className="import-preview">{preview.draft.description}</pre>
+      <div className="detail-actions">
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>取消</Button>
+        {existing ? <Button type="button" onClick={onOpen}>打开任务</Button> : (
+          <Button type="button" disabled={busy || importing.projectId === "" || importing.title.trim().length === 0 || !preview.previewToken} onClick={onConfirm}>确认创建</Button>
+        )}
+      </div>
+    </>
   );
 }
 

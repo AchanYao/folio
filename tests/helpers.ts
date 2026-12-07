@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -6,7 +6,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
-import { hashToken, newId } from "../server/crypto.js";
+import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession } from "../server/paseo/official.js";
 import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
@@ -41,6 +41,11 @@ export class FakeSession implements DeskSession {
   archiveWorkspaceHook?: (id: string) => Promise<string | null> | string | null;
   switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
+  catalogCalls = 0;
+  /** Shifted once per listCatalog call, before the host result is returned. */
+  catalogGates: Array<Promise<void>> = [];
+  /** Shifted once per listCatalog call. An Error fails that call after its gate. */
+  catalogResults: Array<PaseoCatalog | Error> = [];
   branchSuggestions: BranchSuggestions = { branches: [], error: null };
   branchCalls: Array<{ cwd: string; limit: number; query?: string; refMode?: string }> = [];
   schedules: ScheduleRecordRaw[] = [];
@@ -110,6 +115,13 @@ export class FakeSession implements DeskSession {
   }
 
   submittedPrompts: Array<{ agentId: string; clientMessageId: string; turnId?: string }> = [];
+
+  async openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null> {
+    const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
+    const turnId = snapshot.activeTurn?.turnId ?? (snapshot.status === "error" ? prompts.at(-1)?.turnId : null);
+    const prompt = turnId && prompts.find((item) => item.turnId === turnId);
+    return prompt ? { messageId: prompt.clientMessageId } : null;
+  }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
     const agent = await this.refreshAgent(agentId);
@@ -188,8 +200,14 @@ export class FakeSession implements DeskSession {
   }
 
   async listCatalog(): Promise<PaseoCatalog> {
+    this.catalogCalls += 1;
+    const scripted = this.catalogResults.shift();
+    const result = scripted ?? this.catalog;
+    const gate = this.catalogGates.shift() ?? null;
+    if (gate) await gate;
+    if (result instanceof Error) throw result;
     if (this.failCatalog) throw this.failCatalog;
-    return this.catalog;
+    return structuredClone(result);
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number; query?: string; refMode?: string }): Promise<BranchSuggestions> {
@@ -359,16 +377,23 @@ export function sampleAgent(patch: Partial<NormalizedAgent> = {}): NormalizedAge
   };
 }
 
-export async function boot(options?: { demo?: boolean; session?: FakeSession }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
   const root = await mkdtemp(path.join(tmpdir(), options?.demo ? "folio-demo-" : "folio-desk-"));
   const dataDir = path.join(root, options?.demo ? "demo" : "desk");
   const session = options?.session ?? new FakeSession();
   const opened = openDesk(
     { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
-    { opener: () => session, waitTimeoutMs: 30 },
+    { opener: () => session, waitTimeoutMs: 30, now: options?.now },
   );
-  const passphrase = options?.demo ? "demo-owner" : (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = options?.demo ? "demo-owner" : fixturePassphrase(opened.store);
   return { ...opened, root, passphrase, session };
+}
+
+// Business suites exercising password login opt into a protected fixture.
+export function fixturePassphrase(store: DeskStore): string {
+  const passphrase = "isolated Folio test passphrase";
+  if (!store.getSetting("owner_hash")) store.setSetting("owner_hash", hashSecret(passphrase));
+  return passphrase;
 }
 
 export async function cleanup(dir: string): Promise<void> {
@@ -436,4 +461,27 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
     revoked_at: null,
   });
   return token;
+}
+
+// Legacy fixture: §43 creates tasks without a snapshot, so tests that need a bound-but-idle
+// task (migration flows, direct stage/run manipulation) bind the snapshot explicitly here,
+// reproducing the pre-§43 create-time copy.
+export function bindTaskSnapshot(store: DeskStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
+  store.transaction(() => store.bindTaskTemplate(taskId, templateId, now));
+}
+
+export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
+
+export function expectedStartupPrompt(taskId: string, title: string, promptTemplate: string): string {
+  const lead = `Task ID: ${taskId}\nTitle: ${title}\n\n${STAGE_FIRST_READ}`;
+  if (promptTemplate.trim() === "") return lead;
+  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+}
+
+export function expectedReusePrompt(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
+  const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
+    + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
+  const lead = `${header}\n\n${STAGE_FIRST_READ}`;
+  if (promptTemplate.trim() === "") return lead;
+  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
 }

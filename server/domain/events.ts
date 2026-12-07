@@ -6,7 +6,7 @@ import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { redactSensitiveText } from "../redact.js";
 import { presentExternalEvent, presentTask } from "../present.js";
-import { templateIdForNewTask } from "../workflow-api.js";
+import { taskTemplatePreference } from "../workflow-api.js";
 import type { WorkflowEngine } from "./workflow.js";
 
 export type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
@@ -81,6 +81,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
     reviewer_name: owner,
     next_action: "",
     acceptance_criteria: "",
+    acceptance_checklist_revision: 0,
     template_id: null,
     archive_agent_on_stage_deliver: 0,
     archive_workspace_on_workflow_complete: 0,
@@ -132,8 +133,13 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
       const outcome = classifyStart(store, claim.taskId);
       store.setExternalEventStart(claim.eventId, outcome.status, outcome.error);
     } catch (error) {
-      const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。");
-      store.setExternalEventStart(claim.eventId, "failed", reason);
+      // 建单与启动之间项目默认模板可能被清空或删除：此时没有可用模板是预期竞态，按跳过结算。
+      if (error instanceof HttpError && error.code === "no_template") {
+        store.setExternalEventStart(claim.eventId, "skipped_no_template", null);
+      } else {
+        const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。");
+        store.setExternalEventStart(claim.eventId, "failed", reason);
+      }
     }
   }
   const saved = store.getTask(claim.taskId);
@@ -378,9 +384,10 @@ function claimInbound(
   let task = store.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
   if (!task && plan.action === "comment_only") return { mode: "comment_only" };
   if (!task) {
-    const resolvedTemplate = templateIdForNewTask(store, store.getProject(plan.projectId)?.default_template_id ?? null, plan.specifiedTemplate);
+    // 建单只保存经过校验的显式偏好，不固化项目默认模板，也不生成 task_stages 快照。
+    const preference = taskTemplatePreference(store, plan.specifiedTemplate);
     try {
-      store.insertTaskWithTemplate({ ...plan.row, template_id: resolvedTemplate }, resolvedTemplate);
+      store.insertTask({ ...plan.row, template_id: preference });
     } catch (error) {
       if (!isTaskMergeConflict(error)) throw error;
       task = store.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
@@ -406,12 +413,11 @@ function claimInbound(
         body: `${input.sourceType} ${input.externalKey}`,
         created_at: plan.now,
       });
-      const stages = store.listTaskStages(plan.row.id);
-      const startStatus: ExternalStartStatus = !plan.autoStart
-        ? "not_requested"
-        : stages.length === 0
-          ? "skipped_no_template"
-          : "pending";
+      let startStatus: ExternalStartStatus = "not_requested";
+      if (plan.autoStart) {
+        const project = store.getProject(plan.projectId);
+        startStatus = preference !== null || Boolean(project?.default_template_id) ? "pending" : "skipped_no_template";
+      }
       return {
         mode: "created",
         eventId: insertEvent(store, input, "processed", plan.row.id, null, plan.now, startStatus),

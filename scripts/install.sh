@@ -25,13 +25,11 @@ fi
 mkdir -p -- "$install_dir" "$bin_dir"
 install_dir=$(cd -- "$install_dir" && pwd -P)
 bin_dir=$(cd -- "$bin_dir" && pwd -P)
-for name in folio folioctl; do
-  target=$install_dir/app/cli/$name
-  link=$bin_dir/$name
-  if [[ -e "$link" || -L "$link" ]] && [[ ! -L "$link" || $(readlink "$link") != "$target" ]]; then
-    fail "$link already exists and is not a link managed by this installation; use a different FOLIO_BIN_DIR."
-  fi
-done
+target=$install_dir/app/cli/folio
+link=$bin_dir/folio
+if [[ -e "$link" || -L "$link" ]] && [[ ! -L "$link" || $(readlink "$link") != "$target" ]]; then
+  fail "$link already exists and is not a link managed by this installation; use a different FOLIO_BIN_DIR."
+fi
 if [[ -L "$install_dir/app" ]]; then
   case $(readlink "$install_dir/app") in
     "$install_dir"/release.*) ;;
@@ -76,19 +74,56 @@ if ! (cd -- "$release" && npm ci --include=dev && npm run build && \
   fail 'Build failed. If better-sqlite3 has no prebuilt binary, install Xcode Command Line Tools (macOS) or python3, make and g++ (Linux).'
 fi
 [[ -s "$release/dist/client/index.html" ]] || fail 'Build did not produce dist/client/index.html.'
-chmod +x "$release/cli/folio" "$release/cli/folioctl"
+chmod +x "$release/cli/folio"
 
 # Do not overwrite unrelated CLI links. Existing managed links already point at app.
-for name in folio folioctl; do
-  target=$install_dir/app/cli/$name
-  link=$bin_dir/$name
-  if [[ ! -L "$link" && ! -e "$link" ]]; then ln -s -- "$target" "$link"; fi
-  [[ -L "$link" && $(readlink "$link") = "$target" ]] || fail "$link changed during installation."
-done
-# rename(2) replaces the symlink itself on both platforms. Keep old releases:
-# running processes may still need their assets and installed dependencies.
-node -e 'const fs = require("node:fs"), [next, app] = process.argv.slice(1); const link = next + "/.app-link"; fs.symlinkSync(next, link); try { fs.renameSync(link, app); } finally { fs.rmSync(link, { force: true }); }' "$release" "$install_dir/app"
-activated=1
+if [[ ! -L "$link" && ! -e "$link" ]]; then ln -s -- "$target" "$link"; fi
+[[ -L "$link" && $(readlink "$link") = "$target" ]] || fail "$link changed during installation."
+# Keep old releases: running processes may still need their files. Publish
+# the new app link before removing the legacy link, but undo publication if
+# cleanup fails. Exit 2 means the new release was visible and must be kept.
+publish_status=0
+node - "$release" "$install_dir/app" "$bin_dir/folioctl" <<'NODE' || publish_status=$?
+const fs = require("node:fs");
+const [next, app, legacy] = process.argv.slice(2);
+const pending = next + "/.app-link";
+
+function appTarget() {
+  try {
+    return fs.readlinkSync(app);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+function setApp(target) {
+  fs.symlinkSync(target, pending);
+  try { fs.renameSync(pending, app); }
+  finally { fs.rmSync(pending, { force: true }); }
+}
+
+const previous = appTarget();
+setApp(next);
+try {
+  // Compare exact link bytes, including any trailing newlines the shell
+  // would strip. Never follow or remove a third-party file.
+  if (fs.lstatSync(legacy).isSymbolicLink() && fs.readlinkSync(legacy) === app + "/cli/folioctl") fs.unlinkSync(legacy);
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    console.error(`Folio: could not retire the managed command: ${error.message}`);
+    try {
+      if (appTarget() !== next) throw new Error("app changed during installation; it was not overwritten.");
+      if (previous === undefined) fs.unlinkSync(app);
+      else setApp(previous);
+    } catch (rollbackError) {
+      console.error(`Folio: could not restore the previous app link: ${rollbackError.message}`);
+    }
+    process.exitCode = 2;
+  }
+}
+NODE
+if [[ "$publish_status" = 0 || "$publish_status" = 2 ]]; then activated=1; fi
+if [[ "$publish_status" != 0 ]]; then exit 1; fi
 
 # Use filesystem lookup only; a foreign `folio` must never be run to identify it.
 remaining=${PATH-}:
@@ -110,7 +145,7 @@ while [[ -n "$remaining" ]]; do
   if [[ "$managed_dir" = 0 ]]; then external_folio=$candidate; break; fi
 done
 
-printf 'Folio installed: %s/app\nCommands: %s/folio, %s/folioctl\n' "$install_dir" "$bin_dir" "$bin_dir"
+printf 'Folio installed: %s/app\nCommands: %s/folio\n' "$install_dir" "$bin_dir"
 if [[ -n "$external_folio" ]]; then
   printf 'Folio: another folio is on PATH: %s\nFirst executable folio on this PATH: %s\nUse the full installed path, or choose another FOLIO_BIN_DIR on reinstall. PATH was not changed.\n' "$external_folio" "$first_folio" >&2
 elif [[ "$bin_on_path" = 0 ]]; then

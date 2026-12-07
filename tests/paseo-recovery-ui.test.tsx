@@ -29,7 +29,7 @@ describe("paseo recovery ui", () => {
     ["waiting_dependencies", "starting", "前置任务满足解锁条件后会自动启动"],
     ["waiting_slot", "starting", "项目并发槽位空出后会自动继续"],
     ["waiting_timer", "waiting_timer", "到期后会自动继续"],
-    ["waiting_human", "waiting_human", "等待负责人完成并确认"],
+    ["waiting_human", "waiting_human", "请人工完成并确认此阶段"],
   ] as const)("explains what to wait for in %s / %s", async (workflow, status, explanation) => {
     const body = payload();
     body.task.workflowState = workflow;
@@ -369,11 +369,40 @@ describe("paseo recovery ui", () => {
     expect(button("打回重做").disabled).toBe(false);
   });
 
-  it("keeps final acceptance available after an execution error", async () => {
+  it.each([
+    ["zh-CN", "此任务没有流程，等待人工验收。", "验收通过"],
+    ["en", "This task has no workflow. Waiting for human acceptance.", "Accept"],
+  ] as const)("offers unstaged acceptance without naming the historical reviewer in %s", async (language, explanation, accept) => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
     const body = payload();
-    body.task.workflowState = "awaiting_delivery";
-    body.runs[0]!.status = "awaiting_delivery";
-    body.runs[0]!.error = "disk full";
+    body.task.workflowState = "idle";
+    body.task.status = "awaiting_review";
+    body.task.templateId = null;
+    body.task.reviewerName = "Legacy reviewer BETA";
+    body.stages = [];
+    body.runs = [];
+    body.acceptanceAction = { kind: "accept_task", stageId: null, expectedRunId: null };
+    const writes: string[] = [];
+    api.request = (async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") writes.push(path);
+      return body;
+    }) as typeof api.request;
+    view = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => view?.render(<LanguageProvider><TaskDetail {...props()} /></LanguageProvider>));
+
+    expect(document.querySelector(".decision-panel")?.textContent).toContain(explanation);
+    expect(document.body.textContent).not.toContain(body.task.reviewerName);
+    await act(async () => button(accept).click());
+    expect(writes).toEqual(["/api/tasks/tsk_1/accept"]);
+  });
+
+  it("keeps explicit final human acceptance directly available", async () => {
+    const body = payload();
+    body.task.workflowState = "waiting_human";
+    body.task.status = "awaiting_review";
+    body.stages[0]!.kind = "human_only";
+    body.runs[0]!.kind = "human_only";
+    body.runs[0]!.status = "waiting_human";
     body.acceptanceAction = { kind: "approve_final_stage", stageId: "stg_1", expectedRunId: "run_1" };
     const writes: Array<{ path: string; body: unknown }> = [];
     api.request = (async (path: string, init?: RequestInit) => {
@@ -384,6 +413,7 @@ describe("paseo recovery ui", () => {
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
 
     expect(button("验收完成").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("流程干预");
     await act(async () => { button("验收完成").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
   });
@@ -493,8 +523,16 @@ describe("paseo recovery ui", () => {
   });
 
   it("labels inbox rows for an interrupted Paseo connection and an execution error", async () => {
+    const triage = {
+      waitingSince: "2026-11-30T06:00:00.000Z",
+      blockedDependentsCount: 0,
+      blockedDependents: [],
+      rejectRisk: { level: "none", count: 0, softLimit: 3, hardLimit: 6, parked: false },
+      waitingActor: { kind: "stage_agent", label: "开发" },
+    } satisfies Pick<InboxItemDto, "waitingSince" | "blockedDependentsCount" | "blockedDependents" | "rejectRisk" | "waitingActor">;
     const inbox: InboxItemDto[] = [
       {
+        ...triage,
         taskId: "tsk_1",
         title: "通信中断",
         projectName: "Folio",
@@ -507,6 +545,7 @@ describe("paseo recovery ui", () => {
         workflowState: "blocked",
       },
       {
+        ...triage,
         taskId: "tsk_2",
         title: "执行报错",
         projectName: "Folio",
@@ -611,13 +650,15 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     thinkingOptionId: null,
     modelCandidates: [],
     isolateWorkspace: false,
-    autoAdvance: true,
+    autoAdvance: false,
     delaySeconds: null,
     waitUntil: null,
     waitUntilTime: null,
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "active",
     createdAt,
     updatedAt: createdAt,
@@ -650,6 +691,10 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
     paseoWorkspaceId: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,

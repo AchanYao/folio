@@ -6,7 +6,7 @@ import { DeskStore } from "../server/db.js";
 import { ingestFromBody } from "../server/domain/events.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { presentTask } from "../server/present.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -49,6 +49,7 @@ it("closes idle, scoped, and unstaged work without implementation, acceptance or
   const f = await fixture();
   const tpl = await f.template([human, { ...agent, name: "Implement" }]);
   const idle = await f.task("Idle", tpl);
+  bindTaskSnapshot(f.store, idle, tpl);
   const scoped = await f.task("Scope only", tpl);
   const plain = await f.task("Unstaged", undefined, "awaiting_review");
   await f.post(`/tasks/${scoped}/start`, {});
@@ -105,7 +106,9 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
   cleanups.push(async () => off());
   const response = await f.close(id, { reason: "Scoping found no implementation needed", expectedRunId: runId });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ task: { status: "closed", workflowState: "closed" } });
+  expect(await response.json()).toMatchObject({ task: { status: "closed", workflowState: "closed" }, remoteNotice: {
+    hadActiveAgent: true, remoteStopped: false, workspaceArchiveOnClose: true,
+  } });
   await f.bridge.drain();
   expect(f.store.listTaskStages(id).map((stage) => stage.status)).toEqual(["skipped", "pending"]);
   expect(f.store.listStageRuns(id)).toMatchObject([{ id: runId, status: "canceled" }]);
@@ -115,7 +118,8 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
   expect(kinds).not.toContain("stage_delivered");
   expect(events).toEqual(["task.closed"]);
   expect(f.session.archivedAgents).toEqual([]);
-  expect(f.session.archivedWorkspaces).toEqual([]);
+  expect(f.session.archivedWorkspaces).toEqual([f.store.getStageRun(runId)?.paseo_workspace_id]);
+  expect(kinds).toContain("paseo_workspace_archived");
 });
 
 it("adds nullable close metadata to an existing SQLite file without changing rows or references", async () => {

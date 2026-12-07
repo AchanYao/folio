@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AcceptanceAction, ActivityDto, DispatchDto, StageRunDto, TaskDto, TaskStageDto } from "@shared/types.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { authed, boot, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
@@ -28,9 +29,83 @@ describe("dispatch and reconnect", () => {
     expect(desk.session.sends).toHaveLength(1);
     expect(desk.session.sends[0]?.behavior).toBe("steer");
     expect(desk.session.sends[0]?.messageId).toBe("idem_once_01");
+    const sent = desk.session.sends[0]!.text;
+    expect(sent).toContain(`[Folio] 修一个边界\nProject: 派发\nTask ID: ${ready.taskId}`);
+    expect(sent).toMatch(/Description\n看幂等[\s\S]*Acceptance criteria[^\n]*\n人验收/);
+    expect(sent).toMatch(/permission requests.*Paseo.*human/i);
+    expect(sent).not.toMatch(/folio_run_|desk_/);
+    expect(desk.store.getDispatchByKey("idem_once_01")?.prompt).toBe(sent);
     expect(desk.session.permissionCalls).toBe(0);
     const task = await taskOf(desk, ready);
     expect(task.status).toBe("awaiting_review");
+  });
+
+  it("does not send a legacy dispatch if workflow binding wins while looking up the Agent", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    desk.session.agents = [sampleAgent()];
+    const ready = await prepare(desk);
+    const template = await json<{ template: { id: string } }>(desk.app.request("http://localhost/api/templates", authed(ready.auth, {
+      method: "POST",
+      body: JSON.stringify({ name: "人工流程", stages: [{ name: "验收", kind: "human_only" }] }),
+    })));
+    vi.spyOn(desk.bridge, "inspect").mockImplementationOnce(async () => {
+      const start = await desk.app.request(`http://localhost/api/tasks/${ready.taskId}/start`, authed(ready.auth, {
+        method: "POST", body: JSON.stringify({ templateId: template.template.id }),
+      }));
+      expect(start.status).toBe(200);
+      return sampleAgent();
+    });
+    const refused = await dispatch(desk, ready, "idem_bind_01", false);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "workflow_managed" } });
+    expect(desk.session.sends).toHaveLength(0);
+    expect((await detailOf(desk, ready)).dispatches).toEqual([]);
+  });
+
+  it.each([
+    { receipt: "idle", stage: { kind: "delay", name: "定时等待", delaySeconds: 3600 }, beforeStatus: "in_progress",
+      workflowState: "waiting_timer", dispatchState: "turn_finished", error: null },
+    { receipt: "error", stage: { kind: "human_only", name: "人工验收" }, beforeStatus: "awaiting_review",
+      workflowState: "waiting_human", dispatchState: "error", error: "旧回合失败" },
+  ] as const)("records a late $receipt receipt without changing a bound $stage.kind stage", async (scenario) => {
+    const desk = await boot();
+    opened.push(desk);
+    desk.session.agents = [sampleAgent()];
+    const ready = await prepare(desk);
+    const template = await json<{ template: { id: string } }>(desk.app.request("http://localhost/api/templates", authed(ready.auth, {
+      method: "POST",
+      body: JSON.stringify({ name: scenario.stage.name, stages: [scenario.stage] }),
+    })));
+    desk.session.holdWaits = true;
+    const result = { status: scenario.receipt, error: scenario.error, lastMessage: "旧回合输出" };
+    let before: DispatchDetail;
+    try {
+      const sent = await json<{ dispatch: DispatchDto }>(dispatch(desk, ready, "idem_late_01", false));
+      expect(sent.dispatch.state).toBe("running");
+      expect((await detailOf(desk, ready)).stages).toEqual([]);
+      await json(desk.app.request(`http://localhost/api/tasks/${ready.taskId}/start`, authed(ready.auth, {
+        method: "POST", body: JSON.stringify({ templateId: template.template.id }),
+      })));
+      before = await detailOf(desk, ready);
+      expect(before.task).toMatchObject({ status: scenario.beforeStatus, workflowState: scenario.workflowState });
+      expect(before.stages).toHaveLength(1);
+      expect(before.acceptanceAction?.kind).toBe("approve_final_stage");
+    } finally {
+      desk.session.releaseWait(result);
+      await desk.bridge.drain();
+    }
+    const after = await detailOf(desk, ready);
+    expect(after.dispatches).toEqual([expect.objectContaining({ state: scenario.dispatchState, paseoStatus: scenario.receipt,
+      lastMessage: result.lastMessage, error: result.error })]);
+    expect(after.task).toEqual(before.task);
+    expect(after.stages).toEqual(before.stages);
+    expect(after.runs).toEqual(before.runs);
+    expect(after.acceptanceAction).toEqual(before.acceptanceAction);
+    const previousActivityIds = new Set(before.activity.map(({ id }) => id));
+    const receiptActivity = after.activity.filter(({ id, kind }) => kind === "dispatch" && !previousActivityIds.has(id));
+    expect(receiptActivity).toEqual([expect.objectContaining({ body: expect.stringContaining("任务状态未更改") })]);
+    expect(receiptActivity[0]?.body).not.toMatch(/任务进入待验收|任务改为受阻/);
   });
 
   it("does not send to a busy or permission-blocked agent", async () => {
@@ -206,7 +281,7 @@ async function prepare(desk: Awaited<ReturnType<typeof boot>>) {
       title: "修一个边界",
       description: "看幂等",
       acceptanceCriteria: "人验收",
-      status: "ready",
+      status: "backlog",
     }),
   })));
   const connection = await json<{ connection: { id: string } }>(desk.app.request("http://localhost/api/connections", authed(auth, {
@@ -235,9 +310,18 @@ async function taskOf(desk: Awaited<ReturnType<typeof boot>>, ready: Awaited<Ret
   return detail.task;
 }
 
-async function detailOf(desk: Awaited<ReturnType<typeof boot>>, ready: Awaited<ReturnType<typeof prepare>>) {
+type DispatchDetail = {
+  task: TaskDto;
+  dispatches: DispatchDto[];
+  activity: ActivityDto[];
+  stages: TaskStageDto[];
+  runs: StageRunDto[];
+  acceptanceAction: AcceptanceAction | null;
+};
+
+async function detailOf(desk: Awaited<ReturnType<typeof boot>>, ready: Awaited<ReturnType<typeof prepare>>): Promise<DispatchDetail> {
   const response = await desk.app.request(`http://localhost/api/tasks/${ready.taskId}`, authed(ready.auth));
-  return response.json() as Promise<{ task: { status: string }; dispatches: Array<{ state: string }> }>;
+  return json<DispatchDetail>(response);
 }
 
 async function json<T>(response: Response | Promise<Response>): Promise<T> {

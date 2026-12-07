@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,7 +15,7 @@ import { finishFromWait } from "../server/paseo/official.js";
 import type { CreateAgentOptions } from "../server/paseo/official.js";
 import { handleStdioMessage } from "../cli/mcp.js";
 import type { ToolEnv } from "../cli/mcp-tools.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -52,8 +52,9 @@ describe("workflow M2 signoff probes", () => {
       targetTaskId: taskId,
       relation: "blocks",
     })).status).toBe(201);
+    const reason = "回到第一段，依赖解除后继续。".repeat(52);
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stage2?.current_stage_id}/reject`, {
-      reason: "回到第一段",
+      reason,
       targetStageId: stage1?.current_stage_id,
       expectedRunId: stage2?.current_run_id,
     });
@@ -69,6 +70,9 @@ describe("workflow M2 signoff probes", () => {
     expect(resumed?.current_stage_id).toBe(stage1?.current_stage_id);
     expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.task_stage_id).toBe(stage1?.current_stage_id);
     expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.status).toBe("waiting_human");
+    const resumedRun = desk.store.getStageRun(resumed!.current_run_id!)!;
+    expect(JSON.parse(resumedRun.rejection_json ?? "null")).toMatchObject({ reason, sourceRunId: stage2?.current_run_id, sourceStageName: "第二段" });
+    expect(resumed?.pending_stage_rejection_json).toBeNull();
   });
 
   it("claims the new spawn generation after a cross-provider rebuild, and retries a failed directory read", async () => {
@@ -1109,7 +1113,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

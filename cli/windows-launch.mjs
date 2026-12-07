@@ -12,7 +12,7 @@ const installDir = Buffer.from("__FOLIO_INSTALL_DIR_BASE64__", "base64").toStrin
 
 try {
   const [command, ...args] = process.argv.slice(2);
-  if (command !== "folio" && command !== "folioctl") throw new Error();
+  if (command !== "folio") throw new Error();
   const release = readFileSync(path.join(installDir, "current"), "utf8").trim();
   if (!/^release\.[0-9a-f]{32}$/.test(release)) throw new Error();
   const root = path.join(installDir, "releases", release);

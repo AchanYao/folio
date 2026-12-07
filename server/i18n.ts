@@ -24,6 +24,28 @@ export function requestLanguage(headerValue: string | undefined): RequestLanguag
   return LEGACY_LANGUAGE;
 }
 
+/** For the initial Web document only; the human API uses requestLanguage. */
+export function browserLanguage(acceptLanguage: string | undefined): FolioLanguage {
+  let language: FolioLanguage = "en";
+  let bestWeight = 0;
+  for (const entry of (acceptLanguage ?? "").split(",")) {
+    const [tag = "", ...parameters] = entry.split(";");
+    const primary = tag.trim().split("-", 1)[0]?.toLowerCase();
+    if (primary !== "zh" && primary !== "en") continue;
+    const quality = parameters.map((part) => part.trim()).find((part) => /^q(?:\s*=|$)/i.test(part));
+    // HTTP qvalues are decimal with at most three fractional digits, unlike Number's input grammar.
+    const qvalue = quality?.match(/^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/i)?.[1];
+    if (quality !== undefined && qvalue === undefined) continue;
+    const weight = qvalue === undefined ? 1 : Number(qvalue);
+    if (weight > bestWeight) {
+      language = primary === "zh" ? "zh-CN" : "en";
+      bestWeight = weight;
+      if (weight === 1) break;
+    }
+  }
+  return language;
+}
+
 export function errorBody(
   input: { code: string; message: string; hint?: string; englishMessage?: string },
   request: RequestLanguage,
@@ -63,6 +85,7 @@ function lookup(table: Record<string, string>, key: string): string | undefined 
 
 const FIELD_LABEL_EN: Record<string, string> = {
   "Webhook 密钥": "Webhook secret",
+  injectFolioMcp: "Folio MCP injection",
   "下一步": "Next action",
   "事件源名称": "Event source name",
   "交付摘要": "Delivery summary",
@@ -113,7 +136,9 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "项目名": "Project name",
   "验收人": "Reviewer",
   "验收标准": "Acceptance criteria",
+  "默认模板": "Default template",
   "默认目录": "Default directory",
+  "默认连接": "Default connection",
 };
 
 function labelEn(label: string): string {
@@ -163,6 +188,13 @@ function templatedHint(zh: string): string | null {
  * changed, so legacy clients, stored errors and agent responses stay as-is.
  */
 const ERROR_MESSAGE_EN: Record<string, string> = {
+  "核对状态必须是布尔值。": "The checked value must be a boolean.",
+  "缺少有效的验收清单版本，请刷新后重试。": "Refresh to get the current acceptance checklist, then try again.",
+  "验收清单已更新。本次勾选未保存，请重新核对。": "The acceptance checklist has changed. Your check was not saved; review the refreshed checklist.",
+  "验收项不存在，可能已被编辑。请刷新后重试。": "This acceptance item no longer exists. Refresh and try again.",
+  "这条连接不能读取分支。": "This connection cannot read branches.",
+  "无法保存附件。": "Could not save the attachment.",
+  "当前站点未启用口令。": "This site has no passphrase set.",
   "任务已关闭。": "The task is already closed.",
   "关闭原因须为 1–4000 字符。": "The close reason must be 1–4,000 characters.",
   "expectedRunId 必须是运行 ID 或 null。": "expectedRunId must be a run ID or null.",
@@ -381,7 +413,8 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
 };
 
 const ERROR_HINT_EN: Record<string, string> = {
-  "口令写在数据目录的 owner-passphrase.txt，只放在本机。": "The passphrase is in owner-passphrase.txt in the data directory, on this machine only.",
+  "示例站点口令为 demo-owner。": "The demo passphrase is demo-owner.",
+  "请核对口令后重试。": "Check the passphrase and try again.",
   "本机填 WebSocket。其他设备粘贴配对链接。": "For this machine, enter the WebSocket address. For another device, paste the pairing link.",
   "链接里需要有 #offer=。请重新从那台设备复制完整链接。": "The link must contain #offer=. Copy the full link from that device again.",
   "请粘贴完整链接，形如 https://app.paseo.sh/#offer=…。不要只粘贴一半，也不要把钥匙写进普通的 ws:// 地址。": "Paste the full link, like https://app.paseo.sh/#offer=…. Do not paste half of it, and do not put the key in a plain ws:// address.",

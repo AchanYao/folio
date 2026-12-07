@@ -1,6 +1,10 @@
 # 安全
 
-Folio 是单人使用、默认只监听环回地址的本机任务台，不是多租户或企业权限系统。能读到数据目录里的 `owner-passphrase.txt` 或代理令牌的人，就能以对应身份操作。
+Folio 是单人使用、默认只监听环回地址的本机任务台，不是多租户或企业权限系统。全新日常实例不设站点口令，升级保留已有口令。管理员在本机用 `folio passphrase set`、`clear` 或 `status` 管理；不要分享遗留的 `owner-passphrase.txt` 或代理令牌。
+
+非环回监听且未设口令时，Folio 警告能连到工作台的人可能无需认证即可读写数据，但不会阻断访问。反向代理或隧道即使在 Folio 绑定环回地址时也可能对外提供入口；未见警告不代表未对外暴露。对外开放前请启用站点口令或可靠的外层认证。
+
+Fresh daily sites have no passphrase. Upgrades keep any existing passphrase. Without one, anyone who can reach the workspace may read and modify its data. Folio warns on a non-loopback bind without a passphrase; a reverse proxy or tunnel can expose even a loopback-bound site without triggering that warning. Enable a site passphrase or reliable upstream authentication before exposing it.
 
 ## 报告漏洞
 

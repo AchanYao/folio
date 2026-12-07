@@ -1,6 +1,5 @@
 export const TASK_STATUSES = [
   "backlog",
-  "ready",
   "in_progress",
   "blocked",
   "awaiting_review",
@@ -16,6 +15,8 @@ export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
 
 /** Request header carrying the human UI language to Folio's human API. */
 export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
+
+export const MAX_JSON_BYTES = 1024 * 1024;
 
 export type LocalizedTextDto = { message: string; hint?: string };
 
@@ -33,6 +34,9 @@ export function isWorkflowState(value: string): value is WorkflowState {
 }
 
 export type StageKind = "agent" | "human_only" | "delay";
+export type TimeoutEscalationMode = "inbox" | "inbox_and_notify";
+export const STAGE_TIMEOUT_MIN_SECONDS = 60;
+export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
 
 export type TaskStageStatus = "pending" | "active" | "delivered" | "rejected" | "skipped";
 
@@ -112,6 +116,24 @@ export type AgentLifecycle = (typeof AGENT_LIFECYCLES)[number];
 
 export type AttentionReason = "finished" | "error" | "permission";
 
+export type AgentUsageDto = {
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  outputTokens: number | null;
+  totalCostUsd: number | null;
+  contextWindowUsedTokens: number | null;
+  contextWindowMaxTokens: number | null;
+};
+
+export type StageRunUsageDto = AgentUsageDto & { observedAt: string | null };
+
+export type TaskCostSummaryDto = Pick<AgentUsageDto, "inputTokens" | "cachedInputTokens" | "outputTokens" | "totalCostUsd"> & {
+  usageCoverage: { totalAgentRuns: number; reportedTokenRuns: number; reportedCostRuns: number };
+  contextWindow: { usedTokens: number; maxTokens: number | null; ratio: number | null; runId: string; stageName: string; observedAt: string | null } | null;
+  duration: { activeRunMs: number; wallClockMs: number | null };
+  rejects: { totalRejects: number; currentAutoRejectCount: number; softLimit: number; hardLimit: number };
+};
+
 export type NormalizedAgent = {
   id: string;
   title: string | null;
@@ -139,6 +161,7 @@ export type NormalizedAgent = {
   /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
   resumable?: boolean;
   labels?: Record<string, string>;
+  lastUsage?: AgentUsageDto | null;
 };
 
 export type RunStatus = "idle" | "error" | "permission" | "timeout";
@@ -203,6 +226,8 @@ export type CloseRemoteNotice = {
   agentId: string | null;
   hostName: string | null;
   remoteStopped: false;
+  /** Policy for an open task; whether the close requested an archive check for a closed task. Not a Paseo receipt. */
+  workspaceArchiveOnClose: boolean;
 };
 
 export type BlockedDependent = {
@@ -223,6 +248,60 @@ export type CloseTaskResult = {
 export type AcceptanceAction =
   | { kind: "accept_task"; stageId: string | null; expectedRunId: string | null }
   | { kind: "approve_final_stage"; stageId: string; expectedRunId: string };
+
+export const EVIDENCE_KINDS = ["diff", "check", "review", "note"] as const;
+export const EVIDENCE_STATUSES = ["pass", "fail", "warn", "skipped", "info"] as const;
+export const COVERAGE_STATUSES = ["met", "partial", "unmet", "na"] as const;
+
+export type EvidenceCriteriaRefDto = {
+  /** Key and index at submission time, preserved even when the criteria change. */
+  itemKey: string;
+  index: number;
+  currentItemKey: string | null;
+  status: (typeof COVERAGE_STATUSES)[number];
+  note: string;
+};
+
+export type AcceptanceChecklistItemDto = {
+  itemKey: string;
+  index: number;
+  text: string;
+  checked: boolean;
+  checkedBy: string | null;
+  checkedAt: string | null;
+  latestEvidenceStatus: EvidenceCriteriaRefDto["status"] | null;
+};
+
+export type TaskEvidenceDto = {
+  id: string;
+  taskId: string;
+  taskStageId: string | null;
+  stageName: string | null;
+  stageRunId: string | null;
+  runAttempt: number | null;
+  kind: (typeof EVIDENCE_KINDS)[number];
+  title: string;
+  status: (typeof EVIDENCE_STATUSES)[number];
+  summary: string;
+  command: string | null;
+  commitSha: string | null;
+  filesChanged: string[];
+  criteriaRefs: EvidenceCriteriaRefDto[];
+  artifactIds: string[];
+  attachmentIds: string[];
+  actorType: "human" | "agent" | "system";
+  actorName: string;
+  createdAt: string;
+  currentCycle: boolean;
+};
+
+export type EvidencePackDto = {
+  currentCycleSince: string | null;
+  evidences: TaskEvidenceDto[];
+  missingCategories: Exclude<TaskEvidenceDto["kind"], "note">[];
+  hasFailedCheck: boolean;
+  counts: { currentEvidences: number; historicalEvidences: number; deliveries: number; artifacts: number; attachments: number };
+};
 
 export type ArtifactDto = {
   id: string;
@@ -298,6 +377,8 @@ export type WorkflowStageDto = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   delaySeconds: number | null;
+  timeoutSeconds: number | null;
+  timeoutEscalation: TimeoutEscalationMode | null;
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
@@ -339,6 +420,8 @@ export type TaskStageDto = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   delaySeconds: number | null;
+  timeoutSeconds: number | null;
+  timeoutEscalation: TimeoutEscalationMode | null;
   waitUntil: string | null;
   waitUntilTime: string | null;
   waitTimezone: string | null;
@@ -381,11 +464,19 @@ export type StageRunDto = {
   paseoUnreachableAt: string | null;
   paseoUnreachableReason: string | null;
   paseoWorkspaceId: string | null;
+  usage: StageRunUsageDto | null;
+  timeoutEscalatedAt: string | null;
+  timeoutSnoozedUntil: string | null;
+  timeoutEscalationCount: number;
 };
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
 
+export const MIGRATION_SCOPES = ["full", "prompts_only"] as const;
+export type MigrationScope = typeof MIGRATION_SCOPES[number];
+
 export type TaskTemplateMigrationPreview = {
+  scope: MigrationScope;
   canMigrate: boolean;
   hasChanges: boolean;
   planToken: string | null;
@@ -396,6 +487,9 @@ export type TaskTemplateMigrationPreview = {
     previous: (MigrationStage & { status: TaskStageStatus }) | null;
     next: MigrationStage | null;
     configurationChanged: boolean;
+    otherConfigurationChanged: boolean;
+    promptDiff: { before: string; after: string } | null;
+    promptSkipReason?: "added" | "removed" | "kind_changed";
     resultStatus: "delivered" | "pending" | "archived_history" | null;
   }[];
   nextStage: MigrationStage | null;
@@ -419,6 +513,46 @@ export type TaskTemplateMigrationPreview = {
   warningsByLanguage?: Record<FolioLanguage, string[]>;
 };
 
+export type TemplateTaskMigrationReason = {
+  code: string;
+  message: string;
+  messageByLanguage?: Record<FolioLanguage, string>;
+};
+
+export type TemplateTaskMigrationCounts = {
+  candidates: number;
+  migrated: number;
+  full: number;
+  promptsOnly: number;
+  upToDate: number;
+  skipped: number;
+};
+
+export type TemplateTaskMigrationResult = {
+  taskId: string;
+  title: string;
+  outcome: "migrated" | "up_to_date" | "skipped";
+  scope: MigrationScope | null;
+  reasons: TemplateTaskMigrationReason[];
+};
+
+/** Preview uses `migrated` for a task that will migrate, and includes `planToken`. */
+export type TemplateTaskMigrationPlanItem = TemplateTaskMigrationResult & {
+  planToken: string | null;
+};
+
+export type TemplateTaskMigrationPlan = {
+  templateId: string;
+  counts: TemplateTaskMigrationCounts;
+  results: TemplateTaskMigrationPlanItem[];
+};
+
+export type TemplateTaskMigrationReport = {
+  templateId: string;
+  counts: TemplateTaskMigrationCounts;
+  results: TemplateTaskMigrationResult[];
+};
+
 export type CurrentWorkspaceDto = {
   url: string;
   workspaceId: string;
@@ -426,6 +560,20 @@ export type CurrentWorkspaceDto = {
   connectionName: string;
   stageRunId: string;
 };
+
+export type CommentNotificationResult =
+  | { status: "sent" }
+  | { status: "unknown"; reason: "unconfirmed" }
+  | { status: "failed"; reason: "rejected" }
+  | { status: "skipped"; reason: "no_agent" | "endpoint_changed" | "archiving" | "offline" | "inspection_failed"
+      | "agent_missing" | "archived" | "permissions" | "agent_closed" | "agent_unknown" | "agent_mismatch"
+      | "task_closed" | "target_changed" };
+
+export type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
+export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
+
+/** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
+export type CommentMention = { stageId: string; label: string; start: number; end: number };
 
 export type CommentDto = {
   id: string;
@@ -435,6 +583,8 @@ export type CommentDto = {
   actorName: string;
   body: string;
   createdAt: string;
+  notifications?: CommentNotification[];
+  mentions?: CommentMention[];
 };
 
 export type AttachmentDto = {
@@ -545,6 +695,24 @@ export type AgentViewDto = NormalizedAgent & {
   label: string;
 };
 
+/** Redacted provider metadata from the last successful model fetch. */
+export type ModelCatalogProvider = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  status: string;
+  error?: string | null;
+  message?: string | null;
+  modes: Array<{ id: string; label: string }>;
+  models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+};
+
+/** Saved model list for one connection. Not host liveness, and not projects or workspaces. */
+export type ModelCatalogSnapshot = {
+  providers: ModelCatalogProvider[];
+  fetchedAt: string;
+};
+
 export type ConnectionDto = {
   id: string;
   name: string;
@@ -567,6 +735,7 @@ export type ConnectionDto = {
   overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];
+  modelCatalog: ModelCatalogSnapshot | null;
 };
 
 export type ScheduleCadenceDto =
@@ -601,6 +770,48 @@ export type ScheduleRunDto = {
   workspaceId: string | null;
   output: string | null;
   error: string | null;
+  importedTask?: ScheduleImportedTaskDto;
+};
+
+export type ScheduleImportedTaskDto = {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+};
+
+export type ScheduleRunTaskPreviewDto = {
+  existingTask: ScheduleImportedTaskDto | null;
+  source: {
+    connectionId: string;
+    connectionName: string;
+    scheduleId: string;
+    scheduleName: string | null;
+    runId: string;
+    status: ScheduleRunDto["status"] | null;
+    scheduledFor: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    agentId: string | null;
+    workspaceId: string | null;
+  };
+  draft: { title: string; description: string };
+  truncation: {
+    truncated: boolean;
+    originalOutputLength: number;
+    savedOutputLength: number;
+    maxDescriptionLength: number;
+  };
+  /** Null when the run is already imported. Otherwise binds confirm to this exact description. */
+  previewToken: string | null;
+};
+
+export type ScheduleRunTaskResultDto = {
+  created: boolean;
+  deduplicated: boolean;
+  task: TaskDto;
 };
 
 export type ScheduleSummaryDto = {
@@ -632,12 +843,32 @@ export type HostSchedulesDto = {
   schedules: ScheduleSummaryDto[];
 };
 
+export type InboxBlockedDependentDto = {
+  taskId: string;
+  title: string;
+  unlockStageName: string | null;
+};
+
+export type InboxRejectRiskDto = {
+  count: number;
+  softLimit: number;
+  hardLimit: number;
+  parked: boolean;
+  level: "none" | "soft_limit" | "hard_limit";
+};
+
+export type InboxWaitingActorDto = {
+  kind: "stage_agent" | "human_stage" | "dispatch_agent" | "reviewer" | "system";
+  label: string | null;
+};
+
 export type InboxItemDto = {
   taskId: string;
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed" | "stage_timeout";
+  timeout?: { runId: string; escalatedAt: string; mode: TimeoutEscalationMode };
   detail: string;
   /** Present only for an explicit supported language header on `/api/inbox`. */
   detailByLanguage?: { "zh-CN": string; en: string };
@@ -645,14 +876,22 @@ export type InboxItemDto = {
   stageKind: StageKind | null;
   stageName: string | null;
   workflowState: WorkflowState;
+  waitingSince: string;
+  blockedDependentsCount: number;
+  blockedDependents: InboxBlockedDependentDto[];
+  rejectRisk: InboxRejectRiskDto;
+  waitingActor: InboxWaitingActorDto;
 };
 
 export type MetaDto = {
   name: string;
   demo: boolean;
+  authRequired: boolean;
   dataDirName: string;
   sdkVersion: string;
   sdkPin: string;
   sdkOk: boolean;
   suggestedUrl: string;
 };
+
+export type SessionDto = { humanName: string; csrf: string; demo: boolean; authRequired: boolean };

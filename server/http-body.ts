@@ -1,6 +1,5 @@
 import { HttpError } from "./errors.js";
 
-export const MAX_JSON_BYTES = 1024 * 1024;
 export const MAX_HOOK_BYTES = 1024 * 1024;
 
 export async function readBoundedBody(req: Request, maxBytes: number, message: string): Promise<Buffer> {
@@ -30,11 +29,12 @@ export async function readBoundedBody(req: Request, maxBytes: number, message: s
   return Buffer.concat(chunks, total);
 }
 
-export async function readJsonObject(req: Request, maxBytes: number, message?: string): Promise<Record<string, unknown>> {
+export async function readJsonObject(req: Request, maxBytes: number, message?: string, allowEmpty = false): Promise<Record<string, unknown>> {
   const bytes = await readBoundedBody(req, maxBytes, message ?? "JSON 请求体超过大小限制。");
   let value: unknown;
   try {
     const text = bytes.length === 0 ? "" : bytes.toString("utf8");
+    if (allowEmpty && !text.trim()) return {};
     value = text.trim() ? (JSON.parse(text) as unknown) : null;
   } catch (error) {
     if (error instanceof HttpError) throw error;

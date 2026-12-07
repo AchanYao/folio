@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { URL } from "node:url";
 
 // Run against a loopback production preview initialized by seed-language-preview.ts.
-const [url, passphraseFile, playwrightModule, screenshots] = process.argv.slice(2);
-assert.ok(url && passphraseFile && playwrightModule,
-  "Usage: node scripts/check-search-layout.mjs <loopback URL> <passphrase file> <Playwright module> [screenshots dir]");
+const [url, playwrightModule, screenshots] = process.argv.slice(2);
+assert.ok(url && playwrightModule,
+  "Usage: node scripts/check-search-layout.mjs <loopback URL> <Playwright module> [screenshots dir]");
 const base = new URL(url);
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
 const { chromium } = await import(path.resolve(playwrightModule, "index.mjs"));
-const passphrase = (await readFile(passphraseFile, "utf8")).trim();
 const copy = {
   en: { label: "Search tasks, descriptions, or projects", placeholder: "Search task text or projects", clear: "Clear search", empty: "No matching tasks" },
   "zh-CN": { label: "搜索任务、说明、项目", placeholder: "搜索任务、说明、项目", clear: "清除搜索", empty: "没有匹配的任务" },
@@ -55,8 +53,6 @@ await test("the topbar search reserves space for both languages, the icon and th
             page.setDefaultTimeout(5000);
             await page.goto(url);
             await page.getByLabel(language).selectOption(start);
-            await page.getByLabel(/^(Local passphrase|本机口令)$/).fill(passphrase);
-            await page.getByRole("button", { name: /^(Enter Folio|进入 Folio)$/ }).click();
             const search = (lang) => page.getByRole("combobox", { name: copy[lang].label, exact: true });
             const writes = [];
             await search(start).waitFor();

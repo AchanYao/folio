@@ -1,17 +1,20 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { FormEvent, MouseEvent } from "react";
+import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS, type ConnectionDto, type ModelCandidate, type StageKind, type TemplateTaskMigrationPlan, type WorkflowStageDto, type WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
+import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { formatWhen } from "@/lib/format";
 import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
-import { translate, type Language } from "@/lib/messages";
+import { message, translate, type Language } from "@/lib/messages";
 import {
   catalogConnectionPatch,
   clearRejectedCatalog,
@@ -20,10 +23,14 @@ import {
   stageCatalogConnectionId,
   upsertTemplate,
 } from "./template-catalog";
+import { ExportTemplateDialog, ImportTemplateDialog } from "./template-share-dialogs";
+import { TemplateBatchMigrationDialog } from "./template-batch-migration";
 
 type Catalog = ModelCatalog & {
   workspaces: Array<{ id?: string; cwd: string; title: string | null }>;
   projects?: CatalogProject[];
+  fetchedAt?: string;
+  source?: "live" | "snapshot";
 };
 
 type CandidateDraft = { provider: string; modeId: string; thinkingOptionId: string };
@@ -51,10 +58,17 @@ type StageDraft = {
   waitUntilEdited: boolean;
   waitUntilTime: string;
   waitTimezone: string;
+  timeoutAmount: string;
+  timeoutUnit: "seconds" | "minutes" | "hours" | "days";
+  timeoutEscalation: "inbox" | "inbox_and_notify";
 };
 
 type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
-type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & { id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string; catalogConnectionId: string; stages: StageDraft[] };
+type ImportReviewStage = { rebindHints?: RebindHints; isolationReduced: boolean };
+type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & {
+  id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string;
+  catalogConnectionId: string; stages: StageDraft[]; importReview?: Map<string, ImportReviewStage>;
+};
 
 const ARCHIVE_OPTIONS = [
   { key: "archiveAgentOnStageDeliver", label: "templateArchiveAgent", hint: "templateArchiveAgentHint" },
@@ -107,7 +121,7 @@ function nextKey(): string {
   return `stg_${draftSeq}`;
 }
 
-export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: () => void; policyLanguage?: Language }) {
+export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void; policyLanguage?: Language }) {
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
@@ -116,7 +130,16 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   const [busy, setBusy] = useState(false);
   const sessionRef = useRef(0);
   const draftRef = useRef(0);
-  const [catalogCache] = useState(() => new Map<string, Catalog>());
+  const listTicket = useRef(0);
+  const [dialog, setDialog] = useState<"import" | { exportId: string } | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string; fromEditor: boolean } | null>(null);
+  const deleteTrigger = useRef<HTMLElement | null>(null);
+  const [migrationPlan, setMigrationPlan] = useState<TemplateTaskMigrationPlan | null>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const beforeImport = useRef<{ editor: EditorState | null; error: string | null } | null>(null);
+  const focusImportAfterCancel = useRef(false);
 
   function updateEditor(next: EditorState | null | ((current: EditorState | null) => EditorState | null)) {
     draftRef.current += 1;
@@ -124,13 +147,30 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   }
 
   function selectEditor(next: EditorState | null) {
+    beforeImport.current = null;
     sessionRef.current += 1;
     draftRef.current += 1;
     setEditor(next);
   }
 
+  function reviewImport(preview: TemplateImportPreview) {
+    selectEditor(fromImport(preview));
+    beforeImport.current = { editor, error };
+    setError(null);
+    setDialog(null);
+  }
+
+  function cancelEditor() {
+    const previous = beforeImport.current;
+    focusImportAfterCancel.current = Boolean(previous);
+    selectEditor(previous?.editor ?? null);
+    setError(previous?.error ?? null);
+  }
+
   async function load(selectId?: string) {
+    const ticket = ++listTicket.current;
     const payload = await api.request<{ templates: WorkflowTemplateDto[] }>("/api/templates");
+    if (ticket !== listTicket.current) return payload.templates;
     setTemplates(payload.templates);
     if (selectId) {
       const found = payload.templates.find((item) => item.id === selectId);
@@ -142,6 +182,12 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   useEffect(() => {
     load().catch((err: unknown) => setError(explainError(err)));
   }, []);
+
+  useEffect(() => {
+    if (!focusImportAfterCancel.current) return;
+    focusImportAfterCancel.current = false;
+    importButton.current?.focus();
+  }, [editor]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -158,6 +204,24 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
     }
   }
 
+  async function offerMigration(templateId: string) {
+    try {
+      const plan = await api.request<{ migration?: TemplateTaskMigrationPlan }>(`/api/templates/${templateId}/task-migration/preview`, { method: "POST", body: "{}" });
+      const results = plan.migration?.results;
+      if (!Array.isArray(results)) {
+        notify(message("templateSavedMigrationUnchecked"));
+        return;
+      }
+      if (results.some((item) => item.outcome === "migrated" || item.outcome === "skipped")) {
+        setMigrationPlan(plan.migration ?? null);
+        return;
+      }
+      notify(message("templateSaved"));
+    } catch {
+      notify(message("templateSavedMigrationUnchecked"));
+    }
+  }
+
   return (
     <div className="stack page-wrap wide">
       <header className="page-head">
@@ -169,15 +233,16 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
             const seeded = await api.request<{ template: WorkflowTemplateDto }>("/api/templates/seed-defaults", { method: "POST", body: "{}" });
             onChanged?.();
             await load(seeded.template.id);
-            notify("标准研发模板已就绪");
+            notify(message("standardTemplateReady"));
           })}>一键生成标准研发 5 阶段</Button>
+          <Button ref={importButton} type="button" variant="outline" disabled={busy || Boolean(editor?.importReview)} onClick={() => setDialog("import")}>导入模板</Button>
           <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>新建模板</Button>
         </div>
       </header>
       {error ? <p className="note bad">{error}</p> : null}
       <div className="master">
         <section className="panel">
-          <h3>模板</h3>
+          <h3 id="template-list-heading" tabIndex={-1}>模板</h3>
           {templates.length === 0 ? <p className="tiny">{editor ? "还没有模板" : "还没有模板。可以生成标准研发流程，或从空白新建。"}</p> : templates.map((item) => (
             <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
               <div className="row-title">{item.name}</div>
@@ -188,13 +253,15 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
         <section className="panel">
           {editor ? (
             <TemplateForm
-              key={editor.id ?? "draft"}
+              key={`${editor.id ?? "draft"}:${sessionRef.current}`}
               editor={editor}
-              policyLanguage={policyLanguage}
+              policyLanguage={editor.importReview ? "zh-CN" : policyLanguage}
               connections={connections}
-              catalogCache={catalogCache}
               busy={busy}
+              duplicateName={templates.some((item) => item.name === editor.name.trim())}
+              reviewHeading={reviewHeading}
               onChange={updateEditor}
+              onChanged={onChanged}
               onSave={(body) => void run(async () => {
                 const snapshot = editor;
                 const request = { session: sessionRef.current, draft: draftRef.current, templateId: snapshot.id };
@@ -204,15 +271,23 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                     : await api.request<{ template: WorkflowTemplateDto }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
                   setTemplates((current) => upsertTemplate(current, saved.template));
                   onChanged?.();
-                  notify(snapshot.id ? "模板已保存" : "模板已创建");
-                  if (sessionRef.current === request.session) setSelectedId(saved.template.id);
+                  if (sessionRef.current === request.session) {
+                    beforeImport.current = null;
+                    setSelectedId(saved.template.id);
+                  }
                   setEditor((current) => {
                     const decision = templateSaveDecision(current, sessionRef.current, draftRef.current, request);
                     if (decision === "reset") return null;
-                    if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id };
+                    if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id, importReview: undefined };
                     return current;
                   });
+                  if (!snapshot.id || snapshot.importReview) notify(snapshot.importReview ? "已导入为新模板" : message("templateCreated"));
+                  else await offerMigration(saved.template.id);
                 } catch (err) {
+                  if (snapshot.importReview && sessionRef.current !== request.session) {
+                    notify(explainError(err));
+                    return;
+                  }
                   const sameDraft = sessionRef.current === request.session && draftRef.current === request.draft;
                   if (err instanceof ApiError && err.code === "bad_catalog_connection" && sameDraft) {
                     draftRef.current += 1;
@@ -221,25 +296,28 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                   throw err;
                 }
               })}
-              onCancel={() => { selectEditor(null); setError(null); }}
+              onCancel={cancelEditor}
               onCopy={() => selectEditor({
                 ...editor,
                 id: null,
                 name: `${editor.name} 副本`.slice(0, 80),
                 stages: editor.stages.map((stage) => ({ ...stage, sourceStageId: null })),
               })}
-              onDelete={() => void run(async () => {
+              onDelete={(event) => {
                 if (!editor.id) { selectEditor(null); return; }
-                if (!window.confirm(`删除模板「${editor.name}」？已挂上的任务不会被删掉。`)) return;
-                await api.request(`/api/templates/${editor.id}`, { method: "DELETE" });
-                onChanged?.();
-                selectEditor(null);
-                notify("模板已删除");
-                await load();
-              })}
+                deleteTrigger.current = event.currentTarget;
+                setDeleting({ id: editor.id, name: editor.name, fromEditor: true });
+              }}
             />
           ) : selected ? <div className="section">
-            <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button></div>
+            <div className="pool-head"><strong className="break">{selected.name}</strong><div className="detail-actions">
+              <Button ref={exportButton} type="button" size="sm" variant="outline" onClick={() => setDialog({ exportId: selected.id })}>导出模板</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button>
+              <Button type="button" size="sm" variant="quiet-danger" onClick={(event) => {
+                deleteTrigger.current = event.currentTarget;
+                setDeleting({ id: selected.id, name: selected.name, fromEditor: false });
+              }}>删除模板</Button>
+            </div></div>
             <p className="muted">{selected.description || "未填写说明"}</p>
             <p lang={policyLanguage}>{translate(policyLanguage, "sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
             <div lang={policyLanguage}>
@@ -258,7 +336,145 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
           )}
         </section>
       </div>
+      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        (reviewHeading.current ?? importButton.current)?.focus();
+      }} /> : dialog ? <ExportTemplateDialog id={dialog.exportId} onClose={() => setDialog(null)} onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        exportButton.current?.focus();
+      }} /> : null}
+      <DeleteTemplateDialog
+        target={deleting}
+        triggerRef={deleteTrigger}
+        onClose={() => setDeleting(null)}
+        onDeleted={async () => {
+          const target = deleting;
+          if (!target) return;
+          listTicket.current += 1;
+          setDeleting(null);
+          setTemplates((current) => current.filter((item) => item.id !== target.id));
+          setSelectedId((current) => current === target.id ? null : current);
+          if (target.fromEditor) selectEditor(null);
+          onChanged?.(target.id);
+          notify(message("templateDeleted"));
+          const remaining = await load();
+          setSelectedId((current) => remaining.some((item) => item.id === current) ? current : remaining[0]?.id ?? null);
+        }}
+      />
+      {migrationPlan ? <TemplateBatchMigrationDialog templateId={migrationPlan.templateId} plan={migrationPlan} language={policyLanguage} onClose={() => setMigrationPlan(null)} /> : null}
     </div>
+  );
+}
+
+type TemplateReferencePreview = {
+  template: { id: string; name: string };
+  references: {
+    projectDefaults: Array<{ id: string; name: string }>;
+    eventSourceDefaults: Array<{ id: string; name: string }>;
+    eventSourceRoutingRules: Array<{ id: string; name: string; matchedRulesCount: number }>;
+    unboundPreferenceTaskCount: number;
+    boundTaskCount: number;
+  };
+};
+
+function DeleteTemplateDialog({
+  target,
+  triggerRef,
+  onClose,
+  onDeleted,
+}: {
+  target: { id: string; name: string; fromEditor: boolean } | null;
+  triggerRef: { current: HTMLElement | null };
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}) {
+  const [preview, setPreview] = useState<TemplateReferencePreview | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const deletedRef = useRef(false);
+  useEffect(() => {
+    if (!target) return;
+    let cancelled = false;
+    setPreview(null);
+    setLoadError(null);
+    setDeleteError(null);
+    setBusy(false);
+    deletedRef.current = false;
+    api.request<TemplateReferencePreview>(`/api/templates/${target.id}/references`).then(
+      (data) => { if (!cancelled) setPreview(data); },
+      (err: unknown) => { if (!cancelled) setLoadError(explainError(err)); },
+    );
+    return () => { cancelled = true; };
+  }, [target?.id, attempt]);
+  const references = preview?.references;
+  const unreferenced = references != null
+    && references.projectDefaults.length === 0
+    && references.eventSourceDefaults.length === 0
+    && references.eventSourceRoutingRules.length === 0
+    && references.unboundPreferenceTaskCount === 0
+    && references.boundTaskCount === 0;
+  async function confirmDelete() {
+    if (!target || busy || !preview) return;
+    setBusy(true);
+    setDeleteError(null);
+    try {
+      await api.request(`/api/templates/${target.id}`, { method: "DELETE" });
+      deletedRef.current = true;
+      await onDeleted();
+    } catch (err) {
+      setDeleteError(explainError(err));
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      open={target !== null}
+      onOpenChange={(open) => { if (!open && !busy) onClose(); }}
+      title="删除模板"
+      description="删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        cancelRef.current?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (deletedRef.current) {
+          document.getElementById("template-list-heading")?.focus();
+          return;
+        }
+        const trigger = triggerRef.current;
+        if (trigger?.isConnected) trigger.focus();
+      }}
+    >
+      {target ? (
+        <div className="stack">
+          <p className="break">将删除模板「{target.name}」（{target.id}）。此操作不能撤销。</p>
+          {!preview && !loadError ? <p>正在读取引用…</p> : null}
+          {loadError ? <p className="note bad">读取引用失败：{loadError}</p> : null}
+          {unreferenced ? <p>没有项目、事件源或任务引用此模板。</p> : null}
+          {references && !unreferenced ? (
+            <ul className="close-task-impacts">
+              {references.projectDefaults.map((item) => <li key={item.id} className="break">将清空项目「{item.name}」的默认模板。</li>)}
+              {references.eventSourceDefaults.map((item) => <li key={item.id} className="break">将清空事件源「{item.name}」的默认模板。</li>)}
+              {references.eventSourceRoutingRules.map((item) => (
+                <li key={item.id} className="break">将从事件源「{item.name}」的路由规则中移除模板，共 {item.matchedRulesCount} 条。之后这些规则改用事件源或项目的默认模板。</li>
+              ))}
+              {references.unboundPreferenceTaskCount > 0 ? <li>{references.unboundPreferenceTaskCount} 个尚未启动、但预选了此模板的任务会保留预选；启动时会提示改选。</li> : null}
+              {references.boundTaskCount > 0 ? <li>{references.boundTaskCount} 个已绑定快照的任务会继续按快照运行，不受影响。</li> : null}
+            </ul>
+          ) : null}
+          {deleteError ? <p className="note bad">{deleteError}</p> : null}
+          <div className="detail-actions">
+            <Button type="button" variant="danger" disabled={busy || !preview} onClick={() => void confirmDelete()}>{busy ? "正在删除…" : "确认删除"}</Button>
+            {loadError ? <Button type="button" variant="outline" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>重试</Button> : null}
+            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+          </div>
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
 
@@ -266,9 +482,11 @@ function TemplateForm({
   editor,
   policyLanguage,
   connections,
-  catalogCache,
   busy,
+  duplicateName,
+  reviewHeading,
   onChange,
+  onChanged,
   onSave,
   onCancel,
   onCopy,
@@ -277,18 +495,20 @@ function TemplateForm({
   editor: EditorState;
   policyLanguage: Language;
   connections: ConnectionDto[];
-  catalogCache: Map<string, Catalog>;
   busy: boolean;
+  duplicateName: boolean;
+  reviewHeading: React.RefObject<HTMLHeadingElement | null>;
   onChange: (next: EditorState | null | ((current: EditorState | null) => EditorState | null)) => void;
+  onChanged?: () => void;
   onSave: (body: ReturnType<typeof serialize>) => void;
   onCancel: () => void;
   onCopy: () => void;
-  onDelete: () => void;
+  onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();
   const [validationError, setValidationError] = useState<string | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" }>("");
-  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>(() => Object.fromEntries(catalogCache));
+  const [liveCatalogs, setLiveCatalogs] = useState<Record<string, Catalog>>({});
   const [catalogError, setCatalogError] = useState<{ id: string; message: string } | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogTicket = useRef(0);
@@ -297,25 +517,41 @@ function TemplateForm({
   const needsCatalog = editor.stages.some((stage) => stage.kind === "agent");
   const catalogBlocked = needsCatalog && !catalogSelectedId;
   const showCatalogControl = needsCatalog || (editor.catalogConnectionId !== "" && catalogSelectedId === "");
-  function rememberCatalog(id: string, payload: Catalog) {
-    catalogCache.set(id, payload);
-    setCatalogs((current) => ({ ...current, [id]: payload }));
+  const importing = Boolean(editor.importReview);
+  function catalogFor(id: string): Catalog | null {
+    const snapshot = connections.find((item) => item.id === id)?.modelCatalog ?? null;
+    const live = liveCatalogs[id];
+    if (live && snapshot) return { ...live, fetchedAt: snapshot.fetchedAt, source: "live" };
+    if (live) return live;
+    if (!snapshot) return null;
+    return { providers: snapshot.providers, workspaces: [], fetchedAt: snapshot.fetchedAt, source: "snapshot" };
   }
+  useEffect(() => {
+    setLiveCatalogs((current) => {
+      const ids = Object.keys(current);
+      if (ids.length === 0) return current;
+      let changed = false;
+      const next = { ...current };
+      for (const id of ids) {
+        const connection = connections.find((item) => item.id === id);
+        if (!connection?.modelCatalog) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [connections]);
   function fetchCatalog(id: string) {
     if (!id) return;
-    const cached = catalogCache.get(id);
-    if (cached) {
-      setCatalogs((current) => current[id] ? current : { ...current, [id]: cached });
-      setCatalogError(null);
-      return;
-    }
     const mine = catalogTicket.current + 1;
     catalogTicket.current = mine;
     setCatalogBusy(true);
     setCatalogError(null);
     api.request<Catalog>(`/api/connections/${id}/catalog`).then((payload) => {
       if (mine !== catalogTicket.current) return;
-      rememberCatalog(id, payload);
+      setLiveCatalogs((current) => ({ ...current, [id]: { ...payload, source: "live", fetchedAt: new Date().toISOString() } }));
+      onChanged?.();
     }).catch((err: unknown) => {
       if (mine !== catalogTicket.current) return;
       setCatalogError({ id, message: explainError(err) });
@@ -326,8 +562,6 @@ function TemplateForm({
   function chooseCatalog(id: string) {
     if (!id) return;
     onChange((current) => current ? { ...current, catalogConnectionId: id } : current);
-    const cached = catalogCache.get(id);
-    if (cached) setCatalogs((current) => ({ ...current, [id]: cached }));
   }
   function patchStage(key: string, patch: Partial<StageDraft>) {
     onChange((current) => current ? { ...current, stages: withIsolation(current.stages.map((stage) => stage.key === key ? { ...stage, ...patch } : stage)) } : current);
@@ -356,8 +590,7 @@ function TemplateForm({
     : typeof validationError !== "string" && validationError.key === "sendBackInvalidThreshold"
       ? undefined
       : translate(policyLanguage, "sendBackInvalidThreshold");
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  function save() {
     if (busy || catalogBlocked) return;
     setValidationError("");
     setInvalidKey(undefined);
@@ -376,7 +609,7 @@ function TemplateForm({
     const stages = [];
     for (const [position, item] of editor.stages.entries()) {
       try {
-        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null));
+        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null, policyLanguage));
       } catch (err) {
         setStageKey(item.key);
         setInvalidKey(item.key);
@@ -387,7 +620,40 @@ function TemplateForm({
     onSave(serialize(editor, connectionIds, stages));
   }
   return (
-    <form className="form-grid template-editor" noValidate onSubmit={submit}>
+    <form className="form-grid template-editor" noValidate onSubmit={(event: FormEvent) => {
+      event.preventDefault();
+      if (!importing) save();
+    }}>
+      {editor.importReview ? <section className="template-import-summary" aria-labelledby="template-import-title">
+        <p className="tiny">第 2 步（共 2 步）</p>
+        <h3 id="template-import-title" ref={reviewHeading} tabIndex={-1}>核对导入模板</h3>
+        <p>核对模板和本地执行设置。确认后创建新的独立模板，不会创建或启动任务。</p>
+        {duplicateName ? <p className="note">已有同名模板。保存会另建模板，不会覆盖现有模板。</p> : null}
+        {catalogBlocked ? <p className="note">{connections.length ? "请选择目标实例的模型目录宿主机。" : "请先添加宿主机连接，再选择模型目录宿主机。"}</p> : null}
+        <ul className="template-import-checks">
+          {editor.stages.map((item, position) => {
+            const review = editor.importReview?.get(item.key);
+            const hints = review?.rebindHints;
+            const overrides = hints?.hadConnectionOverride && hints.hadCwdOverride ? "宿主机和目录" : hints?.hadConnectionOverride ? "宿主机" : hints?.hadCwdOverride ? "目录" : "";
+            const catalogId = stageCatalogConnectionId(item.connectionId, editor.catalogConnectionId, connectionIds);
+            const catalog = catalogId ? catalogFor(catalogId) : null;
+            const title = `${position + 1}. ${item.name || "未命名阶段"}`;
+            const emptyPool = item.kind === "agent" && !item.candidates.some((candidate) => candidate.provider.trim());
+            const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate).length);
+            const expired = item.kind === "delay" && item.delayMode === "absolute" && Date.parse(item.waitUntil) < Date.now();
+            const reduced = review?.isolationReduced && roles.get(position)?.role === "follower";
+            if (!overrides && !reduced && !emptyPool && !unmatched && !expired) return null;
+            return <li key={item.key}>
+              <button type="button" className="template-import-jump" onClick={() => setStageKey(item.key)}>{title}</button>
+              {overrides && item.kind === "agent" ? <div>源端曾覆写{overrides}；可在高级设置中按需重选。</div> : null}
+              {reduced ? <div>移除源端绑定后，独立 worktree 改为跟随前序阶段。若仍需隔离，请重新指定宿主机或目录后再勾选。</div> : null}
+              {expired ? <div>固定时间点已过期，新任务进入该阶段时会立即到期。</div> : null}
+              {emptyPool ? <div>{item.name || "此阶段"}：候选池为空，可手工添加模型。</div> : null}
+              {unmatched ? <div>有候选项不在目标宿主机目录中，请核对或替换。</div> : null}
+            </li>;
+          })}
+        </ul>
+      </section> : null}
       <div className="flex justify-end"><TemplateDocsLink language={policyLanguage} /></div>
       <div className="split template-head">
         <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
@@ -450,9 +716,10 @@ function TemplateForm({
           followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || `阶段 ${(roles.get(index)?.ownerPosition ?? index) + 1}`) : null}
           connections={connections}
           catalogConnectionId={editor.catalogConnectionId}
-          catalogs={catalogs}
+          catalogFor={catalogFor}
           catalogError={catalogError}
           catalogBusy={catalogBusy}
+          importing={importing}
           canDelete={editor.stages.length > 1}
           onChange={(patch) => patchStage(stage.key, patch)}
           onMove={(delta) => move(index, delta)}
@@ -476,11 +743,14 @@ function TemplateForm({
         onChange({ ...editor, stages: withIsolation([...editor.stages, next]) });
       }}>新增阶段</Button>
       <div className="detail-actions">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>取消</Button>
-        <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>{importing ? "放弃导入" : "取消"}</Button>
+        {importing ? <Button type="button" disabled={busy || catalogBlocked} onClick={save}>确认导入并保存</Button>
+          : <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>}
         {catalogBlocked ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, connections.length === 0 ? "templateAddHost" : "templateChooseHost")}</span> : null}
-        <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
-        <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
+        {!importing ? <>
+          <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
+          <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
+        </> : null}
       </div>
     </form>
   );
@@ -493,9 +763,10 @@ function StageEditor({
   followerName,
   connections,
   catalogConnectionId,
-  catalogs,
+  catalogFor,
   catalogError,
   catalogBusy,
+  importing,
   canDelete,
   onChange,
   onMove,
@@ -509,9 +780,10 @@ function StageEditor({
   followerName: string | null;
   connections: ConnectionDto[];
   catalogConnectionId: string;
-  catalogs: Record<string, Catalog>;
+  catalogFor: (id: string) => Catalog | null;
   catalogError: { id: string; message: string } | null;
   catalogBusy: boolean;
+  importing: boolean;
   canDelete: boolean;
   onChange: (patch: Partial<StageDraft>) => void;
   onMove: (delta: number) => void;
@@ -521,9 +793,15 @@ function StageEditor({
 }) {
   const agent = stage.kind === "agent";
   const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
-  const catalog = activeConnectionId ? catalogs[activeConnectionId] ?? null : null;
-  const projects = catalogProjects(catalog ?? {});
+  const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
+  const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
   const choices = modelChoices(catalog);
+  const rejectTarget = <Field label="默认打回目标">
+    <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
+      <option value="">不指定</option>
+      {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || "未命名"}</option>)}
+    </select>
+  </Field>;
   return (
     <fieldset className="stage-box">
       <div className="stage-head">
@@ -554,12 +832,17 @@ function StageEditor({
               <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
               <div className="pool-tools">
                 {stage.connectionId ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateHostOverridden")}</span> : null}
-                {activeConnectionId && !catalog ? (
-                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : "拉取可用模型"}</Button>
+                {activeConnectionId ? (
+                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : catalog ? "刷新可用模型" : "拉取可用模型"}</Button>
                 ) : null}
               </div>
             </div>
-            {catalogError && catalogError.id === activeConnectionId ? <p className="note bad">{catalogError.message}</p> : null}
+            {catalog?.fetchedAt ? <p className="tiny">上次拉取 {formatWhen(catalog.fetchedAt)}{catalog.source === "snapshot" ? "（已保存的快照，不是当前在线状态）" : ""}</p> : null}
+            {catalogError && catalogError.id === activeConnectionId ? (
+              <p className="note bad" role="alert">{catalog ? `刷新失败，当前仍是上次成功拉取的模型，不是本次实时结果。${catalogError.message}` : catalogError.message}</p>
+            ) : null}
+            {activeConnectionId && !catalog && catalogError?.id !== activeConnectionId ? <p className="tiny">尚未拉取可用模型。</p> : null}
+            {catalog && choices.length === 0 ? <p className="tiny">该宿主机当前无可用模型，仍可手工填写。</p> : null}
             {choices.length > 0 ? (
               <div className="candidate-head" aria-hidden="true">
                 <span>模型 <abbr className="req" title="必填">*</abbr></span>
@@ -575,6 +858,7 @@ function StageEditor({
                 candidate={candidate}
                 catalog={catalog}
                 choices={choices}
+                importing={importing}
                 onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider })) })}
                 onMode={(modeId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, modeId }) })}
                 onThinking={(thinkingOptionId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, thinkingOptionId }) })}
@@ -588,7 +872,7 @@ function StageEditor({
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
           <details className="stage-advanced">
-            <summary>{advancedSummary(stage, followerName, connections, projects, earlier)}</summary>
+            <summary lang={policyLanguage}>{advancedSummary(stage, followerName, connections, projects, earlier, policyLanguage)}</summary>
             <div className="stack">
               <Field label="覆写 Paseo 宿主机连接">
                 <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
@@ -596,6 +880,7 @@ function StageEditor({
                   {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </Field>
+              {catalog && catalog.source !== "live" ? <p className="tiny">项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。</p> : null}
               <Field label="选择 Paseo 项目">
                 <select aria-label="选择 Paseo 项目" value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;
@@ -617,12 +902,32 @@ function StageEditor({
               {followerName ? <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateWorktreeInherited", followerName)} <TemplateDocsLink language={policyLanguage} section="workspace-isolation" /></p> : null}
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文</label>
-              <Field label="默认打回目标">
-                <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
-                  <option value="">不指定</option>
-                  {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || "未命名"}</option>)}
-                </select>
-              </Field>
+              {rejectTarget}
+              <div className="split" lang={policyLanguage}>
+                <Field label={translate(policyLanguage, "templateTimeoutThreshold")} hint={translate(policyLanguage, "templateTimeoutRange")}>
+                  <input aria-label={translate(policyLanguage, "templateTimeoutThreshold")} type="text" inputMode="numeric"
+                    placeholder={translate(policyLanguage, "templateTimeoutDisabled")} value={stage.timeoutAmount}
+                    onChange={(event) => onChange({ timeoutAmount: event.target.value })} />
+                </Field>
+                <Field label={translate(policyLanguage, "templateTimeoutUnit")}>
+                  <select aria-label={translate(policyLanguage, "templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
+                    onChange={(event) => onChange({ timeoutUnit: event.target.value as StageDraft["timeoutUnit"] })}>
+                    <option value="seconds">{translate(policyLanguage, "templateTimeoutSeconds")}</option>
+                    <option value="minutes">{translate(policyLanguage, "templateTimeoutMinutes")}</option>
+                    <option value="hours">{translate(policyLanguage, "templateTimeoutHours")}</option>
+                    <option value="days">{translate(policyLanguage, "templateTimeoutDays")}</option>
+                  </select>
+                </Field>
+              </div>
+              {stage.timeoutAmount.trim() !== "" ? (
+                <Field label={translate(policyLanguage, "templateTimeoutEscalation")}>
+                  <select aria-label={translate(policyLanguage, "templateTimeoutEscalation")} value={stage.timeoutEscalation}
+                    onChange={(event) => onChange({ timeoutEscalation: event.target.value as StageDraft["timeoutEscalation"] })}>
+                    <option value="inbox">{translate(policyLanguage, "templateTimeoutInbox")}</option>
+                    <option value="inbox_and_notify">{translate(policyLanguage, "templateTimeoutInboxNotify")}</option>
+                  </select>
+                </Field>
+              ) : null}
             </div>
           </details>
         </>
@@ -630,6 +935,10 @@ function StageEditor({
       {stage.kind === "delay" ? (
         <DelayFields stage={stage} onChange={onChange} policyLanguage={policyLanguage} />
       ) : null}
+      {importing && stage.kind === "delay" ? <Field label="阶段说明">
+        <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
+      </Field> : null}
+      {(importing || stage.defaultRejectKey) && !agent && earlier.length > 0 ? rejectTarget : null}
     </fieldset>
   );
 }
@@ -639,6 +948,7 @@ function CandidateRow({
   candidate,
   catalog,
   choices,
+  importing,
   onProvider,
   onMode,
   onThinking,
@@ -649,6 +959,7 @@ function CandidateRow({
   candidate: CandidateDraft;
   catalog: Catalog | null;
   choices: string[];
+  importing: boolean;
   onProvider: (provider: string) => void;
   onMode: (modeId: string) => void;
   onThinking: (thinkingOptionId: string) => void;
@@ -659,6 +970,7 @@ function CandidateRow({
   const modeKnown = located.provider?.modes.some((mode) => mode.id === candidate.modeId) ?? false;
   const thinkingOptions = located.model?.thinkingOptions ?? [];
   const thinkingKnown = thinkingOptions.some((option) => option.id === candidate.thinkingOptionId);
+  const mismatches = importing ? catalogMismatches(catalog, candidate) : [];
   return (
     <div className="candidate-row">
       <Field label={`模型 ${index + 1}`} required>
@@ -684,7 +996,7 @@ function CandidateRow({
         )}
       </Field>
       <Field label="思考档位">
-        {located.model && thinkingOptions.length === 0 ? (
+        {located.model && thinkingOptions.length === 0 && !(importing && candidate.thinkingOptionId) ? (
           <select aria-label={`思考档位 ${index + 1}`} disabled value=""><option value="">该模型无思考档位</option></select>
         ) : located.model ? (
           <select aria-label={`思考档位 ${index + 1}`} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
@@ -701,8 +1013,19 @@ function CandidateRow({
         <Button type="button" size="sm" variant="ghost" aria-label="下移模型" onClick={() => onMove(1)}>↓</Button>
         <Button type="button" size="sm" variant="ghost" aria-label="删除模型" onClick={onDelete}>×</Button>
       </div>
+      {mismatches.length ? <p className="template-import-candidate note" role="status">当前宿主机目录未找到：{mismatches.join("、")}。请核对或替换。</p> : null}
     </div>
   );
+}
+
+function catalogMismatches(catalog: Catalog | null, candidate: CandidateDraft): string[] {
+  if (!catalog || !candidate.provider) return [];
+  const { model, provider } = locateModel(catalog, candidate.provider);
+  const issues: string[] = [];
+  if (!model) issues.push(`模型 ${candidate.provider}`);
+  if (candidate.modeId && !provider?.modes.some((mode) => mode.id === candidate.modeId)) issues.push(`模式 ${candidate.modeId}`);
+  if (candidate.thinkingOptionId && !model?.thinkingOptions?.some((option) => option.id === candidate.thinkingOptionId)) issues.push(`思考档位 ${candidate.thinkingOptionId}`);
+  return issues;
 }
 
 function sanitizeOnSwitch(catalog: Catalog | null, candidate: CandidateDraft): CandidateDraft {
@@ -717,18 +1040,23 @@ function sanitizeOnSwitch(catalog: Catalog | null, candidate: CandidateDraft): C
   };
 }
 
-function advancedSummary(stage: StageDraft, followerName: string | null, connections: ConnectionDto[], projects: CatalogProject[], earlier: StageDraft[]): string {
+function advancedSummary(stage: StageDraft, followerName: string | null, connections: ConnectionDto[], projects: CatalogProject[], earlier: StageDraft[], language: Language): string {
   const tags: string[] = [];
-  if (stage.connectionId) tags.push(connections.find((item) => item.id === stage.connectionId)?.name ?? "指定宿主机");
-  if (stage.cwd.trim()) tags.push(projects.find((item) => item.rootPath === stage.cwd)?.name ?? "自定义目录");
-  if (followerName) tags.push("沿用 worktree");
+  if (stage.connectionId) tags.push(connections.find((item) => item.id === stage.connectionId)?.name ?? translate(language, "templateStageHostOverride"));
+  if (stage.cwd.trim()) tags.push(projects.find((item) => item.rootPath === stage.cwd)?.name ?? translate(language, "templateStageCustomDir"));
+  if (followerName) tags.push(translate(language, "templateStageReuseWorktree"));
   else if (stage.isolateWorkspace) tags.push("worktree");
-  if (!stage.autoAdvance) tags.push("不自动推进");
+  if (!stage.autoAdvance) tags.push(translate(language, "templateStageNoAutoAdvance"));
   const target = earlier.find((item) => item.key === stage.defaultRejectKey);
-  if (target) tags.push(`默认打回至${target.name || "未命名阶段"}`);
-  if (stage.allowAgentEditTask) tags.push("允许改需求");
-  if (tags.length === 0) return "高级设置";
-  return `高级设置（已覆写：${tags.join(" · ")}）`;
+  if (target) tags.push(translate(language, "templateStageDefaultSendBack", target.name || translate(language, "templateStageUnnamed")));
+  if (stage.allowAgentEditTask) tags.push(translate(language, "templateStageCanEditTask"));
+  if (stage.timeoutAmount.trim()) {
+    const unit = { seconds: "templateTimeoutSeconds", minutes: "templateTimeoutMinutes", hours: "templateTimeoutHours", days: "templateTimeoutDays" } as const;
+    tags.push(translate(language, "templateTimeoutSummary", stage.timeoutAmount, translate(language, unit[stage.timeoutUnit])));
+    if (stage.timeoutEscalation === "inbox_and_notify") tags.push(translate(language, "templateTimeoutNotifySummary"));
+  }
+  return tags.length === 0 ? translate(language, "templateStageAdvanced")
+    : translate(language, "templateStageAdvancedOverrides", tags.join(" · "));
 }
 
 type LocalTimeIssue = "templateInvalidLocalTime" | "templateLocalTimeGap" | "templateLocalTimeOverlap";
@@ -825,6 +1153,9 @@ function blankStage(kind: StageKind): StageDraft {
     waitUntilEdited: false,
     waitUntilTime: "09:00",
     waitTimezone: "Asia/Shanghai",
+    timeoutAmount: "",
+    timeoutUnit: "minutes",
+    timeoutEscalation: "inbox",
   };
 }
 
@@ -833,13 +1164,6 @@ function blankEditor(): EditorState {
 }
 
 function fromTemplate(template: WorkflowTemplateDto): EditorState {
-  const stages = template.stages.map(fromStage);
-  for (const [index, stage] of template.stages.entries()) {
-    const position = stage.defaultRejectPosition;
-    const target = position == null ? null : stages[position];
-    const draft = stages[index];
-    if (draft && target && position != null && position < index) draft.defaultRejectKey = target.key;
-  }
   return {
     id: template.id,
     name: template.name,
@@ -850,8 +1174,31 @@ function fromTemplate(template: WorkflowTemplateDto): EditorState {
     archiveAgentOnStageDeliver: template.archiveAgentOnStageDeliver,
     archiveWorkspaceOnWorkflowComplete: template.archiveWorkspaceOnWorkflowComplete,
     reuseStageAgent: template.reuseStageAgent,
-    stages: withIsolation(stages),
+    stages: editorStages(template.stages),
   };
+}
+
+function fromImport({ template, isolationReducedPositions }: TemplateImportPreview): EditorState {
+  const stages = editorStages(template.stages);
+  const importReview = new Map<string, ImportReviewStage>();
+  for (const [position, stage] of template.stages.entries()) {
+    const key = stages[position]?.key;
+    if (key && stage.kind === "agent") importReview.set(key, { rebindHints: stage.rebindHints, isolationReduced: isolationReducedPositions.includes(position) });
+  }
+  return {
+    ...template, id: null, maxRejects: String(template.maxRejects), catalogConnectionId: "", stages, importReview,
+  };
+}
+
+function editorStages(source: readonly (WorkflowStageDto | PortableStage)[]): StageDraft[] {
+  const stages = source.map(fromStage);
+  for (const [index, stage] of source.entries()) {
+    const position = stage.defaultRejectPosition;
+    const target = position == null ? null : stages[position];
+    const draft = stages[index];
+    if (draft && target && position != null && position < index) draft.defaultRejectKey = target.key;
+  }
+  return withIsolation(stages);
 }
 
 function withIsolation(stages: StageDraft[]): StageDraft[] {
@@ -878,32 +1225,42 @@ function draftRoles(stages: StageDraft[]) {
   })));
 }
 
-function fromStage(stage: WorkflowStageDto): StageDraft {
+function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
   const draft = blankStage(stage.kind);
-  draft.sourceStageId = stage.id;
+  let candidates: ModelCandidate[] = [];
+  if ("id" in stage) {
+    draft.sourceStageId = stage.id;
+    draft.connectionId = stage.connectionId ?? "";
+    draft.cwd = stage.cwd ?? "";
+    candidates = stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : [];
+  } else if (stage.kind === "agent") candidates = stage.modelCandidates;
   draft.name = stage.name;
   draft.promptTemplate = stage.promptTemplate;
-  draft.connectionId = stage.connectionId ?? "";
-  draft.cwd = stage.cwd ?? "";
-  draft.isolateWorkspace = stage.isolateWorkspace;
-  draft.autoAdvance = stage.autoAdvance;
+  draft.isolateWorkspace = "isolateWorkspace" in stage && stage.isolateWorkspace;
+  draft.autoAdvance = "autoAdvance" in stage ? stage.autoAdvance : true;
   draft.allowAgentEditTask = stage.allowAgentEditTask;
-  draft.candidates = (stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : []).map((item: ModelCandidate) => ({
+  draft.candidates = candidates.map((item) => ({
     provider: item.provider,
     modeId: item.modeId ?? "",
     thinkingOptionId: item.thinkingOptionId ?? "",
   }));
-  if (stage.delaySeconds) {
+  if ("timeoutSeconds" in stage && typeof stage.timeoutSeconds === "number") {
+    const split = splitTimeout(stage.timeoutSeconds);
+    draft.timeoutAmount = split.amount;
+    draft.timeoutUnit = split.unit;
+  }
+  if ("timeoutEscalation" in stage && stage.timeoutEscalation) draft.timeoutEscalation = stage.timeoutEscalation;
+  if ("delaySeconds" in stage && stage.delaySeconds) {
     draft.delayMode = "relative";
     const split = splitDelay(stage.delaySeconds);
     draft.delayAmount = split.amount;
     draft.delayUnit = split.unit;
-  } else if (stage.waitUntil) {
+  } else if ("waitUntil" in stage && stage.waitUntil) {
     draft.delayMode = "absolute";
     draft.waitUntil = stage.waitUntil;
     draft.waitUntilOriginal = stage.waitUntil;
     draft.waitUntilEdited = false;
-  } else if (stage.waitUntilTime) {
+  } else if ("waitUntilTime" in stage && stage.waitUntilTime) {
     draft.delayMode = "daily";
     draft.waitUntilTime = stage.waitUntilTime;
     draft.waitTimezone = stage.waitTimezone || "Asia/Shanghai";
@@ -912,6 +1269,14 @@ function fromStage(stage: WorkflowStageDto): StageDraft {
 }
 
 function splitDelay(seconds: number): { amount: string; unit: StageDraft["delayUnit"] } {
+  if (seconds % 86400 === 0) return { amount: String(seconds / 86400), unit: "days" };
+  if (seconds % 3600 === 0) return { amount: String(seconds / 3600), unit: "hours" };
+  if (seconds % 60 === 0) return { amount: String(seconds / 60), unit: "minutes" };
+  return { amount: String(seconds), unit: "seconds" };
+}
+
+/** Keeps valid server seconds untouched when they do not divide evenly. */
+function splitTimeout(seconds: number): { amount: string; unit: StageDraft["timeoutUnit"] } {
   if (seconds % 86400 === 0) return { amount: String(seconds / 86400), unit: "days" };
   if (seconds % 3600 === 0) return { amount: String(seconds / 3600), unit: "hours" };
   if (seconds % 60 === 0) return { amount: String(seconds / 60), unit: "minutes" };
@@ -932,11 +1297,11 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
   };
 }
 
-function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null) {
+function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null, policyLanguage: Language) {
   const name = stage.name.trim();
   if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
   if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
-  const targetIndex = stage.kind === "agent" ? stages.findIndex((item) => item.key === stage.defaultRejectKey) : -1;
+  const targetIndex = stages.findIndex((item) => item.key === stage.defaultRejectKey);
   const base = {
     position,
     ...(sourceStageId ? { id: sourceStageId } : {}),
@@ -994,10 +1359,23 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     if (seen.has(key)) throw new Error("候选模型不能重复。");
     seen.add(key);
   }
+  let timeoutSeconds: number | null = null;
+  if (stage.timeoutAmount.trim()) {
+    const amount = Number(stage.timeoutAmount);
+    const factor = stage.timeoutUnit === "days" ? 86400 : stage.timeoutUnit === "hours" ? 3600 : stage.timeoutUnit === "minutes" ? 60 : 1;
+    const seconds = amount * factor;
+    if (!Number.isFinite(amount) || !Number.isInteger(seconds)
+      || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+      throw new Error(translate(policyLanguage, "templateTimeoutRange"));
+    }
+    timeoutSeconds = seconds;
+  }
   return {
     ...base,
     connectionId: stage.connectionId || null,
     cwd: stage.cwd || null,
+    timeoutSeconds,
+    timeoutEscalation: timeoutSeconds === null ? null : stage.timeoutEscalation,
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,

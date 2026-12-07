@@ -14,8 +14,8 @@ assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loop
 const playwright = await import(path.resolve(playwrightModule, "index.mjs"));
 const sizes = [[1920, 1080], [1280, 800], [1024, 768], [961, 800], [960, 800], [768, 1024], [390, 844], [375, 812]];
 const labels = {
-  "zh-CN": ["待办", "可开始", "进行中", "受阻", "待验收", "已完成", "已关闭"],
-  en: ["Backlog", "Ready", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
+  "zh-CN": ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"],
+  en: ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"],
 };
 
 for (const engine of ["chromium", "webkit"]) {
@@ -28,7 +28,6 @@ for (const engine of ["chromium", "webkit"]) {
         try {
           page.setDefaultTimeout(5000);
           await page.goto(new URL("/tasks", base).href);
-          await page.getByLabel("界面语言").selectOption("zh-CN");
           await page.getByLabel("本机口令").fill("demo-owner");
           await page.getByRole("button", { name: "进入 Folio" }).click();
           await page.getByLabel("界面语言").selectOption(lang);
@@ -60,6 +59,7 @@ for (const engine of ["chromium", "webkit"]) {
               const includes = (outer, inner) => inner.left >= outer.left - 0.6 && inner.right <= outer.right + 0.6 &&
                 inner.top >= outer.top - 0.6 && inner.bottom <= outer.bottom + 0.6;
               const horizontal = (el) => [el.scrollWidth, el.clientWidth];
+              const columns = (row) => [...row.cells].map((cell) => doc.defaultView.getComputedStyle(cell).display);
               const header = table.tHead.rows[0].cells[0];
               const marks = [...fixture.querySelectorAll(".chips > span")];
               return {
@@ -73,11 +73,13 @@ for (const engine of ["chromium", "webkit"]) {
                 }),
                 title: lines(fixture.querySelector(".row-title")),
                 marks: marks.map((mark) => ({ lines: lines(mark), top: box(mark).top, fits: includes(box(fixture.cells[1]), box(mark)) })),
-                next: lines(fixture.cells[3]),
+                columns: columns(table.tHead.rows[0]),
+                rowColumns: columns(fixture),
+                next: lines(fixture.cells[2]),
               };
             });
             const seen = new Set(layout.status.map(({ text }) => text));
-            assert.deepEqual(seen, new Set(statuses), "fixture covers all seven localized statuses");
+            assert.deepEqual(seen, new Set(statuses), "fixture covers all six localized statuses");
             subtest.diagnostic(`status=${layout.status.map(({ text, lines }) => `${text}:${lines}`).join(", ")}; ` +
               `scroll/client root=${layout.viewport.join("/")} wrap=${layout.wrapper.join("/")}; ` +
               `text lines title=${layout.title} marks=${layout.marks.map(({ lines }) => lines).join("/")} next=${layout.next}`);
@@ -85,6 +87,8 @@ for (const engine of ["chromium", "webkit"]) {
               "each status stays on one line in a single capsule inside the first column and aligned with its header");
             assert.ok(layout.viewport[0] <= layout.viewport[1], "document does not scroll horizontally");
             assert.ok(layout.wrapper[0] <= layout.wrapper[1], "list wrapper does not scroll horizontally");
+            assert.deepEqual(layout.columns, width <= 960 ? ["table-cell", "table-cell", "none", "none"] : Array(4).fill("table-cell"));
+            assert.deepEqual(layout.rowColumns, layout.columns, "row cells and headers use the same responsive column layout");
             assert.equal(layout.marks.length, 4, "fixture includes project, workflow, external reference and relation count");
             assert.ok(layout.marks.every(({ fits }) => fits), "marks stay inside the title cell");
             if (width === 375) {

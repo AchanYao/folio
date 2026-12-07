@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -7,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
 import { openDesk } from "../server/open.js";
 import { isTaskLinkDuplicate } from "../server/workflow-api.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -258,7 +257,7 @@ describe("workflow schema upgrade", () => {
     expect(store.listComments("tsk_a")).toEqual([]);
     expect(store.listTaskLinks("tsk_b")).toEqual([]);
     expect(store.getTask("tsk_b")?.title).toBe("任务");
-    store.deleteWorkflowTemplate(first.id);
+    store.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
     expect(store.listWorkflowStages(first.id)).toEqual([]);
     expect(store.getProject("prj_a")?.default_template_id).toBeNull();
     expect(store.listTaskStages("tsk_b")).toEqual([]);
@@ -327,7 +326,7 @@ describe("workflow schema upgrade", () => {
     for (const name of ["idx_task_stages_task", "idx_stage_runs_stage", "idx_run_tokens_run", "idx_comments_task", "idx_attachments_task", "idx_task_links_source"]) {
       expect(indexes.has(name)).toBe(true);
     }
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const detail = await desk.app.request("http://localhost/api/tasks/tsk_old", authed(auth));
     expect(detail.status).toBe(200);
@@ -346,6 +345,7 @@ describe("workflow schema upgrade", () => {
     const created = await jsonRequest(desk, auth, "/api/tasks", { projectId: "prj_old", title: "新快照", templateId });
     expect(created.status).toBe(201);
     const taskId = (await created.json()).task.id as string;
+    bindTaskSnapshot(desk.store, taskId, templateId);
     const snap = await (await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth))).json();
     expect(snap.stages[0].modelCandidates).toEqual([
       { provider: "omp/viate/grok-4.7", modeId: "full", thinkingOptionId: "high" },
@@ -585,9 +585,11 @@ describe("workflow human API", () => {
     const inherited = await jsonRequest(desk, auth, "/api/tasks", { projectId, title: "写说明" });
     expect(inherited.status).toBe(201);
     const inheritedBody = await inherited.json();
-    expect(inheritedBody.task.templateId).toBe(template.id);
-    expect(inheritedBody.task.workflowState).toBe("idle");
-    expect(inheritedBody.task.currentStageId).toBeNull();
+    bindTaskSnapshot(desk.store, inheritedBody.task.id, template.id);
+    const inheritedTask = (await (await desk.app.request(`http://localhost/api/tasks/${inheritedBody.task.id}`, authed(auth))).json()).task;
+    expect(inheritedTask.templateId).toBe(template.id);
+    expect(inheritedTask.workflowState).toBe("idle");
+    expect(inheritedTask.currentStageId).toBeNull();
 
     const patched = await desk.app.request(`http://localhost/api/templates/${template.id}`, authed(auth, {
       method: "PATCH",
@@ -612,6 +614,7 @@ describe("workflow human API", () => {
 
     const fresh = await jsonRequest(desk, auth, "/api/tasks", { projectId, title: "再写一版" });
     const freshBody = await fresh.json();
+    bindTaskSnapshot(desk.store, freshBody.task.id, template.id);
     const freshDetail = await (await desk.app.request(`http://localhost/api/tasks/${freshBody.task.id}`, authed(auth))).json();
     expect(freshDetail.stages.map((stage: { name: string }) => stage.name)).toEqual(["只剩审阅"]);
 
@@ -740,6 +743,7 @@ describe("workflow human API", () => {
     const first = await jsonRequest(desk, auth, "/api/tasks", { projectId: project.project.id, title: "先有快照" });
     expect(first.status).toBe(201);
     const firstBody = await first.json();
+    bindTaskSnapshot(desk.store, firstBody.task.id, template.template.id);
     const before = await (await desk.app.request(`http://localhost/api/tasks/${firstBody.task.id}`, authed(auth))).json();
     expect(before.stages).toHaveLength(1);
     const removed = await desk.app.request(`http://localhost/api/templates/${template.template.id}`, authed(auth, { method: "DELETE" }));
@@ -750,12 +754,18 @@ describe("workflow human API", () => {
     const after = await (await desk.app.request(`http://localhost/api/tasks/${firstBody.task.id}`, authed(auth))).json();
     expect(after.stages.map((stage: { name: string }) => stage.name)).toEqual(["只此一步"]);
     expect(after.task.templateId).toBe(template.template.id);
+    const projectAfter = await (await desk.app.request(`http://localhost/api/projects`, authed(auth))).json();
+    expect(projectAfter.projects.find((item: { id: string }) => item.id === project.project.id).defaultTemplateId).toBeNull();
+    // A dangling default left by old data is not resolved or rewritten by creation.
     desk.store.db.prepare("UPDATE projects SET default_template_id = ? WHERE id = ?").run("tpl_missing", project.project.id);
     const dangling = await jsonRequest(desk, auth, "/api/tasks", { projectId: project.project.id, title: "悬空默认" });
     expect(dangling.status).toBe(201);
-    expect((await dangling.json()).task.templateId).toBeNull();
-    const projectAfter = await (await desk.app.request(`http://localhost/api/projects`, authed(auth))).json();
-    expect(projectAfter.projects.find((item: { id: string }) => item.id === project.project.id).defaultTemplateId).toBeNull();
+    const danglingTask = (await dangling.json()).task;
+    expect(danglingTask.templateId).toBeNull();
+    const start = await jsonRequest(desk, auth, `/api/tasks/${danglingTask.id}/start`, {});
+    expect(start.status).toBe(400);
+    expect(await start.json()).toMatchObject({ error: { code: "bad_template" } });
+    expect(desk.store.listTaskStages(danglingTask.id)).toEqual([]);
   });
 
   it("rejects an invalid template update without writing any of it", async () => {

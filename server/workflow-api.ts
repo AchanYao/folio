@@ -2,21 +2,38 @@ import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Hono } from "hono";
-import { FOLIO_LANGUAGE_HEADER, normalizeStageModels, type LinkStageDto, type ModelCandidate, type StageKind, type TaskLinkDto } from "@shared/types.js";
+import {
+  FOLIO_LANGUAGE_HEADER,
+  MAX_JSON_BYTES,
+  normalizeStageModels,
+  STAGE_TIMEOUT_MAX_SECONDS,
+  STAGE_TIMEOUT_MIN_SECONDS,
+  type CommentMention,
+  type LinkStageDto,
+  type ModelCandidate,
+  type StageKind,
+  type TaskLinkDto,
+  type TimeoutEscalationMode,
+} from "@shared/types.js";
+import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
-import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
+import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
+import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
+import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
 import type { AttachmentRow } from "./db.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
-import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { readBoundedBody, readJsonObject } from "./http-body.js";
 import { requestLanguage } from "./i18n.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
+import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
+import { notifyCommentStages, pendingCommentReceipt } from "./domain/comment-notification.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { presentTask } from "./present.js";
 import {
@@ -37,7 +54,14 @@ import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js
 
 type Human = { kind: "human"; name: string };
 
+function humanTemplateDeleteAudit(name: string): TemplateDeleteAudit {
+  return { actorType: "human", actorName: name, actorTokenId: null, entry: "human_rest" };
+}
+
 const MAX_MODEL_CANDIDATES = 16;
+// Drafts add local bindings and, when editing, stage IDs to the portable content.
+const MAX_TEMPLATE_DRAFT_BYTES = 2 * MAX_JSON_BYTES;
+const TEMPLATE_DRAFT_SIZE_ERROR = "模板草稿 JSON 不能超过 2 MiB。";
 
 function linkStages(store: DeskStore, taskId: string): LinkStageDto[] {
   return store.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
@@ -70,9 +94,33 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ template: presentTemplate(opts.store, row), created: seeded.created }, seeded.created ? 201 : 200);
   });
 
+  // Both share actions require the same CSRF and same-origin checks as template writes.
+  app.post("/api/templates/:id/export", (c) => {
+    rejectRunShare(c);
+    human(c);
+    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+    const json = JSON.stringify(exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString()));
+    if (Buffer.byteLength(json) > MAX_JSON_BYTES) throw new HttpError(413, "too_large", "导出 JSON 超过 1 MiB。请缩短模板内容后重试。");
+    return c.body(json, 200, { "Content-Type": "application/json; charset=utf-8" });
+  });
+
+  app.post("/api/templates/import/preview", async (c) => {
+    rejectRunShare(c);
+    human(c);
+    const bytes = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "模板 JSON 不能超过 1 MiB。");
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new HttpError(400, "bad_json", "模板内容不是合法的 UTF-8 JSON。");
+    }
+    return c.json(previewTemplateImport(value));
+  });
+
   app.post("/api/templates", async (c) => {
     human(c);
-    const body = await readJson(c);
+    const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const now = new Date().toISOString();
     const id = newId("tpl");
     const stages = parseStages(body.stages);
@@ -106,10 +154,17 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
+  app.get("/api/templates/:id/references", (c) => {
+    human(c);
+    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json(preview);
+  });
+
   app.patch("/api/templates/:id", async (c) => {
     human(c);
     const id = c.req.param("id");
-    const body = await readJson(c);
+    const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const current = opts.store.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
     const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
@@ -135,30 +190,68 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     return c.json({ template: presentTemplate(opts.store, updated) });
   });
 
-  app.delete("/api/templates/:id", (c) => {
+  app.post("/api/templates/:id/task-migration/preview", (c) => {
     human(c);
-    const current = opts.store.getWorkflowTemplate(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    opts.store.deleteWorkflowTemplate(current.id);
-    return c.json({ ok: true });
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    const migration = planTemplateTaskMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined);
+    return c.json({ migration });
+  });
+
+  app.post("/api/templates/:id/task-migration", async (c) => {
+    const actor = human(c);
+    const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    const body = await readJson(c);
+    const migration = applyTemplateTaskMigration(opts.store, c.req.param("id"), body.entries, actor, request.explicit ? request.language : undefined);
+    return c.json({ migration });
+  });
+
+  app.delete("/api/templates/:id", (c) => {
+    const actor = human(c);
+    const deleted = deletedTemplateOrThrow(opts.store.deleteWorkflowTemplate(c.req.param("id"), humanTemplateDeleteAudit(actor.name)));
+    return c.json({ ok: true, ...deleted });
   });
 
   app.post("/api/tasks/:id/comments", async (c) => {
     const actor = human(c);
-    const task = requireTask(opts.store, c.req.param("id"));
     const body = await readJson(c);
-    const row = {
-      id: newId("cmt"),
-      task_id: task.id,
-      stage_run_id: null,
-      actor_type: "human" as const,
-      actor_name: actor.name,
-      body: text(body.body, "评论", 1, 20000),
-      created_at: new Date().toISOString(),
-    };
-    opts.store.insertComment(row);
+    const taskId = c.req.param("id");
+    const commentBody = text(body.body, "评论", 1, 20000);
+    const rawTargets = body.notifyStageIds ?? [];
+    if (body.notifyStageId !== undefined || !Array.isArray(rawTargets) || rawTargets.length > 30) {
+      throw new HttpError(400, "invalid_notify_stage", "通知目标必须是至多 30 个阶段 ID 的列表。", undefined, "Notification targets must be a list of up to 30 stage IDs.");
+    }
+    const notifyStageIds = [...new Set(rawTargets.map((id) => text(id, "通知阶段", 1, 120)))];
+    const submissionId = body.submissionId == null ? undefined : text(body.submissionId, "提交 ID", 1, 120);
+    const { task, row, stages, replay } = opts.store.transaction(() => {
+      const task = requireTask(opts.store, taskId);
+      // Replaying a saved submission only reads its receipt, even if a target is no longer writable.
+      if (submissionId) {
+        const existing = opts.store.getCommentBySubmission(task.id, submissionId);
+        if (existing) return { task, row: existing, stages: [], replay: true };
+      }
+      assertTaskNotClosed(task);
+      const stages = notifyStageIds.map((id) => {
+        const stage = opts.store.getTaskStage(id);
+        if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || stage.archived_at !== null) {
+          throw new HttpError(400, "invalid_notify_stage", "请选择本任务的 Agent 阶段。", undefined, "Select an Agent stage on this task.");
+        }
+        return stage;
+      });
+      const mentions = readCommentMentions(body.mentions, commentBody, new Map(stages.map((stage) => [stage.id, commentMentionLabel(stage)])));
+      const row: CommentRow = {
+        id: newId("cmt"), task_id: task.id, stage_run_id: null, actor_type: "human", actor_name: actor.name,
+        body: commentBody, created_at: new Date().toISOString(),
+        // Reserve the submission before any network call. An interrupted process must not retry it.
+        notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
+        mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
+      };
+      opts.store.insertComment(row, submissionId);
+      return { task, row, stages, replay: false };
+    });
+    if (replay) return c.json({ comment: presentComment(row) }, 200);
     publishComment(row);
-    return c.json({ comment: presentComment(row) }, 201);
+    const notifications = stages.length ? await notifyCommentStages(opts, task, row, stages) : undefined;
+    return c.json({ comment: { ...presentComment(row), ...(notifications && { notifications }) } }, 201);
   });
 
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {
@@ -281,20 +374,22 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/tasks/:id/start", async (c) => {
     const actor = human(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    await opts.engine.startWorkflow(task.id, { kind: "human", name: actor.name });
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    await opts.engine.startWorkflow(task.id, { kind: "human", name: actor.name }, { templateId: optionalTaskTemplateId(body.templateId) });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
-  app.post("/api/tasks/:id/template-migration/preview", (c) => {
+  app.post("/api/tasks/:id/template-migration/preview", async (c) => {
     human(c);
     const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
-    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), request.explicit ? request.language : undefined));
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), body.scope, request.explicit ? request.language : undefined));
   });
 
   app.post("/api/tasks/:id/template-migration", async (c) => {
     const actor = human(c);
     const body = await readJson(c);
-    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 
@@ -325,8 +420,30 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const targetStageId = body.targetStageId === undefined || body.targetStageId === null || body.targetStageId === ""
       ? c.req.param("stageId")
       : text(body.targetStageId, "打回阶段", 1, 80);
+    const candidateIndex = candidateIndexOf(body.candidateIndex);
+    if (candidateIndex !== undefined) {
+      const current = opts.store.getActiveTaskStage(c.req.param("stageId"));
+      if (targetStageId !== c.req.param("stageId") || current?.kind !== "agent") {
+        throw new HttpError(400, "bad_field", "只有重派当前 Agent 阶段才能指定候选模型序号。");
+      }
+    }
     const reason = text(body.reason, "打回原因", 1, 4000);
-    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, { reason, expectedRunId, expectedUnreconciled });
+    await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, {
+      reason, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
+    });
+    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+  });
+
+  app.post("/api/tasks/:id/stages/:stageId/timeout/snooze", async (c) => {
+    const actor = human(c);
+    const body = await readJson(c);
+    const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
+    const expectedRunId = text(body.expectedRunId, "运行", 1, 80);
+    const extendSeconds = extendSecondsOf(body.extendSeconds);
+    await opts.engine.snoozeTimeout(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, {
+      expectedRunId, ...(extendSeconds === undefined ? {} : { extendSeconds }),
+    });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 
@@ -416,27 +533,126 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   });
 }
 
-export function templateIdForNewTask(store: DeskStore, projectTemplateId: string | null, value: unknown): string | null {
-  const inherited = value === undefined;
-  const id = inherited ? projectTemplateId : value === null || value === "" ? null : text(value, "模板", 1, 80);
-  if (!id) return null;
-  if (!store.getWorkflowTemplate(id)) {
-    if (inherited) {
-      store.clearProjectDefaultTemplate(id);
-      return null;
-    }
-    throw new HttpError(400, "bad_template", "流程模板不存在。");
-  }
-  if (store.listWorkflowStages(id).length === 0) {
-    throw new HttpError(400, "empty_template", "流程模板没有阶段，不能用来建任务。");
-  }
+export function optionalTaskTemplateId(value: unknown): string | null {
+  return value == null || value === "" ? null : text(value, "模板", 1, 80);
+}
+
+export function taskTemplatePreference(store: DeskStore, value: unknown): string | null {
+  const id = optionalTaskTemplateId(value);
+  if (id) store.requireTaskTemplate(id);
   return id;
+}
+
+export function taskTemplatePreferencePatch(store: DeskStore, task: TaskRow, body: Record<string, unknown>): { template_id?: string | null } {
+  if (body.templateId === undefined) return {};
+  if (task.closed_at || task.status === "closed" || task.status === "done" || task.workflow_state !== "idle" || store.taskHasStages(task.id)) {
+    throw new HttpError(409, "already_bound", "只有尚未绑定流程且未完成或关闭的任务才能修改模板偏好。", undefined,
+      "Only open, unfinished tasks that have not bound a workflow can change their template preference.");
+  }
+  return { template_id: taskTemplatePreference(store, body.templateId) };
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
+}
+
+function rejectRunShare(c: { req: { header(name: string): string | undefined } }): void {
+  if (/^Bearer\s+folio_run_/i.test(c.req.header("authorization") ?? "")) {
+    throw new HttpError(403, "forbidden", "阶段令牌不能导入或导出流程模板。");
+  }
+}
+
+const SHARE_TEMPLATE_FIELDS = ["name", "description", "maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent", "stages"];
+const SHARE_STAGE_FIELDS = ["position", "name", "kind", "promptTemplate", "defaultRejectPosition", "allowAgentEditTask"];
+const SHARE_AGENT_FIELDS = ["autoAdvance", "isolateWorkspace", "modelCandidates"];
+
+function shareObject(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_template_share", `${label}必须是 JSON 对象。`);
+  return value as Record<string, unknown>;
+}
+
+function shareFields(record: Record<string, unknown>, label: string, required: readonly string[], optional: readonly string[] = []): void {
+  for (const key of required) {
+    if (!Object.hasOwn(record, key)) throw new HttpError(400, "bad_template_share", `${label}缺少字段 ${key}。`);
+  }
+  if (Object.keys(record).some((key) => !required.includes(key) && !optional.includes(key))) {
+    throw new HttpError(400, "bad_template_share", `${label}含有不支持或不可移植的字段。请使用 Folio 导出的模板 JSON。`);
+  }
+}
+
+function shareText(value: unknown, label: string, min: number, max: number): void {
+  if (typeof value === "string" && value.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
+  text(value, label, min, max);
+}
+
+function previewTemplateImport(value: unknown): TemplateImportPreview {
+  const envelope = shareObject(value, "模板交换包");
+  if (envelope.format !== TEMPLATE_SHARE_FORMAT) throw new HttpError(400, "bad_template_format", "不是 Folio 流程模板交换格式。");
+  if (envelope.schemaVersion !== 1) throw new HttpError(400, "bad_template_version", "不支持此模板格式版本；当前仅支持版本 1。");
+  shareFields(envelope, "模板交换包", ["format", "schemaVersion", "template"], ["exportedAt"]);
+  if (Object.hasOwn(envelope, "exportedAt")) canonicalWaitUntil(envelope.exportedAt, "导出时间");
+  const template = shareObject(envelope.template, "模板");
+  shareFields(template, "模板", SHARE_TEMPLATE_FIELDS);
+  shareText(template.name, "模板名", 1, 80);
+  shareText(template.description, "模板说明", 0, 2000);
+  maxRejectsOf(template.maxRejects);
+  shareText(template.rejectLimitPrompt, "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
+  parseWorkflowFlag(template, "archiveAgentOnStageDeliver");
+  parseWorkflowFlag(template, "archiveWorkspaceOnWorkflowComplete");
+  parseWorkflowFlag(template, "reuseStageAgent");
+  if (!Array.isArray(template.stages) || template.stages.length < 1 || template.stages.length > 30) {
+    throw new HttpError(400, "bad_stages", "模板必须包含 1 到 30 个阶段。");
+  }
+  const stages = template.stages.map((value, position) => {
+    const label = `阶段 ${position + 1}`;
+    const stage = shareObject(value, label);
+    if (stage.position !== position) throw new HttpError(400, "bad_position", "阶段必须按位置从 0 连续排列。");
+    const kind = stageKindOf(typeof stage.kind === "string" ? stage.kind : "");
+    shareText(stage.name, `${label}的名称`, 1, 80);
+    shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
+    if (kind === "agent") {
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints", "timeoutSeconds", "timeoutEscalation"]);
+      if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
+        throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
+      }
+      for (const value of stage.modelCandidates) {
+        const candidate = shareObject(value, `${label}的候选模型`);
+        shareFields(candidate, `${label}的候选模型`, ["provider", "modeId", "thinkingOptionId"]);
+        shareText(candidate.provider, "候选模型", 1, 200);
+        if (candidate.modeId !== null) shareText(candidate.modeId, "模式", 0, 2000);
+        if (candidate.thinkingOptionId !== null) shareText(candidate.thinkingOptionId, "思考档位", 0, 2000);
+      }
+      if (Object.hasOwn(stage, "rebindHints")) {
+        const hints = shareObject(stage.rebindHints, `${label}的重绑提示`);
+        shareFields(hints, `${label}的重绑提示`, [], ["hadConnectionOverride", "hadCwdOverride"]);
+        if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
+      }
+    } else if (kind === "delay") {
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"]);
+      if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
+        throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
+      }
+      if (typeof stage.waitTimezone === "string" && /^[+-]/.test(stage.waitTimezone.trim())) {
+        throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
+      }
+    } else {
+      shareFields(stage, label, SHARE_STAGE_FIELDS);
+    }
+    // Validate before normalization so an invalid isolation value cannot be discarded.
+    const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
+    return { stage, position, kind, isolateWorkspace: isolation, connectionId: null, cwd: null };
+  });
+  const isolationReducedPositions: number[] = [];
+  const normalized = normalizeIsolation(stages).map((item) => {
+    if (item.kind !== "agent") return item.stage;
+    if (stages[item.position]?.isolateWorkspace && !item.isolateWorkspace) isolationReducedPositions.push(item.position);
+    return { ...item.stage, isolateWorkspace: item.isolateWorkspace };
+  });
+  parseStages(normalized);
+  // The strict envelope/field checks precede the same value validation used on save.
+  return { template: { ...template, stages: normalized } as PortableTemplate, isolationReducedPositions };
 }
 
 export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
@@ -453,6 +669,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
     const position = record.position === undefined ? index : positionOf(record.position);
     if (kind === "delay") assertDelayHasNoExecutionConfig(record);
     const timers = timerConfigOf(kind, record);
+    const timeout = timeoutPolicyOf(kind, record);
     if (kind === "delay" && record.autoAdvance === false) {
       throw new HttpError(400, "bad_field", "定时阶段不能关闭自动推进。");
     }
@@ -485,6 +702,8 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       auto_advance: kind === "delay" ? 1 : autoAdvanceOf(record.autoAdvance),
       default_reject_position: defaultRejectPositionOf(record.defaultRejectPosition),
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
+      timeout_seconds: timeout.timeout_seconds,
+      timeout_escalation: timeout.timeout_escalation,
     };
   });
   const positions = stages.map((stage) => stage.position).sort((left, right) => left - right);
@@ -662,6 +881,47 @@ function delaySecondsOf(value: unknown): number {
   return value;
 }
 
+function timeoutPolicyOf(kind: StageKind, record: Record<string, unknown>): {
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
+} {
+  const seconds = record.timeoutSeconds;
+  const rawMode = record.timeoutEscalation;
+  if (seconds === undefined || seconds === null) {
+    if (rawMode !== undefined && rawMode !== null) {
+      throw new HttpError(400, "bad_field", "配置超时升级提醒方式前请先设置超时秒数。");
+    }
+    return { timeout_seconds: null, timeout_escalation: null };
+  }
+  if (kind !== "agent") {
+    throw new HttpError(400, "bad_field", "只有 Agent 阶段可以配置超时升级。");
+  }
+  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+    throw new HttpError(400, "bad_field", "超时秒数必须是 60 到 30 天的整数。");
+  }
+  const mode = rawMode ?? "inbox";
+  if (mode !== "inbox" && mode !== "inbox_and_notify") {
+    throw new HttpError(400, "bad_field", "超时升级提醒方式只能是 inbox 或 inbox_and_notify。");
+  }
+  return { timeout_seconds: seconds, timeout_escalation: mode };
+}
+
+function candidateIndexOf(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "bad_field", "候选模型序号必须是从 0 开始的整数。");
+  }
+  return value;
+}
+
+function extendSecondsOf(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < STAGE_TIMEOUT_MIN_SECONDS || value > STAGE_TIMEOUT_MAX_SECONDS) {
+    throw new HttpError(400, "bad_field", "延后秒数必须是 60 到 30 天的整数。");
+  }
+  return value;
+}
+
 function clockTimeOf(value: unknown): string {
   if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
     throw new HttpError(400, "bad_field", "每日时刻必须是 HH:mm。");
@@ -681,10 +941,11 @@ function ianaZoneOf(value: unknown): string {
   return zone;
 }
 
-function canonicalWaitUntil(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+function canonicalWaitUntil(value: unknown, label = "固定时间点"): string {
+  const message = `${label}必须是带时区的 ISO-8601。`;
+  if (typeof value !== "string") throw new HttpError(400, "bad_field", message);
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-](\d{2}):(\d{2}))$/.exec(value.trim());
-  if (!match) throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+  if (!match) throw new HttpError(400, "bad_field", message);
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -694,14 +955,14 @@ function canonicalWaitUntil(value: unknown): string {
   const fraction = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
   const zone = match[8] ?? "";
   if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
-    throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    throw new HttpError(400, "bad_field", message);
   }
   let offsetMinutes = 0;
   if (zone !== "Z") {
     const sign = zone.startsWith("-") ? -1 : 1;
     const zoneHour = Number(match[9]);
     const zoneMinute = Number(match[10]);
-    if (zoneHour > 23 || zoneMinute > 59) throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    if (zoneHour > 23 || zoneMinute > 59) throw new HttpError(400, "bad_field", message);
     offsetMinutes = sign * (zoneHour * 60 + zoneMinute);
   }
   const utc = Date.UTC(year, month - 1, day, hour, minute, second, fraction) - offsetMinutes * 60_000;
@@ -714,7 +975,7 @@ function canonicalWaitUntil(value: unknown): string {
     civil.getUTCMinutes() !== minute ||
     civil.getUTCSeconds() !== second
   ) {
-    throw new HttpError(400, "bad_field", "固定时间点必须是带时区的 ISO-8601。");
+    throw new HttpError(400, "bad_field", message);
   }
   return new Date(utc).toISOString();
 }
@@ -814,6 +1075,27 @@ async function compensateStoredObject(
     schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
+}
+
+function readCommentMentions(value: unknown, body: string, labels: Map<string, string>): CommentMention[] | undefined {
+  if (value === undefined) return undefined; // Legacy clients submit stage IDs without rendering metadata.
+  const invalid = () => new HttpError(400, "invalid_comment_mentions", "阶段提及与评论正文或通知目标不一致。", undefined,
+    "Stage mentions must match the comment text and notification targets.");
+  if (!Array.isArray(value) || value.length > 30) throw invalid();
+  const mentions: CommentMention[] = [];
+  const represented = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw invalid();
+    const { stageId, label, start, end } = item as Record<string, unknown>;
+    if (typeof stageId !== "string" || typeof label !== "string" || labels.get(stageId) !== label
+      || typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end)
+      || start < 0 || end <= start || end > body.length || body.slice(start, end) !== label) throw invalid();
+    mentions.push({ stageId, label, start, end });
+    represented.add(stageId);
+  }
+  mentions.sort((left, right) => left.start - right.start);
+  if (represented.size !== labels.size || mentions.some((mention, index) => index > 0 && mention.start < mentions[index - 1]!.end)) throw invalid();
+  return mentions;
 }
 
 function text(value: unknown, label: string, min: number, max: number): string {

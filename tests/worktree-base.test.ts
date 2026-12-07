@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { OfficialSession } from "../server/paseo/official.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -37,6 +38,32 @@ class BranchSession extends FakeSession {
 }
 
 describe("project worktree base", () => {
+  it("localizes the adapter capability error but preserves daemon branch errors verbatim", async () => {
+    const session = new FakeSession();
+    const officialWithoutDaemon = new OfficialSession({} as ConstructorParameters<typeof OfficialSession>[0]);
+    const branchSuggestions = vi.spyOn(session, "getBranchSuggestions");
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const id = await connect(desk, auth);
+    const zh = "这条连接不能读取分支。";
+    const en = "This connection cannot read branches.";
+    // Same string in both sources: it is ownership, not the message text, that decides translation.
+    for (const external of [false, true]) {
+      if (external) branchSuggestions.mockResolvedValue({ branches: [], error: zh });
+      else branchSuggestions.mockImplementation((options) => officialWithoutDaemon.getBranchSuggestions(options));
+      for (const language of ["en", "zh-CN", undefined]) {
+        const response = await desk.app.request(`http://localhost/api/connections/${id}/branches?cwd=/work/tree`, authed(auth, {
+          headers: language ? { "x-folio-language": language } : undefined,
+        }));
+        expect(response.status).toBe(502);
+        expect(await response.json()).toEqual({ error: {
+          code: external ? "paseo_error" : "paseo_unavailable", message: !external && language === "en" ? en : zh,
+          ...(!external && language ? { translations: { "zh-CN": { message: zh }, en: { message: en } } } : {}),
+        } });
+      }
+    }
+  });
+
   it("adds a null column for a project row that predates worktree_base", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-worktree-base-old-"));
     const file = path.join(root, "desk.sqlite");
@@ -345,7 +372,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

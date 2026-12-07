@@ -12,6 +12,9 @@ let view: Root | null = null;
 const request = api.request.bind(api);
 
 async function submitReject() {
+  const intervention = [...document.querySelectorAll("button")].find((button) => button.textContent === "流程干预");
+  expect(intervention).toBeDefined();
+  await act(async () => { intervention!.click(); });
   const open = [...document.querySelectorAll("button")].find((button) => button.textContent === "打回重做");
   expect(open).toBeDefined();
   await act(async () => { open!.click(); });
@@ -42,13 +45,19 @@ describe("task detail acceptance controls", () => {
     }) as typeof api.request;
     view = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => { view?.render(createElement(TaskDetail, props("tsk_1", 0))); });
-    const approve = [...document.querySelectorAll("button")].find((item) => item.textContent === "验收完成");
+    expect(document.body.textContent).not.toContain("验收完成");
+    await act(async () => { [...document.querySelectorAll("button")].find((item) => item.textContent === "流程干预")!.click(); });
+    await act(async () => { [...document.querySelectorAll("button")].find((item) => item.textContent === "人工完成当前阶段")!.click(); });
+    expect(writes).toEqual([]);
+    const approve = [...document.querySelectorAll("button")].find((item) => item.textContent === "确认人工完成");
     expect(approve).toBeTruthy();
     await act(async () => { approve?.click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { expectedRunId: "displayed_run", summary: "" } }]);
     expect(loads).toBe(2);
     expect(document.querySelector("[role=alert]")?.textContent).toContain("已重新读取当前状态");
     expect(document.body.textContent).not.toContain("验收完成");
+    expect(document.body.textContent).not.toContain("人工完成当前阶段");
+    expect(document.body.textContent).not.toContain("确认人工完成");
     expect(document.body.textContent).toContain("打回重做");
   });
 
@@ -381,6 +390,8 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "active",
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
@@ -413,6 +424,10 @@ function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction:
     autoRejectParked: false,
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,

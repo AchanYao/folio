@@ -1,22 +1,40 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
+import { api } from "../client/src/lib/api.js";
 import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { translate } from "../client/src/lib/messages.js";
+import { WorktreeBaseField } from "../client/src/components/worktree-base-field.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { FilesPanel } from "../client/src/views/detail/files.js";
 import { LinksPanel } from "../client/src/views/detail/links.js";
-import { TASK_STATUSES, type AttachmentDto } from "../shared/types.js";
+import { TASK_STATUSES, type AttachmentDto, type TaskLinkDto } from "../shared/types.js";
 
 let root: Root | undefined;
+const githubLink = 'a[href="https://github.com/AchanYao/folio"]';
 
-async function mount(languages: string[]) {
+async function mount(languages: string[], signedIn = false, demo = true) {
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  api.csrf = null;
   vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn(async (url: string, _init?: RequestInit) => url === "/api/meta"
-    ? Response.json({ demo: true, dataDirName: "demo" })
-    : Response.json({}, { status: 401 })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === "/api/meta") return Response.json({ demo, dataDirName: demo ? "demo" : "daily" });
+    if (url === "/api/auth/logout") {
+      signedIn = false;
+      return Response.json({ ok: true });
+    }
+    if (!signedIn) return Response.json({}, { status: 401 });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    return Response.json({ [url.slice(5)]: [] });
+  }));
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -25,7 +43,7 @@ async function mount(languages: string[]) {
 }
 
 async function choose(host: HTMLElement, language: string) {
-  const selector = host.querySelector("select")!;
+  const selector = host.querySelector<HTMLSelectElement>(".language-select")!;
   expect([...selector.options].map((option) => option.text)).toEqual(["简体中文", "English"]);
   await act(async () => {
     selector.value = language;
@@ -38,39 +56,91 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
-  localStorage.clear();
+  api.csrf = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
-it("matches browser preferences in order; switching and returning preserve the login draft and make no writes", async () => {
-  const host = await mount(["fr-FR", "zh-TW", "en-US"]);
-  expect(host.textContent).toContain("进入 Folio");
-  const input = host.querySelector("input")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "草稿 Draft 下書き");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+it.each([
+  [["fr-FR", "zh-TW", "en-US"], null, "zh-CN", "进入 Folio", "本机口令"],
+  [["de", "ja"], null, "en", "Enter Folio", "Local passphrase"],
+  [["en-US"], "zh-CN", "zh-CN", "进入 Folio", "本机口令"],
+  [["zh-CN"], "en", "en", "Enter Folio", "Local passphrase"],
+] as const)("renders sign-in without a picker (browser %j, saved %s)", async (languages, saved, lang, submit, label) => {
+  if (saved) localStorage.setItem("folio.interface-language", saved);
+  const host = await mount([...languages]);
+  expect(host.textContent).toContain(submit);
+  expect(host.textContent).toContain(label);
+  expect(document.documentElement.lang).toBe(lang);
+  expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+  expect(document.querySelector(githubLink)).toBeNull();
+  expect(localStorage.getItem("folio.interface-language")).toBe(saved);
+});
+
+it.each([
+  ["zh-CN", "使用站点管理员设置的口令。"],
+  ["en", "Use the passphrase set by the site administrator."],
+])("shows daily login help without referring to a file (%s)", async (language, help) => {
+  const host = await mount([language], false, false);
+  expect(host.querySelector(".login-card")?.textContent).toContain(help);
+  expect(host.textContent).not.toContain("owner-passphrase.txt");
+});
+
+it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out of dialogs", async () => {
+  const host = await mount(["zh-CN"], true);
+  const expectLink = (label: string) => {
+    expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+    const link = host.querySelector<HTMLAnchorElement>(`.topbar ${githubLink}`)!;
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("aria-label")).toBe(label);
+    expect(link.getAttribute("title")).toBe(label);
+    expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  };
+  expectLink("在 GitHub 上给 Folio 点星");
+  const rail = host.querySelector("aside.rail")!;
+  expect([...rail.children].map((child) => child.className)).toEqual(["brand", "nav"]);
   await choose(host, "en");
-  expect(host.textContent).toContain("Local passphrase");
-  expect(host.textContent).toContain("Enter Folio");
-  expect(input.value).toBe("草稿 Draft 下書き");
-  await choose(host, "zh-CN");
-  expect(host.textContent).toContain("本机口令");
-  expect(host.textContent).not.toContain("Enter Folio");
-  expect(input.value).toBe("草稿 Draft 下書き");
-  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
-  await act(async () => root!.unmount());
-  expect((await mount(["en-US"])).textContent).toContain("进入 Folio");
+  expectLink("Star Folio on GitHub");
+
+  for (const title of ["New project", "Manage"]) {
+    const button = [...host.querySelectorAll("button")].find((item) => item.textContent === title)!;
+    await act(async () => button.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain(title);
+    expect(host.contains(dialog)).toBe(false);
+    expect(dialog.querySelector(githubLink)).toBeNull();
+    expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  }
 });
 
-it("defaults unsupported browsers to English and can switch when storage throws", async () => {
+it("keeps the top-bar choice on a fresh render and after sign-out", async () => {
+  const host = await mount(["zh-CN"], true);
+  await choose(host, "en");
+  await choose(host, "zh-CN");
+  await choose(host, "en");
+  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  const reloaded = await mount(["zh-CN"], true);
+  expect(reloaded.querySelector<HTMLSelectElement>(".topbar .language-select")?.value).toBe("en");
+  const signOut = [...reloaded.querySelectorAll("button")].find((button) => button.textContent === "Sign out");
+  expect(signOut).toBeDefined();
+  await act(async () => signOut!.click());
+  expect(reloaded.textContent).toContain("Enter Folio");
+  expect(reloaded.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+  expect(localStorage.getItem("folio.interface-language")).toBe("en");
+});
+
+it("can switch in the top bar when storage throws", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); });
-  const host = await mount(["de", "ja"]);
-  expect(host.textContent).toContain("Enter Folio");
+  const host = await mount(["de", "ja"], true);
+  expect(document.documentElement.lang).toBe("en");
   await choose(host, "zh-CN");
-  expect(host.textContent).toContain("进入 Folio");
+  expect(host.textContent).toContain("退出");
+  expect(document.documentElement.lang).toBe("zh-CN");
 });
 
 it("ignores an unsupported saved value and uses navigator.language if languages is empty", async () => {
@@ -79,6 +149,90 @@ it("ignores an unsupported saved value and uses navigator.language if languages 
   const host = await mount([]);
   expect(host.textContent).toContain("Enter Folio");
   expect(localStorage.getItem("folio.interface-language")).toBe("zh-TW");
+  expect(host.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+});
+
+it.each([
+  [["en-US"], "zh-CN", null, "en"],
+  [["zh-CN"], "zh-CN", "en", "en"],
+  [["en-US"], "en-US", "zh-CN", "zh-CN"],
+  [["fr-FR", "zh-TW", "en-US"], "fr-FR", "zh-TW", "zh-CN"],
+  [[], "en-GB", "zh-TW", "en"],
+  [["fr", "ja"], "ja", null, "en"],
+  [["zh-Hans"], "en-US", "throws", "zh-CN"],
+  [["en-US"], "zh-CN", "throws", "en"],
+] as const)("sets the first-frame lang (browser %j, fallback %s, stored %s)", async (languages, fallback, saved, expected) => {
+  const html = readFileSync(path.resolve(import.meta.dirname, "../client/index.html"), "utf8");
+  const rootBeforeReact = { lang: html.match(/<html lang="([^"]+)"/)?.[1], dataset: {}, style: {} };
+  const getItem = (key: string) => {
+    if (saved === "throws") throw new Error("storage unavailable");
+    return key === "folio.interface-language" ? saved : null;
+  };
+  for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    runInNewContext(script!, {
+      document: { documentElement: rootBeforeReact }, localStorage: { getItem },
+      navigator: { languages, language: fallback }, window: {},
+    });
+  }
+  if (saved === "throws") vi.stubGlobal("localStorage", { getItem });
+  else if (saved) localStorage.setItem("folio.interface-language", saved);
+  vi.spyOn(navigator, "language", "get").mockReturnValue(fallback);
+  await mount([...languages]);
+  expect(rootBeforeReact.lang).toBe(expected);
+  expect(document.documentElement.lang).toBe(expected);
+});
+
+it("updates the displayed worktree branch error without re-requesting it", async () => {
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetch = vi.fn(async () => Response.json({ error: {
+    code: "paseo_unavailable", message: "This connection cannot read branches.", translations: {
+      en: { message: "This connection cannot read branches." }, "zh-CN": { message: "这条连接不能读取分支。" },
+    },
+  } }, { status: 502 }));
+  vi.stubGlobal("fetch", fetch);
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<LanguageProvider><LanguageSelect />
+    <WorktreeBaseField connectionId="host" cwd="/project" value="" onChange={() => {}} />
+  </LanguageProvider>));
+  expect(host.querySelector(".note.bad")?.textContent).toBe("This connection cannot read branches.");
+  await choose(host, "zh-CN");
+  expect(host.querySelector(".note.bad")?.textContent).toBe("这条连接不能读取分支。");
+  await choose(host, "en");
+  expect(host.querySelector(".note.bad")?.textContent).toBe("This connection cannot read branches.");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([[0, "attachments", "tasks"], [1, "attachment", "task"], [2, "attachments", "tasks"]] as const)(
+  "uses English singular forms only at one (%d)", (count, attachments, tasks) => {
+    expect.soft(translate("en", "attachmentsUploaded", count)).toBe(`Uploaded ${count} ${attachments}`);
+    expect(translate("en", "deleteProjectPrompt", "原文", "prj_a", count)).toBe(
+      `Delete “原文” (ID: prj_a) and its ${count} ${tasks}? Workflow templates and host connections will be kept.`,
+    );
+  },
+);
+
+it("sorts the project filter and quotes the closed upstream title in the current locale", async () => {
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const peer = { id: "upstream", title: "原文 Upstream", projectId: "zh", projectName: "北京", status: "closed", currentStageName: null, workflowState: "idle" } as const;
+  const link: TaskLinkDto = {
+    id: "link", sourceTaskId: peer.id, targetTaskId: "current", relation: "blocks", peer, unlockStageId: null,
+    unlockStageName: null, createdBy: "Owner", createdAt: "2026-01-01",
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ tasks: [peer, { ...peer, id: "other", projectId: "en", projectName: "Zebra" }] }));
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<LanguageProvider><LanguageSelect />
+    <LinksPanel taskId="current" links={[link]} closedUpstreamIds={[peer.id]} stages={[]} onOpen={() => {}} onChanged={async () => {}} />
+  </LanguageProvider>));
+  const options = (label: string) => Array.from(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.options).slice(1).map((option) => option.text);
+  expect.soft(options("Filter by project")).toEqual(["Zebra", "北京"]);
+  expect.soft(host.querySelector(".file-row .note")?.textContent).toContain("“原文 Upstream”");
+  await choose(host, "zh-CN");
+  expect(options("按项目筛选")).toEqual(["北京", "Zebra"]);
+  expect(host.querySelector(".file-row .note")?.textContent).toContain("「原文 Upstream」");
 });
 
 it.each([
@@ -112,6 +266,7 @@ it.each([
   for (const [label, area] of [[newProject, ".topbar"], [edit, "#overview-projects"]]) {
     await open(label, area);
     expect(dialog().hasAttribute("aria-describedby")).toBe(false);
+    expect(dialog().hasAttribute("lang")).toBe(false);
     const concurrency = dialog().querySelector<HTMLInputElement>('input[name="maxConcurrency"]')!;
     expect(concurrency.nextElementSibling?.textContent).toBe(concurrencyHint);
     expect(document.getElementById(concurrency.getAttribute("aria-describedby") ?? "")?.textContent).toBe(concurrencyHint);
@@ -166,7 +321,7 @@ it("localizes task comments, links and attachment errors without changing draft 
     <FilesPanel taskId={attachment.taskId} attachments={[attachment]} artifacts={[]} onChanged={() => {}} />
   </LanguageProvider>));
   const comment = host.querySelector("textarea")!;
-  expect(comment.placeholder).toBe("记录补充说明、结论或给后续阶段与验收人的备注");
+  expect(comment.placeholder).toBe("记录补充说明、结论或给后续阶段的备注");
   expect(host.textContent).toContain("还没有关联任务。");
   expect([...host.querySelectorAll('button[type="submit"]')].map((node) => node.textContent)).toContain("添加外链");
   expect(host.querySelector(".note.bad")?.textContent).toBe("图片加载失败，可重试。");
@@ -175,7 +330,7 @@ it("localizes task comments, links and attachment errors without changing draft 
     comment.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await choose(host, "en");
-  expect(comment.placeholder).toBe("Add notes, decisions, or context for later stages and reviewers");
+  expect(comment.placeholder).toBe("Add notes, decisions, or context for later stages");
   expect(comment.value).toBe("原文 Draft 下書き");
   expect(host.textContent).toContain("No linked tasks yet.");
   expect([...host.querySelectorAll('button[type="submit"]')].map((node) => node.textContent)).toContain("Add external link");

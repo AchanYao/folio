@@ -8,7 +8,7 @@ import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { buildPaseoWorkspaceUrl } from "../server/paseo/web-url.js";
 import { resolvePaseoWebBaseUrl } from "../server/url.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -714,7 +714,7 @@ describe("paseo server id", () => {
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => sessions[Math.min(openedCount++, sessions.length - 1)] ?? later, waitTimeoutMs: 30 },
     );
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     opened.push({ root, close: desk.close });
     const auth = await login(desk.app, passphrase);
     const created = await json(desk, auth, "POST", "/api/connections", { name: "搬家", url: "ws://127.0.0.1:6767/ws" });
@@ -804,7 +804,7 @@ describe("paseo server id", () => {
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => sessions[Math.min(openedCount++, sessions.length - 1)] ?? finalSession, waitTimeoutMs: 30 },
     );
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     opened.push({ root, close: desk.close });
     const auth = await login(desk.app, passphrase);
     const created = await json(desk, auth, "POST", "/api/connections", { name: "搬家", url: "ws://127.0.0.1:6767/ws" });
@@ -974,7 +974,7 @@ async function boot(session: FakeSession | ((config: OpenConfig) => FakeSession)
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test", ...env },
     { opener: typeof session === "function" ? session : () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

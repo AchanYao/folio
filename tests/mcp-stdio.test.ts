@@ -1,11 +1,11 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createStdioBuffer, encodeReply, handleStdioMessage, pushStdio } from "../cli/mcp.js";
 import { discoverTools, type ToolEnv } from "../cli/mcp-tools.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -59,7 +59,7 @@ describe("mcp stdio", () => {
       { opener: () => session, waitTimeoutMs: 30 },
     );
     opened.push({ root, close: () => desk.close() });
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const connection = await desk.app.request("http://localhost/api/connections", authed(auth, {
       method: "POST",
@@ -109,9 +109,22 @@ describe("mcp stdio", () => {
     expect(names).toEqual(expect.arrayContaining(["get_task_context", "add_artifact", "deliver_stage"]));
     expect(names).not.toContain("submit_for_review");
     expect(names).not.toContain("list_my_tasks");
+    expect(names).not.toContain("delete_template");
     const called = await ask(runEnv, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_task_context", arguments: {} } });
     expect(called?.result?.content?.[0]?.text ?? "").toContain(taskId);
+    const stageRead = await ask(runEnv, { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "get_task_context", arguments: { mode: "stage" } } });
+    expect(JSON.parse(stageRead?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ task: { id: taskId }, currentStage: { name: "开发" }, rejection: null, handoff: null });
     const renamed = await ask(adminEnv, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "update_project", arguments: { projectId, name: "改完的项目" } } });
     expect(renamed?.result?.content?.[0]?.text ?? "").toContain("改完的项目");
+    const adminListed = await ask(adminEnv, { jsonrpc: "2.0", id: 7, method: "tools/list" });
+    expect(adminListed?.result?.tools?.map((tool) => tool.name)).toContain("delete_template");
+    const denied = await ask(runEnv, { jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "delete_template", arguments: { id: templateId } } });
+    const deniedBody = denied as { result?: { isError?: boolean; content?: Array<{ text?: string }> } } | null;
+    expect(deniedBody?.result?.isError).toBe(true);
+    expect(JSON.parse(deniedBody?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ status: 403, code: "forbidden" });
+    expect(desk.store.getWorkflowTemplate(templateId)).toBeTruthy();
+    const removed = await ask(adminEnv, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "delete_template", arguments: { templateId } } });
+    expect(JSON.parse(removed?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ ok: true, deleted: { id: templateId } });
+    expect(desk.store.getWorkflowTemplate(templateId)).toBeNull();
   });
 });

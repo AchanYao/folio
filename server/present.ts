@@ -41,6 +41,7 @@ import type {
   WorkflowTemplateRow,
 } from "./db.js";
 import { isUnreconciledRun } from "./db.js";
+import { stageRunUsage } from "./domain/task-cost.js";
 
 export function presentTask(row: TaskRow): TaskDto {
   return {
@@ -183,6 +184,8 @@ export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     isolateWorkspace: row.isolate_workspace === 1,
     autoAdvance: row.auto_advance === 1,
     delaySeconds: row.delay_seconds,
+    timeoutSeconds: row.timeout_seconds,
+    timeoutEscalation: row.timeout_escalation,
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
@@ -211,6 +214,8 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     isolateWorkspace: row.isolate_workspace === 1,
     autoAdvance: row.auto_advance === 1,
     delaySeconds: row.delay_seconds,
+    timeoutSeconds: row.timeout_seconds,
+    timeoutEscalation: row.timeout_escalation,
     waitUntil: row.wait_until,
     waitUntilTime: row.wait_until_time,
     waitTimezone: row.wait_timezone,
@@ -252,6 +257,10 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     autoRejectParked: row.auto_reject_parked === 1,
     paseoUnreachableAt: row.paseo_unreachable_at ?? null,
     paseoUnreachableReason: row.paseo_unreachable_reason ?? null,
+    usage: stageRunUsage(row),
+    timeoutEscalatedAt: row.timeout_escalated_at ?? null,
+    timeoutSnoozedUntil: row.timeout_snoozed_until ?? null,
+    timeoutEscalationCount: row.timeout_escalation_count ?? 0,
   };
 }
 
@@ -264,6 +273,8 @@ export function presentComment(row: CommentRow): CommentDto {
     actorName: row.actor_name,
     body: row.body,
     createdAt: row.created_at,
+    ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
+    ...(row.mentions_json ? { mentions: JSON.parse(row.mentions_json) } : {}),
   };
 }
 

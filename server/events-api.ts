@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, Hono } from "hono";
-import type { RoutingRule } from "@shared/types.js";
+import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
 import type { FolioVariables, DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, EventSourceRow } from "./db.js";
@@ -9,7 +9,7 @@ import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
 import { getEventAdapter } from "./events/adapters.js";
 import { parseRoutingRules } from "./events/rules.js";
-import { MAX_HOOK_BYTES, MAX_JSON_BYTES, readBoundedBody, readJsonObject } from "./http-body.js";
+import { MAX_HOOK_BYTES, readBoundedBody, readJsonObject } from "./http-body.js";
 import { presentEventSource, presentExternalEvent } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 

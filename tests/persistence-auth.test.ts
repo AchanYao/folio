@@ -1,10 +1,10 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -37,6 +37,38 @@ describe("persistence and human-only acceptance", () => {
     expect(body.projects.map((project) => project.name)).toEqual(["本地笔记"]);
   });
 
+  it("uses the current profile for omitted task names without rewriting earlier tasks", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    let auth = await login(desk.app, desk.passphrase);
+    const request = (route: string, method: string, body?: object) => desk.app.request(`http://localhost/api${route}`, authed(auth, {
+      method, body: body === undefined ? undefined : JSON.stringify(body),
+    }));
+    const { project } = await json<{ project: { id: string } }>(request("/projects", "POST", { name: "Task names" }));
+    const { template } = await json<{ template: { id: string } }>(request("/templates", "POST", {
+      name: "Review gate", stages: [{ name: "Review", kind: "human_only", position: 0 }],
+    }));
+    expect((await request("/profile", "PATCH", { name: "Earlier Human" })).status).toBe(200);
+    const { task: earlier } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title: "Earlier task" }));
+    expect(earlier).toMatchObject({ ownerName: "Earlier Human", reviewerName: "Earlier Human" });
+    expect((await request("/profile", "PATCH", { name: "Current Human" })).status).toBe(200);
+    expect((await request("/auth/logout", "POST")).status).toBe(200);
+    expect((await request("/auth/me", "GET")).status).toBe(401);
+    auth = await login(desk.app, desk.passphrase);
+    expect(await json(request("/auth/me", "GET"))).toMatchObject({ humanName: "Current Human" });
+
+    for (const [title, templateId, start] of [
+      ["No template", null, false], ["Save template", template.id, false], ["Start template", template.id, true],
+    ] as const) {
+      const { task } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title, templateId }));
+      if (start) expect((await request(`/tasks/${task.id}/start`, "POST", {})).ok).toBe(true);
+      expect(await json(request(`/tasks/${task.id}`, "GET"))).toMatchObject({ task: {
+        title, templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Current Human", reviewerName: "Current Human",
+      } });
+    }
+    expect(await json(request(`/tasks/${earlier.id}`, "GET"))).toMatchObject({ task: { ownerName: "Earlier Human", reviewerName: "Earlier Human" } });
+  });
+
   it("rejects agent self-approval and status spoofing", async () => {
     const desk = await boot();
     opened.push(desk);
@@ -51,7 +83,7 @@ describe("persistence and human-only acceptance", () => {
         projectId: project.project.id,
         title: "写验收标准",
         acceptanceCriteria: "人点通过",
-        status: "ready",
+        status: "backlog",
       }),
     })));
     const issued = await json<{ secret: string }>(desk.app.request("http://localhost/api/tokens", authed(auth, {
@@ -137,7 +169,7 @@ describe("persistence and human-only acceptance", () => {
       { opener: (config) => { seen.push(config); return new FakeSession(); } },
     );
     opened.push({ root, close: desk.close });
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const key = "relay-public-key-DO-NOT-LEAK";
     const offer = {
@@ -212,7 +244,7 @@ describe("allowed public host", () => {
       headers: { host: "example.com" },
     });
     expect(blocked.status).toBe(403);
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const loginResponse = await desk.app.request("http://folio.example.com/api/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://folio.example.com", host: "folio.example.com" },
@@ -239,7 +271,7 @@ describe("allowed public host", () => {
       DESK_ALLOWED_HOSTS: "folio.example.com",
     });
     opened.push({ root, close: desk.close });
-    const passphrase = (await readFile(path.join(root, "desk", "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const tunnelAuth = await loginOn(desk.app, passphrase, "http://folio.example.com", "https://folio.example.com", "folio.example.com");
     const allowed = await writeProject(desk.app, tunnelAuth, "http://folio.example.com", "https://folio.example.com", "folio.example.com");
     expect(allowed.status).toBe(201);

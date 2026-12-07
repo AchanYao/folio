@@ -18,8 +18,8 @@ function project(id: string, name: string) {
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
 }
 
-function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reloadAfterCreate, failStart = false }: {
-  count?: number; demo?: boolean; signedIn?: boolean; firstLoad?: Promise<Response>; failStart?: boolean;
+function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reloadAfterCreate, startFailures = 0 }: {
+  count?: number; demo?: boolean; signedIn?: boolean; firstLoad?: Promise<Response>; startFailures?: number;
   reloadAfterCreate?: Promise<void>;
 } = {}) {
   const projects = [project("pro_a", "Project A"), project("pro_b", "Project B")].slice(0, count);
@@ -52,13 +52,20 @@ function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reload
     }
     if (url === "/api/tasks" && init?.method === "POST") {
       if (!body.title.trim()) return Response.json({ error: { message: "Title rejected" } }, { status: 400 });
-      const task = { ...body, id: "tsk_new", projectName: projects.find((item) => item.id === body.projectId)?.name,
+      const task = { ownerName: "Owner", reviewerName: "Owner", ...body, id: "tsk_new", projectName: projects.find((item) => item.id === body.projectId)?.name,
         workflowState: "idle", status: "backlog", ownerType: "human", createdAt: date, updatedAt: date };
       tasks.push(task);
       return Response.json({ task }, { status: 201 });
     }
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks });
-    if (url.endsWith("/start") && failStart) return Response.json({ error: { message: "Start rejected" } }, { status: 409 });
+    if (url === "/api/tasks/tsk_new/start" && init?.method === "POST") {
+      if (startFailures > 0) {
+        startFailures -= 1;
+        return Response.json({ error: { message: "Start rejected" } }, { status: 409 });
+      }
+      tasks[0].workflowState = "waiting_human";
+      return Response.json({ task: tasks[0] });
+    }
     if (url.startsWith("/api/tasks/")) {
       const task = tasks.find((item) => url === `/api/tasks/${item.id}`);
       return task ? Response.json({ task, runs: [], stages: [], activity: [], comments: [], attachments: [], artifacts: [], links: [] })
@@ -73,7 +80,9 @@ function workspace({ count = 0, demo = false, signedIn = true, firstLoad, reload
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", requests);
-  return { tasks, writes: () => requests.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url) };
+  const posts = () => requests.mock.calls.filter(([, init]) => init?.method === "POST");
+  return { tasks, writes: () => posts().map(([url]) => url),
+    taskBody: () => JSON.parse(String(posts().find(([url]) => url === "/api/tasks")?.[1]?.body)) };
 }
 
 async function mount(path = "/") {
@@ -110,6 +119,37 @@ async function select(selector: string, value: string) {
 async function save(field: string, value: string) {
   dialog().querySelector<HTMLInputElement>(`input[name="${field}"]`)!.value = value;
   await click("保存", dialog());
+}
+
+function taskForm() {
+  return dialog().querySelector<HTMLFormElement>("form")!;
+}
+
+function advancedControl(form: ParentNode = taskForm()) {
+  return [...form.querySelectorAll<HTMLElement>("summary, button")].find((item) => {
+    const label = item.textContent?.trim();
+    return label === "高级设置" || label === "Advanced settings";
+  });
+}
+
+function disclosureOpen(control: HTMLElement) {
+  if (control.tagName === "SUMMARY") return (control.parentElement as HTMLDetailsElement | null)?.open === true;
+  return control.getAttribute("aria-expanded") === "true";
+}
+
+/** Closed details and hidden subtrees stay out of sequential focus, including in browsers. */
+function excludedFromTabOrder(control: HTMLElement) {
+  for (let node: HTMLElement | null = control; node; node = node.parentElement) {
+    if (node.hidden) return true;
+    if (node.tagName === "DETAILS" && !(node as HTMLDetailsElement).open) {
+      return !node.querySelector(":scope > summary")?.contains(control);
+    }
+  }
+  return false;
+}
+
+async function toggleAdvanced(control: HTMLElement) {
+  await act(async () => control.click());
 }
 
 afterEach(async () => {
@@ -193,8 +233,42 @@ it("starts at task creation in a multi-project demo and lets the user choose a d
   expect(localStorage.getItem(storageKey)).toBe("completed");
 });
 
-it("finishes at task creation even if the explicitly requested start fails", async () => {
-  const desk = workspace({ count: 1, failStart: true });
+it.each([
+  { language: "zh-CN", entry: "创建第一张任务", button: "保存", removed: ["负责人", "验收人"], templateId: null, start: false },
+  { language: "en", entry: "New task", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: false },
+  { language: "en", entry: "Create your first task", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: true },
+])("creates from $entry (template $templateId, start $start) without asking for names", async ({ language, entry, button, removed, templateId, start }) => {
+  localStorage.setItem("folio.interface-language", language);
+  const desk = workspace({ count: 1 });
+  await mount();
+  await click(entry);
+  const form = dialog().querySelector<HTMLFormElement>("form")!;
+  expect(form.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+  const labels = [...form.querySelectorAll("label")].map((label) => label.textContent?.trim());
+  for (const label of removed) expect(labels).not.toContain(label);
+  if (templateId) await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', templateId);
+  const checkbox = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(checkbox.disabled).toBe(!templateId);
+  expect(checkbox.checked).toBe(false);
+  if (start) await act(async () => checkbox.click());
+  const criteria = "Scan both pages; verify the second stamp.";
+  const advanced = advancedControl(form);
+  expect(advanced, "advanced settings").toBeDefined();
+  expect(disclosureOpen(advanced!)).toBe(false);
+  await toggleAdvanced(advanced!);
+  form.querySelector<HTMLInputElement>('input[name="title"]')!.value = title;
+  form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = criteria;
+  await click(button, form);
+  expect(desk.taskBody()).toEqual({ projectId: "pro_a", title, description: "", nextAction: "", acceptanceCriteria: criteria, templateId });
+  expect(desk.writes()).toEqual(start ? ["/api/tasks", "/api/tasks/tsk_new/start"] : ["/api/tasks"]);
+  expect(desk.tasks[0]).toMatchObject({ templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Owner", reviewerName: "Owner" });
+  expect(location.pathname).toBe("/tasks/tsk_new");
+  expect(document.querySelector(".detail-page")?.textContent).toContain(criteria);
+  expect(localStorage.getItem(storageKey)).toBe("completed");
+});
+
+it.each(["打开任务", "重试启动流程"])("finishes onboarding on save after a start failure, then handles %s", async (recovery) => {
+  const desk = workspace({ count: 1, startFailures: 1 });
   await mount();
   await click("新建任务", document.querySelector(".topbar"));
   await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', "tpl_a");
@@ -205,7 +279,10 @@ it("finishes at task creation even if the explicitly requested start fails", asy
   expect(location.pathname).toBe("/");
   expect(localStorage.getItem(storageKey)).toBe("completed");
   expect(guide()).toBeNull();
-  await click("打开任务", dialog());
+  await click(recovery, dialog());
+  expect(desk.writes()).toEqual(recovery === "打开任务"
+    ? ["/api/tasks", "/api/tasks/tsk_new/start"]
+    : ["/api/tasks", "/api/tasks/tsk_new/start", "/api/tasks/tsk_new/start"]);
   expect(location.pathname).toBe("/tasks/tsk_new");
   expect(desk.tasks).toHaveLength(1);
 });
@@ -294,4 +371,108 @@ it.each(["skip", "complete"])("can %s across navigation and relogin in the same 
   await click("退出");
   await click("进入 Folio");
   expect(guide()).toBeNull();
+});
+
+it.each([
+  { language: "zh-CN", entry: "新建任务", summary: "高级设置", next: "下一步", criteria: "验收标准" },
+  { language: "zh-CN", entry: "创建第一张任务", summary: "高级设置", next: "下一步", criteria: "验收标准" },
+  { language: "en", entry: "New task", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
+  { language: "en", entry: "Create your first task", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
+])("hides next step and acceptance criteria behind $summary when opening from $entry", async ({ language, entry, summary, next, criteria }) => {
+  localStorage.setItem("folio.interface-language", language);
+  workspace({ count: 1 });
+  await mount();
+  await click(entry);
+  const form = taskForm();
+  const advanced = advancedControl(form)!;
+  expect(advanced.textContent?.trim()).toBe(summary);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(["SUMMARY", "BUTTON"]).toContain(advanced.tagName);
+  for (const name of ["nextAction", "acceptanceCriteria"]) {
+    const field = form.querySelector<HTMLElement>(`[name="${name}"]`)!;
+    expect(excludedFromTabOrder(field)).toBe(true);
+  }
+  for (const selector of ['[aria-label]', 'input[name="title"]', 'textarea[name="description"]', 'input[type="checkbox"]', 'button[type="submit"]']) {
+    for (const field of form.querySelectorAll<HTMLElement>(selector)) {
+      if (field === advanced) continue;
+      if (field.closest("details, [hidden]")) continue;
+      expect(excludedFromTabOrder(field)).toBe(false);
+    }
+  }
+  expect(form.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+  expect(form.textContent).not.toContain(language === "en" ? "Owner" : "负责人");
+  expect(form.textContent).not.toContain(language === "en" ? "Reviewer" : "验收人");
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(true);
+  expect(form.querySelector(`[name="nextAction"]`)?.closest("label")?.textContent).toContain(next);
+  expect(form.querySelector(`[name="acceptanceCriteria"]`)?.closest("label")?.textContent).toContain(criteria);
+  expect(excludedFromTabOrder(form.querySelector<HTMLElement>('[name="nextAction"]')!)).toBe(false);
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(excludedFromTabOrder(form.querySelector<HTMLElement>('[name="acceptanceCriteria"]')!)).toBe(true);
+});
+
+it("submits advanced values after collapsing them again, and empty strings when left closed", async () => {
+  const desk = workspace({ count: 1 });
+  await mount();
+  await click("新建任务", document.querySelector(".topbar"));
+  const form = taskForm();
+  const advanced = advancedControl(form)!;
+  await toggleAdvanced(advanced);
+  form.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value = "Stamp the second page";
+  form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = "Both stamps are visible.";
+  await toggleAdvanced(advanced);
+  expect(disclosureOpen(advanced)).toBe(false);
+  expect(form.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("Stamp the second page");
+  expect(form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("Both stamps are visible.");
+  await save("title", title);
+  expect(desk.taskBody()).toEqual({
+    projectId: "pro_a", title, description: "", templateId: null,
+    nextAction: "Stamp the second page", acceptanceCriteria: "Both stamps are visible.",
+  });
+  expect(desk.taskBody()).not.toHaveProperty("ownerName");
+  expect(desk.taskBody()).not.toHaveProperty("reviewerName");
+  expect(document.querySelector(".detail-page")?.textContent).toContain("Stamp the second page");
+  expect(document.querySelector(".detail-page")?.textContent).toContain("Both stamps are visible.");
+
+  await click("返回任务");
+  await click("新建任务", document.querySelector(".topbar"));
+  const reopened = taskForm();
+  const again = advancedControl(reopened)!;
+  expect(disclosureOpen(again)).toBe(false);
+  expect(reopened.querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("");
+  expect(reopened.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("");
+  await save("title", "Second card");
+  expect(desk.writes().filter((url) => url === "/api/tasks")).toHaveLength(2);
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/tasks" && init?.method === "POST").at(-1)?.[1]?.body))).toEqual({
+    projectId: "pro_a", title: "Second card", description: "", templateId: null, nextAction: "", acceptanceCriteria: "",
+  });
+});
+
+it("drops an advanced draft when the new-task dialog is closed and opened again", async () => {
+  workspace({ count: 1 });
+  await mount();
+  await click("新建任务", document.querySelector(".topbar"));
+  const advanced = advancedControl()!;
+  await toggleAdvanced(advanced);
+  taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value = "Keep this draft";
+  taskForm().querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = "Draft criteria";
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(dialog()).toBeNull();
+  await click("创建第一张任务", guide());
+  const reopened = advancedControl()!;
+  expect(disclosureOpen(reopened)).toBe(false);
+  expect(taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("");
+  expect(taskForm().querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value).toBe("");
+  expect(excludedFromTabOrder(taskForm().querySelector<HTMLElement>('[name="nextAction"]')!)).toBe(true);
+});
+
+it("leaves the new-project dialog without the task advanced settings", async () => {
+  workspace({ count: 0 });
+  await mount();
+  await click("新建项目");
+  const form = taskForm();
+  expect(advancedControl(form)).toBeUndefined();
+  expect(form.querySelector('[name="nextAction"], [name="acceptanceCriteria"], [name="ownerName"], [name="reviewerName"]')).toBeNull();
+  expect(form.querySelector('input[name="name"]')).not.toBeNull();
 });

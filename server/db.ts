@@ -1,19 +1,32 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
 import type {
+  CommentNotification,
   DispatchState,
   LinkRelation,
+  ModelCatalogProvider,
+  ModelCatalogSnapshot,
   PaseoSessionFailure,
   RunStatus,
   StageKind,
   StageRunStatus,
   TaskStageStatus,
   TaskStatus,
+  TimeoutEscalationMode,
   WorkflowState,
 } from "@shared/types.js";
 import { newId } from "./crypto.js";
 import { HttpError } from "./errors.js";
+import {
+  logWorkflowTemplateDeleted,
+  stripTemplateIdFromRules,
+  type TemplateDeleteAudit,
+  type TemplateDeleteResult,
+  type TemplateReferencePreview,
+  type TemplateReferences,
+} from "./template-deletion.js";
 
 export type ProjectRow = {
   id: string;
@@ -40,6 +53,7 @@ export type TaskRow = {
   reviewer_name: string;
   next_action: string;
   acceptance_criteria: string;
+  acceptance_checklist_revision: number;
   template_id: string | null;
   archive_agent_on_stage_deliver: number;
   archive_workspace_on_workflow_complete: number;
@@ -61,6 +75,7 @@ export type TaskRow = {
   reject_limit_prompt: string;
   auto_reject_count: number;
   auto_reject_source_stage_id: string | null;
+  pending_stage_rejection_json?: string | null;
   project_name?: string;
 };
 
@@ -81,6 +96,19 @@ export type ActivityRow = {
   kind: string;
   body: string;
   created_at: string;
+};
+
+export type ScheduleRunImportTask = {
+  connection_id: string;
+  schedule_id: string;
+  run_id: string;
+  task_id: string;
+  created_at: string;
+  title: string;
+  project_id: string;
+  project_name: string;
+  status: TaskStatus;
+  workflow_state: WorkflowState;
 };
 
 export type ConnectionRow = {
@@ -191,6 +219,8 @@ export type WorkflowStageRow = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -217,6 +247,8 @@ export type TaskStageRow = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -252,6 +284,8 @@ export type StageRunRow = {
   spawn_nonce: string | null;
   unreconciled_nonce: string | null;
   pending_switch_json: string | null;
+  rejection_json?: string | null;
+  handoff_json?: string | null;
   reuse_dispatch_json?: string | null;
   reuse_baseline_json?: string | null;
   agent_token_id?: string | null;
@@ -270,6 +304,34 @@ export type StageRunRow = {
   finished_at: string | null;
   updated_at: string;
   auto_reject_parked: number;
+  usage_json?: string | null;
+  timeout_escalated_at?: string | null;
+  timeout_snoozed_until?: string | null;
+  timeout_escalation_count?: number;
+};
+
+export type StageRejection = {
+  commentId: string;
+  sourceRunId: string | null;
+  sourceStageId: string;
+  sourceStageName: string;
+  actorType: "human" | "agent";
+  actorName: string;
+  reason: string;
+  at: string;
+  candidateIndex?: number;
+};
+
+export type ModelRespawnHandoff = {
+  kind: "model_switch_respawn";
+  fromProvider: string;
+  toProvider: string;
+  fromCandidateIndex: number;
+  toCandidateIndex: number;
+  reason: string;
+  lastMessage: string | null;
+  previousAgentId: string | null;
+  switchedAt: string;
 };
 
 export function isUnreconciledRun(run: StageRunRow | null): boolean {
@@ -294,6 +356,8 @@ export type CommentRow = {
   actor_name: string;
   body: string;
   created_at: string;
+  notification_json?: string | null;
+  mentions_json?: string | null;
 };
 
 export type AttachmentRow = {
@@ -371,6 +435,8 @@ export type WorkflowStageInput = {
   model_candidates_json: string;
   isolate_workspace: number;
   delay_seconds: number | null;
+  timeout_seconds?: number | null;
+  timeout_escalation?: TimeoutEscalationMode | null;
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
@@ -382,6 +448,7 @@ export type WorkflowStageInput = {
 export const STAGE_CONFIG_COLUMNS = [
   "name", "kind", "prompt_template", "connection_id", "cwd", "provider", "mode_id", "thinking_option_id",
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
+  "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
@@ -443,6 +510,8 @@ const STAGE_COLUMNS = {
         model_candidates_json TEXT NOT NULL DEFAULT '[]',
         isolate_workspace INTEGER NOT NULL DEFAULT 0,
         delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
         wait_until TEXT,
         wait_until_time TEXT,
         wait_timezone TEXT,
@@ -468,6 +537,8 @@ const STAGE_COLUMNS = {
         model_candidates_json TEXT NOT NULL DEFAULT '[]',
         isolate_workspace INTEGER NOT NULL DEFAULT 0,
         delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
         wait_until TEXT,
         wait_until_time TEXT,
         wait_timezone TEXT,
@@ -501,9 +572,15 @@ const STAGE_COLUMNS = {
         spawn_nonce TEXT,
         unreconciled_nonce TEXT,
         pending_switch_json TEXT,
+        rejection_json TEXT,
+        handoff_json TEXT,
         reuse_dispatch_json TEXT,
         reuse_baseline_json TEXT,
         agent_token_id TEXT,
+        usage_json TEXT,
+        timeout_escalated_at TEXT,
+        timeout_snoozed_until TEXT,
+        timeout_escalation_count INTEGER NOT NULL DEFAULT 0,
         cwd TEXT,
         wake_at TEXT,
         delivery_summary TEXT,
@@ -576,6 +653,7 @@ export class DeskStore {
         reviewer_name TEXT NOT NULL,
         next_action TEXT NOT NULL DEFAULT '',
         acceptance_criteria TEXT NOT NULL DEFAULT '',
+        acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0,
         template_id TEXT,
         archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0,
         archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0,
@@ -586,6 +664,7 @@ export class DeskStore {
         closed_at TEXT,
         closed_by TEXT,
         close_reason TEXT,
+        pending_stage_rejection_json TEXT,
         max_rejects INTEGER NOT NULL DEFAULT 3,
         reject_limit_prompt TEXT NOT NULL DEFAULT '',
         external_ref TEXT,
@@ -614,6 +693,32 @@ export class DeskStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_activity_task ON activity(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidences (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT,
+        stage_run_id TEXT,
+        kind TEXT NOT NULL CHECK(kind IN ('diff', 'check', 'review', 'note')),
+        status TEXT NOT NULL CHECK(status IN ('pass', 'fail', 'warn', 'skipped', 'info')),
+        payload_json TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')),
+        actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_evidences_task ON task_evidences(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidence_criteria_links (
+        evidence_id TEXT NOT NULL REFERENCES task_evidences(id) ON DELETE CASCADE,
+        ref_position INTEGER NOT NULL,
+        item_key TEXT,
+        PRIMARY KEY(evidence_id, ref_position)
+      );
+      CREATE TABLE IF NOT EXISTS task_acceptance_checks (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        item_key TEXT NOT NULL,
+        checked_by TEXT NOT NULL,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY(task_id, item_key)
+      );
       CREATE TABLE IF NOT EXISTS connections (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -633,6 +738,17 @@ export class DeskStore {
         payload_json TEXT NOT NULL,
         observed_at TEXT NOT NULL,
         PRIMARY KEY (connection_id, agent_id)
+      );
+      -- Last redacted model list. providers_json/fetched_at stay null until a fetch succeeds.
+      -- issued_seq orders overlapping fetches; source_seq is the success currently stored.
+      -- Projects and workspaces are not stored. Endpoint changes delete the row.
+      CREATE TABLE IF NOT EXISTS connection_model_catalogs (
+        connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+        endpoint_generation INTEGER NOT NULL,
+        providers_json TEXT,
+        fetched_at TEXT,
+        source_seq INTEGER NOT NULL DEFAULT 0,
+        issued_seq INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS agent_tokens (${CLIENT_TOKEN_COLUMNS});
       CREATE TABLE IF NOT EXISTS sessions (
@@ -713,6 +829,14 @@ export class DeskStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS comment_turn_dispatches (
+        run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        endpoint_generation INTEGER NOT NULL,
+        agent_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, connection_id, endpoint_generation, agent_id, message_id)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS attachments (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -763,6 +887,18 @@ export class DeskStore {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS admin_audit_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        subject_name TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent')),
+        actor_name TEXT NOT NULL,
+        actor_token_id TEXT,
+        entry TEXT NOT NULL CHECK(entry IN ('human_rest', 'admin_rest', 'mcp')),
+        affected_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS external_events (
         id TEXT PRIMARY KEY,
         source_id TEXT REFERENCES event_sources(id) ON DELETE SET NULL,
@@ -785,10 +921,27 @@ export class DeskStore {
         ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_external_events_key ON external_events(source_type, external_key);
     `);
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_run_imports (
+          connection_id TEXT NOT NULL,
+          schedule_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, schedule_id, run_id)
+        );
+      `);
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
+      this.ensureColumn("comments", "notification_json", "notification_json TEXT");
+      this.ensureColumn("comments", "mentions_json", "mentions_json TEXT");
+      this.ensureColumn("comments", "notify_submission_id", "notify_submission_id TEXT");
+      this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_comments_notify_submission
+        ON comments(task_id, notify_submission_id) WHERE notify_submission_id IS NOT NULL`);
       this.ensureColumn("tasks", "completed_at", "completed_at TEXT");
+      this.ensureColumn("tasks", "acceptance_checklist_revision", "acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0");
       this.db.exec(`
+        UPDATE tasks SET status = 'backlog' WHERE status = 'ready';
         UPDATE tasks SET completed_at = COALESCE((
           SELECT created_at FROM activity
           WHERE task_id = tasks.id AND kind = 'accepted' ORDER BY rowid DESC LIMIT 1
@@ -924,6 +1077,7 @@ export class DeskStore {
     this.ensureColumn("tasks", "external_url", "external_url TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("tasks", "external_source_id", "external_source_id TEXT");
     this.ensureColumn("tasks", "current_run_id", "current_run_id TEXT");
+    this.ensureColumn("tasks", "pending_stage_rejection_json", "pending_stage_rejection_json TEXT");
     this.ensureColumn("tasks", "external_namespace", "external_namespace TEXT");
     this.ensureColumn("external_events", "source_namespace", "source_namespace TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("external_events", "start_status", "start_status TEXT");
@@ -968,6 +1122,8 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "paseo_unreachable_at", "paseo_unreachable_at TEXT");
     this.ensureColumn("stage_runs", "paseo_unreachable_reason", "paseo_unreachable_reason TEXT");
     this.ensureColumn("stage_runs", "pending_switch_json", "pending_switch_json TEXT");
+    this.ensureColumn("stage_runs", "rejection_json", "rejection_json TEXT");
+    this.ensureColumn("stage_runs", "handoff_json", "handoff_json TEXT");
     this.ensureColumn("workflow_stages", "delay_seconds", "delay_seconds INTEGER");
     this.ensureColumn("workflow_stages", "wait_until", "wait_until TEXT");
     this.ensureColumn("workflow_stages", "wait_until_time", "wait_until_time TEXT");
@@ -999,6 +1155,14 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "reuse_dispatch_json", "reuse_dispatch_json TEXT");
     this.ensureColumn("stage_runs", "reuse_baseline_json", "reuse_baseline_json TEXT");
     this.ensureColumn("stage_runs", "agent_token_id", "agent_token_id TEXT");
+    this.ensureColumn("stage_runs", "usage_json", "usage_json TEXT");
+    this.ensureColumn("stage_runs", "timeout_escalated_at", "timeout_escalated_at TEXT");
+    this.ensureColumn("stage_runs", "timeout_snoozed_until", "timeout_snoozed_until TEXT");
+    this.ensureColumn("stage_runs", "timeout_escalation_count", "timeout_escalation_count INTEGER NOT NULL DEFAULT 0");
+    for (const table of ["workflow_stages", "task_stages"]) {
+      this.ensureColumn(table, "timeout_seconds", "timeout_seconds INTEGER");
+      this.ensureColumn(table, "timeout_escalation", "timeout_escalation TEXT");
+    }
     this.ensureColumn("task_links", "unlock_stage_id", "unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL");
     this.ensureColumn("workflow_templates", "catalog_connection_id", "catalog_connection_id TEXT");
     for (const table of ["workflow_templates", "tasks"]) {
@@ -1038,7 +1202,7 @@ export class DeskStore {
     const now = new Date().toISOString();
     const keep = this.db.prepare("UPDATE tasks SET current_run_id = ? WHERE id = ?");
     const cancel = this.db.prepare(
-      "UPDATE stage_runs SET status = 'canceled', finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ?",
+      "UPDATE stage_runs SET status = 'canceled', timeout_escalated_at = NULL, timeout_snoozed_until = NULL, finished_at = COALESCE(finished_at, ?), updated_at = ? WHERE id = ?",
     );
     const revoke = this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE stage_run_id = ? AND revoked_at IS NULL");
     for (const run of open) {
@@ -1201,6 +1365,10 @@ export class DeskStore {
       );
   }
 
+  touchProject(id: string, updatedAt: string): boolean {
+    return this.db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(updatedAt, id).changes === 1;
+  }
+
   deleteProject(id: string): void {
     const tx = this.db.transaction(() => {
       const tasks = this.listTasks({ projectId: id });
@@ -1247,6 +1415,15 @@ export class DeskStore {
       ORDER BY t.updated_at DESC
     `;
     return this.db.prepare(sql).all(...args) as TaskRow[];
+  }
+
+  listTasksByTemplate(templateId: string): TaskRow[] {
+    return this.db.prepare(
+      `SELECT t.*, p.name AS project_name
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.template_id = ?
+       ORDER BY t.created_at ASC, t.id ASC`,
+    ).all(templateId) as TaskRow[];
   }
 
   getTask(id: string): TaskRow | null {
@@ -1299,16 +1476,53 @@ export class DeskStore {
       );
   }
 
-  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name">> & { updated_at: string }): void {
+  getScheduleRunImport(connectionId: string, scheduleId: string, runId: string): ScheduleRunImportTask | null {
+    const row = this.scheduleRunImportQuery("AND i.run_id = ?").get(connectionId, scheduleId, runId) as ScheduleRunImportTask | undefined;
+    return row ?? null;
+  }
+
+  listScheduleRunImports(connectionId: string, scheduleId: string): ScheduleRunImportTask[] {
+    return this.scheduleRunImportQuery("").all(connectionId, scheduleId) as ScheduleRunImportTask[];
+  }
+
+  insertScheduleRunImport(row: { connection_id: string; schedule_id: string; run_id: string; task_id: string; created_at: string }): void {
+    this.db.prepare(
+      "INSERT INTO schedule_run_imports(connection_id, schedule_id, run_id, task_id, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(row.connection_id, row.schedule_id, row.run_id, row.task_id, row.created_at);
+  }
+
+  private scheduleRunImportQuery(extra: string) {
+    return this.db.prepare(
+      `SELECT i.connection_id, i.schedule_id, i.run_id, i.task_id, i.created_at,
+              t.title, t.project_id, t.status, t.workflow_state, p.name AS project_name
+       FROM schedule_run_imports i
+       JOIN tasks t ON t.id = i.task_id
+       JOIN projects p ON p.id = t.project_id
+       WHERE i.connection_id = ? AND i.schedule_id = ? ${extra}`,
+    );
+  }
+
+  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name" | "acceptance_checklist_revision">> & { updated_at: string }): void {
+    if (patch.acceptance_criteria !== undefined && !this.db.inTransaction) {
+      this.transaction(() => this.updateTask(id, patch));
+      return;
+    }
     const current = this.getTask(id);
     if (!current) return;
     const next = { ...current, ...patch };
+    // A pending rejection belongs only to the queued entry into this stage.
+    const waitingToEnter = next.current_run_id === null && next.current_stage_id !== null
+      && (next.workflow_state === "waiting_slot" || next.workflow_state === "waiting_dependencies");
+    const pendingRejection = patch.pending_stage_rejection_json !== undefined
+      ? patch.pending_stage_rejection_json
+      : current.current_stage_id === next.current_stage_id ? current.pending_stage_rejection_json : null;
     this.db
       .prepare(
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
-         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, current_stage_id = ?,
-         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?,
-         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ? WHERE id = ?`,
+         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, current_stage_id = ?,
+         workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
+         archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
+         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -1321,15 +1535,22 @@ export class DeskStore {
         next.reviewer_name,
         next.next_action,
         next.acceptance_criteria,
+        next.template_id,
         next.current_stage_id,
         next.workflow_state,
         next.current_run_id ?? null,
         next.auto_reject_count ?? 0,
         next.auto_reject_source_stage_id ?? null,
+        next.max_rejects,
+        next.reject_limit_prompt,
+        next.archive_agent_on_stage_deliver,
+        next.archive_workspace_on_workflow_complete,
+        next.reuse_stage_agent,
         next.status === "done" ? next.completed_at : null,
         next.closed_at,
         next.closed_by,
         next.close_reason,
+        waitingToEnter ? pendingRejection ?? null : null,
         next.updated_at,
         id,
       );
@@ -1344,6 +1565,38 @@ export class DeskStore {
         created_at: next.updated_at,
       });
     }
+    if (patch.acceptance_criteria !== undefined && next.acceptance_criteria !== current.acceptance_criteria) {
+      const checks = this.db.prepare("SELECT item_key, checked_by, checked_at FROM task_acceptance_checks WHERE task_id = ?").all(id) as
+        { item_key: string; checked_by: string; checked_at: string }[];
+      const evidenceLinks = this.db.prepare(`SELECT 1 FROM task_evidence_criteria_links l
+        JOIN task_evidences e ON e.id = l.evidence_id WHERE e.task_id = ? AND l.item_key IS NOT NULL LIMIT 1`).get(id);
+      this.resetAcceptanceChecks(id);
+      if (checks.length || evidenceLinks) {
+        const retained = retainedAcceptanceKeys(current.acceptance_criteria, next.acceptance_criteria);
+        if (checks.length) {
+          const insert = this.db.prepare("INSERT INTO task_acceptance_checks(task_id, item_key, checked_by, checked_at) VALUES (?, ?, ?, ?)");
+          for (const row of checks) {
+            const key = retained.get(row.item_key);
+            if (key !== undefined) insert.run(id, key, row.checked_by, row.checked_at);
+          }
+        }
+        if (evidenceLinks) {
+          // A missing match is detached permanently; it must not revive if the same text is added later.
+          this.db.prepare(`UPDATE task_evidence_criteria_links SET item_key = json_extract(?, '$."' || item_key || '"')
+            WHERE item_key IS NOT NULL AND evidence_id IN (SELECT id FROM task_evidences WHERE task_id = ?)`)
+            .run(JSON.stringify(Object.fromEntries(retained)), id);
+        }
+      }
+    }
+  }
+
+  resetAcceptanceChecks(taskId: string): void {
+    if (!this.db.inTransaction) {
+      this.transaction(() => this.resetAcceptanceChecks(taskId));
+      return;
+    }
+    this.db.prepare("DELETE FROM task_acceptance_checks WHERE task_id = ?").run(taskId);
+    this.db.prepare("UPDATE tasks SET acceptance_checklist_revision = acceptance_checklist_revision + 1 WHERE id = ?").run(taskId);
   }
 
   humanBlockMarked(taskId: string): boolean {
@@ -1530,6 +1783,88 @@ export class DeskStore {
 
   clearObservations(connectionId: string): void {
     this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+  }
+
+  /**
+   * Number this fetch before the host call. A later success stores a higher
+   * seq and an earlier success must not overwrite it; a later failure stores
+   * nothing, so the earlier success can still land.
+   */
+  reserveModelCatalogFetch(connectionId: string, endpointGeneration: number): number | null {
+    return this.transaction(() => {
+      const connection = this.getConnection(connectionId);
+      if (!connection || connection.endpoint_generation !== endpointGeneration) return null;
+      const existing = this.db.prepare(
+        "SELECT endpoint_generation FROM connection_model_catalogs WHERE connection_id = ?",
+      ).get(connectionId) as { endpoint_generation: number } | undefined;
+      if (!existing) {
+        this.db.prepare(
+          `INSERT INTO connection_model_catalogs(connection_id, endpoint_generation, providers_json, fetched_at, source_seq, issued_seq)
+           VALUES (?, ?, NULL, NULL, 0, 0)`,
+        ).run(connectionId, endpointGeneration);
+      } else if (existing.endpoint_generation !== endpointGeneration) {
+        this.db.prepare(
+          `UPDATE connection_model_catalogs
+           SET endpoint_generation = ?, providers_json = NULL, fetched_at = NULL, source_seq = 0, issued_seq = 0
+           WHERE connection_id = ?`,
+        ).run(endpointGeneration, connectionId);
+      }
+      const row = this.db.prepare(
+        `UPDATE connection_model_catalogs
+         SET issued_seq = issued_seq + 1
+         WHERE connection_id = ? AND endpoint_generation = ?
+         RETURNING issued_seq`,
+      ).get(connectionId, endpointGeneration) as { issued_seq: number } | undefined;
+      return row?.issued_seq ?? null;
+    });
+  }
+
+  saveModelCatalog(input: {
+    connectionId: string;
+    endpointGeneration: number;
+    seq: number;
+    providers: ModelCatalogProvider[];
+    fetchedAt: string;
+  }): boolean {
+    return this.transaction(() => {
+      const connection = this.getConnection(input.connectionId);
+      if (!connection || connection.endpoint_generation !== input.endpointGeneration) return false;
+      const info = this.db.prepare(
+        `UPDATE connection_model_catalogs
+         SET providers_json = ?, fetched_at = ?, source_seq = ?
+         WHERE connection_id = ? AND endpoint_generation = ? AND source_seq <= ?`,
+      ).run(
+        JSON.stringify(input.providers),
+        input.fetchedAt,
+        input.seq,
+        input.connectionId,
+        input.endpointGeneration,
+        input.seq,
+      );
+      return info.changes === 1;
+    });
+  }
+
+  getModelCatalog(connectionId: string): ModelCatalogSnapshot | null {
+    const connection = this.getConnection(connectionId);
+    if (!connection) return null;
+    const row = this.db.prepare(
+      "SELECT endpoint_generation, providers_json, fetched_at FROM connection_model_catalogs WHERE connection_id = ?",
+    ).get(connectionId) as { endpoint_generation: number; providers_json: string | null; fetched_at: string | null } | undefined;
+    if (!row || row.providers_json == null || row.fetched_at == null) return null;
+    if (row.endpoint_generation !== connection.endpoint_generation) return null;
+    let providers: unknown;
+    try {
+      providers = JSON.parse(row.providers_json);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(providers)) return null;
+    return { providers: providers as ModelCatalogProvider[], fetchedAt: row.fetched_at };
+  }
+
+  clearModelCatalog(connectionId: string): void {
+    this.db.prepare("DELETE FROM connection_model_catalogs WHERE connection_id = ?").run(connectionId);
   }
 
   listTokens(): TokenRow[] {
@@ -1766,16 +2101,105 @@ export class DeskStore {
     return saved;
   }
 
-  deleteWorkflowTemplate(id: string): void {
-    const tx = this.db.transaction(() => {
-      this.clearProjectDefaultTemplate(id);
-      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
-    });
-    tx();
+  previewWorkflowTemplateReferences(id: string): TemplateReferencePreview | null {
+    const template = this.getWorkflowTemplate(id);
+    if (!template) return null;
+    return { template: { id: template.id, name: template.name }, references: this.templateReferences(id) };
   }
 
   clearProjectDefaultTemplate(templateId: string): void {
     this.db.prepare("UPDATE projects SET default_template_id = NULL WHERE default_template_id = ?").run(templateId);
+  }
+
+  // IMMEDIATE so two deletes serialize: the loser sees the row gone and writes no audit.
+  deleteWorkflowTemplate(id: string, audit: TemplateDeleteAudit): TemplateDeleteResult | null {
+    const tx = this.db.transaction(() => {
+      const current = this.getWorkflowTemplate(id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const references = this.templateReferences(id);
+      this.db.prepare("UPDATE projects SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      this.db.prepare("UPDATE event_sources SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      const readRules = this.db.prepare("SELECT routing_rules_json FROM event_sources WHERE id = ?");
+      const writeRules = this.db.prepare("UPDATE event_sources SET routing_rules_json = ?, updated_at = ? WHERE id = ?");
+      for (const source of references.eventSourceRoutingRules) {
+        const row = readRules.get(source.id) as { routing_rules_json: string } | undefined;
+        if (!row) continue;
+        const stripped = stripTemplateIdFromRules(row.routing_rules_json, id);
+        if (!stripped) continue;
+        writeRules.run(stripped.json, now, source.id);
+      }
+      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
+      const affected = {
+        clearedProjects: references.projectDefaults,
+        clearedEventSourceDefaults: references.eventSourceDefaults,
+        clearedEventSourceRoutingRules: references.eventSourceRoutingRules.map((source) => ({
+          id: source.id,
+          name: source.name,
+          clearedRulesCount: source.matchedRulesCount,
+        })),
+        unboundPreferenceTaskCount: references.unboundPreferenceTaskCount,
+        boundTaskCount: references.boundTaskCount,
+      };
+      const auditId = newId("aud");
+      this.db.prepare(
+        `INSERT INTO admin_audit_logs(
+          id, action, subject_id, subject_name, actor_type, actor_name, actor_token_id, entry, affected_json, created_at
+        ) VALUES (?, 'workflow_template.deleted', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(auditId, current.id, current.name, audit.actorType, audit.actorName, audit.actorTokenId, audit.entry, JSON.stringify(affected), now);
+      return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
+    });
+    const result = tx.immediate() ?? null;
+    if (result == null) return null;
+    logWorkflowTemplateDeleted({
+      auditId: result.auditId,
+      templateId: result.deleted.id,
+      templateName: result.deleted.name,
+      actorType: audit.actorType,
+      actorName: audit.actorName,
+      actorTokenId: audit.actorTokenId,
+      entry: audit.entry,
+      affected: result.affected,
+      createdAt: result.createdAt,
+    });
+    return { deleted: result.deleted, affected: result.affected, auditId: result.auditId };
+  }
+
+  private templateReferences(id: string): TemplateReferences {
+    const projectDefaults = this.db.prepare(
+      "SELECT id, name FROM projects WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const eventSourceDefaults = this.db.prepare(
+      "SELECT id, name FROM event_sources WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const sources = this.db.prepare("SELECT id, name, routing_rules_json FROM event_sources ORDER BY id").all() as Array<{
+      id: string;
+      name: string;
+      routing_rules_json: string;
+    }>;
+    const eventSourceRoutingRules = [];
+    for (const source of sources) {
+      const stripped = stripTemplateIdFromRules(source.routing_rules_json, id);
+      if (!stripped) continue;
+      eventSourceRoutingRules.push({ id: source.id, name: source.name, matchedRulesCount: stripped.cleared });
+    }
+    const unbound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ? AND status NOT IN ('done', 'closed')
+         AND NOT EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    const bound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ?
+         AND EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    return {
+      projectDefaults,
+      eventSourceDefaults,
+      eventSourceRoutingRules,
+      unboundPreferenceTaskCount: unbound.n,
+      boundTaskCount: bound.n,
+    };
   }
 
   listWorkflowStages(templateId: string): WorkflowStageRow[] {
@@ -1811,7 +2235,8 @@ export class DeskStore {
        ON CONFLICT(id) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}, updated_at = excluded.updated_at`,
     );
     for (const stage of stages) {
-      insert.run({ ...stage, id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
+      insert.run({ ...stage, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
+        id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
 
@@ -1834,26 +2259,44 @@ export class DeskStore {
     return stage?.archived_at === null ? stage : null;
   }
 
+  updateActiveStagePrompt(taskId: string, stageId: string, prompt: string, timestamp: string): void {
+    this.db.prepare("UPDATE task_stages SET prompt_template = ?, updated_at = ? WHERE task_id = ? AND id = ? AND archived_at IS NULL")
+      .run(prompt, timestamp, taskId, stageId);
+  }
+
   insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
-    const tx = this.db.transaction(() => {
-      const template = templateId ? this.getWorkflowTemplate(templateId) : null;
-      if (templateId && !template) this.clearProjectDefaultTemplate(templateId);
-      const stages = template ? this.listWorkflowStages(template.id) : [];
-      if (template && stages.length === 0) {
-        throw new HttpError(400, "empty_template", "流程模板没有阶段，不能用来建任务。");
-      }
-      this.insertTask({
-        ...row,
-        template_id: template?.id ?? null,
-        max_rejects: template?.max_rejects ?? 3,
-        reject_limit_prompt: template?.reject_limit_prompt ?? "",
-        archive_agent_on_stage_deliver: template?.archive_agent_on_stage_deliver ?? 0,
-        archive_workspace_on_workflow_complete: template?.archive_workspace_on_workflow_complete ?? 0,
-        reuse_stage_agent: template?.reuse_stage_agent ?? 0,
-      });
-      this.insertTaskStageSnapshot(row.id, stages, row.created_at, row.updated_at);
+    this.transaction(() => {
+      this.insertTask(row);
+      if (templateId) this.bindTaskTemplate(row.id, templateId, row.updated_at);
     });
-    tx();
+  }
+
+  // The caller owns an IMMEDIATE transaction and has checked for an existing snapshot.
+  bindTaskTemplate(taskId: string, templateId: string, timestamp: string): void {
+    const { template, stages } = this.requireTaskTemplate(templateId);
+    this.updateTask(taskId, {
+      template_id: template.id,
+      max_rejects: template.max_rejects,
+      reject_limit_prompt: template.reject_limit_prompt,
+      archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
+      archive_workspace_on_workflow_complete: template.archive_workspace_on_workflow_complete,
+      reuse_stage_agent: template.reuse_stage_agent,
+      updated_at: timestamp,
+    });
+    this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp);
+  }
+
+  requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {
+    const template = this.getWorkflowTemplate(id);
+    if (!template) {
+      throw new HttpError(400, "bad_template", "流程模板不存在或已删除，请重新选择。", undefined,
+        "The workflow template does not exist or was deleted. Choose another template.");
+    }
+    const stages = this.listWorkflowStages(id);
+    if (!stages.length) {
+      throw new HttpError(400, "empty_template", "流程模板没有可用阶段。", undefined, "The workflow template has no available stages.");
+    }
+    return { template, stages };
   }
 
   private insertTaskStageSnapshot(
@@ -1896,7 +2339,7 @@ export class DeskStore {
     const ids = this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp, delivered, input.previousAgentStages);
     const updateLink = this.db.prepare("UPDATE task_links SET unlock_stage_id = ? WHERE id = ? AND source_task_id = ?");
     for (const { linkId, templateStageId } of input.unlockStages) updateLink.run(ids.get(templateStageId), linkId, taskId);
-    this.db.prepare(`UPDATE tasks SET current_stage_id = ?, current_run_id = NULL, max_rejects = ?, reject_limit_prompt = ?,
+    this.db.prepare(`UPDATE tasks SET current_stage_id = ?, current_run_id = NULL, pending_stage_rejection_json = NULL, max_rejects = ?, reject_limit_prompt = ?,
       archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?, updated_at = ? WHERE id = ?`)
       .run(input.currentTemplateStageId === null ? null : ids.get(input.currentTemplateStageId), template.max_rejects, template.reject_limit_prompt,
         template.archive_agent_on_stage_deliver, template.archive_workspace_on_workflow_complete, template.reuse_stage_agent, timestamp, taskId);
@@ -1907,20 +2350,29 @@ export class DeskStore {
   }
 
   latestStageAgent(run: StageRunRow): { candidate: StageRunRow; stageIds: string[] } | null {
+    return this.boundStageAgent(run.task_id, run.task_stage_id, run.id);
+  }
+
+  latestBoundStageAgent(taskId: string, stageId: string): StageRunRow | null {
+    return this.boundStageAgent(taskId, stageId)?.candidate ?? null;
+  }
+
+  private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {
     // Follow only links recorded by migration's one-to-one mapping. Same names or reused positions are not identities.
     const stageIds: string[] = [];
-    let id: string | null = run.task_stage_id;
+    let id: string | null = stageId;
     while (id && !stageIds.includes(id)) {
       const stage = this.getTaskStage(id);
-      if (!stage || stage.task_id !== run.task_id || stage.kind !== "agent") break;
+      if (!stage || stage.task_id !== taskId || stage.kind !== "agent") break;
       stageIds.push(id);
       id = stage.previous_agent_stage_id;
     }
     if (!stageIds.length) return null;
     const candidate = this.db.prepare(`SELECT * FROM stage_runs WHERE task_id = ?
       AND task_stage_id IN (${stageIds.map(() => "?").join(", ")}) AND kind = 'agent' AND paseo_agent_id <> ''
-      AND rowid < (SELECT rowid FROM stage_runs WHERE id = ?) ORDER BY started_at DESC, rowid DESC LIMIT 1`)
-      .get(run.task_id, ...stageIds, run.id) as StageRunRow | undefined;
+      ${beforeRunId === undefined ? "" : "AND rowid < (SELECT rowid FROM stage_runs WHERE id = ?)"}
+      ORDER BY started_at DESC, rowid DESC LIMIT 1`)
+      .get(taskId, ...stageIds, ...(beforeRunId === undefined ? [] : [beforeRunId])) as StageRunRow | undefined;
     return candidate ? { candidate, stageIds } : null;
   }
 
@@ -1938,9 +2390,9 @@ export class DeskStore {
       .prepare(
         `INSERT INTO stage_runs(
           id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
-          paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, cwd, wake_at,
+          paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, rejection_json, cwd, wake_at,
           delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1960,6 +2412,7 @@ export class DeskStore {
         row.spawn_nonce,
         row.unreconciled_nonce,
         row.pending_switch_json,
+        row.rejection_json ?? null,
         row.cwd,
         row.wake_at,
         row.delivery_summary,
@@ -2021,16 +2474,64 @@ export class DeskStore {
     return this.db.prepare("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC").all(taskId) as CommentRow[];
   }
 
+  taskHistoryCounts(taskId: string): { commentsTotal: number; runsTotal: number } {
+    return this.db.prepare(`SELECT
+      (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
+      (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
+  }
+
   getComment(id: string): CommentRow | null {
     return (this.db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
   }
 
-  insertComment(row: CommentRow): void {
+  getCommentBySubmission(taskId: string, submissionId: string): CommentRow | null {
+    return (this.db.prepare("SELECT * FROM comments WHERE task_id = ? AND notify_submission_id = ?")
+      .get(taskId, submissionId) as CommentRow | undefined) ?? null;
+  }
+
+  setCommentNotifications(id: string, notifications: CommentNotification[]): void {
+    this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), id);
+  }
+
+  recordCommentTurnDispatch(run: StageRunRow, messageId: string): void {
+    this.db.prepare(`INSERT INTO comment_turn_dispatches (run_id, connection_id, endpoint_generation, agent_id, message_id)
+      VALUES (?, ?, ?, ?, ?)`).run(run.id, run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_agent_id, messageId);
+  }
+
+  removeCommentTurnDispatch(runId: string, messageId: string): void {
+    this.db.prepare("DELETE FROM comment_turn_dispatches WHERE run_id = ? AND message_id = ?").run(runId, messageId);
+  }
+
+  hasCommentTurnDispatch(run: StageRunRow, messageId?: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM comment_turn_dispatches
+      WHERE run_id = ? AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
+      ${messageId === undefined ? "" : "AND message_id = ?"} LIMIT 1`)
+      .get(run.id, run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_agent_id, ...(messageId === undefined ? [] : [messageId])));
+  }
+
+  settleInterruptedCommentNotifications(): void {
+    // Nothing resumes these requests. A crash before dispatch is not an unknown delivery.
+    this.transaction(() => {
+      this.db.exec(`UPDATE comments SET notification_json = json_array(json(notification_json))
+        WHERE json_type(notification_json) = 'object'`);
+      this.db.exec(`UPDATE comments SET notification_json = (
+        SELECT json_group_array(json(CASE WHEN json_extract(receipt.value, '$.status') = 'pending' THEN
+          json_remove(json_set(receipt.value,
+            '$.status', CASE json_extract(receipt.value, '$.phase') WHEN 'sending' THEN 'unknown' ELSE 'skipped' END,
+            '$.reason', CASE json_extract(receipt.value, '$.phase') WHEN 'sending' THEN 'unconfirmed' ELSE 'inspection_failed' END), '$.phase')
+          ELSE receipt.value END) ORDER BY receipt.key)
+        FROM json_each(comments.notification_json) AS receipt
+      ) WHERE EXISTS (SELECT 1 FROM json_each(comments.notification_json) WHERE json_extract(value, '$.status') = 'pending')`);
+    });
+  }
+
+  insertComment(row: CommentRow, notifySubmissionId?: string): void {
     this.db
       .prepare(
-        "INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id, mentions_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at);
+      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at, row.notification_json ?? null, notifySubmissionId ?? null, row.mentions_json ?? null);
   }
 
   deleteComment(id: string): void {
@@ -2040,7 +2541,9 @@ export class DeskStore {
   updateTaskComment(taskId: string, commentId: string, body: string, activity: ActivityRow): CommentRow | null {
     let saved: CommentRow | null = null;
     const tx = this.db.transaction(() => {
-      const info = this.db.prepare("UPDATE comments SET body = ? WHERE id = ? AND task_id = ?").run(body, commentId, taskId);
+      // The edit form carries only prose, so an edited body no longer has authoritative mention positions.
+      const info = this.db.prepare("UPDATE comments SET mentions_json = CASE WHEN body = ? THEN mentions_json ELSE NULL END, body = ? WHERE id = ? AND task_id = ?")
+        .run(body, body, commentId, taskId);
       if (info.changes !== 1) return;
       this.insertActivity(activity);
       saved = this.getComment(commentId);
@@ -2049,8 +2552,13 @@ export class DeskStore {
     return saved;
   }
 
-  listAttachments(taskId: string): AttachmentRow[] {
-    return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC").all(taskId) as AttachmentRow[];
+  listAttachments(taskId: string, limit = -1): AttachmentRow[] {
+    return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC LIMIT ?").all(taskId, limit) as AttachmentRow[];
+  }
+
+  countAttachments(taskId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS count FROM attachments WHERE task_id = ?").get(taskId) as { count: number };
+    return row.count;
   }
 
   getAttachment(id: string): AttachmentRow | null {
@@ -2235,6 +2743,7 @@ export class DeskStore {
         | "spawn_nonce"
         | "unreconciled_nonce"
         | "pending_switch_json"
+        | "handoff_json"
         | "reuse_dispatch_json"
         | "reuse_baseline_json"
         | "agent_token_id"
@@ -2249,8 +2758,13 @@ export class DeskStore {
         | "paseo_runtime_collected"
         | "paseo_unreachable_at"
         | "paseo_unreachable_reason"
+        | "started_at"
         | "finished_at"
         | "auto_reject_parked"
+        | "usage_json"
+        | "timeout_escalated_at"
+        | "timeout_snoozed_until"
+        | "timeout_escalation_count"
       >
     > & { updated_at: string },
   ): void {
@@ -2259,6 +2773,13 @@ export class DeskStore {
     const next = { ...current, ...patch };
     if (next.status !== "starting" || next.unreconciled_nonce !== next.spawn_nonce) next.unreconciled_nonce = null;
     if (next.status !== "starting") next.reuse_dispatch_json = null;
+    if (next.status !== "running" || next.auto_reject_parked === 1) {
+      next.timeout_escalated_at = null;
+    }
+    // A replacement or resumed Agent can continue under the same run ID and deferral.
+    if (next.auto_reject_parked === 1 || next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
+      next.timeout_snoozed_until = null;
+    }
     if (next.status !== "starting" && next.status !== "running") {
       next.paseo_unreachable_at = null;
       next.paseo_unreachable_reason = null;
@@ -2266,9 +2787,10 @@ export class DeskStore {
     this.db
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
-         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
-         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ? WHERE id = ?`,
+         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
+         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
+         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
+         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -2280,6 +2802,7 @@ export class DeskStore {
         next.spawn_nonce,
         next.unreconciled_nonce,
         next.pending_switch_json,
+        next.handoff_json ?? null,
         next.reuse_dispatch_json ?? null,
         next.reuse_baseline_json ?? null,
         next.agent_token_id ?? null,
@@ -2291,6 +2814,7 @@ export class DeskStore {
         next.delivered_by,
         next.last_message,
         next.error,
+        next.started_at,
         next.finished_at,
         next.updated_at,
         next.auto_reject_parked,
@@ -2302,6 +2826,10 @@ export class DeskStore {
         next.workspace_restore_suggested ?? 0,
         next.paseo_session_failure ?? null,
         current.paseo_agent_id === next.paseo_agent_id ? next.paseo_runtime_collected ?? 0 : 0,
+        next.usage_json ?? null,
+        next.timeout_escalated_at ?? null,
+        next.timeout_snoozed_until ?? null,
+        next.timeout_escalation_count ?? 0,
         id,
       );
   }
@@ -2336,6 +2864,18 @@ export class DeskStore {
          ORDER BY wake_at ASC, id ASC`,
       )
       .all(nowIso) as StageRunRow[];
+  }
+
+  listStageTimeoutCandidates(nowIso: string): StageRunRow[] {
+    return this.db.prepare(`SELECT r.* FROM stage_runs r
+      JOIN tasks t ON t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
+      JOIN task_stages s ON s.id = r.task_stage_id AND s.kind = 'agent' AND s.archived_at IS NULL
+      WHERE r.kind = 'agent' AND r.status = 'running' AND t.workflow_state = 'running'
+        AND s.timeout_seconds IS NOT NULL AND r.paseo_unreachable_at IS NULL
+        AND r.auto_reject_parked = 0 AND r.timeout_escalated_at IS NULL
+        AND (r.timeout_snoozed_until IS NULL OR r.timeout_snoozed_until <= ?)
+        AND unixepoch(r.started_at) + s.timeout_seconds <= unixepoch(?)`)
+      .all(nowIso, nowIso) as StageRunRow[];
   }
 
   runningRunForAgent(agentId: string): StageRunRow | null {

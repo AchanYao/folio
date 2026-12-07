@@ -1,22 +1,25 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
-import { Feedback, notify } from "@/components/ui/feedback";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
-import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, Radio, Search, Server, X } from "lucide-react";
-import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Search, Server, X } from "lucide-react";
+import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, SessionDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
+import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText } from "@/lib/labels";
 import { pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { notifyStageTimeouts } from "@/lib/notifications";
+import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
 import { Agents } from "./views/agents";
-import { Board } from "./views/board";
+import { Board, type BoardStartResult } from "./views/board";
 import { TaskDetail } from "./views/detail";
 import { Events } from "./views/events";
 import { Login } from "./views/login";
@@ -26,6 +29,8 @@ import { Templates } from "./views/templates";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
 const onboardingStorageKey = "folio.onboarding.v1";
+const inboxHeadingHash = "#overview-inbox-heading";
+const sidebarStorageKey = "folio.sidebar-collapsed";
 type OnboardingResult = "completed" | "skipped";
 type CreateResult = { project: ProjectDto } | { taskId: string };
 
@@ -41,18 +46,63 @@ function taskListKey(query: string, projectId: string, status: string, onlyWaiti
   return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}`;
 }
 
+type StartHold = { task: TaskDto; minSeq: number };
+
+function mergeStartedTask(listed: TaskDto, started: TaskDto): TaskDto {
+  return {
+    ...listed,
+    ...started,
+    projectName: started.projectName || listed.projectName,
+    currentStageName: started.currentStageName ?? listed.currentStageName,
+    currentStageKind: started.currentStageKind ?? listed.currentStageKind,
+    currentStagePosition: started.currentStagePosition ?? listed.currentStagePosition,
+    stageCount: started.stageCount ?? listed.stageCount,
+    linkCount: started.linkCount ?? listed.linkCount,
+    waitingOn: started.waitingOn ?? (started.workflowState === "waiting_dependencies" ? listed.waitingOn : undefined),
+  };
+}
+
+function overlayStartHolds(incoming: TaskDto[], seq: number, holds: Map<string, StartHold>) {
+  const drop: string[] = [];
+  const seen = new Set(incoming.map((item) => item.id));
+  for (const [id, hold] of holds) {
+    if (!seen.has(id) && seq >= hold.minSeq) drop.push(id);
+  }
+  const tasks = incoming.map((item) => {
+    const hold = holds.get(item.id);
+    if (!hold || seq < hold.minSeq || item.updatedAt < hold.task.updatedAt) {
+      return hold ? mergeStartedTask(item, hold.task) : item;
+    }
+    drop.push(item.id);
+    return item;
+  });
+  return { tasks, drop };
+}
+
 export function App() {
-  return <LanguageProvider><SessionGate /></LanguageProvider>;
+  return <LanguageProvider><ThemeProvider><SessionGate /></ThemeProvider></LanguageProvider>;
 }
 
 function SessionGate() {
   const t = useTranslator();
   const [meta, setMeta] = useState<MetaDto | null>(null);
   const [bootError, setBootError] = useState(false);
-  const [session, setSession] = useState<{ id: number; name: string } | null>(null);
+  const [session, setSession] = useState<{ id: number; name: string; authRequired: boolean } | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionProbe, setSessionProbe] = useState(0);
   // This browser preference outlives the login session, even without storage.
   const [onboarding, setOnboarding] = useState(readOnboarding);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem(sidebarStorageKey) === "1"; }
+    catch { return false; }
+  });
   const generation = useRef(0);
+
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try { localStorage.setItem(sidebarStorageKey, next ? "1" : "0"); } catch { /* Keep this page usable. */ }
+  }
 
   function finishOnboarding(result: OnboardingResult) {
     if (onboarding) return;
@@ -78,44 +128,74 @@ function SessionGate() {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const signIn = useCallback((csrf: string, name: string) => {
+  const signIn = useCallback((csrf: string, name: string, authRequired = true) => {
     api.csrf = csrf;
-    setSession({ id: ++generation.current, name });
+    setSession({ id: ++generation.current, name, authRequired });
+    setCheckingSession(false);
   }, []);
 
-  const expire = useCallback(() => {
-    if (!session || generation.current !== session.id) return;
+  const recheckSession = useCallback(() => {
     generation.current += 1;
     api.csrf = null;
     setSession(null);
-  }, [session]);
+    setCheckingSession(true);
+    setSessionProbe((probe) => probe + 1);
+  }, []);
+
+  const expire = useCallback(() => {
+    if (session && generation.current === session.id) recheckSession();
+  }, [session, recheckSession]);
+
+  useLayoutEffect(() => {
+    api.onSessionExpired = session ? expire : null;
+    return () => { api.onSessionExpired = null; };
+  }, [session, expire]);
 
   useEffect(() => {
     let stop = false;
-    const initial = generation.current;
     api.request<MetaDto>("/api/meta").then((data) => {
       if (!stop) setMeta(data);
     }).catch(() => { if (!stop) setBootError(true); });
-    api.request<{ humanName: string; csrf: string }>("/api/auth/me").then((me) => {
-      if (!stop && generation.current === initial) signIn(me.csrf, me.humanName);
-    }).catch(() => {});
     return () => { stop = true; };
-  }, [signIn]);
+  }, []);
 
-  if (!meta) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
-  if (!session) return <Login meta={meta} onIn={signIn} />;
-  return <Desk key={session.id} meta={meta} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} />;
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const initial = generation.current;
+    const loadSession = () => api.request<SessionDto>("/api/auth/me", { signal });
+    // Let the first tab's Set-Cookie land before other tabs ask for a session.
+    const sessionRequest = navigator.locks
+      ? navigator.locks.request("folio.session-bootstrap", { signal }, loadSession)
+      : loadSession();
+    sessionRequest.then((me) => {
+      if (!signal.aborted && generation.current === initial) signIn(me.csrf, me.humanName, me.authRequired);
+    }).catch((error: unknown) => {
+      if (signal.aborted || generation.current !== initial) return;
+      if (!(error instanceof ApiError && error.status === 401)) setBootError(true);
+      setCheckingSession(false);
+    });
+    return () => controller.abort();
+  }, [sessionProbe, signIn]);
+
+  if (!meta || checkingSession || bootError) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
+  if (!session) return <Login meta={meta} onIn={signIn} onPassphraseCleared={recheckSession} />;
+  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
 }
 
-function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
+function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
   meta: MetaDto;
+  authRequired: boolean;
   humanName: string;
   onExpired: () => void;
   onboarding: OnboardingResult | null;
   onFinishOnboarding: (result: OnboardingResult) => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const navId = useId();
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
   const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
@@ -124,6 +204,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
   const [onlyWaiting, setOnlyWaiting] = useState(false);
+  const [onlyFinished, setOnlyFinished] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
   const [revision, setRevision] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -146,7 +227,8 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
-  const needsTemplates = creating !== null || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
+  const needsTemplates = creating !== null || (view === "board" && Boolean(taskId))
+    || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
@@ -158,6 +240,9 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const onboardingTrigger = useRef<HTMLButtonElement | null>(null);
   const returnFocusTaskRef = useRef<string | null>(null);
   const taskSeq = useRef(0);
+  const startHolds = useRef(new Map<string, StartHold>());
+  const startHoldDrops = useRef<string[]>([]);
+  const startingTasks = useRef(new Set<string>());
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
   const composing = useRef(false);
@@ -178,12 +263,18 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
 
-  function navigate(nextView: View, nextTaskId: string | null = null) {
+  function navigate(nextView: View, nextTaskId: string | null = null, hash = "") {
     const current = parsePagePath(window.location.pathname);
-    if (current.view === nextView && current.taskId === nextTaskId) return;
-    window.history.pushState(null, "", pagePath(nextView, nextTaskId));
+    if (current.view === nextView && current.taskId === nextTaskId && (!hash || window.location.hash === hash)) return;
+    window.history.pushState(null, "", `${pagePath(nextView, nextTaskId)}${hash}`);
     setRoute(parsePagePath(window.location.pathname));
   }
+
+  useEffect(() => {
+    if (route.view === "overview" && window.location.hash === inboxHeadingHash) {
+      contentRef.current?.querySelector<HTMLElement>(inboxHeadingHash)?.focus();
+    }
+  }, [route]);
 
   useEffect(() => {
     if (query.trim() === debouncedQuery.trim()) return;
@@ -210,7 +301,11 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
         if (stop || seq !== taskSeq.current) return;
         tasksKeyRef.current = key;
-        setTasks(taskData.tasks);
+        setTasks(() => {
+          const applied = overlayStartHolds(taskData.tasks, seq, startHolds.current);
+          startHoldDrops.current.push(...applied.drop);
+          return applied.tasks;
+        });
         setTasksFor(key);
         setTasksPhase("ready");
         setTasksError(null);
@@ -236,6 +331,11 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
       window.clearInterval(timer);
     };
   }, [humanName, onExpired, revision, debouncedQuery, projectId, status, onlyWaiting, taskReload, view, taskId]);
+
+  useEffect(() => {
+    if (startHoldDrops.current.length === 0) return;
+    for (const id of startHoldDrops.current.splice(0)) startHolds.current.delete(id);
+  }, [tasks]);
 
   useEffect(() => {
     if (!humanName) return;
@@ -303,6 +403,10 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   }, [searchOpen]);
 
   const inboxCount = inbox.length;
+  // Reuses the inbox poll; the seen key keeps reloads and other tabs quiet.
+  useEffect(() => {
+    void notifyStageTimeouts(inbox);
+  }, [inbox]);
   const liveCount = useMemo(() => connections.filter((item) => item.freshness === "live").length, [connections]);
   const searchQuery = query.trim();
   const searchReady = searchPhase === "ready" && searchFor.length > 0 && searchFor === searchQuery && searchFor === debouncedQuery.trim();
@@ -311,6 +415,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
   const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting);
   const boardTasks = taskListAligned ? tasks : [];
+  const visibleTasks = onlyFinished ? boardTasks.filter((item) => item.status === "done" || item.status === "closed") : boardTasks;
   const boardPhase = taskListAligned ? tasksPhase : "loading";
   const boardError = taskListAligned ? tasksError : null;
 
@@ -343,12 +448,14 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
   }
 
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     setStatus(next);
     navigate("board");
     contentRef.current?.scrollTo({ top: 0 });
@@ -366,9 +473,9 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     navigate("board");
   }
 
-  function showDoneHistory() {
+  function showFinishedHistory() {
     setMode("list");
-    setStatus("done");
+    setOnlyFinished(status !== "done" && status !== "closed");
     contentRef.current?.scrollTo({ top: 0 });
   }
 
@@ -382,6 +489,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     showOnBoard();
   }
 
@@ -389,6 +497,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     setProjectId("");
     setStatus("");
     setOnlyWaiting(false);
+    setOnlyFinished(false);
     openTask(id, trigger);
   }
 
@@ -434,18 +543,78 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
     }
   }
 
+  async function reloadBoardTasks() {
+    const seq = ++taskSeq.current;
+    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
+    const params = new URLSearchParams();
+    if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+    if (projectId) params.set("projectId", projectId);
+    if (status) params.set("status", status);
+    if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
+    const taskData = await api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`);
+    if (seq !== taskSeq.current) return;
+    tasksKeyRef.current = key;
+    setTasks(() => {
+      const applied = overlayStartHolds(taskData.tasks, seq, startHolds.current);
+      startHoldDrops.current.push(...applied.drop);
+      return applied.tasks;
+    });
+    setTasksFor(key);
+    setTasksPhase("ready");
+    setTasksError(null);
+  }
+
+  async function startTaskFromBoard(taskId: string): Promise<BoardStartResult> {
+    if (startingTasks.current.has(taskId)) return { ok: false, status: 0, code: "duplicate", message: message("boardStartStarting") };
+    startingTasks.current.add(taskId);
+    try {
+      const started = await api.request<{ task: TaskDto }>(`/api/tasks/${taskId}/start`, { method: "POST", body: "{}" });
+      const task = started.task;
+      taskSeq.current += 1;
+      startHolds.current.set(task.id, { task, minSeq: taskSeq.current + 1 });
+      setTasks((current) => current.map((item) => item.id === task.id ? mergeStartedTask(item, task) : item));
+      setRevision((value) => value + 1);
+      return { ok: true, task };
+    } catch (err) {
+      if (!(err instanceof ApiError)) return { ok: false, status: 0, code: "network", message: errorText(err) };
+      if (err.status === 401) return { ok: false, status: err.status, code: err.code, message: err.displayText };
+      let refreshFailed = false;
+      if (err.status === 404 || err.status === 409) {
+        try {
+          taskSeq.current += 1;
+          await reloadBoardTasks();
+        } catch (refreshErr) {
+          if (refreshErr instanceof ApiError && refreshErr.status === 401) {
+            return { ok: false, status: refreshErr.status, code: refreshErr.code, message: refreshErr.displayText };
+          }
+          refreshFailed = true;
+        }
+      }
+      return { ok: false, status: err.status, code: err.code, message: err.displayText, refreshFailed };
+    } finally {
+      startingTasks.current.delete(taskId);
+    }
+  }
+
   const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
+  const sidebarAction = t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar");
+  const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
 
   return (
     <div className="app-root">
       {meta.demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
-      <div className={meta.demo ? "shell with-banner" : "shell"}>
+      <div className={meta.demo ? "shell with-banner" : "shell"} data-sidebar-collapsed={sidebarCollapsed}>
         <aside className="rail">
           <div className="brand">
-            <h1>Folio</h1>
+            <div className="brand-row">
+              <button type="button" className="sidebar-toggle" aria-label={sidebarAction} title={sidebarAction} aria-expanded={!sidebarCollapsed} aria-controls={navId} onClick={onToggleSidebar}>
+                <SidebarIcon size={16} aria-hidden="true" />
+              </button>
+              <h1>Folio</h1>
+            </div>
             <p>{t("keepYourTasksWorkflowsAnd")}</p>
           </div>
-          <nav className="nav" aria-label={t("mainNavigation")}>
+          <nav id={navId} className="nav" aria-label={t("mainNavigation")}>
             <p className="rail-heading">{t("work")}</p>
             <NavButton current={view === "overview"} icon={<Inbox size={16} aria-hidden="true" />} label={t("overview")} count={inboxCount || undefined} onClick={() => go("overview")} />
             <NavButton current={view === "board"} icon={<ListTodo size={16} aria-hidden="true" />} label={t("tasks")} onClick={showOnBoard} />
@@ -456,30 +625,32 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
         <section className="main">
           <header className="topbar">
             <div className="search-wrap">
-              <Search className="search-icon" size={14} aria-hidden="true" />
-              <input
-                ref={searchRef}
-                className="search"
-                role="combobox"
-                aria-label={t("searchTasks")}
-                aria-expanded={searchPanel}
-                aria-controls="global-search-results"
-                aria-autocomplete="list"
-                aria-activedescendant={searchPanel && searchShown[searchActive] ? `search-opt-${searchShown[searchActive].id}` : undefined}
-                placeholder={t("searchPlaceholder")}
-                autoComplete="off"
-                value={query}
-                onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
-                onFocus={() => setSearchOpen(true)}
-                onCompositionStart={() => { composing.current = true; }}
-                onCompositionEnd={() => { requestAnimationFrame(() => { composing.current = false; }); }}
-                onKeyDown={onSearchKey}
-              />
-              {query ? (
-                <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
-                  <X size={14} aria-hidden="true" />
-                </button>
-              ) : <kbd className="search-kbd">/</kbd>}
+              <div className="search-field">
+                <Search className="search-icon" size={14} aria-hidden="true" />
+                <input
+                  ref={searchRef}
+                  className="search"
+                  role="combobox"
+                  aria-label={t("searchTasks")}
+                  aria-expanded={searchPanel}
+                  aria-controls="global-search-results"
+                  aria-autocomplete="list"
+                  aria-activedescendant={searchPanel && searchShown[searchActive] ? `search-opt-${searchShown[searchActive].id}` : undefined}
+                  placeholder={t("searchPlaceholder")}
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
+                  onFocus={() => setSearchOpen(true)}
+                  onCompositionStart={() => { composing.current = true; }}
+                  onCompositionEnd={() => { requestAnimationFrame(() => { composing.current = false; }); }}
+                  onKeyDown={onSearchKey}
+                />
+                {query ? (
+                  <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { clearQuery(); searchRef.current?.focus(); }}>
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                ) : <kbd className="search-kbd">/</kbd>}
+              </div>
               {searchPanel ? (
                 <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
                   <p className="visually-hidden" aria-live="polite">{searchReady ? t("matches", searchHits.length) : t("searching")}</p>
@@ -504,7 +675,7 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                       onClick={() => openSearchHit(task.id, searchRef.current)}
                     >
                       <span className="row-title">{task.title}</span>
-                      <span className="tiny">{task.projectName} · {task.ownerName}</span>
+                      <span className="tiny">{task.projectName}</span>
                     </button>
                   ))}
                   <button type="button" className="search-foot" onClick={showSearchOnBoard}>{t("viewOnTaskBoard", searchReady ? t("boardSearchResultCount", searchHits.length) : "")}</button>
@@ -512,12 +683,20 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
               ) : null}
             </div>
             <LanguageSelect />
+            <ThemeToggle />
+            <Button asChild variant="outline" className="github-link">
+              <a href={FOLIO_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label={t("starOnGitHub")} title={t("starOnGitHub")}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 .297a12 12 0 0 0-3.793 23.388c.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.043-1.61-4.043-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.729.083-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.81 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.3-5.466-1.334-5.466-5.931 0-1.31.468-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.52 11.52 0 0 1 6.006 0c2.292-1.552 3.3-1.23 3.3-1.23.654 1.652.242 2.873.118 3.176.77.84 1.235 1.912 1.235 3.221 0 4.609-2.806 5.628-5.479 5.921.43.372.814 1.102.814 2.222 0 1.606-.015 2.899-.015 3.293 0 .322.216.694.825.576A12 12 0 0 0 12 .297Z" />
+                </svg>
+              </a>
+            </Button>
             <div className="topbar-actions">
               <Button type="button" variant="outline" onClick={() => setCreating("project")}>{t("newProject")}</Button>
               <Button type="button" onClick={() => setCreating("task")} disabled={projects.length === 0}>{t("newTask")}</Button>
-              <Button type="button" variant="ghost" onClick={() => {
+              {authRequired ? <Button type="button" variant="ghost" onClick={() => {
                 void api.request("/api/auth/logout", { method: "POST" }).then(onExpired, onExpired);
-            }}><LogOut size={16} aria-hidden="true" />{t("signOut")}</Button>
+              }}><LogOut size={16} aria-hidden="true" />{t("signOut")}</Button> : null}
             </div>
           </header>
           <div className="content" ref={contentRef}>
@@ -555,6 +734,8 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
                 taskId={taskId}
                 projects={projects}
                 connections={connections}
+                templates={templates}
+                templateResource={templateResource}
                 revision={revision}
                 onChanged={() => setRevision((value) => value + 1)}
                 onClose={closeTask}
@@ -563,32 +744,40 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
             ) : null}
             {view === "board" && !taskId ? (
               <Board
-                tasks={boardTasks}
+                tasks={visibleTasks}
                 projects={projects}
                 projectId={projectId}
                 status={status}
                 onlyWaiting={onlyWaiting}
+                onlyFinished={onlyFinished}
+                inboxCount={inboxCount}
                 query={query}
                 mode={mode}
                 activeId={taskId}
                 phase={boardPhase}
                 error={boardError}
                 onProject={setProjectId}
-                onStatus={setStatus}
+                onStatus={(next) => { setStatus(next); setOnlyFinished(false); }}
                 onOnlyWaiting={setOnlyWaiting}
+                onOnlyFinished={setOnlyFinished}
+                onOpenInbox={() => { navigate("overview", null, inboxHeadingHash); setSearchOpen(false); }}
                 onMode={setMode}
-                onDoneHistory={showDoneHistory}
+                onFinishedHistory={showFinishedHistory}
                 onOpen={openTask}
                 onClearQuery={clearQuery}
                 onClearFilters={clearFilters}
                 onRetry={() => setTaskReload((value) => value + 1)}
+                onStartTask={startTaskFromBoard}
               />
             ) : null}
             {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
             {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
-              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={() => setRevision((value) => value + 1)} /> : null}
+              {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
+                if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
+                setRevision((value) => value + 1);
+              }} /> : null}
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
-              {view === "schedules" ? <Schedules connections={connections} /> : null}
+              {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={openTask} /> : null}
             </ChineseManagementBody> : null}
           </div>
         </section>
@@ -603,7 +792,6 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
         templates={templates}
         templateResource={templateResource}
         connections={connections}
-        humanName={humanName}
         onClose={() => setCreating(null)}
         onCloseAutoFocus={(event) => {
           const trigger = onboardingTrigger.current;
@@ -631,16 +819,9 @@ function Desk({ meta, humanName, onExpired, onboarding, onFinishOnboarding }: {
   );
 }
 
-function ResourceError({ label, resource }: { label: string; resource: { error: DisplayText | null; retry: () => void } }) {
-  const language = useLanguage();
-  const t = useTranslator();
-  if (!resource.error) return null;
-  return <p className="note bad" role="status">{t("resourceLoadFailed", label, display(resource.error, language))}<button type="button" className="linkish" onClick={resource.retry}>{t("retry")}</button></p>;
-}
-
 function NavButton({ current, icon, label, short = label, count, onClick }: { current: boolean; icon: ReactNode; label: string; short?: string; count?: number; onClick: () => void }) {
   return (
-    <button type="button" className="nav-btn" aria-label={label} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button type="button" className="nav-btn" aria-label={label} title={label} aria-current={current ? "page" : undefined} onClick={onClick}>
       <span className="nav-label">{icon}<span className="nav-full">{label}</span><span className="nav-short">{short}</span></span>
       {count ? <span className="count">{count}</span> : null}
     </button>
@@ -653,7 +834,6 @@ function CreateDialog({
   templates,
   templateResource,
   connections,
-  humanName,
   onClose,
   onCloseAutoFocus,
   onRefresh,
@@ -665,7 +845,6 @@ function CreateDialog({
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
-  humanName: string;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onRefresh: () => void;
@@ -679,7 +858,7 @@ function CreateDialog({
   const [templateId, setTemplateId] = useState("");
   const [startNow, setStartNow] = useState(false);
   const startHintId = useId();
-  const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdTask, setCreatedTask] = useState<Pick<TaskDto, "id" | "templateId"> | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [projectConnection, setProjectConnection] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -723,9 +902,9 @@ function CreateDialog({
     opened.current = "task";
     const first = projects[0]?.id ?? "";
     setProjectChoice(first);
-    setTemplateId(projects.find((item) => item.id === first)?.defaultTemplateId ?? "");
+    setTemplateId("");
     setStartNow(false);
-    setCreatedId(null);
+    setCreatedTask(null);
     setError(null);
     setSubmitting(false);
   }, [kind, projects]);
@@ -755,9 +934,15 @@ function CreateDialog({
         onCreated({ project });
         return;
       }
-      if (createdId) {
-        await api.request(`/api/tasks/${createdId}/start`, { method: "POST", body: "{}" });
-        onCreated({ taskId: createdId });
+      const startBody = JSON.stringify(templateId ? { templateId } : {});
+      if (createdTask) {
+        const path = `/api/tasks/${createdTask.id}`;
+        if (!templateId && createdTask.templateId) {
+          await api.request(path, { method: "PATCH", body: JSON.stringify({ templateId: null }) });
+          setCreatedTask({ id: createdTask.id, templateId: null });
+        }
+        await api.request(`${path}/start`, { method: "POST", body: startBody });
+        onCreated({ taskId: createdTask.id });
         return;
       }
       const created = await api.request<{ task: TaskDto }>("/api/tasks", {
@@ -769,16 +954,14 @@ function CreateDialog({
           description: form.get("description"),
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
-          reviewerName: form.get("reviewerName") || humanName,
-          ownerName: form.get("ownerName") || humanName,
         }),
       });
       if (created.task.id) onTaskSaved();
-      if (startNow && templateId) {
+      if (startNow && (templateId || chosen?.defaultTemplateId)) {
         try {
-          await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: "{}" });
+          await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: startBody });
         } catch (err) {
-          setCreatedId(created.task.id);
+          setCreatedTask({ id: created.task.id, templateId: created.task.templateId });
           onRefresh();
           setError(wrapMessage("taskCreatedWithoutStarting", errorText(err)));
           return;
@@ -793,9 +976,11 @@ function CreateDialog({
   }
 
   const chosen = projects.find((item) => item.id === projectChoice);
+  const templateList = templates ?? [];
+  const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
+  const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
-      <div className="dialog-language"><LanguageSelect /></div>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />
@@ -806,7 +991,7 @@ function CreateDialog({
             <Field label={t("defaultTemplate")}>
               <select name="defaultTemplateId" defaultValue="">
                 <option value="">{t("none")}</option>
-                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
             <Field label={t("defaultPaseoConnection")}>
@@ -839,37 +1024,38 @@ function CreateDialog({
         ) : (
           <>
             <Field label={t("project")}>
-              <select value={projectChoice} onChange={(event) => {
+              <select aria-label={t("project")} value={projectChoice} disabled={Boolean(createdTask)} onChange={(event) => {
                 const next = event.target.value;
                 setProjectChoice(next);
-                setTemplateId(projects.find((item) => item.id === next)?.defaultTemplateId ?? "");
+                setTemplateId("");
               }}>
                 {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
               </select>
             </Field>
             <Field label={t("workflowTemplate")}>
-              <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-                <option value="">{t("noWorkflowTemplate")}</option>
-                {templateId && !templates.some((item) => item.id === templateId) ? (
-                  <option value={templateId}>{templateResource.loaded ? t("theProjectSDefaultTemplate") : t("loadingTheProjectSDefault")}</option>
-                ) : null}
-                {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
+              <select aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+                <option value="">{chosen?.defaultTemplateId
+                  ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
+                  : t("noTemplatePreference")}</option>
+                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow} disabled={!templateId} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <label className="tiny"><input type="checkbox" checked={startNow && canStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
+            {!startNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
-            <Field label={t("nextStep")}><input name="nextAction" /></Field>
-            <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
-            <Field label={t("reviewer")}><input name="reviewerName" defaultValue={humanName} /></Field>
-            <Field label={t("owner")}><input name="ownerName" defaultValue={humanName} maxLength={40} /></Field>
+            <details className="stage-advanced">
+              <summary>{t("advancedSettings")}</summary>
+              <Field label={t("nextStep")}><input name="nextAction" /></Field>
+              <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
+            </details>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
-          <Button type="submit" disabled={submitting}>{createdId ? t("retryStartingWorkflow") : t("save")}</Button>
-          {createdId ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdId })}>{t("openTask")}</Button> : null}
+          <Button type="submit" disabled={submitting}>{createdTask ? t("retryStartingWorkflow") : t("save")}</Button>
+          {createdTask ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdTask.id })}>{t("openTask")}</Button> : null}
         </div>
       </form>
     </Dialog>

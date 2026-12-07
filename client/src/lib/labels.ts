@@ -17,10 +17,10 @@ const workflow: Record<WorkflowState, MessageKey> = {
 };
 
 const task: Record<TaskStatus, MessageKey> = {
-  backlog: "backlog", ready: "ready", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
+  backlog: "backlog", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
 };
 const hints: Record<TaskStatus, MessageKey> = {
-  backlog: "backlogHint", ready: "readyHint", in_progress: "inProgressHint", blocked: "blockedHint",
+  backlog: "backlogHint", in_progress: "inProgressHint", blocked: "blockedHint",
   awaiting_review: "awaitingAcceptanceHint", done: "doneHint", closed: "closedHint",
 };
 const stageKind: Record<StageKind, MessageKey> = { agent: "agent", human_only: "humanOnly", delay: "timedWait" };
@@ -39,7 +39,7 @@ const dispatch: Record<DispatchState, MessageKey> = {
 const inbox: Record<InboxItemDto["reason"], MessageKey> = {
   paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
   workflow_failed: "workflowFailed", awaiting_review: "awaitingAcceptance", blocked: "blocked", needs_check: "needsConfirmation",
-  upstream_closed: "upstreamClosed",
+  upstream_closed: "upstreamClosed", stage_timeout: "stageTimeoutBadge",
 };
 
 export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);
@@ -55,7 +55,7 @@ export const STAGE_KIND_LABEL: Record<StageKind, string> = {
 };
 export const PASEO_UNREACHABLE_BANNER = translate("zh-CN", "paseoUnreachableBanner");
 
-export function inboxBadge(item: InboxItemDto, language: Language = "zh-CN"): string {
+export function inboxBadge(item: Pick<InboxItemDto, "reason" | "stageKind">, language: Language = "zh-CN"): string {
   return translate(language, item.reason === "awaiting_review" && item.stageKind === "human_only" ? "needsHumanReview" : inbox[item.reason]);
 }
 

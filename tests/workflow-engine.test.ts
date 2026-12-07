@@ -1,11 +1,11 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -78,9 +78,7 @@ describe("workflow engine", () => {
     expect(started.status).toBe(200);
     expect(session.creates).toHaveLength(1);
     const first = session.creates[0]?.options;
-    expect(first?.prompt).toContain("请写清口径");
-    expect(first?.prompt).toContain("附件：notes.txt");
-    expect(first?.prompt).toContain("文档任务");
+    expect(first?.prompt).not.toMatch(/请写清口径|notes\.txt|文档任务/);
     expect(first?.env).toMatchObject({
       FOLIO_BASE_URL: "http://folio.test",
       FOLIO_TASK_ID: taskId,
@@ -101,6 +99,7 @@ describe("workflow engine", () => {
       "get_linked_task",
       "add_comment",
       "add_artifact",
+      "add_evidence",
       "deliver_stage",
     ]);
     expect(first?.worktree).toBeUndefined();
@@ -108,10 +107,13 @@ describe("workflow engine", () => {
     let detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "需求澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
     expect(session.creates).toHaveLength(2);
-    expect(session.creates[1]?.options.prompt).toContain("<summary>澄清完成</summary>");
-    expect(session.creates[1]?.options.prompt).toContain("请写清口径");
-    expect(session.creates[1]?.options.prompt).toContain("附件：notes.txt");
-    expect(session.creates[1]?.options.prompt).toContain("文档任务");
+    const nextOptions = session.creates[1]!.options;
+    expect(nextOptions.prompt).not.toMatch(/澄清完成|请写清口径|notes\.txt|文档任务/);
+    const nextContext = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, { headers: { authorization: `Bearer ${nextOptions.env!.FOLIO_TOKEN}` } });
+    expect(await nextContext.json()).toMatchObject({
+      currentStage: { name: "开发实现" }, historySummary: { runsTotal: 2, commentsTotal: 1 },
+      attachments: [{ filename: "notes.txt" }], links: [{ peer: { title: "文档任务" } }],
+    });
 
     detail = await load(desk, auth, taskId);
     const dev = detail.runs.find((run) => run.status === "running");
@@ -129,7 +131,8 @@ describe("workflow engine", () => {
     });
     expect(rejected.status).toBe(200);
     expect(session.creates).toHaveLength(3);
-    expect(session.creates[2]?.options.prompt).toContain("口径不对");
+    const redo = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, { headers: { authorization: `Bearer ${session.creates[2]!.options.env!.FOLIO_TOKEN}` } });
+    expect(await redo.json()).toMatchObject({ rejection: { reason: "口径不对", actorType: "human" } });
 
     detail = await load(desk, auth, taskId);
     const rerun = detail.runs.find((run) => run.status === "running");
@@ -192,16 +195,20 @@ describe("workflow engine", () => {
     expect(inbox.items.some((item) => item.taskId === taskId && item.reason === "awaiting_delivery" && item.detail === "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。")).toBe(true);
   });
 
-  it("switches to the next model in place after a 429 from the same provider", async () => {
+  it.each(["写到一半", "Authorization: passed; permission checks complete."])("switches in place after a same-provider 429 without rewriting %s", async (lastMessage) => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await bootFlow(session);
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7", "omp/cursor/grok-4.7"]);
-    session.releaseWait({ status: "error", error: "HTTP 429 rate limit", lastMessage: "写到一半" });
+    session.releaseWait({ status: "error", error: "HTTP 429 rate limit 配额 Bearer desk_fixture_quota", lastMessage: `${lastMessage}\nfolio_run_fixture_output` });
     await until(() => session.switches.length === 1);
     expect(session.switches[0]?.options.provider).toBe("omp/cursor/grok-4.7");
-    expect(session.sends.some((send) => send.text.includes("429") || send.text.includes("配额"))).toBe(true);
+    const text = session.sends[0]?.text;
+    expect(text).toContain("quota or rate limits: HTTP 429 rate limit 配额 Bearer [REDACTED]");
+    expect(text).toContain(`Output before the interruption:\n${lastMessage}\n[REDACTED]`);
+    expect(text).toMatch(/Resume from where you left off.*complete this stage and call deliver_stage/);
+    expect(text).not.toMatch(/fixture_quota|fixture_output/);
     expect(session.creates).toHaveLength(1);
     const detail = await load(desk, auth, taskId);
     expect(detail.runs[0]?.fallbackHistory[0]?.mode).toBe("in_place");
@@ -224,6 +231,34 @@ describe("workflow engine", () => {
     expect(detail.runs[0]?.fallbackHistory[0]?.mode).toBe("respawn");
     expect(session.creates[1]?.options.idempotencyKey).toBe(`${detail.runs[0]?.id}:${session.creates[1]?.options.labels?.["folio.spawn_nonce"]}`);
     expect(session.creates[0]?.options.env?.FOLIO_TOKEN).not.toBe(session.creates[1]?.options.env?.FOLIO_TOKEN);
+    const replacement = session.creates[1]!.options;
+    expect(replacement.prompt).not.toMatch(/quota exceeded|中断/);
+    const context = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, { headers: { authorization: `Bearer ${replacement.env!.FOLIO_TOKEN}` } });
+    expect(await context.json()).toMatchObject({ handoff: { fromProvider: "omp/viate/grok-4.7", toProvider: "omp/cursor/grok-4.7", reason: "quota exceeded", lastMessage: "中断" } });
+  });
+
+  it.each([false, true])("keeps session usage correctly through failover (respawn: %s)", async (respawn) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    session.failSwitch = respawn;
+    const desk = await bootFlow(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7", "omp/cursor/grok-4.7"]);
+    const reported = (inputTokens: number, used: number, totalCostUsd: number | null) => ({
+      inputTokens, cachedInputTokens: null, outputTokens: null, totalCostUsd, contextWindowUsedTokens: used, contextWindowMaxTokens: 100,
+    });
+    session.releaseWait({ status: "error", error: "quota exceeded", lastMessage: null, lastUsage: reported(50, 75, 0), usageUpdatedAt: "2026-12-01T10:00:00.000Z" });
+    await until(async () => (await load(desk, auth, taskId)).runs[0]?.candidateIndex === 1);
+    const currentAgentId = session.creates.at(-1)?.agentId;
+    session.agents = session.agents.map((agent) => agent.id === currentAgentId ? { ...agent,
+      updatedAt: "2026-12-01T11:00:00.000Z", lastUsage: reported(respawn ? 17 : 61, 20, respawn ? null : 0),
+    } : agent);
+    session.emitAgents();
+    const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+    expect(await response.json()).toMatchObject({
+      costSummary: { inputTokens: respawn ? 67 : 61, totalCostUsd: 0, outputTokens: null, contextWindow: { usedTokens: 20, ratio: 0.2 } },
+      runs: [{ usage: { inputTokens: respawn ? 67 : 61, totalCostUsd: 0 }, candidateIndex: 1 }],
+    });
   });
 
   it("respawns across providers, revokes the old run token, and does not switch in place", async () => {
@@ -356,9 +391,12 @@ describe("workflow engine", () => {
     await until(() => session.creates.some((item) => item.options.env?.FOLIO_TASK_ID === downstream));
     expect((await load(desk, auth, upstream)).task.status).not.toBe("done");
     expect((await load(desk, auth, upstream)).task.workflowState).toBe("waiting_human");
-    const prompt = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === downstream)?.options.prompt ?? "";
-    expect(prompt).toContain("审查通过");
-    expect(prompt).toContain("上游A");
+    const options = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === downstream)!.options;
+    expect(options.prompt).not.toMatch(/审查通过|上游A/);
+    const response = await desk.app.request(`http://localhost/api/agent/v1/tasks/${downstream}/linked/${upstream}`, {
+      headers: { authorization: `Bearer ${options.env!.FOLIO_TOKEN}` },
+    });
+    expect(await response.json()).toMatchObject({ task: { title: "上游A" }, runs: expect.arrayContaining([expect.objectContaining({ deliverySummary: "审查通过" })]) });
   });
 
   it("creates incoming blocks with upstream validation and filters the actual unmet dependencies", async () => {
@@ -498,7 +536,7 @@ async function bootFlow(session: FakeSession): Promise<OpenedDesk & { root: stri
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;
@@ -561,7 +599,9 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function startSingle(desk: OpenedDesk, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {

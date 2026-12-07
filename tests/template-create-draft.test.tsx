@@ -82,15 +82,73 @@ describe("template create draft", () => {
       await act(async () => button("编辑模板").click());
       expect(host.textContent).not.toContain("放弃草稿");
       await act(async () => button("删除模板").click());
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("待删除模板"));
+      expect(confirm).not.toHaveBeenCalled();
+      expect(dialog().textContent).toContain("待删除模板");
+      expect(dialog().textContent).toContain("没有项目、事件源或任务引用此模板");
       expect(deletes).toEqual([]);
-      confirm.mockReturnValue(true);
+      await act(async () => dialogButton("取消").click());
+      expect(dialogOrNull()).toBeNull();
+      expect(desk.store.getWorkflowTemplate(template!.id)).toBeTruthy();
       await act(async () => button("删除模板").click());
+      await act(async () => dialogButton("确认删除").click());
       expect(deletes).toEqual([`/api/templates/${template?.id}`]);
       expect(desk.store.listWorkflowTemplates()).not.toContainEqual(expect.objectContaining({ id: template?.id }));
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("previews references from the view and reports a failed preview without pretending there are none", async () => {
+    const desk = await boot();
+    opened.push(desk);
+    const auth = sessionFor(desk);
+    const changed = vi.fn();
+    const notices: unknown[] = [];
+    const hear = (event: Event) => notices.push((event as CustomEvent).detail);
+    window.addEventListener("folio:feedback", hear);
+    let failReferences = true;
+    globalThis.fetch = window.fetch = (input, init) => {
+      const path = String(input);
+      if (failReferences && path.includes("/references")) {
+        return Promise.resolve(new Response(JSON.stringify({ error: { message: "引用暂时读不到" } }), { status: 500, headers: { "content-type": "application/json" } }));
+      }
+      return forward(desk, auth, path, init?.method ?? "GET", init);
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createRoot(host);
+    await act(async () => view?.render(createElement(Templates, { connections: [], onChanged: changed })));
+    await act(async () => button("新建模板").click());
+    await act(async () => {
+      setControl("模板名称", "查看态模板");
+      setControl("阶段名称", "人工处理");
+      setControl("阶段类型", "human_only");
+    });
+    await act(async () => button("创建模板").click());
+    const template = desk.store.listWorkflowTemplates().find(({ name }) => name === "查看态模板");
+    expect(template).toBeDefined();
+    changed.mockClear();
+    const now = new Date().toISOString();
+    desk.store.insertProject({ id: "prj_view", name: "会被清空的项目", summary: "", default_template_id: template!.id, created_at: now, updated_at: now });
+    expect(host.textContent).toContain("删除模板");
+    await act(async () => button("删除模板").click());
+    expect(dialog().textContent).toContain("读取引用失败");
+    expect(dialog().textContent).not.toContain("没有项目、事件源或任务引用此模板");
+    expect(dialogButton("确认删除").disabled).toBe(true);
+    failReferences = false;
+    await act(async () => dialogButton("重试").click());
+    expect(dialog().textContent).toContain("会被清空的项目");
+    expect(dialog().textContent).toContain("将清空项目");
+    await act(async () => dialogButton("取消").click());
+    expect(desk.store.getWorkflowTemplate(template!.id)).toBeTruthy();
+    expect(changed).not.toHaveBeenCalled();
+    await act(async () => button("删除模板").click());
+    await act(async () => dialogButton("确认删除").click());
+    expect(desk.store.getWorkflowTemplate(template!.id)).toBeNull();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(JSON.stringify(notices)).toContain("模板已删除");
+    expect(host.textContent).not.toContain("查看态模板");
+    window.removeEventListener("folio:feedback", hear);
   });
 
   it("saves both archive policies independently and keeps them in a copied draft", async () => {
@@ -111,7 +169,7 @@ describe("template create draft", () => {
       return input;
     };
     const agent = () => checkbox("阶段交付后自动归档 Agent");
-    const workspace = () => checkbox("流程完成后自动归档 Workspace");
+    const workspace = () => checkbox("完成或关闭后自动归档 Workspace");
     const reuse = () => checkbox("优先复用同阶段 Agent");
     const hint = (input: HTMLInputElement) => document.getElementById(input.getAttribute("aria-describedby") ?? "");
     const hintText = (input: HTMLInputElement) => hint(input)?.textContent;
@@ -144,13 +202,12 @@ describe("template create draft", () => {
     expect(hintText(reuse())).toContain("已归档 Agent 不复用");
     await expectRuleLink(agent(), "workflow-templates.zh-CN.md", "auto-archive");
     await act(async () => { workspace().click(); });
-    expect(hintText(workspace())).toMatch(/完成后归档.*新建.*Workspace.*Agent.*终端.*移除 worktree.*不重试.*打回复用.*Paseo 恢复/);
-    expect(hintText(workspace())).not.toMatch(/核对|看不到/);
-    expect(hintText(workspace())).toMatch(/末段 Agent.*未确认归档.*跳过/);
+    expect(hintText(workspace())).toMatch(/正常完成或直接关闭.*专属 Workspace.*Agent.*终端.*移除受管 worktree.*不重试.*Paseo 恢复/);
+    expect(hintText(workspace())).toMatch(/仅正常完成.*末段 Agent.*归档未确认.*跳过/);
     await expectRuleLink(workspace(), "workflow-templates.zh-CN.md", "auto-archive");
     await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
     const enAgent = checkbox("Archive Agent after stage delivery");
-    const enWorkspace = checkbox("Archive Workspace on workflow completion");
+    const enWorkspace = checkbox("Archive Workspace on completion or closure");
     const enReuse = checkbox("Prefer reusing the stage Agent");
     expect(hintText(enAgent)).toMatch(/archives.*Agent.*delivery.*no retr/i);
     expect(hintText(enWorkspace)).toMatch(/removes.*worktree.*restore.*Paseo.*reuse/i);
@@ -176,7 +233,7 @@ describe("template create draft", () => {
     await act(async () => { button("创建模板").click(); });
     expect(host.textContent).toContain("阶段交付后自动归档 Agent");
     expect(host.textContent).toContain("优先复用同阶段 Agent");
-    expect(host.textContent).not.toContain("流程完成后自动归档 Workspace");
+    expect(host.textContent).not.toContain("完成或关闭后自动归档 Workspace");
     expect(desk.store.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 1 },
     ]);
@@ -184,7 +241,7 @@ describe("template create draft", () => {
     expect([agent().checked, workspace().checked]).toEqual([true, false]);
     await act(async () => { agent().click(); workspace().click(); });
     await act(async () => { button("保存模板").click(); });
-    expect(host.textContent).toContain("流程完成后自动归档 Workspace");
+    expect(host.textContent).toContain("完成或关闭后自动归档 Workspace");
     expect(desk.store.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
     ]);
@@ -384,7 +441,7 @@ describe("template create draft", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
-    const writes = calls.filter((call) => call.method !== "GET");
+    const writes = calls.filter((call) => call.method !== "GET" && !call.path.includes("/task-migration"));
     expect(writes).toHaveLength(2);
     expect(writes[0]).toMatchObject({ method: "POST", path: "/api/templates", body: { name: "先写的标题" } });
     expect(writes[1]?.method).toBe("PATCH");
@@ -513,6 +570,23 @@ function button(label: string): HTMLButtonElement {
     throw new Error(`missing button ${label}; saw ${[...document.querySelectorAll("button")].map((item) => item.textContent?.trim()).join(", ")}`);
   }
   return found as HTMLButtonElement;
+}
+
+function dialog(): HTMLElement {
+  const found = document.querySelector("[role=dialog]");
+  if (!(found instanceof HTMLElement)) throw new Error("missing dialog");
+  return found;
+}
+
+function dialogOrNull(): HTMLElement | null {
+  const found = document.querySelector("[role=dialog]");
+  return found instanceof HTMLElement ? found : null;
+}
+
+function dialogButton(label: string): HTMLButtonElement {
+  const found = [...dialog().querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+  if (!(found instanceof HTMLButtonElement)) throw new Error(`missing dialog button ${label}`);
+  return found;
 }
 
 function buttonContaining(label: string): HTMLButtonElement {

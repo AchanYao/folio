@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const SECRET = "my-plain-secret-9981";
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -74,7 +74,7 @@ describe("workflow M2 final close", () => {
     expect(desk.store.getTask(taskId)?.workflow_state).toBe("completed");
   });
 
-  it("waits on a newly added inbound block instead of opening the next human stage", async () => {
+  it.each([false, true])("parks at a stage boundary on an inbound block (legacy Done status: %s)", async (legacyDone) => {
     const session = new FakeSession();
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
@@ -92,13 +92,15 @@ describe("workflow M2 final close", () => {
       targetTaskId: taskId,
       relation: "blocks",
     })).status).toBe(201);
+    // Older rows can still report Done while an unfinished stage is active.
+    if (legacyDone) desk.store.updateTask(taskId, { status: "done", updated_at: before!.updated_at });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${first}/approve`, {
       summary: "第一段过了",
       expectedRunId: before?.current_run_id,
     })).status).toBe(200);
     const parked = desk.store.getTask(taskId);
     const second = desk.store.listTaskStages(taskId).find((item) => item.position === 1);
-    expect(parked?.workflow_state).toBe("waiting_dependencies");
+    expect(parked).toMatchObject({ workflow_state: "waiting_dependencies", status: legacyDone ? "backlog" : "in_progress", current_run_id: null });
     expect(parked?.current_stage_id).toBe(second?.id);
     expect(desk.store.listStageRuns(taskId).some((run) => run.task_stage_id === second?.id && run.status === "waiting_human")).toBe(false);
     expect(desk.store.getTask(upstream)?.status).toBe("backlog");
@@ -110,7 +112,7 @@ describe("workflow M2 final close", () => {
     expect(desk.store.getStageRun(unlocked?.current_run_id ?? "")?.status).toBe("waiting_human");
   });
 
-  it("moves a queued slot claim to waiting_dependencies when a block appears before claim", async () => {
+  it.each([false, true])("moves a queued slot claim to waiting_dependencies when an inbound block appears (legacy Done status: %s)", async (legacyDone) => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -127,12 +129,14 @@ describe("workflow M2 final close", () => {
     const upstream = await makeTask(desk, auth, project, "迟到的上游", null);
     expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/tasks/${queued}/start`, {})).status).toBe(200);
-    const human = desk.store.getTask(queued)?.current_stage_id ?? "";
+    const before = desk.store.getTask(queued)!;
+    const human = before.current_stage_id ?? "";
+    if (legacyDone) desk.store.updateTask(queued, { status: "done", updated_at: before.updated_at });
     expect((await json(desk, auth, "POST", `/api/tasks/${queued}/stages/${human}/approve`, {
       summary: "进人审后的代理阶段",
       expectedRunId: desk.store.getTask(queued)?.current_run_id,
     })).status).toBe(200);
-    expect(desk.store.getTask(queued)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.getTask(queued)).toMatchObject({ workflow_state: "waiting_slot", status: legacyDone ? "backlog" : "in_progress" });
     expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting")).toBe(true);
     expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
       targetTaskId: queued,
@@ -142,6 +146,68 @@ describe("workflow M2 final close", () => {
     await desk.engine.deliverStage(holder, running?.id ?? "", { kind: "agent", name: "占槽 #1", stageRunId: running?.id }, { summary: "让出槽" });
     expect(desk.store.getTask(queued)?.workflow_state).toBe("waiting_dependencies");
     expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
+  });
+
+  it("rejects direct start of an idle legacy Done task without changing the terminal record", async () => {
+    const session = new FakeSession();
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Legacy completion", null, 1);
+    const template = await makeTemplate(desk, auth, [stage("验收", "human_only", 0, [])]);
+    const id = await makeTask(desk, auth, project, "旧完成边界", template);
+    desk.store.updateTask(id, { status: "done", updated_at: desk.store.getTask(id)!.updated_at });
+    const before = desk.store.getTask(id);
+    expect(before).toMatchObject({ status: "done", workflow_state: "idle", current_run_id: null });
+
+    const response = await json(desk, auth, "POST", `/api/tasks/${id}/start`, {});
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "already_done" } });
+    expect(desk.store.getTask(id)).toEqual(before);
+    expect(desk.store.listStageRuns(id)).toEqual([]);
+  });
+
+  it("queues a legacy Done task after its dependency clears, then starts it once in FIFO order", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "FIFO", await connect(desk, auth, null), 1);
+    const template = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
+    const holder = await makeTask(desk, auth, project, "占槽", template);
+    const upstream = await makeTask(desk, auth, project, "等待的上游", null);
+    const legacy = await makeTask(desk, auth, project, "旧完成边界", template);
+    const next = await makeTask(desk, auth, project, "稍后排入", template);
+    // Make FIFO independent of the test clock's timestamp resolution.
+    desk.store.db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", legacy);
+    const actor = { kind: "human", name: "Owner" } as const;
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
+      targetTaskId: legacy, relation: "blocks",
+    })).status).toBe(201);
+    for (const id of [holder, legacy, next]) await desk.engine.startWorkflow(id, actor);
+    expect(desk.store.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_dependencies", current_run_id: null });
+    expect(desk.store.listStageRuns(legacy)).toEqual([]);
+    // Older rows can be marked Done even though a workflow is already waiting.
+    desk.store.updateTask(legacy, { status: "done", updated_at: desk.store.getTask(legacy)!.updated_at });
+    expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
+    await until(() => desk.store.getTask(legacy)?.workflow_state === "waiting_slot");
+    expect(desk.store.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
+    expect(desk.store.listStageRuns(legacy)).toEqual([]);
+    expect(desk.store.getTask(next)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot" });
+    expect(session.creates).toHaveLength(1);
+
+    const release = async (id: string) => {
+      const runId = desk.store.getTask(id)!.current_run_id!;
+      await desk.engine.deliverStage(id, runId, { kind: "agent", name: "开发", stageRunId: runId }, { summary: "让出槽" });
+    };
+    await release(holder);
+    expect(desk.store.getTask(legacy)).toMatchObject({ status: "in_progress", workflow_state: "running" });
+    expect(desk.store.getTask(next)?.workflow_state).toBe("waiting_slot");
+    await release(legacy);
+    expect(desk.store.getTask(next)).toMatchObject({ status: "in_progress", workflow_state: "running" });
+    expect(desk.store.listStageRuns(legacy)).toMatchObject([{ attempt: 1, status: "delivered" }]);
+    expect(session.creates).toHaveLength(3);
   });
 
   it("rejects back into one transaction so a later transaction failure still leaves the target run", async () => {
@@ -577,7 +643,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

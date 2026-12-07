@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,7 +9,7 @@ import { DeskStore } from "../server/db.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -27,6 +27,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 
@@ -245,7 +246,7 @@ describe("blocker record removal", () => {
       { opener: () => new FakeSession(), waitTimeoutMs: 30, timerPollMs: 0 },
     );
     opened.push({ root: path.dirname(path.dirname(file)), close: () => reopened.close() });
-    const passphrase = (await readFile(path.join(path.dirname(file), "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(reopened.store);
     const nextAuth = await login(reopened.app, passphrase);
     const task = reopened.store.getTask(taskId);
     expect(task?.status).toBe("awaiting_review");
@@ -399,7 +400,7 @@ describe("blocker record removal", () => {
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
     const project = await makeProject(desk, auth, "旧派发", null);
     const taskId = await makeTask(desk, auth, project, "失败详情", null);
-    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "ready" })).status).toBe(200);
+    expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "backlog" })).status).toBe(200);
     const linked = await json(desk, auth, "POST", `/api/tasks/${taskId}/associations`, {
       connectionId,
       agentId: "agent_1",
@@ -432,7 +433,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

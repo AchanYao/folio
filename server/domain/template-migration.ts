@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { FolioLanguage, TaskTemplateMigrationPreview, MigrationStage } from "@shared/types.js";
+import type { FolioLanguage, TaskTemplateMigrationPreview, MigrationScope, MigrationStage } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
 import { STAGE_CONFIG_COLUMNS, type ConnectionRow, type DeskStore, type ProjectRow, type StageRunRow, type TaskRow, type TaskStageRow, type WorkflowStageRow } from "../db.js";
@@ -14,29 +14,54 @@ type Copy = Record<FolioLanguage, string>;
 const copy = (zh: string, en: string): Copy => ({ "zh-CN": zh, en });
 
 const OPEN_RUNS = new Set<StageRunRow["status"]>(["starting", "running", "waiting_human", "waiting_timer", "awaiting_delivery"]);
-const PLAN_FORMAT = /^tm1_[a-f0-9]{64}$/;
+const PLAN_FORMAT = /^tm1_(?:prompts_only_)?[a-f0-9]{64}$/;
 
-export function previewTaskTemplateMigration(store: DeskStore, taskId: string, language?: FolioLanguage): Preview {
-  // A read snapshot keeps the displayed comparison consistent even if another connection writes concurrently.
-  return store.db.transaction(() => planMigration(store, taskId, language).preview)();
+function parseScope(value: unknown): MigrationScope {
+  if (value === undefined || value === "full") return "full";
+  if (value === "prompts_only") return value;
+  throw new HttpError(400, "bad_field", "迁移范围（scope）须为 full 或 prompts_only。", undefined,
+    "Migration scope must be full or prompts_only.");
 }
 
-export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken: unknown, actor: Actor): { task: TaskRow; stages: TaskStageRow[] } {
+export function previewTaskTemplateMigration(store: DeskStore, taskId: string, rawScope?: unknown, language?: FolioLanguage): Preview {
+  const scope = parseScope(rawScope);
+  // A read snapshot keeps the displayed comparison consistent even if another connection writes concurrently.
+  return store.db.transaction(() => planMigration(store, taskId, scope, language).preview)();
+}
+
+export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken: unknown, actor: Actor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
+  const scope = parseScope(rawScope);
   if (typeof planToken !== "string" || planToken.length > 128 || !planToken.trim()) {
     throw new HttpError(400, "bad_field", "缺少或无效的迁移预览令牌（planToken）。", undefined, "The migration preview token (planToken) is missing or invalid.");
   }
   return store.transaction(() => {
     const task = store.getTask(taskId);
-    if (task) assertTaskNotClosed(task);
-    const plan = planMigration(store, taskId);
+    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (PLAN_FORMAT.test(planToken) && planToken.startsWith("tm1_prompts_only_") !== (scope === "prompts_only")) throw stalePlan();
+    if (scope === "full") assertTaskNotClosed(task);
+    const plan = planMigration(store, taskId, scope);
     if (PLAN_FORMAT.test(planToken) && plan.token !== planToken) throw stalePlan();
     const blocked = plan.blockingReasons[0];
     if (blocked) throw new HttpError(409, blocked.code,
       plan.blockingReasons.map(({ text }) => text["zh-CN"]).join(" "), undefined,
       plan.blockingReasons.map(({ text }) => text.en).join(" "));
-    if (!plan.template || plan.preview.planToken !== planToken) throw stalePlan();
+    if (plan.preview.planToken !== planToken) throw stalePlan();
 
     const timestamp = new Date().toISOString();
+    if (plan.scope === "prompts_only") {
+      const names: string[] = [];
+      for (const row of plan.preview.stageDiff) {
+        if (!row.previous || !row.promptDiff) continue;
+        store.updateActiveStagePrompt(taskId, row.previous.id, row.promptDiff.after, timestamp);
+        names.push(row.previous.name);
+      }
+      store.insertActivity({
+        id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: "workflow_migrated", created_at: timestamp,
+        body: `仅迁移阶段提示词：已更新 ${names.length} 个阶段（${names.join("、")}）。`,
+      });
+      return { task: plan.task, stages: store.listTaskStages(taskId) };
+    }
+    if (!plan.template) throw stalePlan();
     store.replaceTaskStageSnapshot({
       taskId, template: plan.template, stages: plan.next, delivered: plan.delivered,
       currentTemplateStageId: plan.currentTemplateStageId, unlockStages: plan.unlockStages, previousAgentStages: plan.previousAgentStages, timestamp,
@@ -62,17 +87,15 @@ function stalePlan(): HttpError {
     "The preview expired because the template, task state, or unlock links changed. Preview again before confirming.");
 }
 
-function planMigration(store: DeskStore, taskId: string, language?: FolioLanguage) {
+function planMigration(store: DeskStore, taskId: string, scope: MigrationScope, language?: FolioLanguage) {
   const task = store.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
 
   const previous = store.listTaskStages(taskId);
   const runs = store.listStageRuns(taskId);
-  const links = store.listTaskLinks(taskId);
   const template = task.template_id ? store.getWorkflowTemplate(task.template_id) : null;
   const next = template ? store.listWorkflowStages(template.id) : [];
   const removedIds = template ? new Set(store.listRemovedWorkflowStageIds(template.id)) : new Set<string>();
-  const project = store.getProject(task.project_id);
   const { mapping, ambiguous } = alignStages(previous, next, removedIds);
   const completed = task.status === "done" || task.workflow_state === "completed";
   const queued = task.workflow_state === "waiting_dependencies" || task.workflow_state === "waiting_slot";
@@ -82,19 +105,59 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
   const block = (code: string, text: Copy) => blockingReasons.push({ code, text });
   const warnings: Copy[] = [];
   const lastDelivered = deliveredStages.at(-1);
+  const taskCategory = completed ? "completed" : unstarted ? "unstarted" : "in_progress";
 
   if (isTaskClosed(task)) block("migration_task_closed", copy("任务已关闭，不能迁移流程模板。", "This task is closed and cannot migrate workflow templates."));
   else if (completed) block("migration_task_completed", copy("已完成任务不能直接迁移。可先打回重开并等到安全切换点，或新建任务。",
     "Completed tasks cannot migrate directly. Send the task back and reach a safe stopping point, or create a new task."));
-  else {
+  else if (!previous.length) {
+    block("migration_not_bound", copy("任务尚未绑定流程，启动时将直接使用最新模板。", "This task has no workflow snapshot yet. Starting it uses the latest template."));
+  } else if (scope === "full") {
     const unsafe = unsafeState(task, runs, unstarted, queued, lastDelivered, previous.length);
     if (unsafe) block("migration_unsafe_state", unsafe);
   }
-  if (!template || next.length === 0) {
+  if (previous.length > 0 && (!template || next.length === 0)) {
     block("migration_template_unavailable", !task.template_id ? copy("任务没有绑定流程模板。", "This task has no workflow template.")
       : !template ? copy("原流程模板已删除。", "The original workflow template was deleted.")
         : copy("原流程模板没有可用阶段。", "The original workflow template has no stages."));
   }
+
+  if (scope === "prompts_only") {
+    if (ambiguous.size) block("migration_ambiguous_mapping", copy("有阶段不能唯一对应新版阶段，无法安全迁移阶段提示词。",
+      "Some stages cannot be matched uniquely. Their prompts cannot be migrated safely."));
+    const stageDiff = describeStages(previous, next, mapping, ambiguous, null);
+    const hasChanges = stageDiff.some((row) => row.promptDiff !== null);
+    if (!blockingReasons.length && !hasChanges) block("migration_no_changes", copy("没有可迁移的阶段提示词变更。",
+      "There are no stage prompt changes to migrate."));
+
+    if (hasChanges) {
+      warnings.push(copy("仅迁移阶段提示词不会中断或热改当前会话；新版提示词将在后续阶段执行或重入该阶段时生效。",
+        "Migrating stage prompts does not interrupt or change a running session. Updated prompts take effect on future stage execution or re-entry."));
+      for (const row of stageDiff) if (row.promptDiff && row.previous?.status === "delivered") {
+        warnings.push(copy(`已交付阶段「${row.previous.name}」的提示词有更新，不会重跑；原交付保留在历史中。`,
+          `The delivered stage “${row.previous.name}” has an updated prompt. It will not run again, and the original delivery stays in history.`));
+      }
+    }
+    // Hash only snapshot identity and the matched prompt inputs, not run progress or policy edits.
+    const token = `tm1_prompts_only_${createHash("sha256").update(JSON.stringify([
+      scope, taskId, task.template_id, isTaskClosed(task), completed, template?.id,
+      previous.map((old) => {
+        const stage = mapping.get(old.id);
+        return [old.id, old.source_stage_id, old.position, old.name, old.kind, old.prompt_template,
+          ambiguous.has(old.id), stage?.id, stage?.kind, stage?.kind === old.kind ? stage.prompt_template : null];
+      }),
+    ])).digest("hex")}`;
+    const canMigrate = blockingReasons.length === 0;
+    const preview: Preview = {
+      scope, taskCategory, canMigrate, hasChanges, planToken: canMigrate ? token : null,
+      stageDiff, nextStage: null, policyDiff: comparePolicies(task, task), affectedUnlockLinks: [],
+      ...localizedPreviewMessages(blockingReasons, warnings, language),
+    };
+    return { scope, token, preview, blockingReasons, task };
+  }
+
+  const links = store.listTaskLinks(taskId);
+  const project = store.getProject(task.project_id);
 
   const unlockStages: { linkId: string; templateStageId: string }[] = [];
   const affectedUnlockLinks: Preview["affectedUnlockLinks"] = [];
@@ -137,7 +200,7 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
           block("migration_delivered_stage_changed", copy(`已交付的阶段「${old.name}」改变了类型，不能沿用旧交付。`,
             `The delivered stage “${old.name}” changed type, so its original delivery cannot carry over.`));
         } else {
-          if (configChanged(old, stage)) warnings.push(copy(`已交付阶段「${old.name}」的配置有更新，不会重跑；原交付保留在历史中。`,
+          if (stageConfigDiff(old, stage).configurationChanged) warnings.push(copy(`已交付阶段「${old.name}」的配置有更新，不会重跑；原交付保留在历史中。`,
             `The delivered stage “${old.name}” has updated settings. It will not run again, and the original delivery stays in history.`));
           delivered.set(stage.id, null);
           if (stage.kind !== "agent" || stage.isolate_workspace !== 1) continue;
@@ -171,7 +234,7 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
   }
 
   const policyDiff = comparePolicies(task, template ?? task);
-  const stageDiff = describeStages(previous, next, mapping, ambiguous, delivered, runs);
+  const stageDiff = describeStages(previous, next, mapping, ambiguous, { delivered, runs });
   const hasChanges = next.length > 0 && (stageDiff.some((item) => item.action !== "unchanged")
     || Object.values(policyDiff).some(({ before, after }) => before !== after));
   const firstPending = next[unstarted ? 0 : deliveredStages.length];
@@ -196,12 +259,9 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
     project?.default_connection_id, project?.default_cwd, [...checkedConnections],
   ])).digest("hex")}`;
   const preview: Preview = {
-    canMigrate, hasChanges, planToken: canMigrate ? token : null,
-    taskCategory: completed ? "completed" : unstarted ? "unstarted" : "in_progress",
-    blockingReasons: blockingReasons.map(({ code, text }) => ({ code, message: text[language ?? "zh-CN"], ...(language && { messageByLanguage: text }) })),
+    scope, taskCategory, canMigrate, hasChanges, planToken: canMigrate ? token : null,
     stageDiff, nextStage: canMigrate && firstPending ? displayStage(firstPending) : null,
-    policyDiff, affectedUnlockLinks, warnings: warnings.map((text) => text[language ?? "zh-CN"]),
-    ...(language && { warningsByLanguage: { "zh-CN": warnings.map((text) => text["zh-CN"]), en: warnings.map((text) => text.en) } }),
+    policyDiff, affectedUnlockLinks, ...localizedPreviewMessages(blockingReasons, warnings, language),
   };
   const currentTemplateStageId = task.workflow_state === "idle" ? null
     : task.workflow_state === "waiting_human" && lastDelivered ? mapping.get(lastDelivered.id)?.id ?? null
@@ -211,7 +271,15 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
     const stage = mapping.get(old.id);
     if (old.kind === "agent" && stage?.kind === "agent") previousAgentStages.set(stage.id, old.id);
   }
-  return { token, preview, blockingReasons, previous, template, next, delivered, currentTemplateStageId, unlockStages, previousAgentStages };
+  return { scope, token, preview, blockingReasons, previous, template, next, delivered, currentTemplateStageId, unlockStages, previousAgentStages };
+}
+
+function localizedPreviewMessages(blockingReasons: { code: string; text: Copy }[], warnings: Copy[], language?: FolioLanguage) {
+  return {
+    blockingReasons: blockingReasons.map(({ code, text }) => ({ code, message: text[language ?? "zh-CN"], ...(language && { messageByLanguage: text }) })),
+    warnings: warnings.map((text) => text[language ?? "zh-CN"]),
+    ...(language && { warningsByLanguage: { "zh-CN": warnings.map((text) => text["zh-CN"]), en: warnings.map((text) => text.en) } }),
+  };
 }
 
 function unsafeState(task: TaskRow, runs: StageRunRow[], unstarted: boolean, queued: boolean, lastDelivered: TaskStageRow | undefined, oldCount: number): Copy | null {
@@ -272,31 +340,40 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
   return { mapping, ambiguous };
 }
 
-function configChanged(previous: TaskStageRow, next: WorkflowStageRow): boolean {
-  return STAGE_CONFIG_COLUMNS.some((column) => previous[column] !== next[column]);
+function stageConfigDiff(previous: TaskStageRow, next?: WorkflowStageRow, scope: MigrationScope = "full") {
+  const promptDiff = next && (scope === "full" || previous.kind === next.kind) && previous.prompt_template !== next.prompt_template
+    ? { before: previous.prompt_template, after: next.prompt_template } : null;
+  const otherConfigurationChanged = Boolean(scope === "full" && next && STAGE_CONFIG_COLUMNS.some((column) =>
+    column !== "prompt_template" && previous[column] !== next[column]));
+  return { configurationChanged: promptDiff !== null || otherConfigurationChanged, otherConfigurationChanged, promptDiff };
 }
 
 function displayStage({ id, position, name, kind }: MigrationStage): MigrationStage {
   return { id, position, name, kind };
 }
 
-function describeStages(previous: TaskStageRow[], next: WorkflowStageRow[], mapping: Map<string, WorkflowStageRow>, ambiguous: Set<string>, delivered: Map<string, string | null>, runs: StageRunRow[]): Preview["stageDiff"] {
+function describeStages(previous: TaskStageRow[], next: WorkflowStageRow[], mapping: Map<string, WorkflowStageRow>, ambiguous: Set<string>,
+  full: { delivered: Map<string, string | null>; runs: StageRunRow[] } | null): Preview["stageDiff"] {
   const diff: Preview["stageDiff"] = [];
   const used = new Set<string>();
-  const withHistory = new Set(runs.map((run) => run.task_stage_id));
+  const withHistory = full ? new Set(full.runs.map((run) => run.task_stage_id)) : null;
   for (const old of previous) {
     const stage = mapping.get(old.id);
     if (stage) used.add(stage.id);
-    const configurationChanged = Boolean(stage && configChanged(old, stage));
+    const configDiff = stageConfigDiff(old, stage, full ? "full" : "prompts_only");
+    const promptSkipReason = full || ambiguous.has(old.id) ? undefined
+      : !stage ? "removed" : stage.kind !== old.kind ? "kind_changed" : undefined;
     diff.push({
-      previous: { ...displayStage(old), status: old.status }, next: stage ? displayStage(stage) : null, configurationChanged,
+      previous: { ...displayStage(old), status: old.status }, next: stage ? displayStage(stage) : null, ...configDiff,
       action: ambiguous.has(old.id) ? "ambiguous" : !stage ? "removed" : stage.position !== old.position ? "reordered"
-        : configurationChanged || old.source_stage_id !== stage.id ? "updated" : "unchanged",
-      resultStatus: stage ? delivered.has(stage.id) ? "delivered" : "pending" : withHistory.has(old.id) ? "archived_history" : null,
+        : configDiff.configurationChanged || old.source_stage_id !== stage.id ? "updated" : "unchanged",
+      ...(promptSkipReason && { promptSkipReason }),
+      resultStatus: !full ? null : stage ? full.delivered.has(stage.id) ? "delivered" : "pending" : withHistory?.has(old.id) ? "archived_history" : null,
     });
   }
   for (const stage of next) if (!used.has(stage.id)) {
-    diff.push({ previous: null, next: displayStage(stage), action: "added", configurationChanged: false, resultStatus: "pending" });
+    diff.push({ previous: null, next: displayStage(stage), action: "added", configurationChanged: false,
+      otherConfigurationChanged: false, promptDiff: null, resultStatus: full ? "pending" : null, ...(!full && { promptSkipReason: "added" }) });
   }
   return diff;
 }

@@ -1,13 +1,22 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { createReadStream, createWriteStream, openAsBlob } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools, tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
+import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
-import { authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -27,6 +36,7 @@ const STAGE_TOOLS = [
   "get_linked_task",
   "add_comment",
   "add_artifact",
+  "add_evidence",
   "deliver_stage",
 ];
 
@@ -38,6 +48,7 @@ const ADMIN_TOOLS = [
   "list_templates",
   "create_template",
   "update_template",
+  "delete_template",
   "list_tasks",
   "create_task",
   "update_task",
@@ -56,6 +67,259 @@ const ADMIN_TOOLS = [
 ];
 
 describe("agent mcp and admin", () => {
+  it.each(["Human REST", "Agent Admin REST", "MCP"] as const)("preserves task name fields through %s and reopening the database", async (surface) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const adminName = "Task name contract client";
+    const token = await issueToken(desk, auth, adminName);
+    const { humanName } = await (await humanJson(desk, auth, "GET", "/api/auth/me")).json();
+    const project = await humanJson(desk, auth, "POST", "/api/projects", { name: "Task name contract project" });
+    expect(project.status).toBe(201);
+    const { project: { id: projectId } } = await project.json();
+    const send = async (method: "POST" | "PATCH" | "GET", input: Record<string, unknown> = {}, taskId?: string) => {
+      if (surface === "MCP") {
+        const name = method === "POST" ? "create_task" : method === "PATCH" ? "update_task" : "get_task_context";
+        const { status, body } = await rpc(desk, token, 1, "tools/call", { name, arguments: { ...input, ...(taskId ? { taskId } : {}) } });
+        expect(status).toBe(200);
+        expect(toolFailed(body)).toBe(false);
+        return toolJson(body).task!;
+      }
+      const base = surface === "Human REST" ? "/api/tasks" : "/api/agent/v1/tasks";
+      const url = taskId ? `${base}/${taskId}` : base;
+      const payload = method === "GET" ? undefined : input;
+      const response = surface === "Human REST" ? await humanJson(desk, auth, method, url, payload) : await agentJson(desk, token, method, url, payload);
+      expect(response.status).toBe(method === "POST" ? 201 : 200);
+      return (await response.json()).task;
+    };
+
+    const defaults = await send("POST", { projectId, title: "Default names" });
+    const actor = surface === "Human REST" ? humanName : adminName;
+    expect(defaults).toMatchObject({ ownerName: actor, reviewerName: actor });
+    const initial = { ownerName: "Initial owner ALPHA", reviewerName: "Initial reviewer BETA" };
+    const created = await send("POST", { projectId, title: "Explicit names", ...initial });
+    expect(created).toMatchObject(initial);
+    const id = created.id!;
+    const legacy = { ownerName: "Legacy owner GAMMA", reviewerName: "Legacy reviewer DELTA" };
+    expect(await send("PATCH", legacy, id)).toMatchObject(legacy);
+    expect(await send("GET", {}, id)).toMatchObject(legacy);
+    const webEdit = await humanJson(desk, auth, "PATCH", `/api/tasks/${id}`, {
+      title: "Search title anchor", description: "Search description anchor", nextAction: "Search next anchor", acceptanceCriteria: "Verify saved properties",
+    });
+    expect(webEdit.status).toBe(200);
+    expect(await send("GET", {}, id)).toMatchObject({ ...legacy, title: "Search title anchor" });
+
+    for (const [q, matches] of [[legacy.ownerName, false], [legacy.reviewerName, false], ["title anchor", true],
+      ["description anchor", true], ["next anchor", true], ["name contract project", true]] as const) {
+      const result = await humanJson(desk, auth, "GET", `/api/tasks?q=${encodeURIComponent(q)}`);
+      expect(result.status).toBe(200);
+      const { tasks } = await result.json() as { tasks: { id: string }[] };
+      expect(tasks.some((task) => task.id === id), q).toBe(matches);
+    }
+
+    const reopened = new DeskStore(desk.store.db.name);
+    try {
+      expect(reopened.getTask(id)).toMatchObject({ owner_name: legacy.ownerName, reviewer_name: legacy.reviewerName, title: "Search title anchor" });
+    } finally { reopened.close(); }
+  });
+
+  it.each(["human REST", "Admin REST", "Admin MCP"] as const)("rejects the retired task status through %s", async (surface) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const admin = await issueToken(desk, auth, "Status contract admin");
+    const projectId = await makeProject(desk, auth, "Task status contract", await connect(desk, auth));
+    const send = async (op: "list" | "create" | "update", status: string, taskId?: string) => {
+      const input = op === "list" ? { projectId, status } : op === "create" ? { projectId, title: "Task status cutover", status } : { status };
+      if (surface === "Admin MCP") {
+        const { body } = await rpc(desk, admin, 1, "tools/call", {
+          name: `${op}_${op === "list" ? "tasks" : "task"}`, arguments: { ...input, ...(taskId ? { taskId } : {}) },
+        });
+        const data = toolJson(body);
+        return { status: toolStatus(body), data, error: data };
+      }
+      const base = surface === "human REST" ? "/api/tasks" : "/api/agent/v1/tasks";
+      const uri = op === "list" ? `${base}?projectId=${projectId}&status=${status}` : taskId ? `${base}/${taskId}` : base;
+      const method = op === "list" ? "GET" : op === "create" ? "POST" : "PATCH";
+      const payload = op === "list" ? undefined : input;
+      const res = surface === "human REST" ? await humanJson(desk, auth, method, uri, payload) : await agentJson(desk, admin, method, uri, payload);
+      const data = await res.json();
+      return { status: res.status, data, error: data.error };
+    };
+
+    const created = await send("create", "backlog");
+    expect(created.data).toMatchObject({ task: { status: "backlog", workflowState: "idle" } });
+    const taskId = created.data.task!.id as string;
+    const before = desk.store.listTasks({ projectId });
+    const activity = desk.store.listActivity(taskId);
+    for (const op of ["list", "create", "update"] as const) {
+      expect.soft(await send(op, "ready", op === "update" ? taskId : undefined), op)
+        .toMatchObject({ status: 400, error: { code: "bad_status" } });
+    }
+    expect(desk.store.listTasks({ projectId })).toEqual(before);
+    expect(desk.store.listActivity(taskId)).toEqual(activity);
+    expect((await send("update", "in_progress", taskId)).data).toMatchObject({ task: { status: "in_progress" } });
+    expect((await send("update", "backlog", taskId)).data).toMatchObject({ task: { status: "backlog" } });
+    for (const status of ["", "backlog"]) {
+      expect((await send("list", status)).data).toMatchObject({ tasks: [{ id: taskId, status: "backlog" }] });
+    }
+    const res = await humanJson(desk, auth, "GET", "/api/projects");
+    const { projects } = await res.json();
+    expect(projects.find((p: { id: string }) => p.id === projectId)?.counts).toEqual({
+      backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0,
+    });
+  });
+
+  it("lists a new Backlog task in the worker CLI and promotes it when progress is reported", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const token = await issueToken(desk, auth, "CLI status check");
+    const project = await makeProject(desk, auth, "CLI status check", await connect(desk, auth));
+    const task = await makeTask(desk, auth, project, "CLI fixture", null);
+    const service = createServer(getRequestListener(desk.app.fetch)).listen(0, "127.0.0.1");
+    try {
+      await once(service, "listening");
+      const address = service.address();
+      if (!address || typeof address === "string") throw new Error("CLI fixture did not bind");
+      const env = { ...process.env, FOLIO_BASE_URL: `http://127.0.0.1:${address.port}`, FOLIO_TOKEN: token };
+      const cli = (...args: string[]) => promisify(execFile)(process.execPath, ["--import", "tsx", "cli/desk.ts", "tasks", ...args], { env });
+      expect((await cli("list")).stdout).toContain(`backlog\t${task}\tCLI fixture\t`);
+      await cli("progress", "--id", task, "--note", "Working on it", "--next", "Verify");
+      expect((await cli("list")).stdout).toBe(`in_progress\t${task}\tCLI fixture\tVerify\n`);
+      expect(desk.store.getTask(task)).toMatchObject({ status: "in_progress", workflow_state: "idle" });
+    } finally {
+      const closed = once(service, "close");
+      service.close();
+      await closed;
+    }
+  });
+
+  it("streams attachments directly over HTTP without a Folio CLI or consumer site", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "HTTP attachment migration", await connect(desk, auth));
+    const template = await makeTemplate(desk, auth, [stage("等待", "human_only", 0)]);
+    const own = await makeTask(desk, auth, project, "本任务", template);
+    const linked = await makeTask(desk, auth, project, "一跳", null);
+    const secondHop = await makeTask(desk, auth, project, "两跳", null);
+    for (const [from, to] of [[own, linked], [linked, secondHop]]) {
+      expect((await humanJson(desk, auth, "POST", `/api/tasks/${from}/links`, { targetTaskId: to, relation: "relates_to" })).status).toBe(201);
+    }
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${own}/start`, {})).status).toBe(200);
+    const run = desk.store.getTask(own)!.current_run_id!;
+    const token = bindRunToken(desk.store, run);
+    const admin = await issueToken(desk, auth, "HTTP fixture admin");
+    const home = path.join(desk.root, "consumer #1");
+    await mkdir(home);
+    let hits = 0;
+    const listen = getRequestListener(desk.app.fetch);
+    const service = createServer((req, res) => { hits++; void listen(req, res); }).listen(0, "127.0.0.1");
+    try {
+      await once(service, "listening");
+      const address = service.address();
+      if (!address || typeof address === "string") throw new Error("attachment fixture did not bind");
+      const base = `http://127.0.0.1:${address.port}`;
+      const config = path.join(home, "personal.json");
+      const missing = path.join(home, "missing.json");
+      const filePair = { FOLIO_CONFIG_PATH: config };
+      const stageEnv = { FOLIO_STAGE_RUN_ID: run, FOLIO_TOKEN: token, FOLIO_BASE_URL: base,
+        DESK_URL: "https://legacy.invalid", DESK_TOKEN: "legacy-decoy", FOLIO_CONFIG_PATH: missing };
+      const text = path.join(home, "note #1.txt");
+      const png = path.resolve("docs/screenshots/demo-task.png");
+      const exact = path.join(home, "exact.bin");
+      const empty = path.join(home, "empty.bin");
+      const over = path.join(home, "over.bin");
+      const cap = 25 * 1024 * 1024;
+      await writeFile(text, "Folio agent HTTP 中文\n");
+      for (const [file, size] of [[exact, cap], [empty, 0], [over, cap + 1]] as const) {
+        await writeFile(file, "");
+        await truncate(file, size);
+      }
+
+      const upload = async (target: string, file: string, mime: string, env: NodeJS.ProcessEnv) => {
+        const body = new FormData();
+        body.set("file", await openAsBlob(file, { type: mime }), path.basename(file));
+        return directAttachment(env, home, [target, "attachments"], { method: "POST", body }, 201);
+      };
+      const saved = async (target: string, file: string, mime: string, env: NodeJS.ProcessEnv) => {
+        const raw = await (await upload(target, file, mime, env)).text();
+        expect([token, admin].some((secret) => raw.includes(secret))).toBe(false);
+        const { attachment } = JSON.parse(raw) as { attachment: { id: string; sha256: string; sizeBytes: number } };
+        expect(attachment.id).toMatch(/^att_/);
+        expect(attachment.sha256).toBe(await hashFile(file));
+        return attachment;
+      };
+      const download = async (segments: string[], env: NodeJS.ProcessEnv, sha: string, name: string) => {
+        const response = await directAttachment(env, home, segments);
+        if (!response.body) throw new Error("missing download stream");
+        const file = path.join(home, name);
+        await pipeline(response.body, createWriteStream(file, { flags: "wx" }));
+        expect(await hashFile(file)).toBe(sha);
+        expect(Number(response.headers.get("content-length"))).toBe((await stat(file)).size);
+      };
+
+      const note = await saved(own, text, "text/plain", stageEnv);
+      const downloadNote = [own, "attachments", note.id];
+      await download(downloadNote, stageEnv, note.sha256, "note.out");
+      await writeFile(config, JSON.stringify({ baseUrl: base, token: admin }), { mode: 0o600 });
+      const image = await saved(linked, png, "image/png", {
+        ...filePair, FOLIO_TASK_ID: linked, FOLIO_TOKEN: " ", FOLIO_BASE_URL: "https://stage.invalid",
+        DESK_URL: "https://legacy.invalid", DESK_TOKEN: "legacy-decoy",
+      });
+      const readUrl = `${base}/api/agent/v1/tasks/${own}/context?mode=stage`;
+      const firstRead = await fetch(readUrl, { headers: { authorization: `Bearer ${token}` } });
+      expect(firstRead.status).toBe(200);
+      const view = await firstRead.json() as { readMore: { attachments: string } };
+      expect(view).toMatchObject({ attachments: [{ id: note.id }], links: [{ peer: { id: linked }, peerAttachmentsCount: 1 }] });
+      expect(view.readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
+      expect(view.readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}");
+      expect(view.readMore.attachments).not.toMatch(/folioctl|folio attachment/);
+      expect(view.readMore.attachments).not.toContain(token);
+      const reread = await rpc(desk, token, 1, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+      expect(toolJson(reread.body)).toMatchObject({ readMore: { attachments: view.readMore.attachments } });
+      await download([own, "linked", linked, "attachments", image.id], stageEnv, image.sha256, "linked.png");
+      const other = await saved(secondHop, text, "text/plain", { FOLIO_BASE_URL: base, FOLIO_TOKEN: admin });
+      const large = await saved(own, exact, "application/octet-stream", stageEnv);
+      expect(large.sizeBytes).toBe(cap);
+      await download([own, "attachments", large.id], stageEnv, large.sha256, "exact.out");
+      const beforeRejected = desk.store.listAttachments(own).length;
+      await expect(upload(own, empty, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 400 bad_file$/);
+      await expect(upload(own, over, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 413 too_large$/);
+      expect(desk.store.listAttachments(own)).toHaveLength(beforeRejected);
+
+      // Outside stages, choose address and identity separately; an invalid config
+      // file must not affect a complete environment pair.
+      await writeFile(missing, "not JSON");
+      for (const [index, env] of [
+        { FOLIO_BASE_URL: base, FOLIO_TOKEN: admin, DESK_URL: "https://legacy.invalid", DESK_TOKEN: "wrong", FOLIO_CONFIG_PATH: missing },
+        { DESK_URL: base, DESK_TOKEN: admin, FOLIO_CONFIG_PATH: missing },
+        { ...filePair, FOLIO_BASE_URL: base },
+        { ...filePair, FOLIO_TOKEN: admin },
+      ].entries()) await download(downloadNote, env, note.sha256, `credential-${index}.out`);
+
+      const start = hits;
+      await writeFile(path.join(home, "mcp_servers.json"), JSON.stringify({ mcpServers: { folio: { url: base, token: admin } } }));
+      await writeFile(path.join(home, "owner-passphrase.txt"), admin, { mode: 0o600 });
+      await writeFile(path.join(home, "folio-server.json"), JSON.stringify({ url: base }));
+      for (const env of [
+        { FOLIO_HOME: home, DESK_DATA_DIR: home },
+        { ...stageEnv, ...filePair, FOLIO_BASE_URL: "", DESK_URL: base, DESK_TOKEN: admin },
+        { ...stageEnv, ...filePair, FOLIO_BASE_URL: `file:///${token}` },
+      ]) await expect(directAttachment(env, home, downloadNote)).rejects.toThrow(/^Invalid Folio attachment configuration$/);
+      expect(hits).toBe(start);
+      await expect(directAttachment(stageEnv, home, [linked, "attachments", image.id])).rejects.toThrow(/^HTTP 403/);
+      await expect(directAttachment(stageEnv, home, [own, "linked", secondHop, "attachments", other.id])).rejects.toThrow(/^HTTP 403/);
+      for (const identity of ["invalid-fixture-token", token]) {
+        if (identity === token) desk.store.revokeRunTokens(run, new Date().toISOString());
+        await expect(directAttachment({ ...stageEnv, ...filePair, FOLIO_TOKEN: identity }, home, downloadNote)).rejects.toThrow(/^HTTP 401(?: [a-z_]+)?$/);
+      }
+      expect(hits - start).toBe(4);
+      expect(await readdir(home)).not.toContain(".folio");
+    } finally {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      service.close((error) => error ? reject(error) : resolve());
+      await promise;
+    }
+  }, 30_000);
+
   it.each(["REST", "MCP"] as const)("validates and persists the template reuse preference through Admin %s", async (surface) => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
@@ -145,6 +409,43 @@ describe("agent mcp and admin", () => {
     const reopenTool = await rpc(desk, admin, 7, "tools/call", { name: "update_task", arguments: { taskId, status: "backlog" } });
     expect(JSON.parse(reopenTool.body.result!.content![0]!.text!)).toMatchObject({ status: 409, code: "task_closed" });
     expect(desk.store.getTask(taskId)).toEqual(before);
+  });
+
+  it.each(["REST", "MCP"] as const)("archives an eligible closed Workspace through Admin %s", async (transport) => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const project = await makeProject(desk, auth, "Archive on close", await connect(desk, auth));
+    const response = await humanJson(desk, auth, "POST", "/api/templates", {
+      name: "Archive on close", catalogConnectionId: catalogConnectionFor(desk.store),
+      stages: [stage("Implement", "agent", 0)], archiveWorkspaceOnWorkflowComplete: true, archiveAgentOnStageDeliver: true,
+    });
+    expect(response.status).toBe(201);
+    const template = (await response.json()).template.id;
+    const taskId = await makeTask(desk, auth, project, "No longer needed", template);
+    const admin = await issueToken(desk, auth, "Archive on close");
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const run = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
+    expect(run.paseo_workspace_id).toBeTruthy();
+    const args = { taskId, expectedRunId: run.id, reason: "Vendor shipped it" };
+    let result: unknown;
+    if (transport === "REST") {
+      const closed = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/close`, args);
+      expect(closed.status).toBe(200);
+      result = await closed.json();
+    } else {
+      const closed = await rpc(desk, admin, 1, "tools/call", { name: "close_task", arguments: args });
+      expect(toolStatus(closed.body)).toBe(200);
+      result = JSON.parse(closed.body.result!.content![0]!.text!);
+    }
+    expect(result).toMatchObject({ task: { status: "closed", workflowState: "closed" }, remoteNotice: {
+      remoteStopped: false, workspaceArchiveOnClose: true,
+    } });
+    await desk.bridge.drain();
+    expect(session.archivedWorkspaces).toEqual([run.paseo_workspace_id]);
+    expect(session.archivedAgents).toEqual([]);
+    expect(desk.store.listActivity(taskId)).toContainEqual(expect.objectContaining({ kind: "paseo_workspace_archived" }));
   });
 
   it("keeps existing artifacts read-only through human and agent REST and MCP after closure", async () => {
@@ -296,9 +597,8 @@ describe("agent mcp and admin", () => {
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     expect(token).toMatch(/^folio_run_/);
     const runId = session.creates[0]?.options.env?.FOLIO_STAGE_RUN_ID ?? "";
-    expect(session.creates[0]?.options.prompt).toContain("别的项目");
-    expect(session.creates[0]?.options.prompt).toContain(`/tasks/${taskId}/linked/${linked}/attachments/`);
-    expect(session.creates[0]?.options.prompt).toContain("get_linked_task");
+    const firstRead = await rpc(desk, token, 20, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
+    expect(toolJson(firstRead.body)).toMatchObject({ links: [{ peer: { id: linked, projectName: "别的项目" } }], readMore: { linkedTask: "get_linked_task" } });
 
     const cookieOnly = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, authed(auth));
     expect(cookieOnly.status).toBe(401);
@@ -635,6 +935,7 @@ describe("agent mcp and admin", () => {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],
       add_artifact: ["label", "href"],
+      add_evidence: ["taskId", "kind", "title"],
       create_project: ["name"],
       create_template: ["name", "stages"],
       create_task: ["projectId", "title"],
@@ -748,7 +1049,46 @@ describe("agent mcp and admin", () => {
     });
   });
 
-  it("starts a templated task from create_task when autoStart is true and keeps the old idle default", async () => {
+  it("supports unbound preferences and start overrides on both admin transports, but not via stage tokens", async () => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const projectId = await makeProject(desk, auth, "模板偏好", await connect(desk, auth));
+    const first = await makeTemplate(desk, auth, [stage("原模板", "human_only", 0)]);
+    const second = await makeTemplate(desk, auth, [stage("新模板", "human_only", 0)]);
+    const admin = await issueToken(desk, auth, "模板管理员");
+    expect((await humanJson(desk, auth, "PATCH", `/api/projects/${projectId}`, { defaultTemplateId: first })).ok).toBe(true);
+
+    const rest = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "REST 未绑定" });
+    expect(rest.status).toBe(201);
+    const restBody = await rest.json() as { task: { id: string; templateId: string | null }; started: boolean };
+    const restId = restBody.task.id;
+    expect(restBody).toMatchObject({ task: { templateId: null }, started: false });
+    expect(desk.store.listTaskStages(restId)).toEqual([]);
+    const preference = await agentJson(desk, admin, "PATCH", `/api/agent/v1/tasks/${restId}`, { templateId: first });
+    expect(await preference.json()).toMatchObject({ task: { templateId: first } });
+    const restStart = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${restId}/start`, { templateId: second });
+    expect(await restStart.json()).toMatchObject({ task: { templateId: second, workflowState: "waiting_human" } });
+
+    const call = (name: string, args: Record<string, unknown>, token = admin) =>
+      rpc(desk, token, 1, "tools/call", { name, arguments: args });
+    const payload = (response: { body: RpcBody }) => JSON.parse(response.body.result?.content?.[0]?.text ?? "{}");
+    const mcp = payload(await call("create_task", { projectId, title: "MCP 未绑定", templateId: first }));
+    expect(mcp).toMatchObject({ task: { templateId: first }, started: false });
+    const taskId: string = mcp.task.id;
+    expect(desk.store.listTaskStages(taskId)).toEqual([]);
+    expect(payload(await call("update_task", { taskId, templateId: null }))).toMatchObject({ task: { templateId: null } });
+    expect(payload(await call("start_workflow", { taskId, templateId: second }))).toMatchObject({ task: { templateId: second, workflowState: "waiting_human" } });
+    expect(desk.store.listTaskStages(taskId)[0]?.name).toBe("新模板");
+    expect(toolStatus((await call("update_task", { taskId, templateId: first })).body)).toBe(409);
+
+    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    expect((await agentJson(desk, token, "PATCH", `/api/agent/v1/tasks/${taskId}`, { templateId: first })).status).toBe(403);
+    expect((await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/start`, { templateId: first })).status).toBe(403);
+    expect(toolStatus((await call("update_task", { taskId, templateId: first }, token)).body)).toBe(403);
+    expect(toolStatus((await call("start_workflow", { taskId, templateId: first }, token)).body)).toBe(403);
+  });
+
+  it("starts a templated task from create_task when autoStart is true and keeps other tasks unbound", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -779,9 +1119,10 @@ describe("agent mcp and admin", () => {
       templateId,
     });
     expect(idle.status).toBe(201);
-    const idleBody = await idle.json() as { started: boolean; task: { workflowState: string } };
+    const idleBody = await idle.json() as { started: boolean; task: { id: string; workflowState: string } };
     expect(idleBody.started).toBe(false);
     expect(idleBody.task.workflowState).toBe("idle");
+    expect(desk.store.listTaskStages(idleBody.task.id)).toEqual([]);
 
     const bad = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,
@@ -941,6 +1282,53 @@ describe("agent mcp and admin", () => {
   });
 });
 
+// Test-only consumer for the attachment workflow described in the README. It
+// uses the standard Node HTTP and file APIs, not any Folio CLI implementation.
+async function directAttachment(env: NodeJS.ProcessEnv, home: string, segments: string[], init: RequestInit = {}, expected = 200) {
+  const stage = Boolean(env.FOLIO_TASK_ID?.trim() || env.FOLIO_STAGE_RUN_ID?.trim());
+  let base = env.FOLIO_BASE_URL?.trim();
+  let token = env.FOLIO_TOKEN?.trim();
+  let url: URL;
+  try {
+    if (!stage) {
+      base ||= env.DESK_URL?.trim();
+      token ||= env.DESK_TOKEN?.trim();
+    } else if (!token) {
+      base = undefined;
+    }
+    if (!(stage && token) && (!base || !token)) {
+      const config = env.FOLIO_CONFIG_PATH?.trim() || path.join(home, ".config", "folio", "config.json");
+      const values = JSON.parse(await readFile(config, "utf8")) as { baseUrl?: string; token?: string };
+      base ||= values.baseUrl?.trim();
+      token ||= values.token?.trim();
+    }
+    if (!base || !token) throw new Error();
+    url = new URL(base);
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error();
+  } catch {
+    throw new Error("Invalid Folio attachment configuration");
+  }
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/agent/v1/tasks/${segments.map(encodeURIComponent).join("/")}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, headers: { authorization: `Bearer ${token}` }, redirect: "error" });
+  } catch {
+    throw new Error("Folio attachment request failed");
+  }
+  if (response.status !== expected) {
+    const body = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
+    const code = body?.error?.code;
+    throw new Error(`HTTP ${response.status}${code === "bad_file" || code === "too_large" ? ` ${code}` : ""}`);
+  }
+  return response;
+}
+
+async function hashFile(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-m2b-"));
   const dataDir = path.join(root, "desk");
@@ -948,7 +1336,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

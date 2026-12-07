@@ -1,0 +1,184 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { Feedback } from "../client/src/components/ui/feedback.js";
+import { ChineseManagementBody, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { Events } from "../client/src/views/events.js";
+import { Schedules } from "../client/src/views/schedules.js";
+import { Templates } from "../client/src/views/templates.js";
+import type { ConnectionDto, EventSourceDto, ScheduleDetailDto } from "../shared/types.js";
+
+let root: Root | undefined;
+
+async function mount(view: ReactNode, respond: (url: string, method: string) => unknown) {
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => Response.json(respond(url, init?.method ?? "GET")));
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<LanguageProvider><LanguageSelect /><ChineseManagementBody>{view}</ChineseManagementBody><Feedback /></LanguageProvider>));
+  return host;
+}
+
+async function click(container: ParentNode, label: string) {
+  const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
+  expect(button, label).toBeDefined();
+  await act(async () => button!.click());
+}
+
+async function submit(container: ParentNode) {
+  const form = container.querySelector("form")!;
+  expect(form).not.toBeNull();
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+}
+
+async function assertToast(host: HTMLElement, en: string, zh: string) {
+  const toast = host.querySelector(".feedback")!;
+  const shown = toast.firstElementChild;
+  const picker = host.querySelector(".language-select") as HTMLSelectElement;
+  expect.soft(toast.textContent).toBe(en);
+  for (const [language, copy] of [["zh-CN", zh], ["en", en]] as const) {
+    await act(async () => {
+      picker.value = language;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.documentElement.lang).toBe(language);
+    expect.soft(toast.textContent).toBe(copy);
+    expect(toast.firstElementChild).toBe(shown);
+  }
+}
+
+function chinesePortal(host: HTMLElement, title: string) {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog).not.toBeNull();
+  expect(host.contains(dialog)).toBe(false);
+  expect(dialog.querySelector(".dialog-title")?.textContent).toBe(title);
+  expect.soft(dialog.getAttribute("lang")).toBe("zh-CN");
+  expect(document.documentElement.lang).toBe("en");
+  return dialog;
+}
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("keeps template body Chinese and translates every template toast in place", async () => {
+  const template = { id: "tpl_fixture", name: "模板原文", description: "", stages: [], maxRejects: 3, rejectLimitPrompt: "" };
+  let templates: typeof template[] = [];
+  vi.stubGlobal("confirm", () => true);
+  const host = await mount(<Templates connections={[]} />, (url, method) => {
+    if (method === "GET" && url === "/api/templates") return { templates };
+    if (method === "GET" && url === "/api/templates/tpl_fixture/references") {
+      return { template: { id: template.id, name: template.name }, references: { projectDefaults: [], eventSourceDefaults: [], eventSourceRoutingRules: [], unboundPreferenceTaskCount: 0, boundTaskCount: 0 } };
+    }
+    if (method === "DELETE") { templates = []; return { ok: true }; }
+    if (url.includes("/task-migration/preview")) return { migration: { templateId: template.id, counts: { candidates: 0, migrated: 0, full: 0, promptsOnly: 0, upToDate: 0, skipped: 0 }, results: [] } };
+    if (method === "POST" || method === "PATCH") { templates = [template]; return { template }; }
+    throw new Error(`Unexpected ${method} ${url}`);
+  });
+  await click(host, "一键生成标准研发 5 阶段");
+  await assertToast(host, "Standard development template is ready", "标准研发模板已就绪");
+  await click(host, "新建模板");
+  await act(async () => {
+    const [name, stageName] = Array.from(host.querySelectorAll<HTMLInputElement>("form input[required]"));
+    for (const [input, text] of [[name!, "模板原文"], [stageName!, "人工复核"]] as const) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const kind = Array.from(host.querySelectorAll<HTMLSelectElement>("form select")).find((select) => Array.from(select.options).some((option) => option.value === "human_only"))!;
+    kind.value = "human_only";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await submit(host);
+  await assertToast(host, "Template created", "模板已创建");
+  await click(host, "编辑模板");
+  await submit(host);
+  await assertToast(host, "Template saved", "模板已保存");
+  await click(host, "编辑模板");
+  await click(host, "删除模板");
+  const confirm = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === "确认删除");
+  expect(confirm, "确认删除").toBeDefined();
+  await act(async () => confirm!.click());
+  await assertToast(host, "Template deleted", "模板已删除");
+  expect(host.querySelector("h2")?.textContent).toBe("流程模板");
+});
+
+it("localizes event toasts, preserves the result, and annotates the secret portal", async () => {
+  const source: EventSourceDto = {
+    id: "src_fixture", name: "事件原文", sourceType: "generic", enabled: true, hasWebhookSecret: true,
+    defaultProjectId: null, defaultTemplateId: null, autoStart: false, routingRules: [], createdAt: "", updatedAt: "",
+  };
+  let sources = [source];
+  vi.stubGlobal("confirm", () => true);
+  const host = await mount(<Events projects={[]} onOpenTask={() => {}} />, (url, method) => {
+    if (url === "/api/event-sources") return { sources };
+    if (url === "/api/events?limit=50") return { events: [] };
+    if (url === "/api/templates") return { templates: [] };
+    if (url === "/api/events/ingest") return { status: "original-result 原文", task: { id: "tsk_fixture" } };
+    if (url === `/api/event-sources/${source.id}`) {
+      if (method === "DELETE") { sources = []; return { ok: true }; }
+      return { source };
+    }
+    throw new Error(`Unexpected ${method} ${url}`);
+  });
+  await click(host, "编辑事件源");
+  await submit(host);
+  await assertToast(host, "Event source saved", "事件源已保存");
+  await click(host, "编辑事件源");
+  await click(host, "重新生成密钥");
+  chinesePortal(host, "Webhook 密钥只显示这一次");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await click(host, "删除");
+  await assertToast(host, "Event source deleted", "事件源已删除");
+  await click(host, "手动模拟投递");
+  host.querySelector<HTMLSelectElement>('select[name="sourceTypeMode"]')!.value = "generic";
+  await submit(host);
+  await assertToast(host, "Delivery result: original-result 原文 · Task tsk_fixture", "投递结果：original-result 原文 · 任务 tsk_fixture");
+  expect(host.querySelector("h2")?.textContent).toBe("外部事件");
+});
+
+it("localizes schedule toasts and annotates the editor and confirmation portals", async () => {
+  const connection = { id: "host", name: "宿主机原文", connection: "connected", freshness: "live" } as ConnectionDto;
+  const schedule: ScheduleDetailDto = {
+    id: "schedule", connectionId: connection.id, connectionName: connection.name, name: "定时原文", prompt: "原文",
+    promptRedacted: false, cadence: { type: "cron", expression: "0 9 * * *", timezone: "UTC" },
+    target: { type: "agent", agentId: "agent" }, status: "active", createdAt: "", updatedAt: "",
+    nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null, runs: [],
+  };
+  let deleted = false;
+  const base = "/api/connections/host/schedules/schedule";
+  const host = await mount(<Schedules connections={[connection]} />, (url, method) => {
+    if (url === "/api/schedules") return { hosts: [{ connectionId: connection.id, connectionName: connection.name, online: true, schedules: deleted ? [] : [schedule] }] };
+    if (url === `${base}/logs`) return { runs: [] };
+    if (url === "/api/connections/host/catalog") return { providers: [], projects: [] };
+    if (url === `${base}/pause`) { schedule.status = "paused"; return { ok: true }; }
+    if (url === `${base}/resume`) { schedule.status = "active"; return { ok: true }; }
+    if (url === `${base}/run-once`) return { ok: true };
+    if (url === base) {
+      if (method === "DELETE") { deleted = true; return { ok: true }; }
+      return { schedule };
+    }
+    throw new Error(`Unexpected ${method} ${url}`);
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-schedule-id]")!.click());
+  await click(host, "暂停");
+  await assertToast(host, "Schedule paused.", "已暂停。");
+  await click(host, "恢复");
+  await assertToast(host, "Schedule resumed.", "已恢复。");
+  await click(host, "编辑");
+  await submit(chinesePortal(host, "编辑定时任务"));
+  await assertToast(host, "Schedule saved", "定时任务已保存");
+  await click(host, "立即运行");
+  await click(chinesePortal(host, "立即运行"), "确认运行");
+  await assertToast(host, "Run triggered.", "已触发立即运行。");
+  await click(host, "删除");
+  await click(chinesePortal(host, "删除定时任务"), "确认删除");
+  await assertToast(host, "Schedule deleted.", "已删除。");
+  expect(host.querySelector("h2")?.textContent).toBe("定时任务");
+});

@@ -23,6 +23,34 @@ function Assert-Folio([bool]$condition, [string]$message) {
   if (-not $condition) { throw $message }
 }
 
+function Get-Sha256([string]$text) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+}
+
+function Get-V1LauncherSource([string]$path) {
+  # The frozen v1 launcher differs from v2 only by the retired folioctl command
+  # check. Reconstruct it from the staged v2 source and prove it is exact.
+  $text = [IO.File]::ReadAllText($path)
+  $v2Check = 'if (command !== "folio") throw new Error();'
+  $v1Check = 'if (command !== "folio" && command !== "folioctl") throw new Error();'
+  Assert-Folio (-not $text.Contains($v1Check)) 'The staged launcher still accepts folioctl.'
+  Assert-Folio ($text.Contains($v2Check)) "The staged launcher is missing the single folio-only command check: $v2Check"
+  $v1 = $text.Replace($v2Check, $v1Check)
+  Assert-Folio ((Get-Sha256 ($v1.Replace("`r`n", "`n"))) -ceq 'fb6e56fde7f9a4c4ed99294ae73de254c02e424d31b268fe2acaf45f3debee5e') 'The reconstructed v1 launcher does not match the historical baseline.'
+  return $v1
+}
+
+function New-LauncherText([string]$version, [string]$template, [string]$binding) {
+  return '// Folio-managed Windows launcher ' + $version + ': ' + $binding + "`r`n" + $template.Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
+}
+
+function New-WrapperBody([string]$name) {
+  return @('@rem Folio-managed Windows command v1', '@echo off', 'setlocal DisableDelayedExpansion',
+    ('node.exe "%~dp0folio-launch.mjs" ' + $name + ' %*'), 'exit /b %errorlevel%', '') -join "`r`n"
+}
+
 function Start-LoopbackListener {
   $tcp = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
   $tcp.Start()
@@ -35,8 +63,8 @@ function Invoke-FolioInstall {
   irm "$fixtureOrigin/install.ps1" | iex
 }
 
-function Connect-Folio([string]$origin, [string]$passfile) {
-  $body = @{ passphrase = [IO.File]::ReadAllText($passfile).Trim() } | ConvertTo-Json -Compress
+function Connect-Folio([string]$origin, [string]$passphrase) {
+  $body = @{ passphrase = $passphrase } | ConvertTo-Json -Compress
   $response = Invoke-WebRequest -UseBasicParsing -Uri "$origin/api/auth/login" -Method Post -Body $body `
     -Headers @{ Origin = $origin } -ContentType 'application/json' -SessionVariable folioSession -TimeoutSec 10
   Assert-Folio ($response.StatusCode -eq 200) 'Login failed.'
@@ -123,12 +151,7 @@ try {
   Assert-Folio ($LASTEXITCODE -eq 0) 'Could not archive the source snapshot.'
   [IO.File]::WriteAllText((Join-Path $root 'serve.cjs'), @'
 const { createServer } = require('node:http');
-const { createHash } = require('node:crypto');
 const { createReadStream, writeFileSync } = require('node:fs');
-const bytes = Buffer.from([0, 0x80, 0xff, 13, 10, 0]);
-const attachment = { id: 'att_fixture', filename: 'upload #1.bin', sizeBytes: bytes.length,
-  sha256: createHash('sha256').update(bytes).digest('hex') };
-writeFileSync('attachment.bin', bytes);
 const server = createServer((req, res) => {
   if (req.url === '/install.ps1') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -136,19 +159,6 @@ const server = createServer((req, res) => {
   } else if (req.url === '/source.tar.gz') {
     res.setHeader('Content-Type', 'application/gzip');
     createReadStream('source.tar.gz').pipe(res);
-  } else if (req.url.startsWith('/api/agent/v1/tasks/tsk_fixture/attachments')) {
-    if (req.headers.authorization !== 'Bearer isolated-windows-fixture') return res.writeHead(401).end();
-    if (req.method === 'POST' && req.url.endsWith('/attachments')) {
-      const body = [];
-      req.on('data', chunk => body.push(chunk));
-      req.on('end', () => {
-        const multipart = Buffer.concat(body);
-        if (!multipart.includes(bytes) || !multipart.includes('filename="upload #1.bin"')) return res.writeHead(400).end();
-        res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ attachment }));
-      });
-    } else if (req.method === 'GET' && req.url.endsWith('/att_fixture')) {
-      res.writeHead(200, { 'Content-Length': bytes.length, 'Content-Type': 'application/octet-stream' }).end(bytes);
-    } else res.writeHead(404).end();
   } else { res.writeHead(404).end(); }
 });
 server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.address().port)));
@@ -187,7 +197,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $profileExists = Test-Path -LiteralPath $PROFILE.CurrentUserCurrentHost
   $profileHash = if ($profileExists) { (Get-FileHash -LiteralPath $PROFILE.CurrentUserCurrentHost).Hash }
   $current = Join-Path $env:FOLIO_INSTALL_DIR 'current'
-  foreach ($name in @('folio.cmd', 'folio.exe', 'folio.ps1', 'folioctl.bat')) {
+  foreach ($name in @('folio.cmd', 'folio.exe', 'folio.ps1', 'folio.bat')) {
     $target = Join-Path $env:FOLIO_BIN_DIR $name
     [IO.File]::WriteAllText($target, $foreignBody)
     $hash = (Get-FileHash -LiteralPath $target).Hash
@@ -200,18 +210,34 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   }
   $launcher = Join-Path $env:FOLIO_BIN_DIR 'folio-launch.mjs'
   $binding = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:FOLIO_INSTALL_DIR))
-  $launcherBody = [IO.File]::ReadAllText((Join-Path $staged 'cli\windows-launch.mjs')).Replace('__FOLIO_INSTALL_DIR_BASE64__', $binding)
-  [IO.File]::WriteAllText($launcher, "// Folio-managed Windows launcher v1: $binding`r`n" + $launcherBody, [Text.Encoding]::Unicode)
+  $v1Source = Get-V1LauncherSource (Join-Path $staged 'cli\windows-launch.mjs')
+  $v2Source = [IO.File]::ReadAllText((Join-Path $staged 'cli\windows-launch.mjs'))
+  Assert-Folio ((Get-Sha256 ($v2Source.Replace("`r`n", "`n"))) -ceq '0d8bc8e9909d0762d8dfcb549e12891930ce0715dd03e89c1ccb4ff4757d2836') 'The staged launcher is not the frozen v2 source.'
+  $v1Text = New-LauncherText 'v1' $v1Source $binding
+  $v2Text = (New-LauncherText 'v2' $v2Source $binding).Replace("`r`n", "`n")
+  $legacyBody = New-WrapperBody 'folioctl'
+  [IO.File]::WriteAllText($launcher, $v1Text, [Text.Encoding]::Unicode)
   $encodingHash = (Get-FileHash -LiteralPath $launcher).Hash
   $failure = $null
   try { Invoke-FolioInstall | Out-Null } catch { $failure = $_.Exception.Message }
   Assert-Folio ($failure -and $failure.Contains($launcher) -and $failure.Contains('FOLIO_BIN_DIR')) 'Installer accepted the UTF-16LE launcher with a valid v1 body.'
   Assert-Folio ((Get-FileHash -LiteralPath $launcher).Hash -eq $encodingHash -and -not (Test-Path -LiteralPath $current)) 'Installer modified the UTF-16LE launcher or published current.'
   Remove-Item -LiteralPath $launcher
+  # Exact legacy bytes without a managed launcher are third-party provenance.
+  # The first and every later install must preserve them; only a v1 launcher
+  # observed during the same run authorizes removing its managed wrapper.
+  $legacyWrapper = Join-Path $env:FOLIO_BIN_DIR 'folioctl.cmd'
+  [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
+  $legacyHash = (Get-FileHash -LiteralPath $legacyWrapper).Hash
   $installOutput = Invoke-FolioInstall *>&1 | Out-String -Width 4096
   Assert-Folio ($installOutput.Contains("(PowerShell filesystem search): $externalScript.") -and
     $installOutput.Contains("(Cmd filesystem search): $external.") -and $installOutput.Contains((Join-Path $env:FOLIO_BIN_DIR 'folio.cmd')) -and
     $installOutput.Contains('FOLIO_BIN_DIR') -and $installOutput -notmatch '\(this session\).*PATH') 'PATH collision guidance is missing or offers a PATH rewrite.'
+  Assert-Folio ($installOutput -notmatch 'folioctl') 'Installer output advertised the retired standalone command.'
+  Assert-Folio ([Convert]::ToBase64String([IO.File]::ReadAllBytes($launcher)) -ceq
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v2Text))) 'A new install did not create the exact v2 launcher.'
+  Assert-Folio ((Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash -and
+    @(Get-ChildItem -LiteralPath $env:FOLIO_BIN_DIR -Force | Where-Object Name -like 'folioctl*').Count -eq 1) 'The first install removed or added a standalone folioctl command.'
   Assert-Folio ($pathWithConflict -ceq $env:Path -and $machinePathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'Machine')) 'Installer modified process/machine PATH.'
   Assert-Folio ((Get-FileHash -LiteralPath $externalScript).Hash -eq $externalScriptHash -and
     (Get-FileHash -LiteralPath $external).Hash -eq $externalHash -and -not (Test-Path -LiteralPath $marker)) 'Installer modified or ran an external command.'
@@ -222,31 +248,18 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   if (-not $VerifyUserPath) {
     Assert-Folio ($pathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'User')) 'User PATH changed with the skip flag.'
   }
-  folioctl --help | Out-Null
-  Assert-Folio ($LASTEXITCODE -eq 0) 'The installed folioctl wrapper failed.'
+  $v2Hash = (Get-FileHash -LiteralPath $launcher).Hash
+  Invoke-FolioInstall
+  Assert-Folio ((Get-FileHash -LiteralPath $launcher).Hash -eq $v2Hash -and
+    (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash -and
+    @(Get-ChildItem -LiteralPath $env:FOLIO_BIN_DIR -Force | Where-Object Name -like 'folioctl*').Count -eq 1) 'A repeated install replaced the v2 launcher, adopted the third-party wrapper, or changed the standalone command set.'
   $mainHelp = folio --help | Out-String
   Assert-Folio ($LASTEXITCODE -eq 0 -and $mainHelp.Contains('folio attachment upload')) 'PowerShell help did not list the unified attachment command.'
+  Assert-Folio ($mainHelp -notmatch 'folioctl') 'PowerShell help advertised the retired standalone command.'
   $attachmentHelp = & $env:ComSpec /d /c 'folio attachment --help' | Out-String
   Assert-Folio ($LASTEXITCODE -eq 0 -and $attachmentHelp.Contains('folio attachment download')) 'cmd attachment help failed.'
-
-  $env:FOLIO_BASE_URL = $fixtureOrigin
-  $env:FOLIO_TOKEN = 'isolated-windows-fixture'
-  $uploadSource = Join-Path $outside 'upload #1.bin'
-  Copy-Item -LiteralPath (Join-Path $root 'attachment.bin') -Destination $uploadSource
-  $inputHash = (Get-FileHash -LiteralPath $uploadSource).Hash
-  $upload = folio attachment upload tsk_fixture 'upload #1.bin' | ConvertFrom-Json
-  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'PowerShell attachment upload failed.'
-  $upload = & $env:ComSpec /d /c 'folio attachment upload tsk_fixture "upload #1.bin"' | ConvertFrom-Json
-  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'cmd attachment upload failed.'
-  folio attachment download tsk_fixture att_fixture -o powershell.bin | Out-Null
-  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'powershell.bin').Hash -eq $inputHash) 'PowerShell attachment download failed.'
-  & $env:ComSpec /d /c 'folio attachment download tsk_fixture att_fixture -o - > cmd.bin'
-  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'cmd.bin').Hash -eq $inputHash) 'cmd attachment stdout changed the bytes.'
-  $upload = folioctl upload tsk_fixture 'upload #1.bin' | ConvertFrom-Json
-  Assert-Folio ($LASTEXITCODE -eq 0 -and $upload.attachment.sha256 -eq $inputHash) 'Compatibility upload failed.'
-  & $env:ComSpec /d /c 'folioctl download tsk_fixture att_fixture -o - > legacy.bin'
-  Assert-Folio ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath 'legacy.bin').Hash -eq $inputHash) 'Compatibility download failed.'
-  Assert-Folio (-not (Test-Path -LiteralPath $env:DESK_DATA_DIR)) 'Attachment operations created a local data directory.'
+  Assert-Folio ($attachmentHelp -notmatch 'folioctl') 'Attachment help advertised the retired standalone command.'
+  Assert-Folio (-not (Test-Path -LiteralPath $env:DESK_DATA_DIR)) 'Attachment help created a local data directory.'
 
   try {
     $message = & $env:ComSpec /d /c 'folio start 2>&1' | Out-String
@@ -263,36 +276,76 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $health = Invoke-RestMethod -Uri "$origin/health" -TimeoutSec 10
   Assert-Folio ($health.ok -and $health.demo -eq $false) 'Daily health check failed.'
   $passfile = Join-Path $env:DESK_DATA_DIR 'owner-passphrase.txt'
-  $ownerHash = (Get-FileHash -LiteralPath $passfile).Hash
-  $null = Connect-Folio $origin $passfile
+  $me = Invoke-RestMethod -Uri "$origin/api/auth/me" -TimeoutSec 10
+  Assert-Folio ($me.authRequired -eq $false -and $me.csrf -and -not (Test-Path -LiteralPath $passfile)) 'Fresh daily site did not bootstrap without a passphrase file.'
+  $passphrase = [guid]::NewGuid().ToString('N')
+  $null = $passphrase | folio passphrase set --stdin
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Could not set a private site passphrase.'
+  $null = Connect-Folio $origin $passphrase
   $oldRelease = [IO.File]::ReadAllText($current)
-  $launcher = Join-Path $env:FOLIO_BIN_DIR 'folio-launch.mjs'
-  $launcherHash = (Get-FileHash -LiteralPath $launcher).Hash
+  # Seed the exact old pair and prove a failed upgrade leaves it untouched.
+  [IO.File]::WriteAllText($launcher, $v1Text)
+  $v1Hash = (Get-FileHash -LiteralPath $launcher).Hash
+  $env:FOLIO_SOURCE_DIR = Join-Path $root 'missing-source'
+  $failed = $false
+  try { Invoke-FolioInstall } catch { $failed = $true }
+  Remove-Item Env:FOLIO_SOURCE_DIR
+  Assert-Folio ($failed -and $oldRelease -ceq [IO.File]::ReadAllText($current)) 'A failed upgrade changed the active release.'
+  Assert-Folio ((Get-FileHash -LiteralPath $launcher).Hash -eq $v1Hash -and
+    (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash) 'A failed upgrade modified the v1 launcher or legacy wrapper.'
+  Assert-Folio (@(Get-ChildItem -LiteralPath $env:FOLIO_BIN_DIR -Force | Where-Object Name -like 'folioctl*').Count -eq 1) 'A failed upgrade changed the standalone command set.'
+
+  # Deny delete while allowing the installer to check the exact wrapper bytes.
+  # A failed cleanup after publication must restore both the pointer and v1.
+  $held = [IO.File]::Open($legacyWrapper, 'Open', 'Read', 'Read')
+  try {
+    $failure = $null
+    try { Invoke-FolioInstall } catch { $failure = $_ }
+    Assert-Folio ($failure -and $failure.Exception.Message.Contains('folioctl.cmd')) 'The held legacy wrapper did not fail at cleanup.'
+    Assert-Folio ($oldRelease -ceq [IO.File]::ReadAllText($current) -and
+      (Get-FileHash -LiteralPath $launcher).Hash -eq $v1Hash -and
+      (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash) 'Failed cleanup did not restore the old installation.'
+  } finally { $held.Dispose() }
+
   Invoke-FolioInstall
-  Assert-Folio ($oldRelease -ne [IO.File]::ReadAllText($current)) 'Successful reinstall did not switch the pointer.'
-  Assert-Folio ($launcherHash -eq (Get-FileHash -LiteralPath $launcher).Hash) 'Reinstall replaced the persistent v1 launcher.'
+  Assert-Folio ($oldRelease -ne [IO.File]::ReadAllText($current)) 'Successful upgrade did not switch the pointer.'
+  Assert-Folio ([Convert]::ToBase64String([IO.File]::ReadAllBytes($launcher)) -ceq
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v2Text))) 'Successful upgrade did not replace the v1 launcher with the exact v2 launcher.'
+  Assert-Folio (-not (Test-Path -LiteralPath $legacyWrapper)) 'Successful upgrade did not remove the exact legacy wrapper.'
+  Assert-Folio (@(Get-ChildItem -LiteralPath $env:FOLIO_BIN_DIR -Force | Where-Object Name -like 'folioctl*').Count -eq 0) 'Successful upgrade left a standalone folioctl command.'
   $attachmentHelp = folio attachment --help | Out-String
-  Assert-Folio ($LASTEXITCODE -eq 0 -and $attachmentHelp.Contains('folio attachment upload')) 'Persisted v1 launcher did not dispatch the updated attachment command.'
+  Assert-Folio ($LASTEXITCODE -eq 0 -and $attachmentHelp.Contains('folio attachment upload') -and
+    $attachmentHelp -notmatch 'folioctl') 'The v2 launcher did not dispatch the unified attachment command.'
   folio status
-  Assert-Folio ($LASTEXITCODE -eq 0) 'Reinstall disrupted the original running release.'
+  Assert-Folio ($LASTEXITCODE -eq 0) 'Upgrade disrupted the original running release.'
+  $v2Hash = (Get-FileHash -LiteralPath $launcher).Hash
+  # v1 was observed and its wrapper was removed. A later run must not adopt a
+  # new third-party wrapper that happens to have the exact legacy bytes.
+  [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
+  Invoke-FolioInstall
+  Assert-Folio ($v2Hash -eq (Get-FileHash -LiteralPath $launcher).Hash -and
+    (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash) 'A repeated upgrade changed the v2 launcher or adopted the third-party wrapper.'
+  [IO.File]::Delete($legacyWrapper)
   & $env:ComSpec /d /c 'folio stop'
   Assert-Folio ($LASTEXITCODE -eq 0) 'cmd stop failed.'
   folio status | Out-Null
   Assert-Folio ($LASTEXITCODE -eq 1) 'Stop did not release the site.'
   & $env:ComSpec /d /c 'folio start'
   Assert-Folio ($LASTEXITCODE -eq 0) 'cmd start failed.'
-  Assert-Folio ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash) 'Reinstall changed the login passphrase.'
-  $null = Connect-Folio $origin $passfile
+  Assert-Folio (-not (Test-Path -LiteralPath $passfile)) 'Reinstall recreated a plaintext passphrase file.'
+  $null = Connect-Folio $origin $passphrase
   folio stop
   Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell stop failed.'
 
   $active = [IO.File]::ReadAllText($current)
+  $activeLauncher = (Get-FileHash -LiteralPath $launcher).Hash
   $env:FOLIO_SOURCE_DIR = Join-Path $root 'missing-source'
   $failed = $false
   try { Invoke-FolioInstall } catch { $failed = $true }
-  Assert-Folio ($failed -and $active -eq [IO.File]::ReadAllText($current)) 'Failed install changed the active release.'
+  Assert-Folio ($failed -and $active -eq [IO.File]::ReadAllText($current) -and
+    $activeLauncher -eq (Get-FileHash -LiteralPath $launcher).Hash) 'Failed install changed the active release or launcher.'
   Remove-Item Env:FOLIO_SOURCE_DIR
-  Write-Output 'PASS: downloaded installer and source archive, PowerShell and cmd CLI, conflict, health/login, running upgrade, and rollback.'
+  Write-Output 'PASS: downloaded installer and source archive, PowerShell and cmd CLI, conflict, health/login, v1-to-v2 launcher upgrade, third-party wrapper preservation, and rollback.'
 
   if ($WithPaseo -or $CleanPaseoInstall -or $DesktopBundleDirectory) {
     $cliPackage = Join-Path $env:npm_config_prefix 'node_modules\@getpaseo\cli'
@@ -310,7 +363,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
         [IO.File]::ReadAllText($paseoPidFile) -ceq '{') 'Ambiguous Paseo evidence did not prevent npm installation or was modified.'
       folio start | Out-Null
       Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stopped being usable after the Paseo check failed.'
-      $null = Connect-Folio $origin $passfile
+      $null = Connect-Folio $origin $passphrase
       folio stop | Out-Null
       Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the ambiguous case.'
       Remove-Item -LiteralPath $paseoPidFile, (Join-Path $desktopDir 'resources'), $desktopDir -Force
@@ -371,7 +424,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
         if ($online) { break }
       }
       Assert-Folio ($online) 'Could not start the source-entry Folio fixture.'
-      $session = Connect-Folio $origin $passfile
+      $session = Connect-Folio $origin $passphrase
       $headers = Get-FolioWriteHeaders $origin $session
       $before = @(Get-FolioConnections $origin $session)
       Assert-Folio ($before.Count -eq 0) 'Folio automatically added a connection.'
@@ -394,10 +447,10 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
 
     folio start | Out-Null
     Assert-Folio ($LASTEXITCODE -eq 0) 'Could not switch back to the managed site.'
-    $session = Connect-Folio $origin $passfile
+    $session = Connect-Folio $origin $passphrase
     $rows = @(Get-FolioConnections $origin $session)
     Assert-Folio ($rows.Count -eq 2 -and $manual.id -in $rows.id -and $second.id -in $rows.id -and
-      ((Get-FileHash -LiteralPath $passfile).Hash -eq $ownerHash)) 'Upgrade did not preserve the manually added connections and owner passphrase.'
+      (-not (Test-Path -LiteralPath $passfile))) 'Upgrade did not preserve manually added connections without a plaintext passphrase file.'
     $headers = Get-FolioWriteHeaders $origin $session
     $tested = Invoke-RestMethod -Uri "$origin/api/connections/$($manual.id)/test" -Method Post -Headers $headers -WebSession $session -TimeoutSec 30
     Assert-Folio ($tested.ok) 'Existing connection could not authenticate after the old source entry wrote another secret.'

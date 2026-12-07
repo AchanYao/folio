@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import type { ScheduleRecordRaw } from "../server/paseo/schedule-session.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -389,7 +389,7 @@ describe("paseo schedules", () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-sched-agg-"));
     const dataDir = path.join(root, "desk");
     const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { scheduleListTimeoutMs: 80 });
-    const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     opened.push({ root, close: () => desk.close() });
     try {
       const auth = await login(desk.app, passphrase);

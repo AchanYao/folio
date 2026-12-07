@@ -93,12 +93,12 @@ export function FolioScreen({ theme, layout }: PluginScreenProps) {
               {data.dataDir || "尚未确定"}
             </Text>
           </View>
-          <View style={styles.row}>
-            <Text style={styles.label}>首次登录口令</Text>
+          {data.credentialFile ? <View style={styles.row}>
+            <Text style={styles.label}>旧版口令文件</Text>
             <Text style={styles.value} selectable>
-              {data.credentialFile || "尚未确定"}
+              {data.credentialFile}
             </Text>
-          </View>
+          </View> : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="在浏览器中打开 Folio"
@@ -109,6 +109,7 @@ export function FolioScreen({ theme, layout }: PluginScreenProps) {
             <Text style={styles.buttonText}>打开 Folio</Text>
           </Pressable>
           {openError ? <Text style={styles.error}>{openError}</Text> : null}
+          <Text style={styles.hint}>新站点默认不设口令。管理员可在本机用 folio passphrase 管理口令；升级会保留原口令。</Text>
           <Text style={styles.hint}>
             插件运行期间 Folio 由 Paseo 托管，不需要再执行 folio start。停用插件或在 Paseo 中重载插件会停止或重启该站点，数据目录保持不变。
           </Text>

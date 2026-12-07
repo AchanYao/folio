@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,7 +9,7 @@ import { DeskStore } from "../server/db.js";
 import { computeStageWakeAt, WorkflowEngine } from "../server/domain/workflow.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -337,7 +337,12 @@ describe("delay stage engine", () => {
     expect(detail.runs.find((run) => run.kind === "delay")?.deliverySummary).toBe("定时等待已到期");
     expect(detail.task.workflowState).toBe("running");
     expect(session.creates).toHaveLength(3);
-    expect(session.creates[2]?.options.prompt).toContain("审查");
+    const started = session.creates[2]!.options;
+    const context = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskX}/context?mode=stage`, {
+      headers: { authorization: `Bearer ${started.env!.FOLIO_TOKEN}` },
+    });
+    expect(context.status).toBe(200);
+    expect(await context.json()).toMatchObject({ currentStage: { name: "审查" } });
   });
 
   it("advances immediately when waitUntil is already in the past", async () => {
@@ -678,7 +683,7 @@ async function bootDesk(): Promise<OpenedDesk & { root: string; passphrase: stri
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => new FakeSession(), waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;
@@ -691,7 +696,7 @@ async function bootFlow(session: FakeSession, now: () => Date): Promise<OpenedDe
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, now, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;
@@ -750,7 +755,9 @@ async function makeTask(
     templateId,
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {

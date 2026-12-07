@@ -1,10 +1,14 @@
+import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { CommentRow, DeskStore, StageRunRow, TaskRow } from "./db.js";
+import type { CommentRow, DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
+import { rejectLimitGuidance } from "./domain/reject-guidance.js";
+import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import { publishComment } from "./events/bus.js";
 import {
   presentArtifact,
@@ -25,6 +29,10 @@ const OPEN_RUN: Record<string, true> = {
   starting: true,
 };
 
+const DEFAULT_CONTEXT_BYTES = 48 * 1024;
+const DEFAULT_CONTEXT_ATTACHMENTS = 50;
+const STAGE_CANDIDATES_BYTES = 1024;
+
 export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
@@ -44,32 +52,165 @@ export function listVisibleTasks(
   return store.listTasks(query);
 }
 
-export function buildTaskContext(store: DeskStore, taskId: string) {
-  const task = store.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+export function readTaskContext(
+  store: DeskStore,
+  actor: FolioActor,
+  taskId: string,
+  query: { mode?: unknown; runId?: unknown },
+) {
+  const task = requireTaskAccess(store, taskId, actor);
+  if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  const { mode } = query;
+  if (mode !== undefined && mode !== "stage" && mode !== "full") {
+    throw new HttpError(400, "bad_field", "mode 必须是 stage 或 full。");
+  }
+  let runId: string | undefined;
+  if (query.runId !== undefined) {
+    if (typeof query.runId !== "string" || !query.runId.trim()) throw new HttpError(400, "bad_field", "runId 必须是非空字符串。");
+    runId = query.runId.trim();
+    if (actor.kind === "run" && runId !== actor.stageRunId) {
+      throw new HttpError(403, "forbidden", "阶段令牌只能按自己的运行读取首读上下文。");
+    }
+  }
+  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full");
+  const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
+  const found = selectedRunId ? store.getStageRun(selectedRunId) : null;
+  const run = found?.task_id === task.id ? found : null;
+  if (runId !== undefined && !run) throw new HttpError(404, "not_found", "阶段运行不存在。");
+  return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
+}
+
+function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | null) {
+  const stageId = run?.task_stage_id ?? task.current_stage_id;
+  const stage = stageId ? store.getTaskStage(stageId) : null;
+  const stages = store.listTaskStages(task.id);
+  const canReject = stage != null && stages.some(({ position }) => position < stage.position);
+  const defaultReject = stage?.default_reject_position != null
+    ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
+    : undefined;
+  const stageAllowsEdit = stage?.allow_agent_edit_task === 1;
+  const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
+  // createAgent can start executing before its ACK binds the replacement to the run.
+  const startingReplacement = run?.pending_switch_json ? handoff : null;
+  const attachments = store.listAttachments(task.id, 50).map(({ id, filename, mime_type, size_bytes, created_at }) => ({
+    id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
+  }));
+  const attachmentsTotal = store.countAttachments(task.id);
+  const inject = !run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0;
+  const canEditTask = stageAllowsEdit && inject;
+  const deliveryGuidance = inject
+    ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
+    : "Writing a delivery summary at the end of your reply does not deliver this stage or advance the workflow. This run did not inject Folio MCP or a stage token. If this host has another authorized Folio entry, call deliver_stage explicitly with the current taskId and stageRunId. If no authorized entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio.";
+  const rejectGuidance = !inject
+    ? canReject
+      ? "This run did not inject a stage token. If an authorized admin entry is available, call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason. Otherwise record the blocker for a human to handle in Folio."
+      : "There is no earlier stage to send this task back to."
+    : canReject
+      ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
+      : "A stage token cannot send this task back because there is no earlier stage.";
+  const editGuidance = canEditTask
+    ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically."
+    : stageAllowsEdit
+      ? "This run did not inject a stage token, so you cannot call update_task on the audited stage-token path. Do not assume you have stage-token edit rights."
+      : null;
+  return {
+    task: {
+      id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
+      description: task.description, acceptanceCriteria: task.acceptance_criteria,
+      status: task.status, workflowState: task.workflow_state,
+      currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
+      maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: task.next_action,
+      external: { ref: task.external_ref, url: task.external_url, sourceId: task.external_source_id },
+    },
+    currentRun: run ? {
+      id: run.id, taskStageId: run.task_stage_id, stageName: stage?.name ?? run.task_stage_id,
+      attempt: run.attempt, kind: run.kind, status: run.status, startedAt: run.started_at,
+      provider: startingReplacement?.toProvider ?? run.provider,
+      candidateIndex: startingReplacement?.toCandidateIndex ?? run.candidate_index,
+    } : null,
+    currentStage: stage ? {
+      id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
+      promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
+      allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
+    } : null,
+    stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
+    rules: {
+      folioMcpInjected: inject,
+      modeGuidance: "Complete this stage independently and end your reply with a clear delivery summary.",
+      deliverableStatuses: Object.keys(OPEN_RUN),
+      deliveryGuidance,
+      canReject,
+      defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultReject.name, position: defaultReject.position } : null,
+      autoRejectCount: task.auto_reject_count,
+      maxRejects: task.max_rejects,
+      hardRejectLimit: rejectHardLimit(task.max_rejects),
+      rejectLimitGuidance: rejectLimitGuidance(task, inject, canReject) || null,
+      rejectGuidance,
+      canEditTask,
+      editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
+      editGuidance,
+      ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
+    },
+    rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
+    handoff,
+    historySummary: store.taskHistoryCounts(task.id),
+    evidenceSummary: evidenceSummary(store, task.id),
+    readMore: {
+      comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
+      ...(inject ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
+      attachments: "Download raw bytes directly from the configured Folio service with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
+        + "For this task: GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. "
+        + "With a stage token, download from a directly linked task: GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId} (put this stage's task ID first). "
+        + "Encode each ID as a path segment. Read the full context if you need the complete attachment list.",
+    },
+    attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
+    artifacts: store.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
+    links: store.listTaskLinks(task.id).map((row) => {
+      const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
+      const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
+      return {
+        id, relation, unlockStageId, unlockStageName,
+        peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
+        peerAttachmentsCount: store.countAttachments(peerId),
+      };
+    }),
+  };
+}
+
+function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
+  const taskId = task.id;
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
   const commentRows = store.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
+  const stages = store.listTaskStages(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
-  return {
+  const context = {
     task: presentTask(task),
-    stages: store.listTaskStages(taskId).map(presentTaskStage),
+    stages: stages.map(presentTaskStage),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
     runsMeta: historyMeta(runRows.length, runs),
-    attachments: store.listAttachments(taskId).map(presentAttachment),
+    attachments: store.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
     artifacts: store.listArtifacts(taskId).map(presentArtifact),
-    links: store.listTaskLinks(taskId).map((row) => {
-      const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
-      const latest = store.listStageRuns(peerId).filter((run) => run.status === "delivered").at(-1);
-      return {
-        ...presentTaskLink(store, row, taskId),
-        latestDelivery: latest?.delivery_summary ?? null,
-        peerAttachments: store.listAttachments(peerId).map(presentAttachment),
-      };
-    }),
+    links: store.listTaskLinks(taskId)
+      .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
+      .map((row) => {
+        const link = presentTaskLink(store, row, taskId);
+        if (linkedFrom) return link; // Do not embed more task details in a one-hop view.
+        const peerId = link.peer.id;
+        const latest = store.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
+        const delivery = latest?.delivery_summary ?? null;
+        if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.listAttachments(peerId).map(presentAttachment) };
+        const preview = fieldPreview(delivery, false);
+        const count = store.countAttachments(peerId);
+        return {
+          ...link, latestDelivery: preview.text, latestDeliveryTruncated: preview.truncated,
+          latestDeliveryLength: preview.length, latestDeliveryRunId: latest?.id ?? null,
+          peerAttachments: [], peerAttachmentsCount: count, peerAttachmentsOmitted: count,
+        };
+      }),
     external: {
       ref: task.external_ref,
       url: task.external_url,
@@ -78,6 +219,140 @@ export function buildTaskContext(store: DeskStore, taskId: string) {
       sourceName: source?.name ?? null,
     },
   };
+  if (full) {
+    const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.listArchivedTaskStages(taskId)], new Date());
+    if (linkedFrom && !linkedFrom.allowEvidence) return { ...context, costSummary };
+    const evidences = listEvidence(store, taskId);
+    return { ...context, costSummary, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
+  }
+  const current = runRows.find(({ id }) => id === task.current_run_id);
+  const currentRun = current ? { id: current.id, status: current.status, taskStageId: current.task_stage_id } : null;
+  return boundTaskContext();
+
+  function boundTaskContext() {
+    const attachmentTotal = store.countAttachments(taskId);
+    const activeStageId = context.task.currentStageId;
+    const fullStages = context.stages.map((stage) => {
+      const { promptTemplate, modelCandidates } = stage;
+      const preview = stage.id === activeStageId ? null : previewText(promptTemplate);
+      const omitModels = jsonBytes(modelCandidates) > STAGE_CANDIDATES_BYTES;
+      return {
+        ...stage,
+        ...(preview?.truncated ? { promptTemplate: preview.text, promptTemplateTruncated: true, promptTemplateLength: preview.length } : {}),
+        ...(omitModels ? { modelCandidates: [], modelCandidatesOmitted: modelCandidates.length } : {}),
+      };
+    });
+    const task = context.task;
+    const trimmedFields: Array<{ field: string; length: number }> = [];
+    let compact = false;
+    let pinned = currentRun && !context.runs.some(({ id }) => id === currentRun.id) ? currentRun : null;
+    if (pinned) context.runs.shift(); // Keep the 20-entry cap with an out-of-window current run.
+    const artifactTotal = context.artifacts.length;
+    const linkTotal = context.links.length;
+    const readMore = {
+      full: linkedFrom
+        ? { tool: "get_linked_task", taskId: linkedFrom.taskId, linkedTaskId: task.id, mode: "full" }
+        : { tool: "get_task_context", taskId: task.id, mode: "full" },
+      comments: "get_task_comments: commentId for original text; beforeId=commentsMeta.nextBeforeId, or omit beforeId when null.",
+      runs: "get_stage_runs: runId for original text; beforeId=runsMeta.nextBeforeId, or omit beforeId when null. De-duplicate the pinned current run by id.",
+      linkedTask: "get_linked_task: linkedTaskId=peer.id, mode=full for the complete one-hop view. For the full latestDelivery, use readMore.full here or get_stage_runs by latestDeliveryRunId with direct access to the peer.",
+      attachments: "Use readMore.full to list all attachments, then download by id via the existing attachment HTTP route.",
+    };
+    const snapshot = () => {
+      const runs = pinned ? [{ ...pinned, truncated: true }, ...context.runs] : context.runs;
+      const commentsMeta = contextHistoryMeta(context.commentsMeta.total, context.comments);
+      const runsMeta = contextHistoryMeta(context.runsMeta.total, runs, context.runs[0]?.id ?? null);
+      const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
+      const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
+      const linksMeta = collectionMeta(linkTotal, context.links.length);
+      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
+        id, position, name, kind, status, autoAdvance, allowAgentEditTask,
+        ...(id === activeStageId || !promptTemplate
+          ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
+          : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
+      })) : fullStages;
+      const { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } = task;
+      return {
+        ...context,
+        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } : task,
+        stages, runs, currentRun, commentsMeta, runsMeta, attachmentsMeta,
+        external: compact ? { ref: null, url: "", sourceId: null, sourceType: null, sourceName: null } : context.external,
+        contextMeta: {
+          mode: "default", budgetBytes: DEFAULT_CONTEXT_BYTES,
+          truncated: compact || !!trimmedFields.length || !!pinned
+            || [commentsMeta, runsMeta, attachmentsMeta, artifactsMeta, linksMeta].some(({ hasMore }) => hasMore)
+            || commentsMeta.truncatedCount > 0 || runsMeta.truncatedCount > 0
+            || fullStages.some((stage) => stage.promptTemplateTruncated || stage.modelCandidatesOmitted)
+            || context.links.some((link) => "latestDeliveryTruncated" in link && (link.latestDeliveryTruncated || link.peerAttachmentsOmitted > 0)),
+          truncatedFields: trimmedFields, ...(compact ? { navigationOnly: true } : {}),
+          ...(pinned ? { pinnedCurrentRunId: pinned.id } : {}), artifactsMeta, linksMeta,
+        },
+        readMore,
+      };
+    };
+    let result = snapshot();
+    let excess = jsonBytes(result) - DEFAULT_CONTEXT_BYTES;
+    const refresh = () => {
+      result = snapshot();
+      excess = jsonBytes(result) - DEFAULT_CONTEXT_BYTES;
+    };
+    while (excess > 0 && (context.comments.length || context.runs.length)) {
+      // Account for removed entries before reserializing the whole view; refresh also counts metadata changes.
+      do {
+        // Remove oldest entries from the longer suffix; the other list can still provide a cursor.
+        if (context.comments.length >= context.runs.length) {
+          excess -= jsonBytes(context.comments.shift()!);
+        } else {
+          const removed = context.runs.shift()!;
+          excess -= jsonBytes(removed);
+          if (currentRun && removed.id === currentRun.id) {
+            pinned = currentRun;
+            excess += jsonBytes({ ...pinned, truncated: true });
+          }
+        }
+      } while (excess > 0 && (context.comments.length || context.runs.length));
+      refresh();
+    }
+    while (excess > 0 && context.attachments.length) {
+      do {
+        excess -= jsonBytes(context.attachments.pop()!);
+      } while (excess > 0 && context.attachments.length);
+      refresh();
+    }
+    if (excess > 0 && context.artifacts.length) {
+      context.artifacts = [];
+      refresh();
+    }
+    if (excess > 0 && context.links.length) {
+      context.links = [];
+      refresh();
+    }
+    if (excess > 0) {
+      // Core navigation is bounded by the existing write limits (30 stages, 80-unit names, 160-unit title).
+      // Drop optional detail before shortening the task body or the active prompt.
+      compact = true;
+      refresh();
+    }
+    if (excess > 0) {
+      for (const field of ["description", "acceptanceCriteria"] as const) {
+        const preview = previewText(task[field]);
+        if (preview.truncated) trimmedFields.push({ field: `task.${field}`, length: preview.length });
+        task[field] = preview.text;
+      }
+      const stage = fullStages.find(({ id }) => id === activeStageId);
+      if (stage) {
+        const preview = previewText(stage.promptTemplate);
+        if (preview.truncated) {
+          trimmedFields.push({ field: "currentStage.promptTemplate", length: preview.length });
+          stage.promptTemplate = preview.text;
+          stage.promptTemplateTruncated = true;
+          stage.promptTemplateLength = preview.length;
+        }
+      }
+      result = snapshot();
+    }
+    return result;
+  }
 }
 
 export function readTaskComments(
@@ -132,16 +407,14 @@ export function readStageRuns(
   };
 }
 
-export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string) {
+export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
   requireTaskAccess(store, taskId, actor);
   const linked = store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
   if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
-  const context = buildTaskContext(store, linkedTaskId);
-  const back = store.listTaskLinks(linkedTaskId).filter((link) => link.source_task_id === taskId || link.target_task_id === taskId);
-  return {
-    ...context,
-    links: back.map((row) => presentTaskLink(store, row, linkedTaskId)),
-  };
+  if (mode !== undefined && mode !== "full") throw new HttpError(400, "bad_field", "mode 必须是 full。");
+  const task = store.getTask(linkedTaskId);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
 
 export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown) {
@@ -163,6 +436,25 @@ export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: stri
   });
   publishComment(row);
   return row;
+}
+
+export function addEvidenceForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {
+  return store.transaction(() => {
+    const task = requireTaskAccess(store, taskId, actor);
+    assertTaskNotClosed(task);
+    if (actor.kind === "run") {
+      assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+      if (body.stageRunId !== undefined && body.stageRunId !== actor.stageRunId) {
+        throw new HttpError(403, "forbidden", "阶段令牌只能为自己的阶段运行提交证据。");
+      }
+      return { evidence: insertEvidence(store, task, actor.name, actor.stageRunId, body, knownSecrets) };
+    }
+    if (body.stageRunId !== undefined && (typeof body.stageRunId !== "string" || !body.stageRunId.trim() || body.stageRunId.length > 80)) {
+      throw new HttpError(400, "bad_field", "证据字段 stageRunId 不合法。");
+    }
+    const runId = typeof body.stageRunId === "string" ? body.stageRunId.trim() : null;
+    return { evidence: insertEvidence(store, task, actor.name, runId, body, knownSecrets) };
+  });
 }
 
 export async function deliverForActor(
@@ -200,14 +492,23 @@ export function activeRun(store: DeskStore, taskId: string, stageId?: string) {
 }
 
 function historyMeta(total: number, shown: Array<{ truncated: boolean }>) {
-  const omitted = total - shown.length;
   return {
-    total,
-    shown: shown.length,
-    omitted,
-    hasMore: omitted > 0,
+    ...collectionMeta(total, shown.length),
     truncatedCount: shown.filter((item) => item.truncated).length,
   };
+}
+
+function collectionMeta(total: number, shown: number) {
+  return { total, shown, omitted: total - shown, hasMore: shown < total };
+}
+
+function contextHistoryMeta(total: number, shown: Array<{ id: string; truncated: boolean }>, earliest = shown[0]?.id ?? null) {
+  const meta = historyMeta(total, shown);
+  return { ...meta, nextBeforeId: meta.hasMore ? earliest : null };
+}
+
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
 function hostOf(store: DeskStore, connectionId: string | null): string | null {
@@ -227,7 +528,7 @@ function commentView(store: DeskStore, row: CommentRow, full: boolean) {
   const origin = commentOrigin(store, row.stage_run_id);
   const preview = full ? { text: row.body, truncated: false, length: row.body.length } : previewText(row.body);
   return {
-    ...presentComment({ ...row, body: preview.text }),
+    ...presentComment({ ...row, body: preview.text, mentions_json: preview.truncated ? null : row.mentions_json }),
     truncated: preview.truncated,
     bodyLength: preview.length,
     paseoAgentId: origin.paseoAgentId,

@@ -1,0 +1,297 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/types.js";
+import { newId } from "../crypto.js";
+import type { DeskStore, ScheduleRunImportTask } from "../db.js";
+import { HttpError } from "../errors.js";
+import { presentTask } from "../present.js";
+import type { PaseoBridge } from "./bridge.js";
+import { redactScheduleText } from "./schedule-view.js";
+import {
+  assembleScheduleImportDraft,
+  SCHEDULE_IMPORT_DESCRIPTION_MAX,
+  SCHEDULE_IMPORT_TITLE_MAX,
+  type ScheduleImportTruncation,
+  scheduleImportExternalRef,
+} from "./schedule-task-draft.js";
+
+type ImportOptions = { store: DeskStore; bridge: PaseoBridge };
+
+const TRUNCATION_NOTE = /\[已截断\] 原脱敏输出 (\d+) 个字符，保留 (\d+) 个字符。$/;
+const previewKey = randomBytes(32);
+
+export function attachImportedTasks(store: DeskStore, connectionId: string, scheduleId: string, runs: ScheduleRunDto[]): ScheduleRunDto[] {
+  const imported = store.listScheduleRunImports(connectionId, scheduleId);
+  if (imported.length === 0) return runs;
+  const byRun = new Map(imported.map((row) => [row.run_id, row]));
+  return runs.map((run) => {
+    const row = byRun.get(run.id);
+    return row ? { ...run, importedTask: toImported(row) } : run;
+  });
+}
+
+export async function previewScheduleRunTask(
+  opts: ImportOptions,
+  connectionId: string,
+  scheduleId: string,
+  runId: string,
+): Promise<ScheduleRunTaskPreviewDto> {
+  const existing = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+  if (existing) return previewExisting(opts.store, connectionId, scheduleId, runId, existing, opts.bridge.knownSecrets());
+  const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
+  return {
+    existingTask: null,
+    source: loaded.source,
+    draft: { title: loaded.draft.title, description: loaded.draft.description },
+    truncation: loaded.draft.truncation,
+    previewToken: previewTokenFor(connectionId, scheduleId, runId, loaded.draft.description),
+  };
+}
+
+export async function confirmScheduleRunTask(
+  opts: ImportOptions,
+  connectionId: string,
+  scheduleId: string,
+  runId: string,
+  body: Record<string, unknown>,
+  actorName: string,
+): Promise<ScheduleRunTaskResultDto & { created: boolean }> {
+  const existing = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+  if (existing) return { created: false, deduplicated: true, task: savedTask(opts.store, existing.task_id) };
+  const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
+  if (!projectId) throw new HttpError(400, "bad_project", "请选择一个项目。");
+  if (!opts.store.getProject(projectId)) throw new HttpError(400, "bad_project", "请选择一个项目。");
+  const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
+  const previewToken = typeof body.previewToken === "string" ? body.previewToken : "";
+  if (!previewToken) throw new HttpError(400, "preview_required", "请先预览这次运行。");
+  if (!samePreviewToken(previewTokenFor(connectionId, scheduleId, runId, loaded.draft.description), previewToken)) {
+    throw new HttpError(409, "preview_stale", "来源已变化，请重新预览后再确认。");
+  }
+  const title = body.title === undefined ? loaded.draft.title : readTitle(body.title);
+  const now = new Date().toISOString();
+  const taskId = newId("tsk");
+  let createdId: string;
+  let created: boolean;
+  try {
+    const outcome = opts.store.transaction(() => {
+      const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+      if (again) return { created: false, taskId: again.task_id };
+      if (!opts.store.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
+      opts.store.insertTask({
+        id: taskId,
+        project_id: projectId,
+        title,
+        description: loaded.draft.description,
+        status: "backlog",
+        owner_type: "human",
+        owner_name: actorName,
+        owner_agent_key: null,
+        reviewer_name: actorName,
+        next_action: "",
+        acceptance_criteria: "",
+        created_at: now,
+        updated_at: now,
+        template_id: null,
+        current_stage_id: null,
+        workflow_state: "idle",
+        external_ref: scheduleImportExternalRef(connectionId, scheduleId, runId),
+        external_url: "",
+        external_source_id: null,
+        external_namespace: null,
+      });
+      opts.store.insertActivity({
+        id: newId("act"),
+        task_id: taskId,
+        actor_type: "human",
+        actor_name: actorName,
+        kind: "created",
+        body: "从定时运行建立了待办。",
+        created_at: now,
+      });
+      opts.store.insertScheduleRunImport({
+        connection_id: connectionId,
+        schedule_id: scheduleId,
+        run_id: runId,
+        task_id: taskId,
+        created_at: now,
+      });
+      return { created: true, taskId };
+    });
+    created = outcome.created;
+    createdId = outcome.taskId;
+  } catch (error) {
+    if (!isImportConflict(error)) throw error;
+    const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+    if (!again) throw error;
+    created = false;
+    createdId = again.task_id;
+  }
+  return { created, deduplicated: !created, task: savedTask(opts.store, createdId) };
+}
+
+async function loadImportableRun(bridge: PaseoBridge, connectionId: string, scheduleId: string, runId: string) {
+  let schedule;
+  let runs;
+  try {
+    schedule = await bridge.inspectSchedule(connectionId, scheduleId);
+    runs = await bridge.scheduleLogs(connectionId, scheduleId);
+  } catch (error) {
+    throw importReadError(error);
+  }
+  if (schedule.id !== scheduleId || schedule.connectionId !== connectionId) {
+    throw new HttpError(409, "source_mismatch", "读到的定时任务与请求的来源不一致，没有转为待办。");
+  }
+  const run = runs.find((item) => item.id === runId && item.id.trim().length > 0);
+  if (!run) throw new HttpError(404, "not_found", "找不到这次运行记录。");
+  if (run.status !== "succeeded") throw new HttpError(409, "run_not_importable", "只有成功的运行可以转为待办。");
+  const output = run.output ?? "";
+  if (output.trim().length === 0) throw new HttpError(409, "run_not_importable", "这次运行没有可保存的输出。");
+  const secrets = bridge.knownSecrets();
+  const shown = (value: string) => redactScheduleText(value, secrets);
+  requireExactSource(connectionId, "宿主机", secrets);
+  requireExactSource(scheduleId, "定时任务", secrets);
+  requireExactSource(runId, "运行", secrets);
+  requireExactSource(run.scheduledFor, "触发时间", secrets);
+  requireExactSource(run.startedAt, "开始时间", secrets);
+  if (run.endedAt) requireExactSource(run.endedAt, "结束时间", secrets);
+  const draft = assembleScheduleImportDraft({
+    connectionId: schedule.connectionId,
+    connectionName: shown(schedule.connectionName),
+    scheduleId: schedule.id,
+    scheduleName: schedule.name == null ? null : shown(schedule.name),
+    prompt: shown(schedule.prompt),
+    runId: run.id,
+    scheduledFor: run.scheduledFor,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    agentId: run.agentId ? shown(run.agentId) : null,
+    workspaceId: run.workspaceId ? shown(run.workspaceId) : null,
+    output: shown(output),
+  });
+  if (draft.description.length > SCHEDULE_IMPORT_DESCRIPTION_MAX) {
+    throw new HttpError(409, "run_not_importable", "这次运行的来源信息过长，无法保存。");
+  }
+  return {
+    draft,
+    source: {
+      connectionId: schedule.connectionId,
+      connectionName: shown(schedule.connectionName),
+      scheduleId: schedule.id,
+      scheduleName: schedule.name == null ? null : shown(schedule.name),
+      runId: run.id,
+      status: run.status,
+      scheduledFor: run.scheduledFor,
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
+      agentId: run.agentId ? shown(run.agentId) : null,
+      workspaceId: run.workspaceId ? shown(run.workspaceId) : null,
+    },
+  };
+}
+
+function previewExisting(
+  store: DeskStore,
+  connectionId: string,
+  scheduleId: string,
+  runId: string,
+  existing: ScheduleRunImportTask,
+  secrets: readonly string[],
+): ScheduleRunTaskPreviewDto {
+  const task = savedTask(store, existing.task_id);
+  const connection = store.getConnection(connectionId);
+  const connectionName = redactScheduleText(connection?.name ?? connectionId, secrets);
+  return {
+    existingTask: toImported(existing),
+    source: {
+      connectionId,
+      connectionName,
+      scheduleId,
+      scheduleName: null,
+      runId,
+      status: null,
+      scheduledFor: null,
+      startedAt: null,
+      endedAt: null,
+      agentId: null,
+      workspaceId: null,
+    },
+    draft: { title: task.title, description: task.description },
+    truncation: truncationFromSaved(task.description),
+    previewToken: null,
+  };
+}
+
+function truncationFromSaved(description: string): ScheduleImportTruncation {
+  const match = TRUNCATION_NOTE.exec(description);
+  if (!match) {
+    return {
+      truncated: false,
+      originalOutputLength: description.length,
+      savedOutputLength: description.length,
+      maxDescriptionLength: SCHEDULE_IMPORT_DESCRIPTION_MAX,
+    };
+  }
+  return {
+    truncated: true,
+    originalOutputLength: Number(match[1]),
+    savedOutputLength: Number(match[2]),
+    maxDescriptionLength: SCHEDULE_IMPORT_DESCRIPTION_MAX,
+  };
+}
+
+function previewTokenFor(connectionId: string, scheduleId: string, runId: string, description: string): string {
+  return createHmac("sha256", previewKey).update(JSON.stringify({ connectionId, scheduleId, runId, description })).digest("base64url");
+}
+
+function samePreviewToken(expected: string, given: string): boolean {
+  const left = Buffer.from(expected);
+  const right = Buffer.from(given);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function requireExactSource(value: string, label: string, secrets: readonly string[]): void {
+  if (redactScheduleText(value, secrets) !== value) {
+    throw new HttpError(409, "source_unsafe", `${label}含有不能原样保存的凭据，没有转为待办。`);
+  }
+}
+
+function savedTask(store: DeskStore, taskId: string): ScheduleRunTaskResultDto["task"] {
+  const task = store.getTask(taskId);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return presentTask(task);
+}
+
+function toImported(row: ScheduleRunImportTask): ScheduleImportedTaskDto {
+  return {
+    id: row.task_id,
+    title: row.title,
+    projectId: row.project_id,
+    projectName: row.project_name,
+    status: row.status,
+    workflowState: row.workflow_state,
+  };
+}
+
+function readTitle(value: unknown): string {
+  if (typeof value !== "string") throw new HttpError(400, "bad_field", "标题需要是文字。");
+  const title = value.trim();
+  if (title.length < 1) throw new HttpError(400, "bad_field", "标题不能为空。");
+  if (title.length > SCHEDULE_IMPORT_TITLE_MAX) throw new HttpError(400, "bad_field", "标题太长。");
+  return title;
+}
+
+function importReadError(error: unknown): HttpError {
+  if (error instanceof HttpError) {
+    if (error.status === 504 || error.code === "schedule_timeout" || /timeout|timed out/i.test(error.message)) {
+      return new HttpError(504, "schedule_timeout", "读取这次运行超时，没有转为待办。请稍后再试。");
+    }
+    return error;
+  }
+  return new HttpError(502, "paseo_unavailable", "读取这次运行失败，没有转为待办。");
+}
+
+function isImportConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error && typeof error.code === "string" ? error.code : "";
+  const message = error instanceof Error ? error.message : "";
+  return code.startsWith("SQLITE_CONSTRAINT") && message.includes("schedule_run_imports");
+}

@@ -32,6 +32,7 @@ export class ApiError extends Error {
 export class DeskApi {
   csrf: string | null = null;
   language: Language = "zh-CN";
+  onSessionExpired: (() => void) | null = null;
 
   headers(init?: HeadersInit): Headers {
     const headers = new Headers(init);
@@ -40,6 +41,7 @@ export class DeskApi {
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const onExpired = this.onSessionExpired;
     const headers = this.headers(init.headers);
     if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
       headers.set("content-type", "application/json");
@@ -49,12 +51,15 @@ export class DeskApi {
     const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
     const data = (await response.json().catch(() => ({}))) as T & ErrorBody;
     if (!response.ok) {
-      throw ApiError.fromResponse(response.status, data, localized("requestFailed"));
+      const error = ApiError.fromResponse(response.status, data, localized("requestFailed"));
+      if (error.status === 401 && error.code === "unauthorized") onExpired?.();
+      throw error;
     }
     return data;
   }
 
   upload<T>(path: string, body: FormData, onProgress?: (ratio: number) => void): Promise<T> {
+    const onExpired = this.onSessionExpired;
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", path);
@@ -74,7 +79,9 @@ export class DeskApi {
           data = {} as T & ErrorBody;
         }
         if (xhr.status < 200 || xhr.status >= 300) {
-          reject(ApiError.fromResponse(xhr.status, data, localized("uploadFailed")));
+          const error = ApiError.fromResponse(xhr.status, data, localized("uploadFailed"));
+          if (error.status === 401 && error.code === "unauthorized") onExpired?.();
+          reject(error);
           return;
         }
         resolve(data);

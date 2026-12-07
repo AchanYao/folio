@@ -41,7 +41,7 @@ function errorReason(raw: string): MessageKey | null {
 
 type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, language, t }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, language, t }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -50,6 +50,8 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   primary: MessageKey | null;
   sendBack: boolean;
   paseoUnreachable: boolean;
+  finalAgent: { canComplete: boolean; mcpDisabled: boolean } | null;
+  mcpInjected: boolean | null;
   language: Language;
   t: Translator;
 }): Decision {
@@ -57,24 +59,29 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   const action = (label: MessageKey, detail: MessageKey, next?: string): Decision => ({ label: t(label), detail: t(detail), next });
   const sendBackLabel = stageCount ? "sendBack" : "returnForChanges";
   const available = primary && sendBack ? `${t(primary)} / ${t(sendBackLabel)}` : primary ? t(primary) : sendBack ? t(sendBackLabel) : null;
-  const choose = available ? t("detailAvailableActions", available) : undefined;
+  const intervention = finalAgent && (finalAgent.canComplete || sendBack) ? t("detailWorkflowIntervention") : undefined;
+  const choose = finalAgent ? intervention : available ? t("detailAvailableActions", available) : undefined;
   if (state === "closed" || task.status === "closed") return action("closed", "closedHint");
   if (!stageCount) {
     if (task.status === "awaiting_review") {
       return {
         label: t("awaitingAcceptance"),
-        detail: task.reviewerName ? t("detailNamedReviewer", task.reviewerName) : t("detailPlainReview"),
+        detail: t("detailPlainReview"),
         next: choose,
       };
     }
-    return action("noWorkflow", "thisTaskHasNoWorkflow");
+    if (state === "idle" && task.status !== "done") {
+      return action("readyToBindWorkflow", "readyToBindWorkflowHint");
+    }
+    return action("unboundWorkflow", "unboundWorkflowHint");
   }
   if (paseoUnreachable) return {
-    ...action("connectionInterrupted", "paseoUnreachableBanner"), outage: true, raw: run?.paseoUnreachableReason ?? undefined,
+    ...action("connectionInterrupted", finalAgent ? "finalAgentDisconnected" : "paseoUnreachableBanner"),
+    outage: true, raw: run?.paseoUnreachableReason ?? undefined,
   };
   if (run?.unreconciled) return action("awaitingVerification", "unreconciledRunHelp", [
-    sendBack ? t("detailVerifiedSendBack") : "",
-    primary ? t("detailVerifiedApproval", t(primary)) : "",
+    sendBack ? t(finalAgent ? "detailVerifiedIntervention" : "detailVerifiedSendBack") : "",
+    finalAgent?.canComplete ? t("detailVerifiedManualCompletion") : primary ? t("detailVerifiedApproval", t(primary)) : "",
   ].filter(Boolean).join(" "));
   if (state === "failed") {
     const error = latest?.error ?? "";
@@ -104,7 +111,8 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     return {
       label: t("needsHuman"),
       detail: task.autoRejectCount >= hardLimit
-        ? t("autoSendBackLimitReached", task.autoRejectCount, hardLimit) : t("parkedByAutoSendBackLimit"),
+        ? t(finalAgent ? "finalAgentSendBackLimitReached" : "autoSendBackLimitReached", task.autoRejectCount, hardLimit)
+        : t(finalAgent ? "finalAgentParkedBySendBackLimit" : "parkedByAutoSendBackLimit"),
       next: choose,
     };
   }
@@ -112,23 +120,40 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     label: t("timedWait"), detail: run?.wakeAt ? t("resumeAtTime", formatWhen(run.wakeAt, language, "absolute")) : t("timedWaitsArePartOf"),
     next: primary === "skipWaitAdvance" ? t("detailSkipWaiting", t(primary)) : choose,
   };
-  if (state === "awaiting_delivery" && run?.error?.trim()) return {
+  if ((state === "awaiting_delivery" || (finalAgent && state === "waiting_human")) && run?.error?.trim()) return {
     ...action("needsManualAction", errorReason(run.error) ?? "detailUnknownExecution"),
-    next: `${t("detailResumeExecution")}${choose ? ` ${choose}` : ""}`,
+    next: [finalAgent && t("finalAgentWillNotAdvance"), !finalAgent?.mcpDisabled && t("detailResumeExecution"), choose].filter(Boolean).join(" "),
     raw: run.error, rawRunId: run.id,
   };
   if (state === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) {
+    const stoppedWithoutMcp = state === "awaiting_delivery" && !finalAgent && mcpInjected === false;
+    if (finalAgent?.mcpDisabled) return action("awaitingDelivery", "finalAgentStoppedWithoutDelivery", choose);
+    if (stoppedWithoutMcp) {
+      return {
+        label: t("awaitingDelivery"),
+        detail: primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack"),
+        next: choose,
+      };
+    }
     return action("awaitingDelivery", "awaitingDeliveryHelp", choose);
   }
+  if (finalAgent && task.status === "blocked") return action("blocked", "checkTheCurrentTurnAnd", choose);
   switch (state) {
     case "idle": return action("notStarted", "startTheFirstStageWhen");
-    case "waiting_dependencies": return action("waitingOnDependencies193", "theWorkflowResumesWhenThe");
-    case "waiting_slot": return action("queued", "itResumesWhenASlot");
+    case "waiting_dependencies": return action("waitingOnDependencies193", finalAgent ? "finalAgentWaitingOnDependencies" : "theWorkflowResumesWhenThe");
+    case "waiting_slot": return action("queued", finalAgent ? "finalAgentQueued" : "itResumesWhenASlot", finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined);
     case "blocked": return action("blocked", "checkTheCurrentTurnAnd", choose);
     case "waiting_human": return action("needsHuman", stage?.kind === "human_only" ? "detailHumanStage"
       : stage?.status === "delivered" ? "detailReviewDelivery" : "detailManualConfirmation", choose);
     case "completed": return action("completed", "reviewDeliveriesAndAttemptsFor", sendBack ? t("detailCompletedSendBack") : undefined);
     case "running":
+      if (finalAgent) {
+        const autoClose = !finalAgent.mcpDisabled && !run?.error?.trim() && (run?.status === "running" || run?.status === "starting")
+          ? t("finalAgentAutoClose") : intervention;
+        if (run?.status === "starting") return action("starting", "finalAgentStarting", autoClose);
+        if (run?.status === "running") return action("running", "finalAgentRunning", autoClose);
+        return action("awaitingConfirmation", "finalAgentRunUnconfirmed", intervention);
+      }
       if (run?.status === "starting") return action("starting", "theAgentHasNotStarted");
       if (run?.status === "running") return action("running", "theCurrentAttemptIsStill");
       return action("awaitingConfirmation", "theCurrentAttemptHasNot");

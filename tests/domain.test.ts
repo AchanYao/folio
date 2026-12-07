@@ -237,19 +237,29 @@ describe("daemon url", () => {
 });
 
 describe("prompt and adapter source", () => {
-  it("tells the agent not to mark the task done", () => {
-    const prompt = buildDispatchPrompt({
+  it("wraps the manual dispatch in English without translating task fields or exposing credentials", () => {
+    const input = {
       taskId: "tsk_1",
       title: "修登录",
-      projectName: "Folio",
-      description: "看会话",
-      nextAction: "补测试",
+      projectName: "项目 Folio",
+      description: "看会话\nKeep this line.",
+      nextAction: "补测试 Regression",
       acceptanceCriteria: "人点通过",
       apiBase: "http://127.0.0.1:47321/api/agent/v1",
-    });
-    expect(prompt).toContain("不能把自己标成完成");
-    expect(prompt).toContain("人点通过");
-    expect(prompt).not.toMatch(/password|passphrase|desk_/);
+    };
+    let wrapper = buildDispatchPrompt(input);
+    for (const raw of [input.title, input.projectName, input.description, input.nextAction, input.acceptanceCriteria]) {
+      expect(wrapper).toContain(raw);
+      wrapper = wrapper.replace(raw, "");
+    }
+    expect(wrapper).not.toMatch(/\p{Script=Han}/u);
+    expect(wrapper).toContain(`Task ID: ${input.taskId}`);
+    expect(wrapper).toContain(input.apiBase);
+    expect(wrapper).toMatch(/Do not request or guess.*mark.*done/);
+    expect(wrapper).toMatch(/permission requests.*Paseo.*human/i);
+    expect(wrapper).not.toMatch(/password|passphrase|desk_|folio_run_/i);
+    const empty = buildDispatchPrompt({ ...input, description: "", nextAction: "", acceptanceCriteria: "" });
+    expect(empty.match(/^None$/gm)).toHaveLength(3);
   });
 
   it("does not call permission approval or internal SDK paths", () => {

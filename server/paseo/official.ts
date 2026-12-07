@@ -1,6 +1,7 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
-import type { NormalizedAgent, RunStatus } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
+import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import {
@@ -44,6 +45,7 @@ export type DeskSession = {
     onSubscription: (phase: "healthy" | "error", warning?: string) => void,
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
+  openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
   send(
     agentId: string,
@@ -86,6 +88,8 @@ export type WaitReceipt = {
   lastMessage: string | null;
   turnId?: string | null;
   finalActivity?: FinalActivity | null;
+  lastUsage?: AgentUsageDto;
+  usageUpdatedAt?: string;
 };
 
 export type CreateAgentOptions = {
@@ -388,6 +392,34 @@ export class OfficialSession implements DeskSession {
     return normalizeAgent(result.agent as RawAgentSnapshot);
   }
 
+  async openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null> {
+    // This reads only turn provenance for the observed snapshot; no transcript is stored or returned to Folio users.
+    const page = await this.client.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 32, wholeTurns: true });
+    const raw = page.agent;
+    if (page.agentId !== agentId || raw?.id !== agentId || raw.archivedAt || page.hasNewer || page.gap || page.staleCursor) return null;
+    const agent = normalizeAgent(raw);
+    const activeTurn = agent.activeTurn?.turnId ?? null;
+    if (agent.status !== snapshot.status || agent.updatedAt !== snapshot.updatedAt
+      || activeTurn !== (snapshot.activeTurn?.turnId ?? null)
+      || agent.pendingPermissions.length !== snapshot.pendingPermissions.length
+      || agent.pendingPermissions.some((permission, index) => permission.id !== snapshot.pendingPermissions[index]?.id)) return null;
+    // During startup a running snapshot may not carry a turn ID yet. Its tail can still describe the previous turn.
+    let turnId = activeTurn;
+    if (!turnId && agent.status === "error") {
+      for (let index = page.entries.length - 1; index >= 0; index--) {
+        const entry = page.entries[index]!;
+        if (entry.turnId) turnId ??= entry.turnId;
+        if (entry.item.type !== "user_message") continue;
+        // An unadmitted prompt has no turn ID; the tail cannot attribute an error to a different turn.
+        if (!entry.turnId || entry.turnId !== turnId) return null;
+        break;
+      }
+    }
+    if (!turnId) return null;
+    const opener = page.entries.find((entry) => entry.turnId === turnId);
+    return opener?.item.type === "user_message" ? { messageId: opener.item.clientMessageId ?? null } : null;
+  }
+
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
     const page = await this.client.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 32, wholeTurns: true });
     const raw = page.agent;
@@ -522,7 +554,7 @@ export class OfficialSession implements DeskSession {
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions> {
-    if (!this.daemon) throw new Error("这条连接不能读取分支。");
+    if (!this.daemon) throw new HttpError(502, "paseo_unavailable", "这条连接不能读取分支。");
     const payload = await this.daemon.getBranchSuggestions({ cwd: options.cwd, limit: options.limit });
     return {
       branches: payload.branches,
@@ -808,5 +840,6 @@ export function finishFromWait(result: {
     lastMessage: result.lastMessage,
     ...(turnId ? { turnId } : {}),
     ...(finalActivity ? { finalActivity } : {}),
+    ...(finalAgent?.lastUsage ? { lastUsage: finalAgent.lastUsage, usageUpdatedAt: finalAgent.updatedAt } : {}),
   };
 }

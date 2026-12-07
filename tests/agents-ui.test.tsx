@@ -62,7 +62,10 @@ async function click(label: string, within: ParentNode = page()) {
 async function select(item: HTMLSelectElement, value: string) {
   await act(async () => { item.value = value; item.dispatchEvent(new Event("change", { bubbles: true })); });
 }
-const choose = (language: string, within: ParentNode = document) => select(within.querySelector<HTMLSelectElement>(".language-select")!, language);
+const choose = (language: string) => select(document.querySelector<HTMLSelectElement>(".topbar .language-select")!, language);
+function expectDialogWithoutPicker() {
+  expect(dialog().querySelector(".dialog-language, .language-select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
+}
 async function enter(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -103,10 +106,12 @@ it("keeps one primary action for the current tab and tells an empty account how 
   actions(dialog().querySelector("form")!, "Add host");
   const name = dialog().querySelector("input")!;
   expect(name.value).toBe("Paseo host");
-  await choose("zh-CN", dialog());
+  expectDialogWithoutPicker();
+  // Synthetic top-bar changes exercise live form state without bypassing the modal in the UI.
+  await choose("zh-CN");
   expect(name.value).toBe("Paseo 宿主机");
   await enter(name, "开发主机");
-  await choose("en", dialog());
+  await choose("en");
   expect(name.value).toBe("开发主机");
   await click("Cancel", dialog());
   expect(dialog()).toBeNull();
@@ -159,7 +164,8 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
   expect(JSON.parse(String(write[1]?.body))).toEqual({ name: "我的 MCP 客户端" });
   expect(dialog().textContent).toContain("fixture-one-time-secret");
   expect(dialog().textContent).toContain("This token is shown only once");
-  await choose("zh-CN", dialog());
+  expectDialogWithoutPicker();
+  await choose("zh-CN");
   expect(dialog().textContent).toContain("令牌只显示这一次");
   await click("关闭", dialog());
   expect(document.body.textContent).not.toContain("fixture-one-time-secret");
@@ -174,7 +180,7 @@ it("discloses the MCP injection consequence next to the switch only while it is 
     id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
     hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
     connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
-    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [],
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
   }] });
   const injection = page().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   const en = /newly created stage agents.*cannot deliver.*approve or send back.*in Folio/i;
@@ -203,6 +209,7 @@ it("re-renders stored host statuses and errors without a language-triggered API 
     hasPassword: false, hasRelayKey: true, watchEnabled: true, injectFolioMcp: true,
     connection: "error", subscription: "none", freshness: "stale", observedAt: timestamp,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
+    modelCatalog: null,
     agents: [{ ...sampleAgent({ title: "用户会话" }), snapshot: "stale", execution: "unconfirmed", label: "快照已过期，执行是否还在无法确认" }],
   };
   const fetch = await mount({ connections: [relay,

@@ -31,7 +31,6 @@ describe("resolveFolioOptions", () => {
     expect(resolved.dataDir).toBe(path.join(home, "data"));
     expect(resolved.port).toBe(47321);
     expect(resolved.browserUrl).toBe("http://127.0.0.1:47321");
-    expect(resolved.credentialFile).toBe(path.join(resolved.dataDir, "owner-passphrase.txt"));
   });
 
   it("requires an existing absolute custom data directory", () => {

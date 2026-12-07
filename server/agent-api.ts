@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import type { TaskStatus } from "@shared/types.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import type { DeskAgentActor, FolioActor, FolioVariables } from "./actors.js";
 import {
   approveTaskStage,
@@ -26,22 +27,24 @@ import { mountAgentMcp } from "./agent-mcp.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
+  addEvidenceForActor,
   addTaskComment,
-  buildTaskContext,
   deliverForActor,
   linkedTaskContext,
   listVisibleTasks,
   readStageRuns,
   readTaskComments,
+  readTaskContext,
   requireTaskAccess,
 } from "./agent-ops.js";
 import { hashToken, newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
 import { readExplained } from "./paseo/explain.js";
-import { MAX_JSON_BYTES, readJsonObject } from "./http-body.js";
+import { readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
 import { buildInbox } from "./domain/inbox.js";
+import { buildChecklist, listEvidence } from "./domain/acceptance.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import {
@@ -59,7 +62,7 @@ import {
   presentTemplate,
 } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
-import { SUGGESTED_DAEMON_URL } from "@shared/types.js";
+import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/types.js";
 import { AttachmentStorageError } from "./storage/attachments.js";
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment } from "./workflow-api.js";
@@ -111,9 +114,19 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/tasks/:id/context", (c) => {
-    const actor = actorOf(c);
-    const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    return c.json(buildTaskContext(opts.store, task.id));
+    return c.json(readTaskContext(opts.store, actorOf(c), c.req.param("id"), {
+      mode: c.req.query("mode"), runId: c.req.query("runId"),
+    }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/evidences", (c) => {
+    const task = requireTaskAccess(opts.store, c.req.param("id"), actorOf(c));
+    return c.json({ evidences: listEvidence(opts.store, task.id) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/evidences", async (c) => {
+    const body = await readJson(c);
+    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, opts.bridge.knownSecrets()), 201);
   });
 
   app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
@@ -146,7 +159,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId", (c) => {
     const actor = actorOf(c);
-    return c.json(linkedTaskContext(opts.store, actor, c.req.param("id"), c.req.param("linkedTaskId")));
+    return c.json(linkedTaskContext(opts.store, actor, c.req.param("id"), c.req.param("linkedTaskId"), c.req.query("mode")));
   });
 
   app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId", async (c) => {
@@ -241,7 +254,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
-      const nextStatus: TaskStatus = task.status === "backlog" || task.status === "ready" ? "in_progress" : task.status;
+      const nextStatus: TaskStatus = task.status === "backlog" ? "in_progress" : task.status;
       opts.store.updateTask(task.id, {
         status: nextStatus,
         ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
@@ -358,10 +371,17 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/templates/:id", (c) => {
-    requireAdmin(c);
+    requireAdmin(c, "forbidden");
     const row = opts.store.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, row) });
+  });
+
+  app.get("/api/agent/v1/templates/:id/references", (c) => {
+    requireAdmin(c, "forbidden");
+    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json(preview);
   });
 
   app.patch("/api/agent/v1/templates/:id", async (c) => {
@@ -371,9 +391,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.delete("/api/agent/v1/templates/:id", (c) => {
-    requireAdmin(c);
-    deleteTemplate(opts.store, c.req.param("id"));
-    return c.json({ ok: true });
+    const actor = requireAdmin(c, "forbidden");
+    const deleted = deleteTemplate(opts.store, c.req.param("id"), {
+      actorType: "agent",
+      actorName: actor.name,
+      actorTokenId: actor.tokenId,
+      entry: "admin_rest",
+    });
+    return c.json({ ok: true, ...deleted });
   });
 
   app.post("/api/agent/v1/tasks", async (c) => {
@@ -405,8 +430,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/start", async (c) => {
-    const actor = requireAdmin(c);
-    return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"))) });
+    const actor = requireAdmin(c, "forbidden");
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"), body.templateId)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {
@@ -416,13 +442,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {
     requireAdmin(c, "forbidden");
-    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id")));
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), c.req.query("scope")));
   });
 
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJson(c);
-    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 
@@ -506,15 +532,22 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
 function taskDetail(store: DeskStore, id: string) {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  const evidences = listEvidence(store, id);
+  const stages = store.listTaskStages(id);
+  const archivedStages = store.listArchivedTaskStages(id);
+  const runs = store.listStageRuns(id);
   return {
     task: presentTask(task),
+    evidences,
+    acceptanceChecklist: buildChecklist(store, task, evidences),
+    costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     artifacts: store.listArtifacts(id).map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
-    stages: store.listTaskStages(id).map(presentTaskStage),
-    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
-    runs: store.listStageRuns(id).map(presentStageRun),
+    stages: stages.map(presentTaskStage),
+    archivedStages: archivedStages.map(presentTaskStage),
+    runs: runs.map(presentStageRun),
     comments: store.listComments(id).map(presentComment),
     attachments: store.listAttachments(id).map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),

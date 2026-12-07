@@ -6,9 +6,13 @@ Folio is a local task desk shared by a person and several coding agents. A task 
 
 It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
 
-Use **Language** on the sign-in page or in the top bar to choose English or Simplified Chinese. Folio remembers the choice in this browser. The overview, task board, task details, and creation forms switch languages, including validation messages already shown below a field. Task content and recorded activity stay in their original language. The four management pages still have Chinese body text. Labels quoted below use the Simplified Chinese interface.
+After signing in, use **Language** in the workspace top bar to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, Hosts and tokens page, and workspace notifications follow this choice. Task content and recorded activity stay in their original language. The Workflow templates, External events, and Schedules pages still have Chinese body text. If the front end has not been built, the 503 page follows the browser's language preferences. Labels quoted below use the Simplified Chinese interface.
 
-The board shows the five most recently completed tasks in **Done**, with a count of all matches. **View all** opens the matching Done tasks in List view without clearing your other filters.
+After signing in, use the moon or sun button next to **Language** to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
+
+On desktop, use the button next to **Folio** to collapse the sidebar into icons or expand it again. Your browser remembers the choice, even after signing out. On smaller screens, the bottom navigation stays the same.
+
+The board’s **Finished** column lists done and closed tasks together, shows the combined count, and previews the five most recently finished. Each card is labeled Done or Closed. **View all** opens that matching history in List view without clearing your other filters. When no single status is selected, the list keeps both results under a removable Finished filter. Done and Closed stay separate in the status menu.
 
 ## Install and run Folio
 
@@ -20,7 +24,7 @@ Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` and its compatibility command `folioctl` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
+The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
 
 ### Native Windows (no WSL)
 
@@ -32,7 +36,7 @@ In PowerShell, run as your normal Windows user:
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` and `folioctl.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
+Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
 
 Folio keeps daily data in `%USERPROFILE%\.folio\data`, independently of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the site CLI refuses unsafe ACLs instead of changing existing permissions. Rerun the same installer to upgrade or reinstall. The old release remains available to a running site until `folio stop` and `folio start`. The database, passphrase, connections and attachments are preserved.
 
@@ -50,7 +54,9 @@ folio status
 folio stop
 ```
 
-`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. Follow the printed URL and use the passphrase in `owner-passphrase.txt` in your daily data directory to sign in. The file is private (`0600` on macOS/Linux, a private Windows ACL on Windows); only its path is printed. `folio status` exits with code `1` if the site is not running.
+`folio start` runs the daily site in the background at <http://127.0.0.1:47321> by default. A fresh site has no passphrase: open the printed URL to enter the workspace. Upgrades keep your existing passphrase, even if the old `owner-passphrase.txt` is missing. `folio status` exits with code `1` if the site is not running.
+
+Run `folio passphrase set` to enable or change the passphrase, `folio passphrase clear` to disable it, or `folio passphrase status` to check it. Use the same `--data-dir` as the site if you customized it. `set` prompts twice without echo; for automation, pass one line from a secret source via `--stdin`, never in command arguments. Setting or clearing takes effect without a restart, ends all browser sessions, and removes any legacy `owner-passphrase.txt`. New passphrases are never written in plaintext.
 
 On the Overview page, the first-run guide helps you save a task in a new or existing project. No Agent or workflow is required. Saving a task or choosing **Skip** hides the guide in that browser.
 
@@ -78,7 +84,7 @@ npm run build:paseo
 paseo plugin install /path/to/folio
 ```
 
-Open **Folio** in the sidebar and choose **打开 Folio**, or use the URL printed in `paseo plugin logs folio`. Daily data defaults to `~/.folio/data` (`$FOLIO_HOME/data` when set), independently of the managed plugin checkout, and survives reloads and updates. The first start writes the sign-in passphrase to `owner-passphrase.txt` in that directory with mode `0600`; the file path is printed, the passphrase is not. Custom data directories must be absolute and already exist; the plugin never migrates or copies an existing database.
+Open **Folio** in the sidebar and choose **打开 Folio**, or use the URL printed in `paseo plugin logs folio`. Daily data defaults to `~/.folio/data` (`$FOLIO_HOME/data` when set), independently of the managed plugin checkout, and survives reloads and updates. A fresh site opens without a passphrase; an upgraded site keeps any existing passphrase. Custom data directories must be absolute and already exist; the plugin never migrates or copies an existing database.
 
 Port, data directory, and browser URL are under **Settings → Plugins → Folio**. Changing them restarts the owned process. A busy port is reported as an error and Folio does not fall back to another port; a data directory already served by another Folio instance fails its lock instead of sharing it. Do not run `folio start` against the same data directory while the plugin is running. `folio status --data-dir <dir>` can inspect the plugin-owned site, but stop and reload it through Paseo so the plugin and the process stay in sync.
 
@@ -88,15 +94,19 @@ For automation, `FOLIO_PLUGIN_ROOT`, `FOLIO_PLUGIN_DATA_DIR`, `FOLIO_PLUGIN_PORT
 
 ### Upload and download task attachments
 
-```text
-folio attachment upload tsk_example ./report.pdf
-folio attachment download tsk_example att_example -o ./report.pdf
-folio attachment --help
-```
+Use a streaming HTTP client directly against the configured Folio service. No Folio CLI or local Folio site is needed. Append the route to the configured HTTP(S) base URL, URL-encode each ID as a path segment, and send `Authorization: Bearer <token>` on the request. Do not follow redirects or transfer file bytes via MCP or JSON/base64.
 
-Attachments use a separately configured HTTP(S) service and bearer token, not the local site's data directory or login passphrase. You do not need to run `folio start`. Outside a stage, set `FOLIO_BASE_URL` and `FOLIO_TOKEN` (preferred over `DESK_URL` and `DESK_TOKEN`); missing values come from `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`), or the file at `FOLIO_CONFIG_PATH`. In a stage, an injected `FOLIO_TOKEN` is used only with `FOLIO_BASE_URL`. If the stage has no injected token, both values come from the personal config; stage address and legacy variables are ignored. Neither command reads `mcp_servers.json`.
+| Operation | Agent HTTP route |
+| --- | --- |
+| Upload | `POST /api/agent/v1/tasks/{taskId}/attachments` |
+| Download from the task | `GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}` |
+| Download from a directly linked task with a stage token | `GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}` (the stage's own task ID comes first) |
 
-Uploads print the attachment JSON. Use `-o -` for raw download bytes on stdout. Without `-o`, downloads save to the current directory and refuse to replace an existing file unless you pass `--force`. `folioctl upload` and `folioctl download` remain supported compatibility commands; existing stages, Skills, and scripts need no changes.
+Stream `multipart/form-data` with exactly one nonempty file part named `file`, with its filename and MIME type. Let the client set the multipart boundary. The limit is 25 MiB: expect `201` JSON with `attachment.id` and `attachment.sha256`, `400 bad_file` for an empty file, and `413 too_large` over the limit. For example, Node's `openAsBlob` and `FormData` let `fetch` stream a file-backed part. For downloads, accept a complete `200` and stream raw bytes to a safe destination; discard partial files and verify length or SHA-256 when available.
+
+- **In a stage** (`FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` is nonempty): if `FOLIO_TOKEN` is set, require `FOLIO_BASE_URL` and use that pair only. Otherwise use both `baseUrl` and `token` from personal config, ignoring the stage address and `DESK_*`.
+- **Outside a stage**: choose the address from `FOLIO_BASE_URL` then `DESK_URL`, and token from `FOLIO_TOKEN` then `DESK_TOKEN`. Only read personal config to fill missing values. Use `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`).
+- If configuration is missing or a request fails, do not read site credentials, browser cookies, or `mcp_servers.json`, guess a local site address, or retry with another identity. Keep tokens out of command arguments and logs; report HTTP status and a redacted error only.
 
 ### Coexisting with another `folio`
 
@@ -121,9 +131,13 @@ Open <http://127.0.0.1:47321>. The passphrase is `demo-owner`.
 
 You can bookmark or share any main page or task detail using the address bar. A recipient with access can open the link directly; signing in or refreshing keeps the destination. Board filters and detail tabs are not part of the link.
 
+Controls, dialogs, notifications, and tab changes use short transitions. Turn on Reduce Motion in your system settings to skip them. Switching themes or closing a dialog or search is immediate either way.
+
 Read a task’s description and acceptance criteria directly in its detail view, beside the current actions on wide screens and below them on narrow screens. To change either field, use **Properties → Edit properties**.
 
 In a task's **Links** tab, choose **Blocked by** to select a prerequisite, or **Blocks** to link from the prerequisite itself. Choose one of the prerequisite's stages or wait for the whole task to complete. Either task can edit the unlock condition. Use **Only tasks waiting on dependencies** in Board or List to find waiting tasks; open one to see which prerequisites are still unmet. Linking does not start a task that has not been started.
+
+**Overview → Needs your attention** shows how long each task has been waiting, which stage or session is waiting, and any elevated send-back risk or direct downstream impact. Keep the default **Priority** order, or sort by **Longest wait** or **Most blocked**. **Needs you (N)** on the Board or List toolbar jumps to this same inbox.
 
 - Data is in `data/demo`, separate from `data/desk`
 - The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
@@ -136,7 +150,7 @@ If `DESK_DEMO=1` points at a path that does not contain a `demo` segment, the pr
 
 ![Demo login. The passphrase is demo-owner, and the data lives in its own demo directory](docs/screenshots/demo-login.png)
 
-Names, links, and tasks in the demo database are seed data. The daily local mode below is what creates a passphrase that belongs only to that machine.
+Names, links, and tasks in the demo database are seed data. The demo passphrase is separate from the optional daily site passphrase.
 
 ## Daily local mode
 
@@ -146,7 +160,7 @@ npm run dev
 
 It listens on `127.0.0.1:47321`. Data is in `data/desk`. There is no red bar. This is still not Paseo. It is only Folio's daily database.
 
-The first start writes the passphrase to `data/desk/owner-passphrase.txt` with mode `0600`. The terminal prints the file path, not the passphrase. A Paseo password you enter is stored in `data/desk/secrets.json`. Neither value is returned to the browser or committed.
+A fresh daily site does not generate a passphrase or a passphrase file. To manage its passphrase from the source checkout, use `npx tsx cli/folio.ts passphrase set --data-dir data/desk` (`clear` and `status` use the same directory flag). A Paseo password you enter is stored separately in `data/desk/secrets.json`; Folio does not send it back to the browser.
 
 Without the Vite dev server:
 
@@ -180,9 +194,9 @@ Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json`
 | | Demo `npm run demo` | Daily database with a real Paseo |
 | --- | --- | --- |
 | Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |
-| Passphrase | Fixed `demo-owner` | `owner-passphrase.txt`, one per machine |
+| Passphrase | Fixed `demo-owner` | Unset by default; optional via `folio passphrase` |
 | Page | Red bar, empty agent catalog | No red bar |
-| Daemon | Not connected, and no invented sessions | Your own Paseo. This repository was not developed against your daemon |
+| Daemon | Not connected, and no invented sessions | Connects to your own Paseo daemon |
 
 The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.17.1`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
 
@@ -203,6 +217,8 @@ Connect your own daemon:
 
 The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.17.1` succeeded. It does not mean your installed Paseo version was checked.
 
+Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. If the SDK reports a missing capability or asks you to update the host, the page includes an excerpt of the original SDK error with sensitive values redacted.
+
 After a disconnect, the SDK `reconnect.enabled` path reconnects and then lists the catalog again. A waited turn that lost its result is recorded as 「结果未知」 and is not sent again. On process restart, an unconfirmed dispatch becomes unknown the same way.
 
 You can save several named connections, one per device. Daemon passwords and relay pairing keys stay in the server secrets file, per connection. The API tells you whether one is saved. It does not return the key or the link to the browser. Changing the endpoint or the pairing key clears that connection's old snapshot. Clearing the password does not also delete the pairing key.
@@ -220,34 +236,48 @@ cp .env.example .env
 # DESK_ALLOWED_HOSTS=folio.example.com
 # FOLIO_AGENT_BASE_URL=https://folio.example.com
 docker compose up --build
-docker compose exec folio cat /data/owner-passphrase.txt
+# Optional: enable protection with hidden input.
+docker compose exec folio npx tsx cli/folio.ts passphrase set
+docker compose exec folio npx tsx cli/folio.ts passphrase status
+# To disable explicitly:
+docker compose exec folio npx tsx cli/folio.ts passphrase clear
 ```
 
 Deployments that already use this compose file keep the service name `folio`, the volume `folio`, the external network `tunnel`, and the in-container values `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0`, `DESK_PORT=47321`, and `DESK_DATA_DIR=/data`. The host port stays unpublished. The tunnel hostname that used to be hardcoded in the compose file now has to be set by you in `.env` as `DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` (`https://` plus that same hostname). The database and passphrase in the volume do not need to be moved. Do not use the migration as a reason to set Host to `*` or to add a published host port.
 
-The data volume is `/data` (SQLite, passphrase, `secrets.json`). The first start creates the passphrase with mode `0600`, owned by the image's `node` user. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
+The data volume is `/data` (SQLite and `secrets.json`). Passphrase commands use `/data` from `DESK_DATA_DIR`; for automation use `docker compose exec -T folio npx tsx cli/folio.ts passphrase set --stdin` with one line piped from a secret source. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
 
 `FOLIO_AGENT_BASE_URL` is injected into the Paseo agent as the callback root. The webhook address shown in the interface is still the browser's current origin.
 
 ## Workflow tasks
 
+New tasks default to Backlog. Existing Ready tasks are moved to Backlog when the database opens, without starting their workflows. REST and Admin MCP callers that used `status: "ready"` must use `"backlog"` instead (or omit the status on creation); the retired value returns `400 bad_status`.
+
 See the [workflow template rules](docs/workflow-templates.md) for send-back limits, Paseo archival, Agent reuse, worktrees, and delay stages.
 
-Start the workflow from the task detail. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
+Start the workflow from the task detail. Folio snapshots the selected template at startup, even if the task then waits on a dependency or concurrency slot. Before startup, a task can specify a template or follow its current project's default. A human-only stage waits for a person. A delay stage continues when it expires. If an agent turn ends `idle` and has not delivered, the workflow waits for delivery. You can keep talking, or a person can approve or send the stage back.
 
 A reported execution error also waits for delivery unless model failover applies. Continue in the same Paseo session if it can still run. If the work needs redoing or there is no session to continue, reject to the current or an earlier stage and give a reason. If Folio loses contact while the agent is starting or running, it keeps the run, its token and its concurrency slot and checks the same agent when the original endpoint reconnects. You cannot approve or reject during the outage, or reject while agent creation is in flight. If the online directory still cannot confirm creation, verify in Paseo that the agent did not start before rejecting to rerun. Editing a connection to point at a different endpoint does not move or replace the existing run. A late create reply or a missing entry on the new host does not revoke the original run token or free its slot.
 
 When the last agent stage delivers, `autoAdvance: true` closes the task and `autoAdvance: false` waits for a person. A final human-only stage waits for approval. A final delay stage closes the task when it expires.
 
-Set 「打回提示阈值」 once per template (1–20, default 3). Every new Agent stage dispatched at or above that shared count gets guidance to review the cause of rework, even if the host does not inject Folio MCP. Use 「超限引导提示词（可选）」 to replace the built-in English guidance. The hard limit is twice the threshold: the last available automatic send-back still runs, and the next valid automatic request parks for human action. New tasks snapshot these settings and each Agent stage’s optional earlier default send-back target. Manual 「打回重做」 still accepts the current or an earlier stage and counts toward the same total without being blocked. The count clears only on task completion or explicit 「重置打回次数」, which does not resume a parked run.
+When human review hands off to a final Agent with automatic completion enabled, task detail names the stage taking over. No second acceptance is needed after the Agent delivers. If the Agent stops without delivering or its host does not inject Folio MCP, open **Workflow actions** in task detail to complete the stage manually and close the task, or send it back with a reason, when those actions are available.
 
-After editing a template, use 「迁移模板版本」 in a single task's workflow panel to preview the changes and the next stage, then confirm. Confirmation does not start a run or replay delivered stages; prior deliveries and attempts remain in history. A completed task, an open run, or a change that breaks the delivered stage order prevents migration. If the new stages need to reuse a worktree, changing hosts blocks migration. An explicitly configured directory must match the worktree's recorded creation directory, not the agent's execution directory. If older records cannot establish the creation directory, migration with an explicit directory is blocked. Changing or clearing only the project's default directory does not break reuse of the original worktree. Saving the template or canceling the preview leaves existing tasks unchanged.
+Set 「打回提示阈值」 once per template (1–20, default 3). Every new Agent stage dispatched at or above that shared count gets guidance to review the cause of rework, even if the host does not inject Folio MCP. Use 「超限引导提示词（可选）」 to replace the built-in English guidance. The hard limit is twice the threshold: the last available automatic send-back still runs, and the next valid automatic request parks for human action. Starting a workflow snapshots these settings and each Agent stage’s optional earlier default send-back target. Manual 「打回重做」 still accepts the current or an earlier stage and counts toward the same total without being blocked. The count clears only on task completion or explicit 「重置打回次数」, which does not resume a parked run.
+
+Saving an existing template in the web UI leaves snapshots unchanged, then offers a one-step migration when any bound, unfinished task would fully migrate, would update stage prompts only, or cannot migrate yet. The batch tries full migration first; an unchanged snapshot blocked only by “no changes” or an open run counts as already current, including a rename, description edit, or model-catalog host edit while a run is open; otherwise it migrates stage prompts when allowed; otherwise it skips the task and reports why. MCP `update_template` does this after saving unless you pass `migrateTasks: false`. A non-boolean value is rejected and writes nothing. Human and admin REST saves do not migrate tasks. See the [workflow template rules](docs/workflow-templates.md).
+
+After editing a template, use 「迁移模板版本」 in a single task's workflow panel to preview the changes and the next stage, then confirm. Confirmation does not start a run or replay delivered stages; prior deliveries and attempts remain in history. A completed task, an open run, or a change that breaks the delivered stage order prevents migration. If the new stages need to reuse a worktree, changing hosts blocks migration. An explicitly configured directory must match the worktree's recorded creation directory, not the agent's execution directory. If older records cannot establish the creation directory, migration with an explicit directory is blocked. Changing or clearing only the project's default directory does not break reuse of the original worktree. Canceling a single-task preview leaves that task unchanged.
 
 In 「活动与评论」, comments and workflow history display Markdown, including pipe tables. Wide tables scroll within the comment or workflow entry. Editing a comment still shows the original text. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
 
-Workflow templates can independently archive each stage's Paseo Agent after successful delivery and archive the task's dedicated Paseo Workspaces when the workflow completes. Both are off by default; existing tasks keep the settings they were created with. Workspace archival also archives its Agents and terminals, and Paseo removes managed worktree directories. Folio skips archival if it detects shared use or cannot confirm ownership or complete the sharing check against Paseo's public Agent directory (for example, if the directory exceeds the single-response limit of 200).
+Comments appear as a conversation, with the newest messages at the bottom. Press Enter to post or Shift+Enter for a new line. Type `@` to select one or more previously run Agent stages, or select all eligible stages. The selected mentions are highlighted inline at the cursor and in the posted comment. Delete an entire mention to omit that stage. Typed or pasted `@` text alone does not notify anyone. Folio saves the comment first and attempts one non-interrupting send to each distinct latest Agent. Receipts report each stage's outcome, not whether the Agent has read it. Folio does not retry, reopen archived sessions, or resume a workflow waiting for delivery just because a comment started a turn.
 
-**Prefer reusing the stage Agent** is a separate, off-by-default template setting. A task records this setting at creation and updates it only through explicit template migration. On re-entry to the same Agent stage, Folio checks the last bound Agent with Paseo and continues that session if compatible. Archived Agents and Agents with pending permissions are not resumed. When the original is confirmed unavailable, Folio creates a replacement; disconnection or an unconfirmed send instead waits for verification.
+Posting successfully from the workflow-only filter switches to **All** so the new comment and its receipts are visible. If posting fails, Folio keeps the filter and draft.
+
+Workflow templates can independently archive each stage's Paseo Agent after successful delivery and archive the task's dedicated Paseo Workspaces when the workflow completes. Both are off by default; bound tasks keep their snapshot settings. Workspace archival also archives its Agents and terminals, and Paseo removes managed worktree directories. Folio skips archival if it detects shared use or cannot confirm ownership or complete the sharing check against Paseo's public Agent directory (for example, if the directory exceeds the single-response limit of 200).
+
+**Prefer reusing the stage Agent** is a separate, off-by-default template setting. A task snapshots this setting when its workflow starts and updates it only through explicit template migration. On re-entry to the same Agent stage, Folio checks the last bound Agent with Paseo and continues that session if compatible. Archived Agents and Agents with pending permissions are not resumed. When the original is confirmed unavailable, Folio creates a replacement; disconnection or an unconfirmed send instead waits for verification.
 
 Agents started between the sharing check and the archive request can still be archived. Agents not listed in Paseo's public directory (for example, Agents whose provider is unavailable or hidden, or internal Agents) cannot be checked and are archived with the Workspace. Uncommitted changes in a removed worktree may be lost. Before sending a completed task back to a stage that needs an archived Workspace, restore that Workspace in Paseo.
 
@@ -260,16 +290,16 @@ The older attach-and-dispatch path, for a task with no workflow:
 1. Attach the task to a live session. Attaching does not send a prompt.
 2. Then use 「派发」. The default is `activeTurnBehavior: "steer"`. If the other side is already running, or has an unanswered permission request, this send does not happen. Only 「明确打断」 adds `interrupt`, and a pending permission request still blocks the send. Folio does not approve it.
 3. One detail view shares one idempotency key. Clicking again does not send a second copy. The daemon also receives `messageId`.
-4. Folio updates the task from `waitForFinish`:
+4. While the task is unbound, Folio updates it from `waitForFinish`:
    - `idle`: the task becomes awaiting acceptance
    - `permission`: the task is blocked, and you are told to handle it in Paseo
    - `error`: the task is blocked
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
+
+   If a workflow has since started, a late result goes into dispatch history without changing the task status.
 5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
 
-Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. You can still add a follow-up comment. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
-
-Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. A capability error includes the original text thrown by the SDK.
+Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. The comment feed is read-only. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
 
 ## How agents report
 
@@ -295,7 +325,19 @@ The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage t
 DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
 ```
 
-Stage execution uses a one-time `folio_run_` token against HTTP MCP. Management uses a `desk_` admin token against the same `POST /api/agent/v1/mcp`. That does not mean some external product is already wired up.
+When Folio MCP injection is enabled for the host, Folio configures the stage Agent to use HTTP MCP with a one-time `folio_run_` token. External clients are not connected by default; for management, configure the client to use a `desk_` admin token against the same `POST /api/agent/v1/mcp` endpoint.
+
+A newly created stage agent starts with the task ID, title, a first-read instruction, and the current stage prompt. Its first read is `get_task_context` with `mode: "stage"`, or `GET /api/agent/v1/tasks/:id/context?mode=stage`. This returns the full task requirements and current stage instructions, delivery rules, and any rejection or model-switch handoff for that run, without the history previews. When the same Agent is reused after a send-back, that continuation contains only the re-entry note, the same first-read instruction, and the current stage prompt. A stage token may omit `taskId` in MCP and can only select its own `runId`; a preconfigured admin token can read and deliver by task ID even when the host does not inject Folio MCP.
+
+Omitting `mode` returns a view capped at 48 KiB, with omission counts and a `readMore` guide. Use `mode: "full"` for the previous unbounded view, which still previews only the latest 20 comments and runs. Read original comments and run records by ID or page with `get_task_comments` and `get_stage_runs`. `get_linked_task` also defaults to a bounded view and accepts `mode: "full"` to read the complete one-hop view within the same access rules.
+
+A stage with `promptTemplateTruncated: true` has a preview or, under tight budgets, no `promptTemplate` at all. `promptTemplateLength` is the original length in UTF-16 code units; follow `readMore.full` to read the original.
+
+Before delivery, an agent can report what it actually verified using `add_evidence` or `POST /api/agent/v1/tasks/:id/evidences`. Provide a `kind` (`diff`, `check`, `review`, or `note`) and `title`, and optionally a result, summary, command, changed files, links to this task’s artifacts or attachments, or checklist coverage by item key or one-based index. A stage token binds evidence to its own open run. The compact first read returns counts; fetch the entries with `GET /api/agent/v1/tasks/:id/evidences` or the full context.
+
+Evidence keeps the item key, number, result, and note from submission. `criteriaRefs[].currentItemKey` identifies a confirmed match on the current checklist. It is `null` for historical or unconfirmed links; those references stay visible for audit but do not count as current coverage.
+
+In task details, only a signed-in human can tick the acceptance checklist. Checks do not change the original criteria text. A send-back clears the checks and moves earlier evidence into history. If someone sends the task back or edits the criteria while you are checking, reload and review the current list before checking again. An edit preserves checks only where the original row can be identified; indistinguishable duplicate rows may need to be checked again. Missing or failed evidence and unchecked items are reminders, not conditions for approval or send-back.
 
 ## External events
 
@@ -326,9 +368,9 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 
 ## Trust boundary
 
-This is a single-person tool on the local machine, bound to loopback.
+Folio is a single-person tool, bound to loopback by default. Without a site passphrase, anyone who can reach the workspace may read and change its data. Folio warns when it listens beyond loopback without a passphrase, but does not block allowed access. `folio passphrase clear` also warns when the running site listens beyond loopback, even from a shell with different bind settings. A reverse proxy or tunnel can expose a loopback-bound site too: **no warning does not mean the site is private**. Enable a site passphrase or reliable upstream authentication before exposing it.
 
-- Whoever can read `owner-passphrase.txt` can act as the owner
+- Treat any legacy `owner-passphrase.txt` as a secret. Only demo mode still generates that file.
 - Anyone with a client token can manage all of Folio and pass human-only stages on your behalf
 - The browser keeps only an HttpOnly session cookie. The CSRF token stays in memory after login. Paseo passwords and agent tokens are not stored in `localStorage`
 - Mutations need `x-desk-csrf`, and `Origin` must be the same host as the page
@@ -365,11 +407,9 @@ These tests use a fake Paseo session. They prove the adapter boundary and the st
 
 ## Known gaps
 
-- There has been no end-to-end run against a real Paseo daemon. If the SDK then asks for a host update, the page shows the original text
-- The public client cannot read the daemon version
 - A turn stores only the `lastMessage` from `waitForFinish`, not the full timeline
 - If the view was idle on refresh and the other side starts just before send, this attempt can still go out as `steer`. The busy check happens at the `refresh` before send
 - A catalog of about a thousand sessions is truncated. Archive unused sessions in Paseo
-- There is no organization, billing, automatic orchestration, or second model call
+- Folio has no organization or billing features and does not make model calls itself
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for changes.

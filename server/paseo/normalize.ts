@@ -1,4 +1,4 @@
-import type { NormalizedAgent } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
 import { AGENT_LIFECYCLES } from "@shared/types.js";
 
 type RawPermission = {
@@ -31,7 +31,19 @@ export type RawAgentSnapshot = {
   providerUnavailable?: boolean;
   labels?: Record<string, string> | null;
   runtimeInfo?: { model?: string | null } | null;
+  lastUsage?: Partial<AgentUsageDto> | null;
 };
+
+function normalizedUsage(raw: RawAgentSnapshot["lastUsage"]): AgentUsageDto | null {
+  if (!raw) return null;
+  const valid = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  const usage = {
+    inputTokens: valid(raw.inputTokens), cachedInputTokens: valid(raw.cachedInputTokens),
+    outputTokens: valid(raw.outputTokens), totalCostUsd: valid(raw.totalCostUsd),
+    contextWindowUsedTokens: valid(raw.contextWindowUsedTokens), contextWindowMaxTokens: valid(raw.contextWindowMaxTokens),
+  };
+  return Object.values(usage).some((value) => value !== null) ? usage : null;
+}
 
 export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
   const status = AGENT_LIFECYCLES.includes(raw.status as (typeof AGENT_LIFECYCLES)[number])
@@ -40,6 +52,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
   const permissions = Array.isArray(raw.pendingPermissions) ? raw.pendingPermissions : [];
   const resumable = raw.providerUnavailable === true || raw.persistence === null ? false
     : raw.persistence === undefined ? undefined : Boolean(raw.persistence.sessionId?.trim());
+  const lastUsage = normalizedUsage(raw.lastUsage);
   return {
     id: raw.id,
     title: raw.title ?? null,
@@ -68,6 +81,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
     background: Boolean(raw.background),
     workspaceId: raw.workspaceId ?? null,
+    ...(lastUsage ? { lastUsage } : {}),
     ...(resumable === undefined ? {} : { resumable }),
     ...(raw.labels && typeof raw.labels === "object" ? { labels: { ...raw.labels } } : {}),
   };

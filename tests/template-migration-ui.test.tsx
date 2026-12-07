@@ -9,7 +9,7 @@ import { Templates } from "../client/src/views/templates.js";
 import type { StageRunDto, TaskDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
 import type { TaskTemplateMigrationPreview } from "../shared/types.js";
 
-type Call = { method: string; path: string; body: { planToken?: string; stages?: Array<Record<string, unknown>> } | null };
+type Call = { method: string; path: string; body: { scope?: Preview["scope"]; planToken?: string; stages?: Array<Record<string, unknown>> } | null };
 type Preview = TaskTemplateMigrationPreview;
 
 const request = api.request.bind(api);
@@ -141,6 +141,8 @@ function body(): {
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask: false,
+    timeoutSeconds: null,
+    timeoutEscalation: null,
     status: "delivered",
     createdAt,
     updatedAt: createdAt,
@@ -173,6 +175,10 @@ function body(): {
     paseoUnreachableAt: null,
     paseoUnreachableReason: null,
     paseoWorkspaceId: null,
+    usage: null,
+    timeoutEscalatedAt: null,
+    timeoutSnoozedUntil: null,
+    timeoutEscalationCount: 0,
   };
   return {
     task,
@@ -192,6 +198,7 @@ function body(): {
 
 function preview(overrides: Partial<Preview> = {}): Preview {
   return {
+    scope: "full",
     canMigrate: true,
     hasChanges: true,
     planToken: "plan_1",
@@ -203,6 +210,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_1", position: 0, name: "开发", kind: "agent", status: "delivered" },
         next: { id: "stg_1", position: 0, name: "开发", kind: "agent" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "delivered",
       },
       {
@@ -210,13 +219,17 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_2", position: 1, name: "审查", kind: "human_only", status: "pending" },
         next: { id: "stg_2", position: 1, name: "独立审查", kind: "human_only" },
         configurationChanged: true,
+        otherConfigurationChanged: true,
+        promptDiff: null,
         resultStatus: "pending",
       },
       {
         action: "added",
         previous: null,
         next: { id: "stg_3", position: 2, name: "验收", kind: "human_only" },
-        configurationChanged: true,
+        configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: null,
       },
       {
@@ -224,6 +237,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_0", position: 3, name: "旧阶段", kind: "delay", status: "skipped" },
         next: null,
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "archived_history",
       },
       {
@@ -231,6 +246,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_4", position: 4, name: "收尾", kind: "agent", status: "delivered" },
         next: { id: "stg_4", position: 4, name: "收尾", kind: "agent" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: null,
       },
       {
@@ -238,6 +255,8 @@ function preview(overrides: Partial<Preview> = {}): Preview {
         previous: { id: "stg_5", position: 5, name: "发布", kind: "delay", status: "pending" },
         next: { id: "stg_5", position: 6, name: "发布", kind: "delay" },
         configurationChanged: false,
+        otherConfigurationChanged: false,
+        promptDiff: null,
         resultStatus: "pending",
       },
     ],
@@ -274,6 +293,92 @@ function migrateCalls(calls: Call[]) {
 }
 
 describe("template migration ui", () => {
+  it("discards out-of-order previews and retries a stale plan in the selected scope", async () => {
+    const full = Promise.withResolvers<Preview>();
+    const scoped = Promise.withResolvers<Preview>();
+    let attempts = 0;
+    const calls = stub((call) => {
+      if (call.path.endsWith("/template-migration/preview")) {
+        if (call.body?.scope === "full") return full.promise;
+        attempts += 1;
+        return attempts === 1 ? scoped.promise : preview({ scope: "prompts_only", planToken: "prompt-fresh" });
+      }
+      if (call.path.endsWith("/template-migration")) {
+        if (attempts === 1) throw new ApiError(409, "migration_stale_plan", "预览已过期");
+        return body();
+      }
+      return body();
+    });
+    await render(mount(), createElement(TaskDetail, detailProps()));
+    await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
+    await click("迁移模板版本");
+    const select = dialog()!.querySelector<HTMLSelectElement>("select")!;
+    expect(select.value).toBe("full");
+    expect(button("确认迁移").disabled).toBe(true);
+    await act(async () => { select.value = "prompts_only"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(button("确认迁移").disabled).toBe(true);
+    await act(async () => scoped.resolve(preview({ scope: "prompts_only", planToken: "prompt-old" })));
+    await until(() => expect(button("确认迁移").disabled).toBe(false));
+    await act(async () => full.resolve(preview({ canMigrate: false, planToken: null })));
+    expect(button("确认迁移").disabled).toBe(false);
+    expect(dialog()?.textContent).not.toContain("策略变化");
+    expect(dialog()?.textContent).not.toContain("待解锁依赖");
+    await click("确认迁移");
+    await until(() => expect(dialog()?.textContent).toContain("预览已过期"));
+    expect(button("确认迁移").disabled).toBe(true);
+    await click("重新预览");
+    await until(() => expect(button("确认迁移").disabled).toBe(false));
+    await click("确认迁移");
+    await until(() => expect(dialog()).toBeNull());
+    expect(migrateCalls(calls).map(({ body }) => body)).toEqual([
+      { scope: "prompts_only", planToken: "prompt-old" }, { scope: "prompts_only", planToken: "prompt-fresh" },
+    ]);
+    expect(calls.filter(({ path }) => path.endsWith("/template-migration/preview")).map(({ body }) => body)).toEqual([
+      { scope: "full" }, { scope: "prompts_only" }, { scope: "prompts_only" },
+    ]);
+  });
+
+  it("scopes before/after prompt text to changed stages and switches labels without changing the original text", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    const plan = preview({ warnings: ["已交付阶段「开发」的配置有更新，不会重跑；原交付保留在历史中。"] });
+    const longPrompt = "角色说明\n\t  <literal>  \n\n" + "x".repeat(19_976) + "END";
+    plan.stageDiff[0] = { ...plan.stageDiff[0]!, action: "updated", configurationChanged: true,
+      otherConfigurationChanged: false, promptDiff: { before: longPrompt, after: "" } };
+    plan.stageDiff[5] = { ...plan.stageDiff[5]!, configurationChanged: true,
+      otherConfigurationChanged: true, promptDiff: { before: "", after: "  New role\n  indented  \nEND" } };
+    const calls = stub((call) => call.path.endsWith("/template-migration/preview") ? plan : body());
+    await render(mount(), createElement(LanguageProvider, null, createElement(LanguageSelect), createElement(TaskDetail, detailProps())));
+    await until(() => expect(maybeButton("Migrate template version")).toBeTruthy());
+    await click("Migrate template version");
+    await until(() => expect(dialog()?.querySelectorAll("summary")).toHaveLength(2));
+    const summaries = Array.from(dialog()!.querySelectorAll("summary"));
+    expect(summaries.map((node) => node.textContent)).toEqual(["Stage prompt changed", "Stage prompt changed"]);
+    await act(async () => { summaries.forEach((node) => node.click()); });
+    const delivered = summaries[0]!.closest("li")!;
+    const moved = summaries[1]!.closest("li")!;
+    expect(delivered.textContent).toContain("开发 · Delivered");
+    expect(delivered.textContent).toContain("Keep delivered");
+    expect(delivered.textContent).not.toContain("Configuration updated");
+    expect(moved.textContent).toContain("Reordered");
+    expect(moved.textContent).toContain("Configuration updated");
+    expect(delivered.querySelector("pre")?.textContent).toBe(longPrompt);
+    expect(moved.querySelector("pre")?.textContent).toBe("  New role\n  indented  \nEND");
+    expect(delivered.textContent).toContain("Previous stage prompt");
+    expect(delivered.textContent).toContain("Updated stage prompt");
+    expect(delivered.textContent).toContain("No stage prompt");
+    expect(moved.textContent).toContain("No stage prompt");
+    expect(button("Confirm migration").disabled).toBe(false);
+
+    const language = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => { language.value = "zh-CN"; language.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(summaries[0]?.textContent).toBe("阶段提示词已变更");
+    for (const label of ["原阶段提示词", "新版阶段提示词", "无阶段提示词"]) expect(delivered.textContent).toContain(label);
+    expect(delivered.querySelector("pre")?.textContent).toBe(longPrompt);
+    expect(dialog()?.textContent).toContain("不会重跑");
+    await click("取消");
+    expect(migrateCalls(calls)).toEqual([]);
+  });
+
   it("switches migration guidance and archived history without translating stage names or run content", async () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
     const current = body();
@@ -383,7 +488,7 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(1));
-    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1" } });
+    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1", scope: "full" } });
     await until(() => expect(dialog()).toBeNull());
     await until(() => expect(changed).toBe(1));
     expect(calls.filter((call) => call.method === "GET" && call.path === "/api/tasks/tsk_1")).toHaveLength(readsBefore + 1);
@@ -420,7 +525,7 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(2));
-    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2" });
+    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2", scope: "full" });
     await until(() => expect(dialog()).toBeNull());
   });
 
@@ -490,8 +595,9 @@ describe("template editor stage identity", () => {
     await click("复制");
     await until(() => expect(maybeButton("创建模板")).toBeTruthy());
     await click("创建模板");
-    await until(() => expect(calls.some((call) => call.method === "POST")).toBe(true));
-    const create = calls.find((call) => call.method === "POST")!;
+    const creates = () => calls.filter((call) => call.method === "POST" && call.path === "/api/templates");
+    await until(() => expect(creates()).toHaveLength(1));
+    const create = creates()[0]!;
     for (const stage of create.body?.stages ?? []) expect(stage).not.toHaveProperty("id");
 
     // Editing the created copy sends the new template's own stage ids, not the source ones.
@@ -509,8 +615,8 @@ describe("template editor stage identity", () => {
     setControl("阶段名称", "唯一阶段");
     setControl("阶段类型", "human_only");
     await click("创建模板");
-    await until(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(2));
-    const blank = calls.filter((call) => call.method === "POST")[1]!;
+    await until(() => expect(creates()).toHaveLength(2));
+    const blank = creates()[1]!;
     for (const stage of blank.body?.stages ?? []) expect(stage).not.toHaveProperty("id");
   });
 });
@@ -539,6 +645,8 @@ function templateFixture(): WorkflowTemplateDto {
       waitTimezone: null,
       defaultRejectPosition: null,
       allowAgentEditTask: false,
+      timeoutSeconds: null,
+      timeoutEscalation: null,
       createdAt,
       updatedAt: createdAt,
     };

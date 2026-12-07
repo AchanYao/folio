@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -83,6 +83,7 @@ describe("agent edit task content", () => {
     const connectionId = await connect(desk, auth);
     const projectId = await makeProject(desk, auth, connectionId);
     const taskId = await makeTask(desk, auth, projectId, "深拷贝", template.template.id, "原说明", "原验收");
+    bindTaskSnapshot(desk.store, taskId, template.template.id);
     expect(desk.store.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
     expect((await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, {
       stages: [stage("评审", 0), stage("开发", 1)],
@@ -177,8 +178,12 @@ describe("agent edit task content", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const first = session.creates.at(-1)?.options;
     const token = first?.env?.FOLIO_TOKEN ?? "";
-    expect(first?.prompt).toContain("update_task");
-    expect(first?.prompt).toContain("必须填写 reason");
+    const view = toolPayload(await mcp(desk, token, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(view).toMatchObject({ rules: {
+      folioMcpInjected: true,
+      canEditTask: true, editableFields: ["title", "description", "acceptanceCriteria"],
+      editGuidance: expect.stringMatching(/update_task.*reason is required.*recorded automatically/),
+    } });
     expect(preapproved(first)).toContain("update_task");
     const listed = await mcp(desk, token, "tools/list", {});
     const tool = listed.result?.tools?.find((item) => item.name === "update_task");
@@ -210,9 +215,13 @@ describe("agent edit task content", () => {
     expect(((await rest.json()) as { changedFields: string[] }).changedFields).toEqual(["description"]);
     const delivered = await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "定稿完成" } });
     expect(delivered.result?.isError).not.toBe(true);
-    expect(session.creates.at(-1)?.options.prompt).toContain("新标题");
-    expect(session.creates.at(-1)?.options.prompt).toContain("补上说明");
-    expect(session.creates.at(-1)?.options.prompt).toContain("新验收");
+    const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
+    const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(nextView).toMatchObject({
+      task: { title: "新标题", description: "补上说明", acceptanceCriteria: "新验收" },
+      currentStage: { allowAgentEditTask: false },
+      rules: { folioMcpInjected: true, canEditTask: false, editableFields: [], editGuidance: null },
+    });
 
     const closed = new FakeSession();
     closed.holdWaits = true;
@@ -228,6 +237,18 @@ describe("agent edit task content", () => {
     expect(quietOptions?.toolPolicy).toBeUndefined();
     expect(quietOptions?.env?.FOLIO_TOKEN).toBeUndefined();
     expect(quietOptions?.prompt).not.toContain("update_task");
+    const quietAdmin = await issueToken(quiet, quietAuth, "不注入首读");
+    const quietRead = await agent(quiet, quietAdmin, "GET", `/api/agent/v1/tasks/${quietTask}/context?mode=stage`);
+    expect(quietRead.status).toBe(200);
+    const quietView = await quietRead.json() as {
+      currentStage: { allowAgentEditTask: boolean };
+      rules: { folioMcpInjected: boolean; canEditTask: boolean; editableFields: string[]; editGuidance: string | null };
+    };
+    expect(quietView.currentStage.allowAgentEditTask).toBe(true);
+    expect(quietView.rules).toMatchObject({ folioMcpInjected: false, canEditTask: false, editableFields: [] });
+    expect(quietView.rules.editGuidance).toMatch(/did not inject a stage token/i);
+    expect(quietView.rules.editGuidance).not.toMatch(/Use the current stage token/);
+    expect(quietView.rules.editGuidance).not.toMatch(/\p{Script=Han}/u);
   });
 
   it("rejects malformed, unchanged, foreign, and stale edits without writing a trail", async () => {
@@ -330,12 +351,10 @@ describe("agent edit task content", () => {
     expect(desk.store.listActivity(taskId).filter((item) => item.kind === "task_content_updated")).toHaveLength(2);
 
     expect((await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "交付" } })).result?.isError).not.toBe(true);
-    const nextPrompt = session.creates.at(-1)?.options.prompt ?? "";
-    expect(nextPrompt).toContain("定稿标题");
-    expect(nextPrompt).toContain(after);
-    expect(nextPrompt).toContain("[需求正文变更]");
-    expect(nextPrompt).toContain(first.revisionCommentId);
-    expect(nextPrompt).not.toContain("BEFORE-END");
+    const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
+    const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
+    expect(nextView).toMatchObject({ task: { title: "定稿标题", description: after }, historySummary: { commentsTotal: 2 } });
+    expect(JSON.stringify(nextView)).not.toMatch(/\[需求正文变更\]|BEFORE-END/);
     expect(desk.store.getStageRun(runId)?.status).toBe("delivered");
     const finished = await mcpResponse(desk, token, "tools/call", { name: "update_task", arguments: { title: "结束后", reason: "晚了" } });
     const finishedBody = await finished.json() as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
@@ -392,7 +411,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

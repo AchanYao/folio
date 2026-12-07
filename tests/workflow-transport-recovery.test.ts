@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { openLiveSession, type DeskSession, type WaitReceipt } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -130,7 +130,7 @@ async function bootControlled(session: ControlledSession, dataDir?: string, endp
       return target;
     }, waitTimeoutMs: 30, timerPollMs: 0 },
   );
-  const passphrase = (await readFile(path.join(dir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase, session };
   opened.push(openedDesk);
   return openedDesk;
@@ -224,6 +224,23 @@ async function reconnect(desk: Desk, connectionId: string): Promise<void> {
   await desk.bridge.pollOnce(connectionId);
   await tick();
 }
+
+it("keeps session usage from the current connection generation, not a delayed old wait", async () => {
+  const desk = await bootControlled(new ControlledSession());
+  const { auth, connectionId, taskId } = await startAgentTask(desk);
+  const remote = desk.session.agents[0]!;
+  const lastUsage = { inputTokens: 24, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
+    contextWindowUsedTokens: 12, contextWindowMaxTokens: 100 };
+  await disconnect(desk, connectionId);
+  desk.session.agents = [{ ...remote, updatedAt: "2026-01-01T00:02:00Z", lastUsage }];
+  await reconnect(desk, connectionId);
+  desk.session.resolveWait({ status: "idle", error: null, lastMessage: "old connection output",
+    lastUsage: { ...lastUsage, inputTokens: 99 }, usageUpdatedAt: "2026-01-01T00:04:00Z" });
+  desk.session.resolveCheck(desk.session.agents[0]!);
+  await until(() => desk.store.getTask(taskId)?.workflow_state === "running");
+  const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+  expect(await response.json()).toMatchObject({ costSummary: { inputTokens: 24 }, runs: [{ status: "running", lastMessage: null }] });
+});
 
 it.each(["running", "paseo_unreachable", "awaiting_delivery"] as const)("direct close fences wait, directory and check receipts from %s", async (state) => {
   const desk = await bootControlled(new ControlledSession());
@@ -1607,7 +1624,9 @@ async function makeTask(desk: Desk, auth: Auth, projectId: string, templateId: s
     ...(templateId ? { templateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { task: { id: string } }).task.id;
+  const taskId = ((await response.json()) as { task: { id: string } }).task.id;
+  if (templateId) bindTaskSnapshot(desk.store, taskId, templateId);
+  return taskId;
 }
 
 function json(desk: Desk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {

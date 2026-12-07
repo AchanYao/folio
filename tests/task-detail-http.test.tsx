@@ -7,11 +7,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
-import type { AcceptanceAction } from "../shared/types.js";
+import type { AcceptanceAction, StageRunDto, TaskDto } from "../shared/types.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, FakeSession } from "./helpers.js";
-import { seedTaskDetail } from "./task-detail-fixtures.js";
+import { seedFinalAgentHandoff, seedFinalManualAwaitingDelivery, seedNonFinalAwaitingDelivery, seedTaskDetail, type TaskDetailFixtures } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
 let desk: (OpenedDesk & { root: string }) | undefined;
@@ -40,7 +40,7 @@ afterEach(async () => {
   }
 });
 
-async function openDeskPage() {
+async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedDesk, auth: { cookie: string; csrf: string }) => Promise<T>) {
   // happy-dom strips browser-forbidden headers when constructing a Request.
   const BrowserRequest = globalThis.Request;
   vi.stubGlobal("Request", class ServerRequest extends BrowserRequest {
@@ -55,7 +55,7 @@ async function openDeskPage() {
   const session = { id: newId("ses"), csrf: newId("csrf"), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
   opened.store.insertSession(session);
   const auth = { cookie: `folio_session=${session.id}`, csrf: session.csrf };
-  const tasks = await seedTaskDetail(opened, auth);
+  const tasks = await (seed ?? seedTaskDetail)(opened, auth) as T;
   // Materialize the adapter's lazy headers/body as a happy-dom Request before Hono routes it.
   const listener = server = createServer(getRequestListener(async (request) => opened.app.fetch(new Request(request.url, {
     method: request.method,
@@ -67,7 +67,7 @@ async function openDeskPage() {
   if (!address || typeof address === "string") throw new Error("Expected a loopback HTTP port");
   const origin = `http://127.0.0.1:${address.port}`;
   const requests: { method: string; pathname: string; body: unknown; status: number }[] = [];
-  const details = new Map<string, { acceptanceAction: AcceptanceAction | null }>();
+  const details = new Map<string, { task: TaskDto; runs: StageRunDto[]; acceptanceAction: AcceptanceAction | null }>();
   // Give the DOM client a same-origin base and session cookie; no API responses are stubbed.
   vi.stubGlobal("fetch", async (pathname: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
@@ -89,7 +89,7 @@ async function openDeskPage() {
   });
   await mount();
   return {
-    store: opened.store, tasks, requests, details,
+    store: opened.store, engine: opened.engine, tasks, requests, details,
     request: (pathname: string, init?: RequestInit) => opened.app.request(`http://localhost${pathname}`, authed(auth, init)),
   };
 }
@@ -123,6 +123,296 @@ async function selectOption(selector: string, value: string) {
     field()!.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+
+it("confirms the human handoff once, keeps intervention secondary after reopening, and lets the final Agent close", async () => {
+  const { tasks: task, requests, details, store, engine } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  expect(details.get(path)?.task.workflowState).toBe("waiting_human");
+  await click(() => button("通过并推进"));
+  await until(() => expect(details.get(path)?.task.currentStageId).toBe(task.finalStageId));
+  const final = details.get(path)!;
+  const run = final.runs.find((run) => run.id === final.task.currentRunId)!;
+  expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.stageId}/approve`, status: 200,
+    body: { expectedRunId: task.runId, summary: "" } });
+  expect(final.task).toMatchObject({ workflowState: "running", status: "in_progress" });
+  expect(run.status).toBe("running");
+  expect(final.acceptanceAction).toEqual({ kind: "approve_final_stage", stageId: task.finalStageId, expectedRunId: run.id });
+  const panel = () => document.querySelector(".decision-panel")?.textContent;
+  await until(() => expect(panel(), `Toast: ${document.querySelector(".feedback")?.textContent}`).toContain("已通过人工验收，已交给「内容归档与复盘」"));
+  expect(panel()).toContain("无需再次验收");
+  expect(panel()).not.toContain("验收完成");
+  expect(document.querySelector(".workflow-controls textarea")).toBeNull();
+  expect(document.body.textContent).not.toContain("已提交阶段通过");
+
+  await mount(); // Refresh the detail URL, not component-local state.
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  expect(panel()).not.toContain("已通过人工验收");
+  expect(panel()).toContain("无需再次验收");
+  const fetch = vi.spyOn(globalThis, "fetch");
+  await click(() => button("流程干预"));
+  expect(button("人工完成当前阶段")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  expect(button("确认打回")).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+  fetch.mockRestore();
+  expect(store.getTask(task.id)?.current_run_id).toBe(run.id);
+  await engine.deliverStage(task.id, run.id, { kind: "agent", name: "归档代理", stageRunId: run.id }, { summary: "归档已交付" });
+  await mount();
+  await until(() => expect(panel()).toContain("流程已结束，无需处理"));
+  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+  expect(button("流程干预")).toBeUndefined();
+  expect(button("验收通过")).toBeUndefined();
+});
+
+it.each(["409", "500", "network", "refresh failed", "unchanged", "already delivered"] as const)("does not announce a final Agent handoff for %s", async (scenario) => {
+  const { tasks: task, engine, store, request } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const fetch = globalThis.fetch;
+  const oldDetail = await fetch(path);
+  if (scenario === "409") {
+    const rerun = await request(`${path}/stages/${task.stageId}/reject`, { method: "POST",
+      body: JSON.stringify({ expectedRunId: task.runId, expectedUnreconciled: false, targetStageId: task.stageId, reason: "调整验收范围" }) });
+    expect(rerun.status).toBe(200);
+  }
+  let submitted = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === `${path}/stages/${task.stageId}/approve`) {
+      submitted = true;
+      if (scenario === "500") return new Response(JSON.stringify({ error: { message: "暂不能推进" } }), { status: 500 });
+      if (scenario === "network") throw new Error("connection lost");
+      if (scenario === "unchanged") return new Response("{}", { status: 200 });
+      const response = await fetch(url, init);
+      if (scenario === "already delivered") {
+        const runId = store.getTask(task.id)!.current_run_id!;
+        await engine.deliverStage(task.id, runId, { kind: "agent", name: "Agent", stageRunId: runId }, { summary: "归档完成" });
+      }
+      return response;
+    }
+    if (submitted && url === path && scenario === "refresh failed") return new Response("{}", { status: 503 });
+    if (submitted && url === path && scenario === "unchanged") return oldDetail.clone();
+    return fetch(url, init);
+  });
+  await click(() => button("通过并推进"));
+  await until(() => {
+    expect(submitted).toBe(true);
+    expect(document.querySelector(".workflow-controls")?.getAttribute("aria-busy")).toBe("false");
+  });
+  expect(document.querySelector(".feedback")?.textContent).toBe("");
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已通过人工验收");
+  if (scenario === "already delivered") expect(document.querySelector(".task-detail-heading [data-kind=done]")).not.toBeNull();
+  else expect(document.querySelector(".decision-panel [role=alert]")?.textContent).toBeTruthy();
+});
+
+it("confirms a handoff when the revision reload succeeds after the first detail request fails", async () => {
+  const { tasks: task, requests } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const fetch = globalThis.fetch;
+  let approved = false;
+  let failedReloads = 0;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === path && approved && failedReloads === 0) {
+      failedReloads += 1;
+      return new Response("{}", { status: 503 });
+    }
+    const response = await fetch(url, init);
+    if (url === `${path}/stages/${task.stageId}/approve` && response.ok) approved = true;
+    return response;
+  });
+  await click(() => button("通过并推进"));
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  expect(failedReloads).toBe(1);
+  expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+  const panel = document.querySelector(".decision-panel")!;
+  expect(panel.textContent).toContain("已通过人工验收，已交给「内容归档与复盘」");
+  expect(panel.querySelector("[role=alert]")).toBeNull();
+});
+
+it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports manual close and send-back for %s (without implying automatic completion)", async (scenario) => {
+  const { tasks: task, store, requests, details } = await openDeskPage((desk, auth) => seedFinalAgentHandoff(desk, auth, scenario !== "no MCP"));
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  const finalApprove = `${path}/stages/${task.finalStageId}/approve`;
+  async function enterFinalStage() {
+    await click(() => button("通过并推进"));
+    await until(() => expect(details.get(path)?.task.currentStageId).toBe(task.finalStageId));
+    const runId = details.get(path)!.task.currentRunId!;
+    if (scenario !== "no MCP") {
+      const updated_at = new Date().toISOString();
+      store.updateStageRun(runId, { status: "awaiting_delivery", error: scenario === "execution error" ? "disk full" : null, updated_at });
+      store.updateTask(task.id, { workflow_state: "awaiting_delivery", updated_at });
+      await mount();
+    }
+    await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain(
+      scenario === "no MCP" ? "未注入 Folio MCP" : "流程不会自动推进"));
+    if (scenario !== "no MCP") expect(document.querySelector(".decision-panel")?.textContent).not.toContain("未注入 Folio MCP");
+    expect(document.querySelector(".decision-panel")?.textContent).not.toMatch(/无需人工介入|无需再次验收|将自动完成/);
+    if (scenario === "execution error") expect(document.querySelector(".raw-diagnostic pre")?.textContent).toBe("disk full");
+    await click(() => button("流程干预"));
+    return runId;
+  }
+  const rejected = await enterFinalStage();
+  await click(() => button("打回重做"));
+  expect(button("确认人工完成")).toBeUndefined();
+  await selectOption(".reject-form select", task.finalStageId);
+  await selectOption(".reject-form select", task.stageId);
+  const reason = document.querySelector<HTMLTextAreaElement>(".reject-form textarea")!;
+  expect(reason.required).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "复核后重做");
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认打回"));
+  await until(() => expect(button("通过并推进")).toBeTruthy());
+  expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.finalStageId}/reject`, status: 200,
+    body: { expectedRunId: rejected, expectedUnreconciled: false, reason: "复核后重做", targetStageId: task.stageId } });
+  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: 1, current_stage_id: task.stageId });
+  expect(store.listComments(task.id).some((comment) => comment.body === "复核后重做")).toBe(true);
+
+  const finished = await enterFinalStage();
+  expect(finished).not.toBe(rejected);
+  await click(() => button("人工完成当前阶段"));
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("直接结单");
+  expect(button("确认打回")).toBeUndefined();
+  expect(requests.some((entry) => entry.pathname === finalApprove && entry.method === "POST")).toBe(false);
+  const summary = document.querySelector<HTMLTextAreaElement>(".workflow-controls .workflow-summary")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(summary, "人工交付归档");
+    summary.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(() => button("确认人工完成"));
+  await until(() => expect(document.querySelector(".task-detail-heading [data-kind=done]")).not.toBeNull());
+  expect(requests).toContainEqual({ method: "POST", pathname: finalApprove, status: 200,
+    body: { expectedRunId: finished, summary: "人工交付归档" } });
+  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+});
+
+it.each([false, true] as const)("names both follow-ups when a non-final stage stops with Folio MCP injection %s", async (inject) => {
+  const { tasks } = await openDeskPage((desk, auth) => seedNonFinalAwaitingDelivery(desk, auth, inject));
+  await openBoardTask(tasks);
+  const detail = () => document.querySelector(".decision-panel > p")?.textContent ?? "";
+  expect(button("通过并推进")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  if (inject) {
+    expect(detail()).toContain("可在 Paseo 继续对话，让 Agent 交付。");
+    expect(document.querySelector(".decision-panel")?.textContent).not.toContain("未注入 Folio MCP");
+    return;
+  }
+  expect(detail()).toContain("当前宿主机未注入 Folio MCP");
+  expect(detail()).toContain("通过并推进");
+  expect(detail()).toContain("打回");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toContain("让 Agent 交付");
+  await chooseLanguage("en", topbar());
+  expect(detail()).toContain("does not inject Folio MCP");
+  expect(detail()).toContain("Approve & advance");
+  expect(detail()).toContain("Send back");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toMatch(/\p{Script=Han}/u);
+  expect(button("Approve & advance")).toBeTruthy();
+  expect(button("Send back")).toBeTruthy();
+});
+
+it.each([false, true] as const)("names the real final acceptance action when Folio MCP injection is %s", async (inject) => {
+  const { tasks } = await openDeskPage((desk, auth) => seedFinalManualAwaitingDelivery(desk, auth, inject));
+  await openBoardTask(tasks);
+  const detail = () => document.querySelector(".decision-panel > p")?.textContent ?? "";
+  expect(button("验收完成")).toBeTruthy();
+  expect(button("打回重做")).toBeTruthy();
+  expect(button("通过并推进")).toBeUndefined();
+  if (inject) {
+    expect(detail()).toContain("可在 Paseo 继续对话，让 Agent 交付。");
+    expect(detail()).not.toContain("未注入 Folio MCP");
+    expect(detail()).not.toContain("通过并推进");
+    return;
+  }
+  expect(detail()).toContain("当前宿主机未注入 Folio MCP");
+  expect(detail()).toContain("验收完成");
+  expect(detail()).toContain("打回");
+  expect(detail()).toContain("Paseo");
+  expect(detail()).not.toContain("通过并推进");
+  expect(detail()).not.toContain("让 Agent 交付");
+  await chooseLanguage("en", topbar());
+  expect(detail()).toContain("does not inject Folio MCP");
+  expect(detail()).toContain("Accept");
+  expect(detail()).toContain("Send back");
+  expect(detail()).not.toContain("Approve & advance");
+  expect(detail()).not.toMatch(/\p{Script=Han}/u);
+  expect(button("Accept")).toBeTruthy();
+  expect(button("Approve & advance")).toBeUndefined();
+  expect(button("Send back")).toBeTruthy();
+});
+
+it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale reject", "stale approval"] as const)("honors final Agent recovery and conflict guards: %s", async (scenario) => {
+  const { tasks: task, store, requests, details, request } = await openDeskPage(seedFinalAgentHandoff);
+  await openBoardTask(task);
+  const path = `/api/tasks/${task.id}`;
+  await click(() => button("通过并推进"));
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  const runId = details.get(path)!.task.currentRunId!;
+  const updated_at = new Date().toISOString();
+  if (scenario === "failed") {
+    store.updateStageRun(runId, { status: "error", error: "disk full", finished_at: updated_at, updated_at });
+    store.updateTask(task.id, { status: "blocked", workflow_state: "failed", updated_at });
+  }
+  if (scenario === "blocked" || scenario === "disconnected") store.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at });
+  if (scenario === "disconnected") store.updateStageRun(runId, { paseo_unreachable_at: updated_at, updated_at });
+  if (scenario === "unreconciled") {
+    store.updateStageRun(runId, { status: "starting", spawn_nonce: "preview_nonce", unreconciled_nonce: "preview_nonce", updated_at });
+  }
+  if (scenario === "parked") {
+    store.updateStageRun(runId, { status: "waiting_human", auto_reject_parked: 1, updated_at });
+    store.updateTask(task.id, { workflow_state: "waiting_human", updated_at });
+  }
+  await mount();
+  await until(() => expect(button("流程干预")).toBeTruthy());
+  if (scenario === "disconnected") {
+    expect(button("流程干预")?.disabled).toBe(true);
+    await click(() => button("流程干预"));
+    expect(button("打回重做")).toBeUndefined();
+    expect(button("验收完成")).toBeUndefined();
+  } else {
+    await click(() => button("流程干预"));
+    expect(button("打回重做")).toBeTruthy();
+  }
+  if (scenario === "disconnected" || scenario === "blocked" || scenario === "failed") {
+    expect(details.get(path)?.acceptanceAction).toBeNull();
+    expect(button("人工完成当前阶段")).toBeUndefined();
+  } else expect(button("人工完成当前阶段")).toBeTruthy();
+  const panel = document.querySelector(".decision-panel")!;
+  if (scenario === "unreconciled") expect(panel.textContent).toContain("请先在 Paseo 核实远端是否已启动");
+  if (scenario === "parked") expect(panel.textContent).toContain("仍需人工介入");
+  if (!scenario.startsWith("stale")) {
+    expect(panel.textContent).not.toContain("无需再次验收");
+    expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
+    return;
+  }
+  const approve = scenario === "stale approval";
+  await click(() => button(approve ? "人工完成当前阶段" : "打回重做"));
+  if (approve) {
+    const rerun = await request(`${path}/stages/${task.finalStageId}/reject`, { method: "POST",
+      body: JSON.stringify({ expectedRunId: runId, expectedUnreconciled: false, targetStageId: task.stageId, reason: "另一处已打回" }) });
+    expect(rerun.status).toBe(200);
+  } else {
+    const reason = document.querySelector<HTMLTextAreaElement>(".reject-form textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "旧对账状态下的打回理由");
+      reason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    store.updateStageRun(runId, { status: "starting", spawn_nonce: "new_nonce", unreconciled_nonce: "new_nonce", updated_at });
+  }
+  await click(() => button(approve ? "确认人工完成" : "确认打回"));
+  await until(() => expect(panel.querySelector("[role=alert]")?.textContent).toContain("已重新读取当前状态"));
+  const pathname = `${path}/stages/${task.finalStageId}/${approve ? "approve" : "reject"}`;
+  expect(requests).toContainEqual(expect.objectContaining({ method: "POST", pathname, status: 409, body: expect.objectContaining({ expectedRunId: runId }) }));
+  expect(panel.querySelector("[role=alert]")?.textContent).toContain(approve ? "不是当前阶段" : "对账状态已变化");
+  if (!approve) expect(panel.textContent).toContain("原打回草稿已清除");
+  expect(button(approve ? "确认人工完成" : "确认打回")).toBeUndefined();
+  expect(document.querySelector(".feedback")?.textContent).toBe("");
+  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: approve ? 1 : 0, current_stage_id: approve ? task.stageId : task.finalStageId });
+});
 
 it("creates an incoming link, loads only the selected upstream stages, and edits the unlock point from both ends", async () => {
   window.history.replaceState(null, "", "/tasks");
@@ -199,6 +489,7 @@ it("finds waiting tasks in both views and explains only unmet dependencies witho
 });
 
 const CJK_TEXT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const LANGUAGE_PICKER = ".language-select, [aria-label='界面语言'], [aria-label='Language']";
 
 function languagePicker(scope: ParentNode): HTMLSelectElement {
   const select = scope.querySelector<HTMLSelectElement>("select[aria-label='界面语言'], select[aria-label='Language']");
@@ -228,6 +519,14 @@ function openDialog(): HTMLElement {
   return node;
 }
 
+function expectOnlyTopBarPicker() {
+  expect([...document.querySelectorAll(LANGUAGE_PICKER)]).toEqual([languagePicker(topbar())]);
+}
+
+function expectDialogWithoutPicker() {
+  expect(openDialog().querySelector(`${LANGUAGE_PICKER}, .dialog-language`)).toBeNull();
+}
+
 it("closes a live task with an honest Paseo notice and retains its history on reload", async () => {
   const { tasks, details, requests } = await openDeskPage();
   await click(() => document.querySelector<HTMLElement>(`[data-task-id="${tasks.unreachable.id}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>(".row-link")].find((item) => item.querySelector(".row-title")?.textContent === tasks.unreachable.title));
@@ -253,7 +552,80 @@ it("closes a live task with an honest Paseo notice and retains its history on re
   expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求");
 });
 
-it("keeps existing comments read-only after close while allowing follow-up notes", async () => {
+it("explains configured Workspace cleanup in both languages before and after closing", async () => {
+  const { tasks, store } = await openDeskPage();
+  const task = tasks.unreachable;
+  store.updateTask(task.id, { archive_workspace_on_workflow_complete: 1, updated_at: store.getTask(task.id)!.updated_at });
+  await openBoardTask(task);
+  await click(() => button("关闭任务"));
+  expect(openDialog().textContent).toContain("Agent 与终端");
+  expect(openDialog().textContent).toContain("未提交改动");
+  expect(openDialog().textContent).not.toContain("不会自动停止外部 Paseo Agent");
+  await click(() => button("取消"));
+  await chooseLanguage("en", topbar());
+  await click(() => button("Close task"));
+  expect(openDialog().textContent).toContain("Agents and terminals");
+  await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "Keep the decision"));
+  await click(() => button("Confirm close"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("Keep the decision"));
+  await mount();
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("See the activity log"));
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("was not stopped automatically");
+  await chooseLanguage("zh-CN", topbar());
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("活动记录");
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已归档");
+});
+
+it("shows the newly posted comment when sending from the workflow-only filter", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id } = tasks.unreachable;
+  await openBoardTask(tasks.unreachable);
+  await click(() => button("流程节点"));
+  expect(button("流程节点")?.getAttribute("aria-pressed")).toBe("true");
+  const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
+  const text = "流程筛选中发出的新评论";
+  await act(async () => setTextarea(field, text));
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await until(() => expect(requests).toContainEqual({
+    method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
+    body: { body: text, submissionId: expect.any(String) },
+  }));
+  await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-bubble:last-child")?.textContent ?? "").toContain(text));
+  expect(button("全部")?.getAttribute("aria-pressed")).toBe("true");
+  expect(field.value).toBe("");
+  expect(store.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
+});
+
+it("posts inline mention offsets and renders the saved mention range", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id, stageId } = tasks.unreachable;
+  const stage = store.listTaskStages(id).find((row) => row.id === stageId)!;
+  const label = `@#${stage.position + 1} ${stage.name}`;
+  const body = `Note ${label}`;
+  await openBoardTask(tasks.unreachable);
+  const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "Note @");
+    field.setSelectionRange(7, 7);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await until(() => expect(document.querySelector(`[role="option"][data-stage-id="${stageId}"]`)).not.toBeNull());
+  await click(() => document.querySelector<HTMLButtonElement>(`[role="option"][data-stage-id="${stageId}"]`));
+  expect(field.value).toBe(body);
+
+  await click(() => button("发送评论"));
+  await until(() => expect(requests).toContainEqual({
+    method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
+    body: {
+      body, notifyStageIds: [stageId], submissionId: expect.any(String),
+      mentions: [{ stageId, label, start: 5, end: 5 + label.length }],
+    },
+  }));
+  await until(() => expect(document.querySelector(`.activity-markdown [data-stage-id="${stageId}"]`)?.textContent).toBe(label));
+});
+
+it("hides the composer and comment actions after close while keeping the history read-only", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id } = tasks.unreachable;
   const commentsPath = `/api/tasks/${id}/comments`;
@@ -262,6 +634,10 @@ it("keeps existing comments read-only after close while allowing follow-up notes
   await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, original));
   await click(() => button("发送评论"));
   await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
+  expect(requests).toContainEqual({
+    method: "POST", pathname: commentsPath, status: 201,
+    body: { body: original, submissionId: expect.any(String) },
+  });
   const commentPath = `${commentsPath}/${store.listComments(id).find((row) => row.body === original)!.id}`;
   const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
   expect(document.querySelectorAll(actions)).toHaveLength(2);
@@ -273,17 +649,34 @@ it("keeps existing comments read-only after close while allowing follow-up notes
   await mount();
   await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
   expect.soft(document.querySelectorAll(actions)).toHaveLength(0);
+  expect.soft(document.querySelector(".comment-composer")).toBeNull();
+  expect.soft(document.querySelector(".activity textarea")).toBeNull();
+  expect.soft(document.querySelector("fieldset.activity-panel")?.getAttribute("data-read-only")).toBe("true");
+  expect.soft(button("发送评论")).toBeUndefined();
 
+  await expect.soft(api.request(commentsPath, { method: "POST", body: JSON.stringify({ body: "补记 · Follow-up after closure" }) }))
+    .rejects.toMatchObject({ status: 409, code: "task_closed" });
   await expect.soft(api.request(commentPath, { method: "PATCH", body: JSON.stringify({ body: "changed after close" }) }))
     .rejects.toMatchObject({ status: 409, code: "task_closed" });
   await expect.soft(api.request(commentPath, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
+  expect(store.listComments(id).map((comment) => comment.body)).toEqual([original]);
+});
 
-  const followUp = "补记 · Follow-up after closure";
-  await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")!, followUp));
-  await click(() => button("发送评论"));
-  await until(() => expect(document.querySelector(".activity")?.textContent).toContain(followUp));
-  expect(requests).toContainEqual({ method: "POST", pathname: commentsPath, body: { body: followUp }, status: 201 });
-  expect(store.listComments(id).map((comment) => comment.body)).toEqual(expect.arrayContaining([original, followUp]));
+it("keeps an unsent detail comment when the sidebar is toggled and the language and theme change", async () => {
+  const { tasks, requests } = await openDeskPage();
+  await openBoardTask(tasks.unreachable);
+  const draftBox = () => document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea");
+  await until(() => expect(draftBox()).not.toBeNull());
+  await act(async () => setTextarea(draftBox()!, "仅保留为草稿"));
+  const pathname = window.location.pathname;
+  const requestMark = requests.length;
+  await click(() => document.querySelector('.rail button[aria-label="收起侧栏"]'));
+  await chooseLanguage("en", topbar());
+  await click(() => topbar().querySelector(".theme-toggle"));
+  await click(() => document.querySelector('.rail button[aria-label="Expand sidebar"]'));
+  expect(window.location.pathname).toBe(pathname);
+  expect(draftBox()?.value).toBe("仅保留为草稿");
+  expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
 });
 
 it("keeps old attachments visible and downloadable when a client tries to delete them after close", async () => {
@@ -377,26 +770,33 @@ async function openBoardTask(task: { id: string; title: string }) {
 
 const bodyDescription = "说明 Original brief\n\n  第二段 <plain text>\n" + "Identifier".repeat(240);
 const bodyCriteria = "验收 Original criteria\n1. 第一项\n2. 第二项";
+const checklistText = ["1. 验收 Original criteria", "2. 第一项", "3. 第二项"];
 
-function detailBodySections() {
-  return [...document.querySelectorAll(".task-detail-body h3")]
-    .filter((heading) => ["说明", "验收标准", "Description", "Acceptance criteria"].includes(heading.textContent ?? ""))
-    .map((heading) => [heading.textContent, heading.nextElementSibling?.textContent]);
+function detailBodySections(description: string, hasChecklist: boolean, lang: "zh-CN" | "en" = "zh-CN") {
+  const body = document.querySelector(".task-detail-body");
+  expect([...body?.querySelectorAll("h3") ?? []].map((heading) => heading.textContent)).toEqual([
+    ...(description ? [lang === "en" ? "Description" : "说明"] : []),
+    ...(hasChecklist ? [lang === "en" ? "Acceptance checklist" : "逐条验收核对清单"] : []),
+  ]);
+  expect(body?.querySelector("div > p")?.textContent ?? "").toBe(description);
+  expect([...body?.querySelectorAll(".acceptance-check-text") ?? []].map((line) => line.textContent)).toEqual(hasChecklist ? checklistText : []);
+  expect(body?.querySelectorAll('input[type="checkbox"]').length ?? 0).toBe(hasChecklist ? checklistText.length : 0);
 }
 
 it("shows the original task body by default and omits blank fields", async () => {
   const { store, tasks: { mixed, plainBacklog, idle, auto }, requests } = await openDeskPage();
   const cases = [
-    [mixed, bodyDescription, bodyCriteria, [["说明", bodyDescription], ["验收标准", bodyCriteria]]],
-    [plainBacklog, bodyDescription, " \n ", [["说明", bodyDescription]]],
-    [idle, "", bodyCriteria, [["验收标准", bodyCriteria]]],
-    [auto, "\n\t", "", []],
+    [mixed, bodyDescription, bodyCriteria, true],
+    [plainBacklog, bodyDescription, " \n ", false],
+    [idle, "", bodyCriteria, true],
+    [auto, "\n\t", "", false],
   ] as const;
-  for (const [task, description, acceptance_criteria, expected] of cases) {
+  for (const [task, description, acceptance_criteria, hasChecklist] of cases) {
     store.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
     await openBoardTask(task);
     expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("活动与评论");
-    expect(detailBodySections()).toEqual(expected);
+    detailBodySections(description.trim() ? description : "", hasChecklist);
+    expect(store.getTask(task.id)?.acceptance_criteria).toBe(acceptance_criteria);
     expect(document.querySelector(".detail form [name='description']")).toBeNull();
   }
   expect(requests.every(({ method }) => method === "GET")).toBe(true);
@@ -412,7 +812,7 @@ it("updates the visible task body as soon as the properties edit is saved", asyn
     setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='acceptanceCriteria']")!, bodyCriteria);
   });
   await click(() => button("保存修改"));
-  await until(() => expect(detailBodySections()).toEqual([["说明", bodyDescription], ["验收标准", bodyCriteria]]));
+  await until(() => detailBodySections(bodyDescription, true));
   expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("属性");
   expect(requests.filter(({ method }) => method === "PATCH")).toEqual([
     expect.objectContaining({ pathname: `/api/tasks/${mixed.id}`, status: 200, body: expect.objectContaining({
@@ -459,8 +859,10 @@ it("keeps send-back count on failure, then refreshes and records a successful re
 it("returns focus to the edit-project delete entry when confirmation is cancelled", async () => {
   const { requests } = await openDeskPage();
   await click(() => document.querySelector<HTMLButtonElement>(".project-table .row-actions button"));
+  expectDialogWithoutPicker();
   await click(() => button("删除项目"));
   expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目");
+  expectDialogWithoutPicker();
   expect(button("确认删除项目")).toBeDefined();
   await click(() => button("取消"));
   await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("编辑项目"));
@@ -482,7 +884,7 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   expect(store.getTask(closed.id)?.status).toBe("closed");
   const otherIds: string[] = [];
   if (mixed) {
-    for (const status of ["backlog", "ready"] as const) {
+    for (const status of ["backlog", "in_progress"] as const) {
       const { task } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: `Other ${status}`, status });
       otherIds.push(task.id);
     }
@@ -496,7 +898,9 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   if (mixed) await click(() => button("删除项目"));
   await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目"));
   expect(openDialog().textContent).toContain(mixed ? "共包含 3 个任务" : "共包含 1 个任务");
-  await chooseLanguage("en", openDialog());
+  expectDialogWithoutPicker();
+  // Dispatch to the top bar to exercise live translation separately from modal input trapping.
+  await chooseLanguage("en", topbar());
   expect(openDialog().textContent).toContain(mixed ? "and its 3 task" : "and its 1 task");
 
   const path = `/api/projects/${project.id}`;
@@ -537,14 +941,15 @@ it("accepts an unstaged task from the inbox and saves only its new title without
 
   await click(() => button("编辑属性"));
   expect(state().selectedOptions[0]?.disabled).toBe(true);
+  expect([...state().options].map(({ value }) => value)).toEqual(["done", "backlog", "in_progress", "blocked", "awaiting_review"]);
   await act(async () => {
-    state().value = "ready";
+    state().value = "backlog";
     state().dispatchEvent(new Event("change", { bubbles: true }));
   });
   await click(() => button("保存修改"));
-  await until(() => expect(requests.filter((request) => request.method === "PATCH" && request.pathname === path).at(-1)).toMatchObject({ status: 200, body: { status: "ready" } }));
-  expect(store.getTask(plain.id)).toMatchObject({ title, status: "ready" });
-  await until(() => expect(document.querySelector(".detail [data-kind='ready']")).not.toBeNull());
+  await until(() => expect(requests.filter((request) => request.method === "PATCH" && request.pathname === path).at(-1)).toMatchObject({ status: 200, body: { status: "backlog" } }));
+  expect(store.getTask(plain.id)).toMatchObject({ title, status: "backlog" });
+  await until(() => expect(document.querySelector(".detail [data-kind='backlog']")).not.toBeNull());
   await click(() => button("编辑属性"));
   expect(state().querySelector("option[value='done']")).toBeNull();
 });
@@ -627,7 +1032,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(comment);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
-  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
+  detailBodySections(description, true);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][3]);
   await until(() => expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true"));
@@ -638,6 +1043,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   const requestMark = requests.length;
 
   await chooseLanguage("en", topbar());
+  expectOnlyTopBarPicker();
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expectEnglishChrome();
@@ -646,15 +1052,16 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
-  expect(detailBodySections()).toEqual([["Description", description], ["Acceptance criteria", bodyCriteria]]);
+  detailBodySections(description, true, "en");
 
   await chooseLanguage("zh-CN", topbar());
+  expectOnlyTopBarPicker();
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
   expect(detailChrome()).toEqual(chinese);
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
-  expect(detailBodySections()).toEqual([["说明", description], ["验收标准", bodyCriteria]]);
+  detailBodySections(description, true);
 
   await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][0]);
   expect(document.body.textContent).toContain(comment);
@@ -736,7 +1143,7 @@ it.each([
   await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(manage));
   const dialog = openDialog();
   expect(dialog.textContent).toContain(description);
-  expect(dialog.querySelector(".language-select, [aria-label='界面语言'], [aria-label='Language']")).toBeNull();
+  expectDialogWithoutPicker();
   expect([...dialog.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(labels);
   await click(() => [...dialog.querySelectorAll("button")].find((node) => node.textContent === cancel));
   expect(document.querySelector("[role='dialog']")).toBeNull();
@@ -753,6 +1160,7 @@ it.each([
     expect(document.querySelector("[role='dialog']")).toBeNull();
     expect(window.location.pathname).toBe(pathname);
     await until(() => expect(document.querySelector(".content h2")?.textContent).toBe(heading));
+    expectOnlyTopBarPicker();
   }
 });
 
@@ -775,6 +1183,7 @@ it("switches board headings, top-bar actions and mobile navigation from the top 
   ] as const) {
     await chooseLanguage(language, topbar());
     expectBoardLabels(heading, topActions, labels);
+    expectOnlyTopBarPicker();
     expect(localStorage.getItem("folio.interface-language")).toBe(language);
     expect(window.location.pathname).toBe("/tasks");
     expect(document.querySelector("[role='dialog']")).toBeNull();
@@ -782,33 +1191,27 @@ it("switches board headings, top-bar actions and mobile navigation from the top 
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
 });
 
-it("offers the language selector in the top bar and in both create dialogs", async () => {
+it("keeps the language selector in the top bar and out of both create dialogs", async () => {
   const { requests } = await openDeskPage();
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
-
-  await click(() => button("新建项目"));
-  await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe("新建项目"));
-  expect(languagePicker(openDialog()).getAttribute("aria-label")).toBe("界面语言");
+  expectOnlyTopBarPicker();
   const requestMark = requests.length;
-  await chooseLanguage("en", openDialog());
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
-  expect(languagePicker(openDialog()).getAttribute("aria-label")).toBe("Language");
-  expect(openDialog().querySelector(".dialog-title")?.textContent).toBe("New project");
-
-  await act(async () => languagePicker(openDialog()).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  await until(() => expect(document.querySelector("[role='dialog']")).toBeNull());
-  await until(() => expect(button("New task")?.disabled).toBe(false));
-  await click(() => button("New task"));
-  await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe("New task"));
-  expect(languagePicker(openDialog()).getAttribute("aria-label")).toBe("Language");
-  expect(openDialog().querySelector(".dialog-title")?.textContent).toBe("New task");
-
-  await chooseLanguage("zh-CN", openDialog());
-  expect(languagePicker(openDialog()).getAttribute("aria-label")).toBe("界面语言");
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
-  expect(openDialog().querySelector(".dialog-title")?.textContent).toBe("新建任务");
-  expect([...languagePicker(openDialog()).options].map((option) => option.text)).toEqual(["简体中文", "English"]);
+  for (const [language, pickerLabel, ...actions] of [
+    ["en", "Language", "New project", "New task"],
+    ["zh-CN", "界面语言", "新建项目", "新建任务"],
+  ] as const) {
+    await chooseLanguage(language, topbar());
+    expect(languagePicker(topbar()).getAttribute("aria-label")).toBe(pickerLabel);
+    for (const action of actions) {
+      await until(() => expect(button(action)?.disabled).toBe(false));
+      await click(() => button(action));
+      await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(action));
+      expectDialogWithoutPicker();
+      expectOnlyTopBarPicker();
+      await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await until(() => expect(document.querySelector("[role='dialog']")).toBeNull());
+    }
+  }
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
 });
 
@@ -846,9 +1249,11 @@ it.each([
   expect(document.activeElement).toBe(field);
   const associatedError = () => document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent;
   expect(associatedError()).toBe("Enter a value.");
-  await chooseLanguage("zh-CN", dialog);
+  expectDialogWithoutPicker();
+  // The modal traps real input; this synthetic change checks that live errors still track context.
+  await chooseLanguage("zh-CN", topbar());
   expect(associatedError()).toBe("请填写此项。");
-  await chooseLanguage("en", dialog);
+  await chooseLanguage("en", topbar());
   expect(associatedError()).toBe("Enter a value.");
   expect(draft.value).toBe("预览 Draft 下書き");
 

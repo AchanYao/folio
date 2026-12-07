@@ -6,11 +6,13 @@ import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import type { DeskStore, TaskRow, TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
+import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
+import { summarizeTaskCost } from "./domain/task-cost.js";
 import { dispatchTask } from "./domain/dispatch.js";
-import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
-import { assertTaskNotClosed } from "./domain/task-closure.js";
+import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
+import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
-import { englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
+import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
@@ -23,8 +25,9 @@ import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./
 import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { mountWorkflowApi, presentHumanTaskLink, templateIdForNewTask } from "./workflow-api.js";
+import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
+import { ownerHashKey } from "./site-passphrase.js";
 
 const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -87,6 +90,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     c.json({
       name: "Folio",
       demo: opts.demo,
+      authRequired: opts.demo || Boolean(opts.store.getSetting(ownerHashKey)),
       dataDirName: opts.dataDirName,
       sdkVersion: opts.sdkVersion,
       sdkPin: opts.sdkPin,
@@ -98,20 +102,20 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/auth/login", async (c) => {
     assertOrigin(c);
     const body = await readBody(c);
+    const hash = opts.store.getSetting(ownerHashKey);
+    if (!opts.demo && !hash) throw new HttpError(400, "auth_not_required", "当前站点未启用口令。");
     const passphrase = text(body.passphrase, "口令", 1, 200);
-    const hash = opts.store.getSetting("owner_hash");
-    if (!hash || !verifySecret(passphrase, hash)) {
-      throw new HttpError(401, "bad_passphrase", "口令不对。", "口令写在数据目录的 owner-passphrase.txt，只放在本机。");
-    }
-    const now = new Date();
-    const session = {
-      id: newId("ses"),
-      csrf: newId("csrf"),
-      created_at: now.toISOString(),
-      expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
-    };
-    opts.store.insertSession(session);
-    setCookie(c, COOKIE, session.id, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
+    const badPassphrase = new HttpError(401, "bad_passphrase", "口令不对。", opts.demo
+      ? "示例站点口令为 demo-owner。"
+      : "请核对口令后重试。");
+    if (!hash || !verifySecret(passphrase, hash)) throw badPassphrase;
+    const session = opts.store.transaction(() => {
+      // Recheck after taking the SQLite writer lock: a concurrent CLI rotation must win.
+      const current = opts.store.getSetting(ownerHashKey);
+      if (current !== hash) throw badPassphrase;
+      return createSession(opts.store);
+    });
+    setSessionCookie(c, session.id);
     return c.json({ csrf: session.csrf, humanName: humanName(opts.store) });
   });
 
@@ -127,8 +131,17 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   });
 
   app.get("/api/auth/me", (c) => {
-    const session = requireSession(c, opts.store);
-    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: opts.demo });
+    const authRequired = opts.demo || Boolean(opts.store.getSetting(ownerHashKey));
+    const existing = readSession(c, opts.store);
+    if (existing) return c.json({ humanName: humanName(opts.store), csrf: existing.csrf, demo: opts.demo, authRequired });
+    // Hono routes HEAD through the GET handler. Only an actual GET can bootstrap a session.
+    if (authRequired || c.req.method !== "GET") throw sessionRequired();
+    const session = opts.store.transaction(() => {
+      if (opts.store.getSetting(ownerHashKey)) throw sessionRequired();
+      return createSession(opts.store);
+    });
+    setSessionCookie(c, session.id);
+    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: false, authRequired: false });
   });
 
   app.patch("/api/profile", async (c) => {
@@ -216,9 +229,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (workflowState !== undefined && !isWorkflowState(workflowState)) {
       throw new HttpError(400, "bad_workflow_state", "无效的流程状态。");
     }
+    const status = empty(c.req.query("status"));
+    if (status && !isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
     const tasks = opts.store.listTasks({
       projectId: empty(c.req.query("projectId")),
-      status: empty(c.req.query("status")),
+      status,
       workflowState,
       q: empty(c.req.query("q")),
     });
@@ -232,7 +247,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
     const status = body.status ? parseStatus(body.status, "patch") : "backlog";
     const now = new Date().toISOString();
-    const templateId = templateIdForNewTask(opts.store, project.default_template_id, body.templateId);
     const row: TaskRow = {
       id: newId("tsk"),
       project_id: project.id,
@@ -245,7 +259,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-      template_id: templateId,
+      acceptance_checklist_revision: 0,
+      template_id: null,
       archive_agent_on_stage_deliver: 0,
       archive_workspace_on_workflow_complete: 0,
       reuse_stage_agent: 0,
@@ -267,7 +282,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertTaskWithTemplate(row, templateId);
+    opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId) }));
     record(opts.store, row.id, actor, "created", "建立了任务。");
     opts.store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
     return c.json({ task: presentTask(opts.store.getTask(row.id)!) }, 201);
@@ -276,6 +291,14 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/tasks/:id", (c) => {
     requireHuman(c, opts.store);
     return c.json(taskDetail(opts, c.req.param("id")));
+  });
+
+  app.put("/api/tasks/:id/acceptance-checks/:itemKey", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    if (!c.req.header("origin")) throw new HttpError(403, "origin", "来源不被接受。");
+    const body = await readBody(c);
+    const acceptanceChecklist = setAcceptanceCheck(opts.store, c.req.param("id"), c.req.param("itemKey"), body, actor.name);
+    return c.json({ acceptanceChecklist });
   });
 
   app.post("/api/tasks/:id/close", async (c) => {
@@ -294,6 +317,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const now = new Date().toISOString();
     opts.store.transaction(() => {
       const current = requireTask(opts.store, id);
+      const templatePatch = taskTemplatePreferencePatch(opts.store, current, body);
       assertTaskNotClosed(current);
       if (body.status !== undefined) parseStatus(body.status, "patch");
       previousProject = current.project_id;
@@ -309,6 +333,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
         throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
       }
       opts.store.updateTask(current.id, {
+        ...templatePatch,
         ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
         ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
         ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
@@ -348,11 +373,16 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       await opts.engine.acceptTask(task.id, { kind: "human", name: actor.name }, expectedRunId);
       return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
     }
-    if (!canAcceptUnstagedTask(task)) {
-      throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
-    }
     const now = new Date().toISOString();
     opts.store.transaction(() => {
+      const fresh = requireTask(opts.store, task.id);
+      assertTaskNotClosed(fresh);
+      if (opts.store.taskHasStages(fresh.id)) {
+        throw new HttpError(409, "workflow_managed", "有流程的任务请按当前阶段验收。", undefined, "Accept this task through its current workflow stage.");
+      }
+      if (!canAcceptUnstagedTask(fresh)) {
+        throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
+      }
       opts.store.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
     });
@@ -373,7 +403,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
       if (opts.store.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
       opts.store.updateTask(task.id, { status: "in_progress", updated_at: now });
-      record(opts.store, task.id, actor, "rejected", `退回：${note}`);
+      opts.store.resetAcceptanceChecks(task.id);
+      record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
     });
     return c.json({ task: presentTask(opts.store.getTask(id)!) });
   });
@@ -498,7 +529,12 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
-    const connections = opts.bridge.view();
+    // Snapshots ride the connection list so both pages share one read and never
+    // hit the host until someone explicitly fetches. Liveness stays on the view.
+    const connections = opts.bridge.view().map((connection) => ({
+      ...connection,
+      modelCatalog: opts.store.getModelCatalog(connection.id),
+    }));
     const request = c.get("requestLanguage");
     if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
     const relayUrls = new Map(opts.store.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
@@ -541,7 +577,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const password = chosenPassword(body, target);
     if (password) opts.secrets.set(row.id, password);
     if (target.transport === "relay") opts.secrets.setDaemonKey(row.id, target.daemonPublicKeyB64);
-    return c.json({ connection: opts.bridge.viewOne(row.id) }, 201);
+    return c.json({ connection: presentConnection(opts, row.id) }, 201);
   });
 
   app.patch("/api/connections/:id", async (c) => {
@@ -596,6 +632,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
         if (resetNow) {
           patch.server_id = target.transport === "relay" ? target.serverId : null;
           patch.endpoint_generation = latest.endpoint_generation + 1;
+          opts.store.clearModelCatalog(id);
         }
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
@@ -604,7 +641,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
     if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
-    return c.json({ connection: opts.bridge.viewOne(id) });
+    return c.json({ connection: presentConnection(opts, id) });
   });
 
   app.delete("/api/connections/:id", async (c) => {
@@ -635,14 +672,14 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
       throw error;
     }
-    return c.json({ connection: opts.bridge.viewOne(c.req.param("id")) });
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
 
   app.post("/api/connections/:id/unwatch", async (c) => {
     requireHuman(c, opts.store);
     if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     await opts.bridge.unwatch(c.req.param("id"));
-    return c.json({ connection: opts.bridge.viewOne(c.req.param("id")) });
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
 
   app.get("/api/connections/:id/branches", async (c) => {
@@ -670,8 +707,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   mountWorkflowApi(app, opts, (c) => requireHuman(c, opts.store));
   mountHumanEventApi(app, { store: opts.store, secrets: opts.secrets, engine: opts.engine }, (c) => requireHuman(c, opts.store));
-  mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c) => {
-    requireHuman(c, opts.store);
+  mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c, forceWriteChecks) => {
+    return requireHuman(c, opts.store, forceWriteChecks === true);
   });
   mountAgentApi(app, opts);
 
@@ -691,7 +728,12 @@ function mountClient(app: Hono<AppEnv>, clientDir: string): void {
       return c.body(readFileSync(file), 200, { "content-type": contentType(file) });
     }
     const index = path.join(root, "index.html");
-    if (!existsSync(index)) return c.text("还没有构建前端。先运行 npm run build，或用 npm run dev。", 503);
+    if (!existsSync(index)) {
+      const language = browserLanguage(c.req.header("Accept-Language"));
+      const message = language === "zh-CN" ? "还没有构建前端。先运行 npm run build，或用 npm run dev。"
+        : "The front end has not been built. Run npm run build first, or use npm run dev.";
+      return c.text(message, 503, { "Content-Language": language, Vary: "Accept-Language" });
+    }
     return c.html(readFileSync(index, "utf8"));
   });
 }
@@ -700,22 +742,35 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const store = opts.store;
   const task = requireTask(store, id);
   const stages = store.listTaskStages(id);
+  const archivedStages = store.listArchivedTaskStages(id);
   const runs = store.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
+  const artifacts = store.listArtifacts(id);
+  const attachments = store.listAttachments(id);
+  const evidencePack = buildEvidencePack(store, id, {
+    deliveries: runs.filter((run) => run.status === "delivered" && run.delivery_summary?.trim()).length,
+    artifacts: artifacts.length, attachments: attachments.length,
+  });
   return {
     task: presentTask(task),
+    costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
+    ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
-    artifacts: store.listArtifacts(id).map(presentArtifact),
+    evidencePack,
+    acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
+    acceptanceChecklistRevision: task.acceptance_checklist_revision,
+    artifacts: artifacts.map(presentArtifact),
     activity: store.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
-    archivedStages: store.listArchivedTaskStages(id).map(presentTaskStage),
+    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
+    archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
     comments: store.listComments(id).map(presentComment),
-    attachments: store.listAttachments(id).map(presentAttachment),
+    attachments: attachments.map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     currentWorkspace: resolveCurrentWorkspace({
       task,
@@ -746,6 +801,10 @@ function presentListedTask(store: DeskStore, row: TaskRow) {
     linkCount: links.length,
     waitingOn,
   };
+}
+
+function presentConnection(opts: Pick<DeskAppOptions, "bridge" | "store">, id: string) {
+  return { ...opts.bridge.viewOne(id), modelCatalog: opts.store.getModelCatalog(id) };
 }
 
 function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {
@@ -820,9 +879,9 @@ function booleanOrUndefined(value: unknown, label: string): boolean | undefined 
   return value;
 }
 
-function requireHuman(c: Context, store: DeskStore): Human {
+function requireHuman(c: Context, store: DeskStore, forceWriteChecks = false): Human {
   const session = requireSession(c, store);
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+  if (forceWriteChecks || (c.req.method !== "GET" && c.req.method !== "HEAD")) {
     assertOrigin(c);
     assertCsrf(c, session.csrf);
   }
@@ -831,8 +890,28 @@ function requireHuman(c: Context, store: DeskStore): Human {
 
 function requireSession(c: Context, store: DeskStore) {
   const session = readSession(c, store);
-  if (!session) throw new HttpError(401, "unauthorized", "需要先登录。");
+  if (!session) throw sessionRequired();
   return session;
+}
+
+function sessionRequired() {
+  return new HttpError(401, "unauthorized", "需要先登录。");
+}
+
+function createSession(store: DeskStore) {
+  const now = new Date();
+  const session = {
+    id: newId("ses"),
+    csrf: newId("csrf"),
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
+  };
+  store.insertSession(session);
+  return session;
+}
+
+function setSessionCookie(c: Context, sessionId: string): void {
+  setCookie(c, COOKIE, sessionId, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
 }
 
 function readSession(c: Context, store: DeskStore) {

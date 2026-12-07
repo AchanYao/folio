@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -9,11 +9,11 @@ import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from ".
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
 
 const DELIVERY_DETAIL = "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。";
 const PARK_ACTIVITY = "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。";
-const MODE_LINE = "请独立完成本阶段，结束时在回复末尾写清交付摘要。";
+const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 const CLARIFY_PROMPT = "先在 Paseo 里和人确认需求口径，达成一致后再交付。";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -61,18 +61,7 @@ describe("unified agent stage", () => {
     const inbox = await inboxItems(desk, auth);
     const item = inbox.find((entry) => entry.taskId === first);
     expect(item).toMatchObject({ reason: "awaiting_delivery", detail: DELIVERY_DETAIL, stageKind: "agent" });
-    expect(inboxBadge({
-      taskId: first,
-      title: "先跑",
-      projectName: "单槽",
-      status: "in_progress",
-      reason: "awaiting_delivery",
-      detail: DELIVERY_DETAIL,
-      updatedAt: detail.task.workflowState,
-      stageKind: "agent",
-      stageName: "开发",
-      workflowState: "awaiting_delivery",
-    })).toBe("待补交付");
+    expect(inboxBadge({ reason: "awaiting_delivery", stageKind: "agent" })).toBe("待补交付");
   });
 
   it("resumes a parked agent, ignores a plain idle snapshot, and drains again on the next idle", async () => {
@@ -832,18 +821,7 @@ describe("unified agent stage", () => {
       reason: "awaiting_delivery",
       detail: DELIVERY_DETAIL,
     });
-    expect(inboxBadge({
-      taskId,
-      title: "旧人机",
-      projectName: "遗留",
-      status: "awaiting_review",
-      reason: "awaiting_delivery",
-      detail: DELIVERY_DETAIL,
-      updatedAt: "t",
-      stageKind: "agent",
-      stageName: "澄清",
-      workflowState: "waiting_human",
-    })).toBe("待补交付");
+    expect(inboxBadge({ reason: "awaiting_delivery", stageKind: "agent" })).toBe("待补交付");
 
     const firstAgent = session.agents[0];
     if (!firstAgent) throw new Error("missing agent");
@@ -932,10 +910,11 @@ describe("unified agent stage", () => {
     const onDesk = await boot(on);
     const onAuth = await login(onDesk.app, onDesk.passphrase);
     await startAgent(onDesk, onAuth, on, ["omp/viate/grok-4.7"]);
-    const onPrompt = on.creates[0]?.options.prompt ?? "";
-    expect(onPrompt).toContain(MODE_LINE);
-    expect(onPrompt).toContain("（agent）");
-    expect(onPrompt).toContain("deliver_stage");
+    const onOptions = on.creates[0]!.options;
+    const onPrompt = onOptions.prompt;
+    expect(onPrompt).not.toMatch(MODE_LINE);
+    const onRead = await onDesk.app.request(`http://localhost/api/agent/v1/tasks/${onOptions.env!.FOLIO_TASK_ID}/context?mode=stage`, { headers: { authorization: `Bearer ${onOptions.env!.FOLIO_TOKEN}` } });
+    expect(await onRead.json()).toMatchObject({ currentStage: { kind: "agent" }, rules: { modeGuidance: expect.stringMatching(MODE_LINE), deliveryGuidance: expect.stringContaining("deliver_stage") } });
     expect(onPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(onPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
 
@@ -947,14 +926,28 @@ describe("unified agent stage", () => {
     expect((await json(offDesk, offAuth, "PATCH", `/api/connections/${connectionId}`, { injectFolioMcp: false })).status).toBe(200);
     const project = await makeProject(offDesk, offAuth, "关闭", connectionId, 0);
     const templateId = await makeTemplate(offDesk, offAuth, [stage("开发", 0)]);
-    const taskId = await makeTask(offDesk, offAuth, project, "不注入", templateId);
+    const taskId = await makeTask(offDesk, offAuth, project, "切换", templateId);
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
-    expect(offPrompt).toContain(MODE_LINE);
-    expect(offPrompt).toContain("（agent）");
-    expect(offPrompt).not.toContain("本宿主机未注入 Folio MCP");
-    expect(offPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
-    expect(offPrompt).not.toContain("deliver_stage");
+    expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
+    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换", "开发角色"));
+    expect(onPrompt).toBe(expectedStartupPrompt(onOptions.env!.FOLIO_TASK_ID!, "切换", "开发角色"));
+  });
+
+  it("omits the stage-instructions block when the stage prompt is empty", async () => {
+    const session = new FakeSession();
+    session.holdWaits = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth);
+    const project = await makeProject(desk, auth, "空提示", connectionId, 0);
+    const templateId = await makeTemplate(desk, auth, [{ ...stage("开发", 0), promptTemplate: "   " }]);
+    const taskId = await makeTask(desk, auth, project, "空白", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const prompt = session.creates[0]?.options.prompt ?? "";
+    expect(prompt).toBe(expectedStartupPrompt(taskId, "空白", ""));
+    expect(prompt.split("\n")).toHaveLength(4);
+    expect(prompt).not.toContain("Stage instructions:");
   });
 
   it("writes the clarify role prompt only when the standard template is inserted", () => {
@@ -1181,7 +1174,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
-  const passphrase = (await readFile(path.join(dataDir, "owner-passphrase.txt"), "utf8")).trim();
+  const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase };
   opened.push(openedDesk);
   return openedDesk;

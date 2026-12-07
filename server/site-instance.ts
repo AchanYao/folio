@@ -22,6 +22,7 @@ export const instanceFlag = "--folio-instance=";
 export const dataFlag = "--folio-data=";
 export const instanceIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
+export const nonLoopbackLockFile = ".folio-nonloopback.sqlite";
 
 export function dataFingerprint(dataDir: string): string {
   return createHash("sha256").update(dataDir).digest("hex");
@@ -83,7 +84,34 @@ export function removeSite(dataDir: string): void {
 // An OS-backed lock (released on exit even after SIGKILL), separate from desk.sqlite.
 // Never unlink the lock file: concurrent openers must lock the same inode.
 export function lockSite(dataDir: string): (() => void) | undefined {
-  const lock = new Database(lockFile(dataDir), { timeout: 0 });
+  return tryExclusiveLock(lockFile(dataDir), false);
+}
+
+// A direct listener is not a CLI-managed process. Hold only a read lock on a
+// separate file so multiple direct readers can coexist, and let SQLite/OS release
+// it on exit. Never unlink the file (holders may still be using its inode).
+export function trackDirectNonLoopback(dataDir: string): () => void {
+  const lock = new Database(path.join(dataDir, nonLoopbackLockFile), { timeout: 3000 });
+  try {
+    lock.exec("BEGIN; SELECT name FROM sqlite_schema LIMIT 1");
+    return () => lock.close();
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+export function hasDirectNonLoopbackListener(dataDir: string): boolean {
+  const file = path.join(dataDir, nonLoopbackLockFile);
+  if (!existsSync(file)) return false;
+  const release = tryExclusiveLock(file, true);
+  if (!release) return true;
+  release();
+  return false;
+}
+
+function tryExclusiveLock(file: string, fileMustExist: boolean): (() => void) | undefined {
+  const lock = new Database(file, { timeout: 0, fileMustExist });
   try {
     lock.exec("BEGIN EXCLUSIVE");
     return () => lock.close();

@@ -1,10 +1,10 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { authed, cleanup, login } from "./helpers.js";
+import { fixturePassphrase, authed, cleanup, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type RpcBody = {
@@ -51,7 +51,7 @@ describe("hosts account acceptance", () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
     const desk = openDesk({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
-    const auth = await login(desk.app, (await readFile(path.join(root, "owner-passphrase.txt"), "utf8")).trim());
+    const auth = await login(desk.app, fixturePassphrase(desk.store));
     const issue = async (name: string) => {
       const response = await humanJson(desk, auth, "POST", "/api/tokens", { name });
       expect(response.status).toBe(201);
@@ -75,7 +75,7 @@ describe("hosts account acceptance", () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
     const desk = openDesk({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
-    const passphrase = (await readFile(path.join(root, "owner-passphrase.txt"), "utf8")).trim();
+    const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
     const name = "我的 MCP 客户端";
     const issued = await humanJson(desk, auth, "POST", "/api/tokens", { name });
@@ -96,8 +96,9 @@ describe("hosts account acceptance", () => {
     const listed = await rpc(desk, secret, ++id, "tools/list", {});
     expect(listed.status).toBe(200);
     expect(listed.body.result?.tools?.map((tool) => tool.name).sort()).toEqual([
-      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "add_artifact", "deliver_stage",
+      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "add_artifact", "add_evidence", "deliver_stage",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
+      "delete_template",
       "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "approve_stage", "reject_stage", "reset_reject_count",
       "link_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template",
     ].sort());
@@ -155,7 +156,7 @@ describe("hosts account acceptance", () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
     const desk = openDesk({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
-    const auth = await login(desk.app, (await readFile(path.join(root, "owner-passphrase.txt"), "utf8")).trim());
+    const auth = await login(desk.app, fixturePassphrase(desk.store));
     for (const [input, code] of [
       [{}, "bad_field"], [{ name: false }, "bad_field"], [{ name: "  " }, "bad_field"], [{ name: "x".repeat(41) }, "bad_field"],
       [{ name: "旧档", scope: "task_worker" }, "bad_scope"], [{ name: "未知档", scope: "root" }, "bad_scope"],

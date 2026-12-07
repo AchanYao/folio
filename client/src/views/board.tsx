@@ -1,12 +1,87 @@
-import { useRef } from "react";
-import { display, type DisplayText } from "@/lib/messages";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { display, message, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
+import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 
-const DONE_BOARD_PREVIEW_LIMIT = 5;
+const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
+const DRAG_THRESHOLD_PX = 5;
+const TEMPLATE_START_CODES: Record<string, true> = { no_template: true, bad_template: true, empty_template: true };
+
+export type BoardStartResult =
+  | { ok: true; task: TaskDto }
+  | { ok: false; status: number; code: string; message: DisplayText; refreshFailed?: boolean };
+
+type StartNotice = {
+  tone: "ok" | "warn" | "bad";
+  text: DisplayText;
+  taskId?: string;
+  action?: "template" | "details";
+  refreshFailed?: boolean;
+};
+
+type DragSession = {
+  taskId: string;
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  startY: number;
+  active: boolean;
+  cancelled: boolean;
+  target: HTMLElement;
+  move: (event: PointerEvent) => void;
+  end: (event: PointerEvent) => void;
+  key: (event: KeyboardEvent) => void;
+};
+
+function canDragStart(task: TaskDto, pending: ReadonlySet<string>, enabled: boolean) {
+  return enabled && task.status === "backlog" && task.workflowState === "idle" && !pending.has(task.id);
+}
+
+function noticeFor(result: BoardStartResult, taskId: string): StartNotice | null {
+  if (!result.ok) {
+    if (result.status === 401 || result.code === "duplicate") return null;
+    const template = result.code in TEMPLATE_START_CODES;
+    const text = result.refreshFailed
+      ? {
+        "zh-CN": `${display(result.message, "zh-CN")} ${translate("zh-CN", "boardStartRefreshFailed")}`,
+        en: `${display(result.message, "en")} ${translate("en", "boardStartRefreshFailed")}`,
+      }
+      : result.message;
+    return { tone: "bad", text, taskId: template ? taskId : undefined, action: template ? "template" : undefined, refreshFailed: result.refreshFailed };
+  }
+  const task = result.task;
+  switch (task.workflowState) {
+    case "running":
+    case "awaiting_delivery":
+      return { tone: "ok", text: message("boardStartRunning") };
+    case "waiting_timer":
+      return { tone: "ok", text: message("boardStartWaitingTimer") };
+    case "waiting_human":
+      return { tone: "ok", text: message("boardStartWaitingHuman") };
+    case "waiting_dependencies":
+      return { tone: "warn", text: message("boardStartWaitingDependencies") };
+    case "waiting_slot":
+      return { tone: "warn", text: message("boardStartWaitingSlot") };
+    case "blocked":
+      return { tone: "bad", text: message("boardStartBlocked"), taskId, action: "details" };
+    case "failed":
+      return { tone: "bad", text: message("boardStartFailed"), taskId, action: "details" };
+    case "completed":
+      return { tone: "ok", text: message("boardStartCompleted") };
+    default:
+      return {
+        tone: "warn",
+        text: {
+          "zh-CN": translate("zh-CN", "boardStartUpdated", workflowLabel(task.workflowState, "zh-CN")),
+          en: translate("en", "boardStartUpdated", workflowLabel(task.workflowState, "en")),
+        },
+      };
+  }
+}
 
 export function Board({
   tasks,
@@ -14,6 +89,8 @@ export function Board({
   projectId,
   status,
   onlyWaiting,
+  onlyFinished,
+  inboxCount,
   query,
   mode,
   activeId,
@@ -22,18 +99,23 @@ export function Board({
   onProject,
   onStatus,
   onOnlyWaiting,
+  onOnlyFinished,
+  onOpenInbox,
   onMode,
-  onDoneHistory,
+  onFinishedHistory,
   onOpen,
   onClearQuery,
   onClearFilters,
   onRetry,
+  onStartTask,
 }: {
   tasks: TaskDto[];
   projects: ProjectDto[];
   projectId: string;
   status: string;
   onlyWaiting: boolean;
+  onlyFinished: boolean;
+  inboxCount: number;
   query: string;
   mode: "board" | "list";
   activeId: string | null;
@@ -42,25 +124,155 @@ export function Board({
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
+  onOnlyFinished: (finished: boolean) => void;
+  onOpenInbox: () => void;
   onMode: (mode: "board" | "list") => void;
-  onDoneHistory: () => void;
+  onFinishedHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
   onClearFilters: () => void;
   onRetry: () => void;
+  onStartTask?: (taskId: string) => Promise<BoardStartResult>;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const listModeButton = useRef<HTMLButtonElement>(null);
+  const drag = useRef<DragSession | null>(null);
+  const overRef = useRef<string | null>(null);
+  const clickSuppress = useRef<(() => void) | null>(null);
+  const startRef = useRef(onStartTask);
+  const pendingRef = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropStatus, setDropStatus] = useState<string | null>(null);
+  const [notice, setNotice] = useState<StartNotice | null>(null);
+  startRef.current = onStartTask;
   const projectName = projects.find((project) => project.id === projectId)?.name;
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
     onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
+    onlyFinished ? { id: "finished", label: t("finishedLane"), clear: () => onOnlyFinished(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
   const updating = phase === "loading" && tasks.length > 0;
+
+  function detach(session: DragSession) {
+    window.removeEventListener("pointermove", session.move);
+    window.removeEventListener("pointerup", session.end);
+    window.removeEventListener("pointercancel", session.end);
+    window.removeEventListener("keydown", session.key);
+    session.target.style.pointerEvents = "";
+  }
+
+  function finish(session: DragSession, pointerHeld: boolean) {
+    if (drag.current !== session) return;
+    drag.current = null;
+    detach(session);
+    const over = overRef.current;
+    overRef.current = null;
+    setDraggingId(null);
+    setDropStatus(null);
+    if (!session.active) return;
+    // Escape finishes while the button is still down. The release click arrives later, so do not clear the swallow on a timer that runs first.
+    suppressDragClick(pointerHeld);
+    if (!session.cancelled && over === "in_progress") void beginStart(session.taskId);
+  }
+
+  function suppressDragClick(pointerHeld: boolean) {
+    clickSuppress.current?.();
+    const swallow = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      end();
+    };
+    const end = () => {
+      window.removeEventListener("click", swallow, true);
+      window.removeEventListener("pointerup", afterRelease, true);
+      if (clickSuppress.current === end) clickSuppress.current = null;
+    };
+    const afterRelease = () => {
+      window.removeEventListener("pointerup", afterRelease, true);
+      window.setTimeout(end, 0);
+    };
+    window.addEventListener("click", swallow, true);
+    clickSuppress.current = end;
+    if (pointerHeld) window.addEventListener("pointerup", afterRelease, true);
+    else window.setTimeout(end, 0);
+  }
+
+  async function beginStart(taskId: string) {
+    const start = startRef.current;
+    if (!start || pendingRef.current.has(taskId)) return;
+    pendingRef.current.add(taskId);
+    setPendingIds(new Set(pendingRef.current));
+    try {
+      setNotice(noticeFor(await start(taskId), taskId));
+    } finally {
+      pendingRef.current.delete(taskId);
+      setPendingIds(new Set(pendingRef.current));
+    }
+  }
+
+  function onCardPointerDown(event: ReactPointerEvent<HTMLButtonElement>, task: TaskDto) {
+    if (event.button !== 0 || event.pointerType !== "mouse" || window.innerWidth <= 960) return;
+    if (!canDragStart(task, pendingRef.current, Boolean(startRef.current))) return;
+    const target = event.currentTarget;
+    const session: DragSession = {
+      taskId: task.id,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      cancelled: false,
+      target,
+      move: () => {},
+      end: () => {},
+      key: () => {},
+    };
+    session.move = (ev) => {
+      if (drag.current !== session || ev.pointerId !== session.pointerId) return;
+      if (!session.active && Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) < DRAG_THRESHOLD_PX) return;
+      if (!session.active) {
+        session.active = true;
+        // The card stays under the cursor, so hit-testing has to see the column beneath it.
+        target.style.pointerEvents = "none";
+        setDraggingId(session.taskId);
+      }
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      const column = hit instanceof Element ? hit.closest(".board .column") : null;
+      const status = column?.getAttribute("data-status") ?? null;
+      if (overRef.current === status) return;
+      overRef.current = status;
+      setDropStatus(status);
+    };
+    session.end = (ev) => {
+      if (ev.pointerId !== session.pointerId) return;
+      finish(session, false);
+    };
+    session.key = (ev) => {
+      if (ev.key !== "Escape" || drag.current !== session) return;
+      ev.preventDefault();
+      session.cancelled = true;
+      finish(session, true);
+    };
+    drag.current = session;
+    window.addEventListener("pointermove", session.move);
+    window.addEventListener("pointerup", session.end);
+    window.addEventListener("pointercancel", session.end);
+    window.addEventListener("keydown", session.key);
+    try { target.setPointerCapture(event.pointerId); } catch { /* Window listeners still track the gesture. */ }
+  }
+
+  useEffect(() => () => {
+    clickSuppress.current?.();
+    const session = drag.current;
+    if (!session) return;
+    drag.current = null;
+    detach(session);
+  }, []);
 
   return (
     <div className={mode === "list" ? "page-wrap wide" : "page-wrap lanes"}>
@@ -76,6 +288,7 @@ export function Board({
       <div className="toolbar">
         <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
           aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
+        {inboxCount > 0 ? <Button type="button" className="quiet-action" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
         <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -93,10 +306,23 @@ export function Board({
             <span aria-hidden="true">×</span>
           </button>
         ))}
-        {filters.length > 1 || onlyWaiting ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
+        {filters.length > 1 || onlyWaiting || onlyFinished ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
       </div>
       {error && tasks.length > 0 ? (
         <p className="note bad">{display(error, language)} <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button></p>
+      ) : null}
+      {notice ? (
+        <div className={`note board-start-note${notice.tone === "bad" ? " bad" : notice.tone === "ok" ? " ok" : ""}`} role={notice.tone === "bad" ? "alert" : "status"}>
+          <p>{display(notice.text, language)}</p>
+          {notice.action === "template" && notice.taskId ? (
+            <button type="button" className="linkish" onClick={() => onOpen(notice.taskId!)}>{t("boardStartChooseTemplate")}</button>
+          ) : null}
+          {notice.action === "details" && notice.taskId ? (
+            <button type="button" className="linkish" onClick={() => onOpen(notice.taskId!)}>{t("boardStartOpenDetails")}</button>
+          ) : null}
+          {notice.refreshFailed ? <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button> : null}
+          <button type="button" className="linkish" onClick={() => setNotice(null)}>{t("boardStartDismiss")}</button>
+        </div>
       ) : null}
       {tasks.length === 0 ? (
         <div className="empty">
@@ -131,7 +357,6 @@ export function Board({
               <tr>
                 <th>{t("status")}</th>
                 <th>{t("tasks")}</th>
-                <th>{t("owner")}</th>
                 <th>{t("nextStep")}</th>
                 <th>{t("updated")}</th>
               </tr>
@@ -156,7 +381,6 @@ export function Board({
                     <div className="row-title">{task.title}</div>
                     <TaskMarks task={task} project />
                   </td>
-                  <td>{task.ownerName}</td>
                   <td>{task.nextAction || "—"}</td>
                   <td>{formatWhen(task.updatedAt, language)}</td>
                 </tr>
@@ -165,49 +389,76 @@ export function Board({
           </table>
         </div>
       ) : (
-        <div className="board" aria-busy={phase === "loading"}>
-          {TASK_STATUSES.map((column) => {
+        <div className="board" aria-busy={phase === "loading"} data-dragging={draggingId ? "true" : undefined}>
+          {ACTIVE_BOARD_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
-            const preview = column === "done" ? items.sort((a, b) =>
-              (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt) ||
-              b.updatedAt.localeCompare(a.updatedAt),
-            ).slice(0, DONE_BOARD_PREVIEW_LIMIT) : items;
-            const hiddenCount = items.length - preview.length;
-            return (
-              <section key={column} className="column" data-status={column} aria-label={taskStatusLabel(column, language)}>
-                <header>
-                  <strong>{taskStatusLabel(column, language)}</strong>
-                  <span>{items.length}</span>
-                </header>
-                <p className="tiny">{taskStatusHint(column, language)}</p>
-                <div className="cards">
-                  {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
-                  {preview.map((task) => (
-                    <button key={task.id} type="button" className="task-card" data-active={task.id === activeId} data-task-id={task.id} onClick={(event) => onOpen(task.id, event.currentTarget)}>
-                      <div className="task-card-top">
-                        <span className="tiny">{task.projectName}</span>
-                        <span className="tiny">{task.ownerName}</span>
-                      </div>
-                      <h3>{task.title}</h3>
-                      {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
-                      <TaskMarks task={task} />
-                    </button>
-                  ))}
-                  {hiddenCount > 0 ? (
-                    <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
-                      onClick={() => {
-                        onDoneHistory();
-                        listModeButton.current?.focus({ preventScroll: true });
-                      }}>{t("viewAllDone", hiddenCount)}</Button>
-                  ) : null}
-                </div>
-              </section>
-            );
+            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), items, items, false);
           })}
+          {finishedColumn()}
         </div>
       )}
     </div>
   );
+
+  function finishedColumn() {
+    const finished = tasks.filter((task) => task.status === "done" || task.status === "closed").sort(compareFinishedDesc);
+    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, finished.slice(0, FINISHED_BOARD_PREVIEW_LIMIT), true);
+  }
+
+  function lane(key: string, label: string, hint: string, items: TaskDto[], preview: TaskDto[], outcome: boolean) {
+    const hiddenCount = items.length - preview.length;
+    const dropTarget = Boolean(draggingId) && key === "in_progress";
+    return (
+      <section
+        key={key}
+        className="column"
+        data-status={key}
+        data-drop-target={dropTarget ? "true" : undefined}
+        data-drop-active={dropTarget && dropStatus === "in_progress" ? "true" : undefined}
+        aria-label={label}
+      >
+        <header>
+          <strong>{label}</strong>
+          <span>{items.length}</span>
+        </header>
+        <p className="tiny">{hint}</p>
+        <div className="cards">
+          {dropTarget ? <p className="drop-hint">{t("boardDropToStart")}</p> : null}
+          {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
+          {preview.map((task) => (
+            <button
+              key={task.id}
+              type="button"
+              className="task-card"
+              data-active={task.id === activeId}
+              data-task-id={task.id}
+              data-dragging={draggingId === task.id ? "true" : undefined}
+              data-starting={pendingIds.has(task.id) ? "true" : undefined}
+              aria-busy={pendingIds.has(task.id) || undefined}
+              onPointerDown={canDragStart(task, pendingIds, Boolean(onStartTask)) ? (event) => onCardPointerDown(event, task) : undefined}
+              onClick={(event) => onOpen(task.id, event.currentTarget)}
+            >
+              <div className="task-card-top">
+                <span className="tiny">{task.projectName}</span>
+                {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
+              </div>
+              <h3>{task.title}</h3>
+              {pendingIds.has(task.id) ? <p className="tiny">{t("boardStartStarting")}</p> : null}
+              {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
+              <TaskMarks task={task} />
+            </button>
+          ))}
+          {hiddenCount > 0 ? (
+            <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
+              onClick={() => {
+                onFinishedHistory();
+                listModeButton.current?.focus({ preventScroll: true });
+              }}>{t("viewAllDone", hiddenCount)}</Button>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
 }
 
 function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {

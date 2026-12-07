@@ -13,6 +13,7 @@ afterEach(() => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  vi.restoreAllMocks();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
@@ -28,6 +29,12 @@ function mount(node: ReactElement) {
   });
 }
 
+function sidebarToggle(label = "收起侧栏") {
+  const toggle = document.querySelector<HTMLButtonElement>(`.rail button[aria-label="${label}"]`);
+  if (!toggle) throw new Error(`Missing sidebar control: ${label}`);
+  return toggle;
+}
+
 function task(partial: Partial<TaskDto> = {}): TaskDto {
   return {
     id: "tsk_1",
@@ -35,7 +42,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     projectName: "北窗",
     title: "修栏杆",
     description: "",
-    status: "ready",
+    status: "backlog",
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,
@@ -80,7 +87,7 @@ function project(): ProjectDto {
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    counts: { backlog: 0, ready: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
+    counts: { backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
   };
 }
 
@@ -93,6 +100,8 @@ function board(extra: {
   phase?: "error";
   error?: string;
   onClearFilters?: () => void;
+  onlyFinished?: boolean;
+  onOnlyFinished?: (finished: boolean) => void;
 } = {}) {
   return createElement(Board, {
     tasks: [task()],
@@ -100,6 +109,8 @@ function board(extra: {
     projectId: "",
     status: "",
     onlyWaiting: false,
+    onlyFinished: false,
+    inboxCount: 0,
     query: "",
     mode: "board",
     activeId: null,
@@ -108,8 +119,10 @@ function board(extra: {
     onProject: () => {},
     onStatus: () => {},
     onOnlyWaiting: () => {},
+    onOnlyFinished: () => {},
+    onOpenInbox: () => {},
     onMode: () => {},
-    onDoneHistory: () => {},
+    onFinishedHistory: () => {},
     onOpen: () => {},
     onClearQuery: () => {},
     onClearFilters: () => {},
@@ -139,6 +152,32 @@ function defer(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+it.each(["zh-CN", "en"] as const)("renders five board lanes and six status filters in %s", async (language) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mount(createElement(LanguageProvider, null, createElement(LanguageSelect), board()));
+  const select = document.querySelector<HTMLSelectElement>("select[aria-label='界面语言']")!;
+  await act(async () => {
+    select.value = language;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const columns = language === "en"
+    ? ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Finished"]
+    : ["待办", "进行中", "受阻", "待验收", "已结单"];
+  const statuses = language === "en"
+    ? ["Backlog", "In progress", "Blocked", "Awaiting acceptance", "Done", "Closed"]
+    : ["待办", "进行中", "受阻", "待验收", "已完成", "已关闭"];
+  const lanes = [...document.querySelectorAll(".board .column")];
+  expect(lanes.map((lane) => lane.getAttribute("aria-label"))).toEqual(columns);
+  expect(lanes.map((lane) => lane.getAttribute("data-status"))).toEqual(["backlog", "in_progress", "blocked", "awaiting_review", "finished"]);
+  expect(lanes.at(-1)?.querySelector("p")?.textContent).toBe(language === "en" ? "Done and closed" : "已完成与已关闭");
+  expect(lanes.map((lane) => lane.querySelector("header span")?.textContent)).toEqual(["1", "0", "0", "0", "0"]);
+  expect(lanes.map((lane) => lane.querySelectorAll(".task-card").length)).toEqual([1, 0, 0, 0, 0]);
+  expect([...document.querySelectorAll(".column-empty")].map((node) => node.textContent))
+    .toEqual(Array(4).fill(language === "en" ? "No tasks" : "没有任务"));
+  expect([...document.querySelectorAll(`select[aria-label='${language === "en" ? "Status" : "状态"}'] option`)]
+    .slice(1).map((option) => option.textContent)).toEqual(statuses);
+});
+
 async function tick(ms = 0) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
@@ -157,6 +196,103 @@ describe("dashboard resources", () => {
     expect(rail?.children).toHaveLength(2);
     expect(rail?.firstElementChild?.matches(".brand")).toBe(true);
     expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
+  });
+
+  it("keeps all six destinations named, hinted and selectable when the sidebar is collapsed", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    vi.stubGlobal("fetch", async (path: string) => {
+      const { pathname } = new URL(path, window.location.origin);
+      if (pathname === "/api/event-sources") return Response.json({ sources: [] });
+      if (pathname === "/api/schedules") return Response.json({ hosts: [] });
+      return resourceResponse(pathname);
+    });
+    mount(<App />);
+    await tick();
+
+    const destinations = [
+      ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/templates", "流程模板", "Workflow templates"],
+      ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"], ["/hosts", "宿主机", "Hosts"],
+    ] as const;
+    const toggle = sidebarToggle();
+    const nav = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(nav?.matches(".rail nav")).toBe(true);
+    expect(toggle.type).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const expectLinks = (language: 1 | 2) => {
+      const links = [...nav!.querySelectorAll<HTMLButtonElement>("button[aria-label]")];
+      expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(destinations.map((row) => row[language]));
+      expect(links.map((link) => link.title)).toEqual(destinations.map((row) => row[language]));
+    };
+    expectLinks(1);
+
+    toggle.focus();
+    act(() => toggle.click());
+    expect(sidebarToggle("展开侧栏")).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    for (const [path, label] of destinations) {
+      clickNav(label);
+      await tick();
+      expect(window.location.pathname).toBe(path);
+      expect([...nav!.querySelectorAll('[aria-current="page"][aria-label]')].map((node) => node.getAttribute("aria-label"))).toEqual([label]);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    }
+
+    act(() => {
+      const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+      select.value = "en";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(sidebarToggle("Expand sidebar")).toBe(toggle);
+    expectLinks(2);
+    act(() => toggle.click());
+    expect(sidebarToggle("Collapse sidebar").getAttribute("aria-expanded")).toBe("true");
+    expectLinks(2);
+  });
+
+  it("defaults to expanded for an invalid sidebar preference and restores either explicit choice", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    localStorage.setItem("folio.sidebar-collapsed", "invalid");
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    const reload = async () => {
+      act(() => view?.unmount());
+      document.body.replaceChildren();
+      mount(<App />);
+      await tick();
+    };
+    await reload();
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem("folio.sidebar-collapsed")).toBe("invalid");
+    act(() => sidebarToggle().click());
+    await reload();
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
+    act(() => sidebarToggle("展开侧栏").click());
+    await reload();
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("still switches the sidebar both ways when storage reads and writes throw", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    const getItem = localStorage.getItem.bind(localStorage);
+    const setItem = localStorage.setItem.bind(localStorage);
+    const read = vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
+      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
+      return getItem(key);
+    });
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
+      setItem(key, value);
+    });
+    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
+    mount(<App />);
+    await tick();
+    expect(read).toHaveBeenCalledWith("folio.sidebar-collapsed");
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    act(() => sidebarToggle().click());
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
+    act(() => sidebarToggle("展开侧栏").click());
+    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(write.mock.calls.map(([key]) => key)).toEqual(["folio.sidebar-collapsed", "folio.sidebar-collapsed"]);
   });
 
   it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
@@ -207,40 +343,63 @@ describe("dashboard resources", () => {
   });
 
   it("clears session data and ignores an old 401 after signing in again", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const oldInbox = defer();
     const newProjects = defer();
     let nextSession = false;
-    vi.stubGlobal("fetch", async (path: string) => {
+    let signedOut = false;
+    let taskBody: Record<string, unknown> | undefined;
+    let createdTask: TaskDto | undefined;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       if (path === "/api/inbox" && !nextSession) {
         await oldInbox.promise;
-        return Response.json({}, { status: 401 });
+        return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
       }
       if (path === "/api/projects") {
         const fresh = nextSession;
         if (fresh) await newProjects.promise;
         return Response.json({ projects: [{ ...project(), name: fresh ? "新会话项目" : "旧会话项目" }] });
       }
-      if (path === "/api/auth/logout") return Response.json({ ok: true });
+      if (path === "/api/auth/logout") {
+        signedOut = true;
+        return Response.json({ ok: true });
+      }
+      if (path === "/api/auth/me" && signedOut) return Response.json({ error: { code: "unauthorized" } }, { status: 401 });
       if (path === "/api/auth/login") {
+        signedOut = false;
         nextSession = true;
         return Response.json({ humanName: "Next Session", csrf: "new" });
+      }
+      if (path === "/api/tasks" && init?.method === "POST") {
+        taskBody = JSON.parse(String(init.body));
+        const actorName = nextSession ? "Next Session" : "阿婵";
+        createdTask = task({ ownerName: actorName, reviewerName: actorName, ...taskBody,
+          title: String(taskBody?.title), projectName: "新会话项目", workflowState: "idle", stageCount: 0 });
+        return Response.json({ task: createdTask }, { status: 201 });
+      }
+      if (path === "/api/tasks/tsk_1") {
+        return Response.json({ task: createdTask, runs: [], stages: [], activity: [], comments: [], attachments: [], artifacts: [], links: [], associations: [], dispatches: [] });
       }
       return resourceResponse(path);
     });
     mount(createElement(App));
     await tick();
     expect(document.body.textContent).toContain("旧会话项目");
+    act(() => sidebarToggle().click());
     await act(async () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "退出")?.click();
     });
     expect(document.querySelector("input[type=password]")).toBeTruthy();
+    expect(document.querySelector("aside.rail")).toBeNull();
+    expect(document.querySelector('button[aria-label="展开侧栏"]')).toBeNull();
     await act(async () => {
       document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(document.querySelector("input[type=password]")).toBeNull();
     const rail = document.querySelector("aside.rail");
     expect(rail).not.toBeNull();
+    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
     expect(rail?.textContent).not.toContain("Next Session");
     expect(document.body.textContent).not.toContain("旧会话项目");
     oldInbox.resolve();
@@ -253,13 +412,25 @@ describe("dashboard resources", () => {
     await act(async () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
     });
-    expect(document.querySelector<HTMLInputElement>('input[name="ownerName"]')?.value).toBe("Next Session");
-    expect(document.querySelector<HTMLInputElement>('input[name="reviewerName"]')?.value).toBe("Next Session");
+    const form = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+    form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "新会话任务";
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(taskBody).toMatchObject({ title: "新会话任务", projectId: project().id });
+    expect(taskBody).not.toHaveProperty("ownerName");
+    expect(taskBody).not.toHaveProperty("reviewerName");
+    await act(async () => {
+      [...document.querySelectorAll("button")].find((item) => item.textContent === "属性")?.click();
+    });
+    const properties = Object.fromEntries([...document.querySelectorAll(".detail-page .read-values dt")]
+      .map((label) => [label.textContent, label.nextElementSibling?.textContent]));
+    expect(properties).toMatchObject({ 项目: "新会话项目" });
+    expect(properties).not.toHaveProperty("负责人");
+    expect(properties).not.toHaveProperty("验收人");
   });
 });
 
 function resourceResponse(path: string) {
-  const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+  const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
   if (path === "/api/meta") return Response.json(meta);
   if (path === "/api/auth/me") return Response.json({ humanName: "阿婵", csrf: "csrf" });
   if (path === "/api/inbox") return Response.json({ items: [] });
@@ -318,22 +489,181 @@ it("distinguishes board failures, empty boards and no filter matches in both lan
 });
 
 describe("board search and filters", () => {
-  it.each([0, 1, 5, 6, 44])("previews only the most recently completed tasks (%i total)", (total) => {
+  it.each([
+    ["zh-CN", "新建任务", "属性", "编辑属性", "列表", "负责人", "验收人", ["状态", "任务", "下一步", "更新"]],
+    ["en", "New task", "Properties", "Edit properties", "List", "Owner", "Reviewer", ["Status", "Tasks", "Next step", "Updated"]],
+  ] as const)("keeps legacy task names out of the task UI and edits in %s", async (language, create, properties, edit, list, owner, reviewer, columns) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    localStorage.setItem("folio.interface-language", language);
+    localStorage.setItem("folio.onboarding.v1", "skipped");
+    history.replaceState(null, "", "/tasks");
+    const currentTask = task({ ownerName: "Legacy owner ALPHA", reviewerName: "Legacy reviewer BETA" });
+    const patches: unknown[] = [];
+    vi.stubGlobal("fetch", async (raw: string, init?: RequestInit) => {
+      const { pathname } = new URL(raw, window.location.origin);
+      if (pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (pathname === "/api/tasks") return Response.json({ tasks: [currentTask] });
+      if (pathname === `/api/tasks/${currentTask.id}`) {
+        if (init?.method === "PATCH") patches.push(JSON.parse(String(init.body)));
+        return Response.json({ task: currentTask, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      }
+      return resourceResponse(pathname);
+    });
+    const click = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+      expect(button, label).toBeDefined();
+      await act(async () => button!.click());
+    };
+    const noNames = (node: Element | null) => {
+      expect(node).not.toBeNull();
+      expect(node!.textContent).not.toContain(currentTask.ownerName);
+      expect(node!.textContent).not.toContain(currentTask.reviewerName);
+      const labels = [...node!.querySelectorAll("label, dt, th")].map((element) => element.textContent?.trim());
+      expect(labels).not.toContain(owner);
+      expect(labels).not.toContain(reviewer);
+      expect(node!.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
+    };
+
+    mount(<App />);
+    await tick();
+    await click(create);
+    noNames(document.querySelector('[role="dialog"] form'));
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const card = document.querySelector(".task-card");
+    expect(card?.textContent).toContain(currentTask.projectName);
+    expect(card?.textContent).toContain(currentTask.currentStageName);
+    noNames(card);
+    await click(list);
+    const table = document.querySelector(".task-list")!;
+    expect([...table.querySelectorAll("th")].map((node) => node.textContent?.trim())).toEqual(columns);
+    expect(table.querySelectorAll("tbody td")).toHaveLength(columns.length);
+    noNames(table);
+
+    clickNav(language === "en" ? "Overview" : "总览");
+    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, currentTask.title);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await tick(300);
+    const result = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(result.textContent).toContain(currentTask.projectName);
+    noNames(result);
+    await act(async () => result.click());
+    await click(properties);
+    noNames(document.querySelector(".detail-page .read-values"));
+    await click(edit);
+    const form = document.querySelector<HTMLInputElement>(".detail-page input[name=title]")!.form!;
+    noNames(form);
+    form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "Edited task title";
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(patches).toEqual([{ title: "Edited task title", projectId: currentTask.projectId, description: "", nextAction: currentTask.nextAction, acceptanceCriteria: "" }]);
+  });
+
+  it("preserves the open task, search text, and comment draft without fetching when opening GitHub", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const currentTask = task();
+    const fetch = vi.fn(async (raw: string) => {
+      const { pathname } = new URL(raw, window.location.origin);
+      if (pathname === "/api/tasks") return Response.json({ tasks: [currentTask] });
+      if (pathname === `/api/tasks/${currentTask.id}`) {
+        return Response.json({ task: currentTask, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+      }
+      return resourceResponse(pathname);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    mount(createElement(App));
+    await tick();
+    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    type(search, currentTask.title);
+    await tick(300);
+    expect(document.querySelector('[role="option"]')?.textContent).toContain(currentTask.title);
+    act(() => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+    await tick();
+    const url = window.location.href;
+    expect(window.location.pathname).toBe(`/tasks/${currentTask.id}`);
+    const draft = document.querySelector<HTMLTextAreaElement>(".detail-page textarea")!;
+    type(draft, "Keep this unsent comment");
+    const calls = fetch.mock.calls.length;
+
+    const link = document.querySelector<HTMLAnchorElement>('.topbar a[href="https://github.com/AchanYao/folio"]');
+    expect(link).not.toBeNull();
+    // Let app handlers run, but leave the browser's new-tab navigation to the browser check.
+    window.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    await act(async () => link!.click());
+
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    expect(window.location.href).toBe(url);
+    expect(document.querySelector(".detail-page h2")?.textContent).toBe(currentTask.title);
+    expect(document.querySelector<HTMLInputElement>("input.search")?.value).toBe(currentTask.title);
+    expect(document.querySelector<HTMLTextAreaElement>(".detail-page textarea")?.value).toBe("Keep this unsent comment");
+  });
+
+  it.each([0, 1, 5, 6, 44])("previews the five most recently finished tasks (%i done)", (total) => {
     const done = Array.from({ length: total }, (_, i) => task({
       id: `done-${i + 1}`, status: "done",
       completedAt: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
       updatedAt: i === 0 ? "2026-03-01T00:00:00.000Z" : new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
     }));
-    const closed = Array.from({ length: 6 }, (_, i) => task({ id: `closed-${i}`, status: "closed" }));
-    mount(board({ tasks: [...done, ...closed, task()] }));
-    const column = document.querySelector('.column[data-status="done"]')!;
+    mount(board({ tasks: [...done, task()] }));
+    const column = document.querySelector('.column[data-status="finished"]')!;
     expect(column.querySelector("header span")?.textContent).toBe(String(total));
     expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id")))
       .toEqual(Array.from({ length: Math.min(total, 5) }, (_, i) => `done-${total - i}`));
     expect(column.querySelector(".column-empty")?.textContent ?? null).toBe(total === 0 ? "没有任务" : null);
     expect([...column.querySelectorAll("button:not(.task-card)")].map((button) => button.textContent))
       .toEqual(total > 5 ? [`查看全部（还有 ${total - 5} 条）`] : []);
-    expect(document.querySelectorAll('.column[data-status="closed"] .task-card')).toHaveLength(6);
+    expect(document.querySelector('.column[data-status="done"], .column[data-status="closed"]')).toBeNull();
+  });
+
+  it("labels done and closed cards and does not let a later edit outrank a recorded finish time", () => {
+    const tasks = [
+      task({ id: "done-old-edited", status: "done", title: "旧完成", completedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z", nextAction: "仍显示" }),
+      task({ id: "closed-newer", status: "closed", title: "新关闭", closedAt: "2026-03-01T00:00:00.000Z", updatedAt: "2026-03-01T00:00:00.000Z", nextAction: "不要出现" }),
+      task({ id: "done-tie", status: "done", completedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-02T00:00:00.000Z", nextAction: "" }),
+      task({ id: "closed-tie", status: "closed", closedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-02T00:00:00.000Z", nextAction: "不要出现" }),
+      task({ id: "done-earlier-edit", status: "done", completedAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-01T00:00:00.000Z", nextAction: "" }),
+      task({ id: "missing-newest-edit", status: "done", completedAt: null, updatedAt: "2026-09-01T00:00:00.000Z", nextAction: "" }),
+      task({ id: "missing-b", status: "closed", closedAt: "", updatedAt: "2026-04-01T00:00:00.000Z" }),
+      task(),
+    ];
+    mount(board({ tasks }));
+    const column = document.querySelector('.column[data-status="finished"]')!;
+    expect(column.querySelector("header span")?.textContent).toBe("7");
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id"))).toEqual([
+      "closed-newer", "done-tie", "closed-tie", "done-earlier-edit", "done-old-edited",
+    ]);
+    const closed = column.querySelector('[data-task-id="closed-newer"]')!;
+    expect(closed.querySelector(".task-outcome")?.textContent).toBe("已关闭");
+    expect(closed.querySelector(".task-outcome")?.getAttribute("data-kind")).toBe("closed");
+    expect(closed.textContent).not.toContain("不要出现");
+    const done = column.querySelector('[data-task-id="done-old-edited"]')!;
+    expect(done.querySelector(".task-outcome")?.textContent).toBe("已完成");
+    expect(done.querySelector(".task-outcome")?.getAttribute("data-kind")).toBe("done");
+    expect(done.textContent).toContain("仍显示");
+    expect(column.querySelector("button.done-history")?.textContent).toBe("查看全部（还有 2 条）");
+    expect(document.querySelectorAll(".column")).toHaveLength(5);
+  });
+
+  it("offers clear filters for a finished-history chip on its own", () => {
+    const onOnlyFinished = vi.fn();
+    const onClearFilters = vi.fn();
+    mount(board({ tasks: [], onlyFinished: true, onOnlyFinished, onClearFilters }));
+    const chip = [...document.querySelectorAll<HTMLButtonElement>(".chip-remove")].find((item) => item.textContent?.includes("已结单"));
+    expect(chip?.getAttribute("aria-label")).toBe("移除筛选 已结单");
+    act(() => { chip?.click(); });
+    expect(onOnlyFinished).toHaveBeenCalledWith(false);
+    const clear = [...document.querySelectorAll<HTMLButtonElement>(".filter-bar button")].find((item) => item.textContent === "清除筛选");
+    expect(clear).toBeTruthy();
+    act(() => { clear?.click(); });
+    expect(onClearFilters).toHaveBeenCalledOnce();
   });
 
   it("opens all matching Done tasks and restores list context and focus on either detail return path", async () => {
@@ -341,12 +671,12 @@ describe("board search and filters", () => {
       id: `done-${i + 1}`, title: `历史 ${i + 1}`, status: "done", workflowState: "waiting_dependencies",
       completedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
     }));
-    const ready = task();
+    const backlog = task();
     const other = task({ id: "other", title: "其他项目 历史", status: "done", projectId: "prj_2" });
     const fetch = vi.fn(async (raw: string) => {
       const { pathname, searchParams } = new URL(raw, window.location.origin);
       if (pathname === "/api/projects") return Response.json({ projects: [project()] });
-      if (pathname === "/api/tasks") return Response.json({ tasks: [ready, ...done, other].filter((item) =>
+      if (pathname === "/api/tasks") return Response.json({ tasks: [backlog, ...done, other].filter((item) =>
         (!searchParams.has("projectId") || item.projectId === searchParams.get("projectId")) &&
         (!searchParams.has("status") || item.status === searchParams.get("status")) &&
         (!searchParams.has("workflowState") || item.workflowState === searchParams.get("workflowState")) &&
@@ -362,7 +692,7 @@ describe("board search and filters", () => {
     const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
     const statusSelect = () => document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
     const waiting = () => document.querySelector<HTMLButtonElement>(".waiting-filter")!;
-    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="done"] button:not(.task-card)');
+    const overflow = () => document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button:not(.task-card)');
     const setSearch = async (value: string) => {
       act(() => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
@@ -376,10 +706,10 @@ describe("board search and filters", () => {
       waiting().click();
     });
     await setSearch("历史 1");
-    expect(document.querySelector('.column[data-status="done"] header span')?.textContent).toBe("11");
+    expect(document.querySelector('.column[data-status="finished"] header span')?.textContent).toBe("11");
     expect(overflow()?.textContent).toBe("查看全部（还有 6 条）");
     await setSearch("历史 44");
-    expect(document.querySelectorAll('.column[data-status="done"] .task-card')).toHaveLength(1);
+    expect(document.querySelectorAll('.column[data-status="finished"] .task-card')).toHaveLength(1);
     expect(overflow()).toBeNull();
     await setSearch("历史");
     expect(overflow()?.textContent).toBe("查看全部（还有 39 条）");
@@ -391,7 +721,8 @@ describe("board search and filters", () => {
     const row = () => document.querySelector<HTMLElement>('tr[data-task-id="done-1"]');
     const expectList = () => {
       expect(window.location.pathname + window.location.search).toBe("/tasks");
-      expect(statusSelect().value).toBe("done");
+      expect(statusSelect().value).toBe("");
+      expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(true);
       expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
       expect(waiting().getAttribute("aria-pressed")).toBe("true");
       expect(input.value).toBe("历史");
@@ -400,6 +731,12 @@ describe("board search and filters", () => {
     expectList();
     expect(window.history.length).toBe(historyDepth);
     expect(document.activeElement?.textContent).toBe("列表");
+    const requestsBeforeCollapse = fetch.mock.calls.length;
+    act(() => sidebarToggle().click());
+    expectList();
+    act(() => sidebarToggle("展开侧栏").click());
+    expectList();
+    expect(fetch.mock.calls).toHaveLength(requestsBeforeCollapse);
     for (const useBrowserBack of [false, true]) {
       act(() => row()?.click());
       await tick();
@@ -420,6 +757,119 @@ describe("board search and filters", () => {
     expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
     expect(card?.textContent).toContain("修栏杆");
     expect(card?.textContent).toContain("先量尺寸");
+  });
+
+  it("reopens done and closed history together, then leaves that filter from the status menu or clear", async () => {
+    const fills = [1, 2, 3, 4].map((n) => task({
+      id: `fill-${n}`, status: "done", title: `填充 ${n}`, nextAction: "",
+      completedAt: `2026-05-0${n}T00:00:00.000Z`, updatedAt: `2026-05-0${n}T00:00:00.000Z`,
+    }));
+    const closedNew = task({ id: "closed-new", status: "closed", title: "新关闭", nextAction: "不要出现", closedAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" });
+    const doneOld = task({ id: "done-old", status: "done", title: "旧完成", completedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z" });
+    const closedOld = task({ id: "closed-old", status: "closed", title: "旧关闭", closedAt: null, updatedAt: "2026-09-01T00:00:00.000Z", nextAction: "不要出现" });
+    const backlog = task({ id: "backlog", title: "待办事项" });
+    const all = [backlog, closedNew, ...fills, doneOld, closedOld];
+    const detail = (item: TaskDto) => Response.json({ task: item, artifacts: [], activity: [], associations: [], dispatches: [], stages: [], runs: [], comments: [], attachments: [], links: [], currentWorkspace: null });
+    const fetch = vi.fn(async (raw: string) => {
+      const url = new URL(raw, window.location.origin);
+      if (url.pathname === "/api/projects") return Response.json({ projects: [project()] });
+      if (url.pathname === "/api/tasks") {
+        return Response.json({ tasks: all.filter((item) =>
+          (!url.searchParams.has("projectId") || item.projectId === url.searchParams.get("projectId")) &&
+          (!url.searchParams.has("status") || item.status === url.searchParams.get("status")) &&
+          item.title.includes(url.searchParams.get("q") ?? "")) });
+      }
+      if (url.pathname === "/api/tasks/closed-old") return detail(closedOld);
+      if (url.pathname === "/api/tasks/done-old") return detail(doneOld);
+      return resourceResponse(url.pathname);
+    });
+    window.history.replaceState(null, "", "/tasks");
+    vi.stubGlobal("fetch", fetch);
+    mount(createElement(App));
+    await tick();
+    const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
+    act(() => {
+      projectSelect.value = "prj_1";
+      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    const column = document.querySelector('.column[data-status="finished"]')!;
+    expect([...column.querySelectorAll(".task-card")].map((card) => card.getAttribute("data-task-id"))).toEqual([
+      "closed-new", "fill-4", "fill-3", "fill-2", "fill-1",
+    ]);
+    expect(column.querySelector('[data-task-id="closed-new"] .task-outcome')?.textContent).toBe("已关闭");
+    expect(column.querySelector('[data-task-id="closed-new"]')?.textContent).not.toContain("不要出现");
+    expect(document.querySelector('[data-task-id="done-old"]')).toBeNull();
+    expect(document.querySelector('[data-task-id="closed-old"]')).toBeNull();
+    const overflow = column.querySelector<HTMLButtonElement>("button.done-history")!;
+    expect(overflow.textContent).toBe("查看全部（还有 2 条）");
+    expect(overflow.type).toBe("button");
+    const depth = window.history.length;
+    const content = document.querySelector<HTMLElement>(".content")!;
+    content.scrollTop = 48;
+    act(() => { overflow.click(); });
+    await tick();
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".list tbody tr")];
+    const row = (id: string) => document.querySelector<HTMLElement>(`tr[data-task-id="${id}"]`);
+    expect(window.history.length).toBe(depth);
+    expect(window.location.pathname + window.location.search).toBe("/tasks");
+    expect(content.scrollTop).toBe(0);
+    expect(document.activeElement?.textContent).toBe("列表");
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='状态']")?.value).toBe("");
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("prj_1");
+    expect(rows().map((item) => item.getAttribute("data-task-id"))).toEqual(expect.arrayContaining(["done-old", "closed-old", "closed-new"]));
+    expect(rows().some((item) => item.getAttribute("data-task-id") === "backlog")).toBe(false);
+    expect(row("done-old")?.querySelector(".chip")?.textContent).toBe("已完成");
+    expect(row("closed-old")?.querySelector(".chip")?.textContent).toBe("已关闭");
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status="))).toBe(false);
+
+    const openAndReturn = async (id: string, browserBack: boolean) => {
+      act(() => { row(id)?.click(); });
+      await tick();
+      expect(window.location.pathname).toBe(`/tasks/${id}`);
+      act(() => {
+        if (browserBack) window.history.back();
+        else [...document.querySelectorAll("button")].find((button) => button.textContent === "返回任务")?.click();
+      });
+      await tick();
+      expect(document.activeElement).toBe(row(id));
+      expect(document.querySelector<HTMLSelectElement>("select[aria-label='状态']")?.value).toBe("");
+      expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(true);
+    };
+    await openAndReturn("closed-old", false);
+    await openAndReturn("done-old", true);
+
+    const statusSelect = document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
+    act(() => {
+      statusSelect.value = "closed";
+      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    expect(statusSelect.value).toBe("closed");
+    expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(false);
+    expect(rows().map((item) => item.getAttribute("data-task-id")).sort()).toEqual(["closed-new", "closed-old"]);
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status=closed"))).toBe(true);
+    expect(fetch.mock.calls.map((call) => String(call[0])).some((url) => url.includes("status=finished"))).toBe(false);
+
+    act(() => { [...document.querySelectorAll("button")].find((button) => button.textContent === "看板")?.click(); });
+    await tick();
+    const doneOnly = document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button.done-history');
+    expect(doneOnly).toBeNull();
+    act(() => {
+      statusSelect.value = "";
+      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await tick();
+    const again = document.querySelector<HTMLButtonElement>('.column[data-status="finished"] button.done-history')!;
+    act(() => { again.click(); });
+    await tick();
+    const clear = [...document.querySelectorAll("button")].find((button) => button.textContent === "清除筛选");
+    expect(clear).toBeTruthy();
+    act(() => { clear?.click(); });
+    await tick();
+    expect(document.querySelector('tr[data-task-id="backlog"]')).not.toBeNull();
+    expect([...document.querySelectorAll(".chip-remove")].some((chip) => chip.textContent?.includes("已结单"))).toBe(false);
+    expect(document.querySelector<HTMLSelectElement>("select[aria-label='项目']")?.value).toBe("");
   });
 
   it("marks only the selected board card as active", () => {
@@ -456,7 +906,7 @@ describe("board search and filters", () => {
       const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const path = raw.split("?")[0] ?? raw;
       const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
-      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
       if (path.endsWith("/api/meta")) return body(meta);
       if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });
@@ -515,7 +965,7 @@ describe("board search and filters", () => {
       paths.push(raw);
       const path = raw.split("?")[0] ?? raw;
       const body = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
-      const meta: MetaDto = { name: "Folio", demo: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
+      const meta: MetaDto = { name: "Folio", demo: true, authRequired: true, dataDirName: "demo", sdkVersion: "0", sdkPin: "0", sdkOk: true, suggestedUrl: "ws://127.0.0.1" };
       if (path.endsWith("/api/meta")) return body(meta);
       if (path.endsWith("/api/auth/me")) return body({ humanName: "阿婵", csrf: "csrf" });
       if (path.endsWith("/api/projects")) return body({ projects: [project()] });

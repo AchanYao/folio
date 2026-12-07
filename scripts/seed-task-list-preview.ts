@@ -30,7 +30,7 @@ try {
     });
     // External refs are immutable through the task edit path; lengthen this demo fixture only.
     desk.store.db.prepare("UPDATE tasks SET external_ref = ? WHERE id = ?")
-      .run("github:github:example/folio#128-preview-0001", flow.id);
+      .run("github:github:example/folio#128-preview-0001-with-a-long-unbroken-reference-suffix", flow.id);
     for (const [status, title] of [["in_progress", "整理本轮交付记录"], ["closed", "已关闭的预览任务"]] as const) {
       desk.store.insertTask({
         id: `tsk_list_preview_${status}`, project_id: project.id, title, status,
