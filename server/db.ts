@@ -357,6 +357,7 @@ export type CommentRow = {
   body: string;
   created_at: string;
   notification_json?: string | null;
+  mentions_json?: string | null;
 };
 
 export type AttachmentRow = {
@@ -933,6 +934,7 @@ export class DeskStore {
       this.ensureConnectionColumns();
       this.ensureWorkflowColumns();
       this.ensureColumn("comments", "notification_json", "notification_json TEXT");
+      this.ensureColumn("comments", "mentions_json", "mentions_json TEXT");
       this.ensureColumn("comments", "notify_submission_id", "notify_submission_id TEXT");
       this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_comments_notify_submission
         ON comments(task_id, notify_submission_id) WHERE notify_submission_id IS NOT NULL`);
@@ -2526,10 +2528,10 @@ export class DeskStore {
   insertComment(row: CommentRow, notifySubmissionId?: string): void {
     this.db
       .prepare(
-        `INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id, mentions_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at, row.notification_json ?? null, notifySubmissionId ?? null);
+      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at, row.notification_json ?? null, notifySubmissionId ?? null, row.mentions_json ?? null);
   }
 
   deleteComment(id: string): void {
@@ -2539,7 +2541,9 @@ export class DeskStore {
   updateTaskComment(taskId: string, commentId: string, body: string, activity: ActivityRow): CommentRow | null {
     let saved: CommentRow | null = null;
     const tx = this.db.transaction(() => {
-      const info = this.db.prepare("UPDATE comments SET body = ? WHERE id = ? AND task_id = ?").run(body, commentId, taskId);
+      // The edit form carries only prose, so an edited body no longer has authoritative mention positions.
+      const info = this.db.prepare("UPDATE comments SET mentions_json = CASE WHEN body = ? THEN mentions_json ELSE NULL END, body = ? WHERE id = ? AND task_id = ?")
+        .run(body, body, commentId, taskId);
       if (info.changes !== 1) return;
       this.insertActivity(activity);
       saved = this.getComment(commentId);

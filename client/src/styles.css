@@ -514,6 +514,33 @@ select { width: auto; max-width: 100%; }
 .comment-notifications { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 2px; }
 .comment-notification { overflow-wrap: anywhere; }
 .comment-stage-field { position: relative; display: grid; min-width: 0; gap: 5px; }
+.comment-editor { position: relative; min-width: 0; }
+.comment-mention-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  color: transparent;
+}
+.comment-editor textarea {
+  position: relative;
+  z-index: 1;
+  display: block;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-mention {
+  border-radius: 3px;
+  background: hsl(var(--primary) / .16);
+  box-shadow: inset 0 -1px 0 hsl(var(--primary) / .42);
+}
+.activity-markdown .comment-mention { padding-inline: .12em; }
 .comment-stage-options {
   position: absolute;
   inset-inline: 0;
@@ -540,27 +567,8 @@ select { width: auto; max-width: 100%; }
   overflow-wrap: anywhere;
 }
 .comment-stage-options button:is(:hover, [aria-selected="true"]) { background: hsl(var(--muted)); }
-.comment-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; max-height: min(7rem, 16dvh); overflow-y: auto; }
-.comment-target {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 28px;
-  padding: 2px 8px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 999px;
-  background: hsl(var(--background));
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-.comment-target { padding-inline-end: 5px; }
-.comment-target:is(:hover, :focus-visible) { background: hsl(var(--muted)); }
-.comment-target svg { flex: none; }
 @media (pointer: coarse) {
-  .comment-stage-options button, .comment-target { min-height: 44px; }
+  .comment-stage-options button { min-height: 44px; }
 }
 .comment-composer { border-top: 1px solid hsl(var(--border)); padding-top: 8px; padding-bottom: max(0px, env(safe-area-inset-bottom)); }
 .comment-actions { display: flex; flex: none; gap: 6px; }

@@ -572,6 +572,9 @@ export type CommentNotificationResult =
 export type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
 export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
 
+/** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
+export type CommentMention = { stageId: string; label: string; start: number; end: number };
+
 export type CommentDto = {
   id: string;
   taskId: string;
@@ -581,6 +584,7 @@ export type CommentDto = {
   body: string;
   createdAt: string;
   notifications?: CommentNotification[];
+  mentions?: CommentMention[];
 };
 
 export type AttachmentDto = {

@@ -596,6 +596,35 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
   expect(store.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
 });
 
+it("posts inline mention offsets and renders the saved mention range", async () => {
+  const { tasks, store, requests } = await openDeskPage();
+  const { id, stageId } = tasks.unreachable;
+  const stage = store.listTaskStages(id).find((row) => row.id === stageId)!;
+  const label = `@#${stage.position + 1} ${stage.name}`;
+  const body = `Note ${label}`;
+  await openBoardTask(tasks.unreachable);
+  const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "Note @");
+    field.setSelectionRange(7, 7);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await until(() => expect(document.querySelector(`[role="option"][data-stage-id="${stageId}"]`)).not.toBeNull());
+  await click(() => document.querySelector<HTMLButtonElement>(`[role="option"][data-stage-id="${stageId}"]`));
+  expect(field.value).toBe(body);
+
+  await click(() => button("发送评论"));
+  await until(() => expect(requests).toContainEqual({
+    method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
+    body: {
+      body, notifyStageIds: [stageId], submissionId: expect.any(String),
+      mentions: [{ stageId, label, start: 5, end: 5 + label.length }],
+    },
+  }));
+  await until(() => expect(document.querySelector(`.activity-markdown [data-stage-id="${stageId}"]`)?.textContent).toBe(label));
+});
+
 it("hides the composer and comment actions after close while keeping the history read-only", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id } = tasks.unreachable;

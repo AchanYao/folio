@@ -528,7 +528,7 @@ function commentView(store: DeskStore, row: CommentRow, full: boolean) {
   const origin = commentOrigin(store, row.stage_run_id);
   const preview = full ? { text: row.body, truncated: false, length: row.body.length } : previewText(row.body);
   return {
-    ...presentComment({ ...row, body: preview.text }),
+    ...presentComment({ ...row, body: preview.text, mentions_json: preview.truncated ? null : row.mentions_json }),
     truncated: preview.truncated,
     bodyLength: preview.length,
     paseoAgentId: origin.paseoAgentId,

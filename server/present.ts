@@ -274,6 +274,7 @@ export function presentComment(row: CommentRow): CommentDto {
     body: row.body,
     createdAt: row.created_at,
     ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
+    ...(row.mentions_json ? { mentions: JSON.parse(row.mentions_json) } : {}),
   };
 }
 

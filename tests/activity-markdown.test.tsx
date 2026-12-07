@@ -4,9 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { formatWhen } from "../client/src/lib/format.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
+import { ActivityMarkdown } from "../client/src/views/detail/activity-markdown.js";
 
 const commentAt = "2026-06-01T10:00:00.000Z";
 const flowAt = "2026-06-01T11:00:00.000Z";
+type Mention = { stageId: string; label: string; start: number; end: number };
 let view: Root | undefined;
 
 afterEach(async () => {
@@ -229,3 +231,194 @@ it("keeps raw HTML blocks on separate lines without splitting inline HTML", asyn
     expect(row.querySelector("img, script, b")).toBeNull();
   }
 });
+
+it("highlights only the persisted mention occurrence, not identical handwritten text", async () => {
+  const label = "@#2 开发";
+  const body = `手打 ${label} 保持普通\n\n选中 ${label} 再高亮`;
+  const selected = mention(body, label, 1, "stg_dev");
+  const root = await renderMarkdown(body, [selected]);
+  const spans = [...root.querySelectorAll<HTMLElement>(".comment-mention")];
+  expect(spans).toHaveLength(1);
+  expect(spans[0]!.textContent).toBe(label);
+  expect(spans[0]!.getAttribute("data-stage-id")).toBe("stg_dev");
+  expect(spans[0]!.getAttribute("data-start")).toBe(String(selected.start));
+  expect(spans[0]!.getAttribute("data-end")).toBe(String(selected.end));
+  expect([...root.querySelectorAll("p")].map((paragraph) => paragraph.textContent)).toEqual([
+    `手打 ${label} 保持普通`,
+    `选中 ${label} 再高亮`,
+  ]);
+});
+
+it("renders Markdown and HTML-looking mention labels literally inside lists and tables", async () => {
+  const fancy = "@#2 [*] <tag> | **bold**";
+  const cell = "@#1 审阅 | 完成";
+  const body = [
+    `- **主要** ${fancy} 收尾`,
+    "",
+    "| 项目 | 值 |",
+    "| --- | --- |",
+    `| 名称 | ${cell} |`,
+  ].join("\n");
+  const root = await renderMarkdown(body, [mention(body, fancy, 0, "stg_fancy"), mention(body, cell, 0, "stg_cell")]);
+  const spans = [...root.querySelectorAll<HTMLElement>(".comment-mention")];
+  expect(spans.map((span) => span.textContent)).toEqual([fancy, cell]);
+  expect([...spans[0]!.children]).toHaveLength(0);
+  expect(spans[0]!.querySelector("strong, em, a, code, b, img, script")).toBeNull();
+  expect(root.querySelector("ul > li > strong")?.textContent).toBe("主要");
+  expect(root.querySelector("li")?.textContent).toBe(`主要 ${fancy} 收尾`);
+  const table = root.querySelector("table")!;
+  expect([...table.querySelectorAll("thead > tr > th")].map((th) => th.textContent)).toEqual(["项目", "值"]);
+  expect([...table.querySelectorAll<HTMLTableRowElement>("tbody > tr")].map((tr) => [...tr.cells].map((td) => td.textContent))).toEqual([
+    ["名称", cell],
+  ]);
+  expect(table.querySelector("td .comment-mention")?.textContent).toBe(cell);
+});
+
+it("leaves mentions inside inline and fenced code as literal text", async () => {
+  const label = "@#2 开发";
+  const body = [
+    `行内 \`${label}\` 保持`,
+    "",
+    "```text",
+    label,
+    "```",
+    "",
+    `段落 ${label} 高亮`,
+  ].join("\n");
+  const root = await renderMarkdown(body, [mention(body, label, 0), mention(body, label, 1), mention(body, label, 2)]);
+  expect(root.querySelectorAll(".comment-mention")).toHaveLength(1);
+  expect(root.querySelector(".comment-mention")?.textContent).toBe(label);
+  expect(root.querySelector("p > code")?.textContent).toBe(label);
+  expect(root.querySelector("pre > code")?.textContent).toBe(`${label}\n`);
+  expect(root.querySelector("code .comment-mention, pre .comment-mention")).toBeNull();
+});
+
+it("does not highlight mentions inside links, autolink URLs, or email addresses", async () => {
+  const inlineLabel = "@#2 开发";
+  const urlLabel = "@#2";
+  const emailLabel = "@example.test";
+  const body = [
+    `[链接 ${inlineLabel}](https://example.test/)`,
+    "",
+    `<https://example.test/${urlLabel}>`,
+    "",
+    `dev${emailLabel}`,
+    "",
+    `普通 ${inlineLabel} 高亮`,
+  ].join("\n");
+  const root = await renderMarkdown(body, [
+    mention(body, inlineLabel, 0, "stg_link"),
+    mention(body, urlLabel, 1, "stg_url"),
+    mention(body, emailLabel, 0, "stg_mail"),
+    mention(body, inlineLabel, 1, "stg_text"),
+  ]);
+  const spans = [...root.querySelectorAll<HTMLElement>(".comment-mention")];
+  expect(spans).toHaveLength(1);
+  expect(spans[0]!.textContent).toBe(inlineLabel);
+  expect(spans[0]!.getAttribute("data-stage-id")).toBe("stg_text");
+  expect(root.querySelector("a .comment-mention")).toBeNull();
+  expect([...root.querySelectorAll<HTMLAnchorElement>("a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+    [`链接 ${inlineLabel}`, "https://example.test/"],
+    [`https://example.test/${urlLabel}`, `https://example.test/${urlLabel}`],
+  ]);
+  expect([...root.querySelectorAll("p")].map((paragraph) => paragraph.textContent)).toEqual([
+    `链接 ${inlineLabel}`,
+    `https://example.test/${urlLabel}`,
+    `dev${emailLabel}`,
+    `普通 ${inlineLabel} 高亮`,
+  ]);
+});
+
+it("keeps mentions inside raw HTML literal and only highlights ordinary text", async () => {
+  const label = "@#2 开发";
+  const block = `<div data-note="${label}">${label}</div>`;
+  const inline = `行内 <b>${label}</b> 保留`;
+  const body = [block, "", inline, "", `段落 ${label} 高亮`].join("\n");
+  const root = await renderMarkdown(body, [
+    mention(body, label, 0),
+    mention(body, label, 1),
+    mention(body, label, 2),
+    mention(body, label, 3),
+  ]);
+  expect(root.querySelectorAll(".comment-mention")).toHaveLength(1);
+  expect(root.querySelector(".activity-markdown-html")?.textContent).toBe(block);
+  expect(root.querySelector(".activity-markdown-html .comment-mention")).toBeNull();
+  expect(root.querySelector("b, div[data-note], script, img")).toBeNull();
+  expect([...root.children].map((element) => element.textContent)).toEqual([block, inline, `段落 ${label} 高亮`]);
+});
+
+it("keeps headings, lists, bold, nested lists, tables and line breaks around mentions", async () => {
+  const label = "@#1 审阅";
+  const body = [
+    `## 标题 ${label}`,
+    "",
+    `第一行 ${label}`,
+    "第二行",
+    "",
+    `- **加粗** ${label}`,
+    `  - 嵌套 ${label}`,
+    "",
+    "| 列 | 值 |",
+    "| --- | --- |",
+    `| 状态 | ${label} |`,
+  ].join("\n");
+  const root = await renderMarkdown(body, Array.from({ length: 5 }, (_, index) => mention(body, label, index)));
+  expect(root.querySelector("h5")?.textContent).toBe(`标题 ${label}`);
+  expect(root.querySelectorAll("p > br")).toHaveLength(1);
+  expect(root.querySelector("ul > li > strong")?.textContent).toBe("加粗");
+  expect(root.querySelector("ul ul li")?.textContent).toBe(`嵌套 ${label}`);
+  expect(root.querySelector("table thead th")?.textContent).toBe("列");
+  expect(root.querySelector("table tbody td:last-child .comment-mention")?.textContent).toBe(label);
+  expect(root.querySelectorAll(".comment-mention")).toHaveLength(5);
+});
+
+it("uses UTF-16 offsets and ignores stale or malformed mention metadata", async () => {
+  const first = "@#1 审阅";
+  const second = "@#2 开发";
+  const body = `😀 前缀 ${first} 与 ${second}`;
+  const validFirst = mention(body, first, 0, "stg_1");
+  const validSecond = mention(body, second, 0, "stg_2");
+  const stale: Mention = { stageId: "stg_stale", label: first, start: 0, end: first.length };
+  const overflow: Mention = { stageId: "stg_overflow", label: second, start: body.length + 5, end: body.length + 20 };
+  const root = await renderMarkdown(body, [stale, validFirst, overflow, validSecond]);
+  const spans = [...root.querySelectorAll<HTMLElement>(".comment-mention")];
+  expect(spans.map((span) => span.textContent)).toEqual([first, second]);
+  expect(spans.map((span) => span.getAttribute("data-start"))).toEqual([
+    String(validFirst.start),
+    String(validSecond.start),
+  ]);
+  expect(root.textContent).toBe(`😀 前缀 ${first} 与 ${second}`);
+});
+
+it("nests a mention inside Markdown emphasis without breaking it", async () => {
+  const label = "@#2 开发";
+  const body = `**${label}** 与 *普通*`;
+  const root = await renderMarkdown(body, [mention(body, label)]);
+  expect(root.querySelector("strong > .comment-mention")?.textContent).toBe(label);
+  expect(root.querySelector("em")?.textContent).toBe("普通");
+});
+
+it("does not collide with marker-like text already in the body", async () => {
+  const label = "@#2 开发";
+  const body = `\uE0000: \uE0001: 已有 ${label} 内容`;
+  const root = await renderMarkdown(body, [mention(body, label)]);
+  expect(root.textContent).toBe(body);
+  expect(root.querySelectorAll(".comment-mention")).toHaveLength(1);
+  expect(root.querySelector(".comment-mention")?.textContent).toBe(label);
+});
+
+function mention(body: string, label: string, occurrence = 0, stageId = "stg_1"): Mention {
+  let start = -1;
+  for (let index = 0; index <= occurrence; index++) {
+    start = body.indexOf(label, start + 1);
+    if (start < 0) throw new Error(`Missing occurrence ${occurrence} of ${label}`);
+  }
+  return { stageId, label, start, end: start + label.length };
+}
+
+async function renderMarkdown(body: string, mentions?: Mention[]) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  view = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => view?.render(<ActivityMarkdown body={body} mentions={mentions} />));
+  return document.querySelector<HTMLElement>(".activity-markdown")!;
+}

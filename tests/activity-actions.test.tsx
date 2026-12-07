@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CommentDto, TaskStageDto } from "../shared/types.js";
+import type { CommentDto, CommentMention, TaskStageDto } from "../shared/types.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 
@@ -69,10 +69,10 @@ function dialog() {
   return modal;
 }
 
-async function changeDraft(textarea: HTMLTextAreaElement, value: string) {
+async function changeDraft(textarea: HTMLTextAreaElement, value: string, caret = value.length) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, value);
-    textarea.setSelectionRange(value.length, value.length);
+    textarea.setSelectionRange(caret, caret);
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -80,8 +80,11 @@ async function changeDraft(textarea: HTMLTextAreaElement, value: string) {
 function composer() { return document.querySelector<HTMLTextAreaElement>("fieldset > form textarea")!; }
 function stageOptions() { return [...document.querySelectorAll<HTMLButtonElement>('[role="option"][data-stage-id]')]; }
 function allOption() { return document.querySelector<HTMLButtonElement>('[role="option"][data-action="all"]'); }
-function chips() { return [...document.querySelectorAll<HTMLButtonElement>(".comment-target[data-stage-id]")]; }
+function composedMentions() { return [...document.querySelectorAll<HTMLElement>(".comment-mention-overlay [data-stage-id]")]; }
 function feed() { return document.querySelector<HTMLElement>(".activity")!; }
+async function selectRange(textarea: HTMLTextAreaElement, start: number, end: number) {
+  await act(async () => textarea.setSelectionRange(start, end));
+}
 async function key(textarea: HTMLTextAreaElement, value: string, init: KeyboardEventInit & { isComposing?: boolean } = {}) {
   const event = new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...init });
   if (init.isComposing) Object.defineProperty(event, "isComposing", { value: true });
@@ -89,7 +92,7 @@ async function key(textarea: HTMLTextAreaElement, value: string, init: KeyboardE
   return event;
 }
 
-it.each([["en", "Post comment"], ["zh-CN", "发送评论"]] as const)("chooses a distinct same-name stage with the keyboard (%s)", async (language, post) => {
+it.each([["en", "Post comment"], ["zh-CN", "发送评论"]] as const)("inserts an inline mention for the keyboard-selected same-name stage (%s)", async (language, post) => {
   const { fetch } = await setup(language, { commentStageIds: ["earlier", "current"] });
   const textarea = composer();
   await act(async () => textarea.focus());
@@ -99,28 +102,176 @@ it.each([["en", "Post comment"], ["zh-CN", "发送评论"]] as const)("chooses a
   await key(textarea, "ArrowDown");
   await key(textarea, "Enter");
   expect(stageOptions()).toHaveLength(0);
-  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["current"]);
+  expect(textarea.value).toBe("Please verify @#3 Review");
+  expect(composedMentions().map((mention) => [mention.dataset.stageId, mention.dataset.start, mention.dataset.end, mention.textContent]))
+    .toEqual([["current", "14", "24", "@#3 Review"]]);
+  expect(document.querySelector(".comment-targets")).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
   await click(button(document, post));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Please verify", notifyStageIds: ["current"], submissionId: expect.any(String) });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: "Please verify @#3 Review",
+    notifyStageIds: ["current"],
+    mentions: [{ stageId: "current", label: "@#3 Review", start: 14, end: 24 }],
+    submissionId: expect.any(String),
+  });
 });
 
-it("keeps independently removable chips and All adds every eligible Agent stage", async () => {
+it("inserts every eligible Agent stage inline and removes one mention atomically at the caret", async () => {
   const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
   const textarea = composer();
   await act(async () => textarea.focus());
   await changeDraft(textarea, "Roll out @");
   expect(stageOptions().map((option) => option.dataset.stageId)).toEqual(["earlier", "current"]);
   await click(allOption()!);
-  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["earlier", "current"]);
-  expect(chips().every((chip) => chip.textContent?.includes("Review"))).toBe(true);
-  expect(chips().some((chip) => chip.dataset.stageId === "human" || chip.dataset.stageId === "unbound")).toBe(false);
+  expect(textarea.value).toBe("Roll out @#1 Review @#3 Review");
+  expect(composedMentions().map((mention) => [mention.dataset.stageId, mention.dataset.start, mention.dataset.end]))
+    .toEqual([["earlier", "9", "19"], ["current", "20", "30"]]);
 
-  await click(chips().find((chip) => chip.dataset.stageId === "earlier")!);
-  expect(chips().map((chip) => chip.dataset.stageId)).toEqual(["current"]);
-  await changeDraft(textarea, "Roll out");
+  await selectRange(textarea, 19, 19);
+  await key(textarea, "Backspace");
+  expect(textarea.value).toBe("Roll out @#3 Review");
+  expect(composedMentions().map((mention) => [mention.dataset.stageId, mention.dataset.start, mention.dataset.end]))
+    .toEqual([["current", "9", "19"]]);
   await click(button(document, "Post comment"));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Roll out", notifyStageIds: ["current"], submissionId: expect.any(String) });
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: "Roll out @#3 Review",
+    notifyStageIds: ["current"],
+    mentions: [{ stageId: "current", label: "@#3 Review", start: 9, end: 19 }],
+    submissionId: expect.any(String),
+  });
+});
+
+it("shifts mention offsets for edits before the label and drops a label edited through", async () => {
+  await setup("en", { commentStageIds: ["earlier"] });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Note @");
+  await click(stageOptions()[0]!);
+  expect(textarea.value).toBe("Note @#1 Review");
+  expect(composedMentions()[0]?.dataset.start).toBe("5");
+
+  await changeDraft(textarea, "Very Note @#1 Review");
+  expect(composedMentions().map((mention) => [mention.dataset.start, mention.dataset.end])).toEqual([["10", "20"]]);
+
+  await changeDraft(textarea, "Note @#1 Review");
+  expect(composedMentions().map((mention) => [mention.dataset.start, mention.dataset.end])).toEqual([["5", "15"]]);
+
+  await changeDraft(textarea, "Note @#1");
+  expect(textarea.value).toBe("Note ");
+  expect(composedMentions()).toHaveLength(0);
+});
+
+it.each([
+  ["word deletion", "Review @#1  @#3 Review done", 11, "Review  @#3 Review done", 7],
+  ["selection replacement", "Review @#1 ReX @#3 Review done", 14, "Review X @#3 Review done", 8],
+] as const)("keeps only the untouched target after native %s", async (_kind, changed, caret, expected, finalCaret) => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
+  const field = composer();
+  await changeDraft(field, "Review @ done", 8);
+  await click(allOption()!);
+  await changeDraft(field, changed, caret);
+  expect(field.value).toBe(expected);
+  expect(field.selectionStart).toBe(finalCaret);
+  expect(composedMentions().map((node) => node.dataset.stageId)).toEqual(["current"]);
+  await click(button(document, "Post comment"));
+  const start = expected.indexOf("@#3");
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: expected, notifyStageIds: ["current"], submissionId: expect.any(String),
+    mentions: [{ stageId: "current", label: "@#3 Review", start, end: start + 10 }],
+  });
+});
+
+it("cuts the entire selected mention as plain text and leaves another target intact", async () => {
+  await setup("en", { commentStageIds: ["earlier", "current"] });
+  const field = composer();
+  await changeDraft(field, "Review @ done", 8);
+  await click(allOption()!);
+  await selectRange(field, 14, 17);
+  const clipboard = new DataTransfer();
+  const cut = new ClipboardEvent("cut", { clipboardData: clipboard, bubbles: true, cancelable: true });
+  await act(async () => field.dispatchEvent(cut));
+  expect(clipboard.getData("text/plain")).toBe("@#1 Review");
+  expect(field.value).toBe("Review  @#3 Review done");
+  expect(composedMentions().map((node) => node.dataset.stageId)).toEqual(["current"]);
+});
+
+it("keeps replacement text that shares the first character of an atomic label", async () => {
+  await setup("en", { commentStageIds: ["earlier", "current"] });
+  const field = composer();
+  await changeDraft(field, "Review @ done", 8);
+  await click(allOption()!);
+  await selectRange(field, 14, 17);
+  await act(async () => field.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "@", bubbles: true, cancelable: true })));
+  expect([field.selectionStart, field.selectionEnd]).toEqual([7, 17]);
+  await changeDraft(field, "Review @ @#3 Review done", 8);
+  expect(field.value).toBe("Review @ @#3 Review done");
+  expect(composedMentions().map((node) => node.dataset.stageId)).toEqual(["current"]);
+});
+
+it("keeps the selected mention when a manual @ is typed and removed at its start", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
+  const field = composer();
+  await changeDraft(field, "Note @");
+  await click(stageOptions()[0]!);
+  await selectRange(field, 5, 5);
+  await changeDraft(field, "Note @@#1 Review", 6);
+  expect(composedMentions()[0]?.dataset.start).toBe("6");
+  await changeDraft(field, "Note @#1 Review", 5);
+  await click(button(document, "Post comment"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: "Note @#1 Review", notifyStageIds: ["earlier"], submissionId: expect.any(String),
+    mentions: [{ stageId: "earlier", label: "@#1 Review", start: 5, end: 15 }],
+  });
+});
+
+it("deletes an entire mention on a native mobile-style beforeinput deletion", async () => {
+  await setup("en", { commentStageIds: ["earlier"] });
+  const field = composer();
+  await changeDraft(field, "Note @");
+  await click(stageOptions()[0]!);
+  await selectRange(field, field.value.length, field.value.length);
+  const deletion = new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true });
+  await act(async () => field.dispatchEvent(deletion));
+  expect(deletion.defaultPrevented).toBe(true);
+  expect(field.value).toBe("Note");
+  expect(composedMentions()).toHaveLength(0);
+});
+
+it("trims the submitted body and rebases mention offsets onto it", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier"] });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "  Note @");
+  await click(stageOptions()[0]!);
+  await changeDraft(textarea, `  ${textarea.value}`);
+  await changeDraft(textarea, `${textarea.value}  `);
+  expect(composedMentions().map((mention) => [mention.dataset.start, mention.dataset.end])).toEqual([["9", "19"]]);
+  await click(button(document, "Post comment"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    body: "Note @#1 Review",
+    notifyStageIds: ["earlier"],
+    mentions: [{ stageId: "earlier", label: "@#1 Review", start: 5, end: 15 }],
+    submissionId: expect.any(String),
+  });
+});
+
+it("never turns hand-typed mention text into a notification", async () => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier"] });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Ping @#1 Review manually");
+  expect(stageOptions()).toHaveLength(0);
+  expect(composedMentions()).toHaveLength(0);
+  await click(button(document, "Post comment"));
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Ping @#1 Review manually", submissionId: expect.any(String) });
+});
+
+it("renders stored mention ranges in the saved comment", async () => {
+  const mentions: CommentMention[] = [{ stageId: "earlier", label: "@#1 Review", start: 3, end: 13 }];
+  await setup("en", { comments: [{ ...comments[0]!, body: "Hi @#1 Review", mentions }] });
+  const highlighted = [...document.querySelectorAll<HTMLElement>(".activity-markdown [data-stage-id]")];
+  expect(highlighted.map((mention) => [mention.dataset.stageId, mention.dataset.start, mention.dataset.end, mention.textContent]))
+    .toEqual([["earlier", "3", "13", "@#1 Review"]]);
 });
 
 it("keeps @ silent with no eligible stages and hides the composer on a closed task", async () => {

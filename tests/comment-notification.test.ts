@@ -82,6 +82,56 @@ it("keeps plain text mentions, edits, deletes, Agent REST and MCP comments silen
   expect(f.session.refreshCalls).toBe(refresh);
 });
 
+it("keeps explicit mention offsets separate from prose, delivery and edited comments", async () => {
+  const f = await setup();
+  const stageId = f.stages[0]!.id;
+  const name = "Review [*] <draft> | next";
+  f.store.db.prepare("UPDATE task_stages SET name = ? WHERE id = ?").run(name, stageId);
+  const label = `@#1 ${name}`;
+  const prefix = "😀 Plain @Review (`@Review`) then ";
+  const body = prefix + label;
+  const mentions = [{ stageId, label, start: prefix.length, end: body.length }];
+  const payload = { body, notifyStageIds: [stageId], mentions, submissionId: "inline-mention" };
+  const comment = await saved(await f.request("POST", f.commentPath, payload));
+  expect(comment).toMatchObject({ body, mentions, notifications: [{ stageId, status: "sent" }] });
+  expect(await f.comments()).toContainEqual(comment);
+  expect(f.session.sends).toHaveLength(1);
+  expect(f.session.sends[0]!.text.endsWith(body)).toBe(true);
+  expect(f.session.sends[0]!.text).not.toContain(stageId);
+
+  const editedBody = `A different prefix ${body}`;
+  const patched = await f.request("PATCH", `${f.commentPath}/${comment.id}`, { body: editedBody, mentions, notifyStageIds: [stageId] });
+  expect(patched.status).toBe(200);
+  const edited = (await patched.json()).comment;
+  expect(edited.body).toBe(editedBody);
+  expect(edited.mentions).toBeUndefined();
+  expect(edited.notifications).toEqual(comment.notifications);
+  expect(await f.comments()).toContainEqual(edited);
+  expect(f.session.sends).toHaveLength(1);
+});
+
+it.each(["out of bounds", "overlap", "mismatch", "noncanonical", "unselected", "missing target mention"] as const)(
+  "rejects malformed inline metadata before saving or looking up any Agent (%s)", async (defect) => {
+    const f = await setup();
+    const stageId = f.stages[0]!.id;
+    const label = "@#1 Review";
+    const body = `${label} also @false`;
+    const mention = { stageId, label, start: 0, end: label.length };
+    const mentions = defect === "out of bounds" ? [{ ...mention, end: 100 }]
+      : defect === "overlap" ? [mention, mention]
+      : defect === "mismatch" ? [{ ...mention, start: 1 }]
+      : defect === "noncanonical" ? [{ ...mention, label: "@false", start: body.indexOf("@false"), end: body.length }]
+      : [mention];
+    const notifyStageIds = defect === "unselected" ? [] : defect === "missing target mention" ? [stageId, f.stages[1]!.id] : [stageId];
+    const lookups = f.session.refreshCalls;
+    const response = await f.request("POST", f.commentPath, { body, notifyStageIds, mentions });
+    expect(response.status).toBe(400);
+    expect(await f.comments()).toEqual([]);
+    expect(f.session.refreshCalls).toBe(lookups);
+    expect(f.session.sends).toEqual([]);
+  },
+);
+
 it("notifies only the newest bound Agent at a past stage, preserves workflow and persists the receipt", async () => {
   const f = await setup();
   const first = f.run();
@@ -111,11 +161,19 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   const stages = [latest.task_stage_id, current.task_stage_id];
   const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)];
   expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual(stages);
-  const post = () => f.request("POST", f.commentPath, { body, notifyStageIds: [...stages, stages[0]], submissionId: "same-action" });
+  const firstLabel = "@#1 Review";
+  const secondLabel = "@#2 Verify";
+  const mentions = [
+    { stageId: stages[0], label: firstLabel, start: 0, end: firstLabel.length },
+    { stageId: stages[1], label: secondLabel, start: firstLabel.length + 1, end: firstLabel.length + 1 + secondLabel.length },
+  ];
+  const text = `${firstLabel} ${secondLabel} ${body}`;
+  const post = () => f.request("POST", f.commentPath, { body: text, mentions, notifyStageIds: [...stages, stages[0]], submissionId: "same-action" });
   const comment = await saved(await post());
+  expect(comment.mentions).toEqual(mentions);
   expect(comment.notifications).toEqual(stages.map((stageId) => expect.objectContaining({ stageId, status: "sent" })));
   expect((await (await post()).json()).comment).toEqual(comment);
-  expect((await f.comments()).filter((row) => row.actorType === "human" && row.body === body)).toEqual([comment]);
+  expect((await f.comments()).filter((row) => row.actorType === "human" && row.body === text)).toEqual([comment]);
   expect(f.session.sends.map(({ id, behavior, messageId }) => ({ id, behavior, messageId }))).toEqual([
     { id: latest.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[0]}` },
     ...(shared ? [] : [{ id: current.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` }]),
@@ -509,7 +567,8 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
   const original = await saved(await f.post());
   f.store.db.exec(`DROP INDEX idx_comments_notify_submission;
     ALTER TABLE comments DROP COLUMN notification_json;
-    ALTER TABLE comments DROP COLUMN notify_submission_id;`);
+    ALTER TABLE comments DROP COLUMN notify_submission_id;
+    ALTER TABLE comments DROP COLUMN mentions_json;`);
   for (let i = 0; i < 2; i++) {
     const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
     try { expect(reopened.listComments(f.id).map(presentComment)).toEqual([original]); }
@@ -518,6 +577,25 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
   const notification = await saved(await f.post(f.stages[0]!.id, "after_migration"));
   expect(notification.notifications).toMatchObject([{ status: "skipped", reason: "no_agent" }]);
   expect(await f.comments()).toEqual([original, notification]);
+});
+
+it("keeps deployed single and multi receipts without inventing mentions on upgrade", async () => {
+  const f = await setup({ start: false });
+  const single = await saved(await f.post());
+  const multi = await saved(await f.post());
+  const receipt = { stageId: f.stages[0]!.id, stageName: "Review", stagePosition: 0, status: "sent" };
+  f.store.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(receipt), single.id);
+  const notifications = [receipt, { stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "skipped", reason: "no_agent" }];
+  f.store.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), multi.id);
+  f.store.db.exec("ALTER TABLE comments DROP COLUMN mentions_json");
+  for (let i = 0; i < 2; i++) {
+    const reopened = openDesk({ DESK_DATA_DIR: f.dataDir });
+    try {
+      expect(reopened.store.listComments(f.id).map(presentComment)).toEqual([
+        { ...single, notifications: [receipt] }, { ...multi, notifications },
+      ]);
+    } finally { await reopened.close(); }
+  }
 });
 
 it("never falls back to an earlier Agent when the newest bound Agent is unavailable", async () => {

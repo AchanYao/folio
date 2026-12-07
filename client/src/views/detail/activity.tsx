@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Trash2 } from "lucide-react";
-import type { ActivityDto, CommentDto, CommentNotification, TaskStageDto } from "@shared/types";
+import type { ActivityDto, CommentDto, CommentMention, CommentNotification, TaskStageDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -25,6 +25,7 @@ type Row = {
   actorType: "human" | "agent" | "system";
   actorName: string;
   body: string;
+  mentions: CommentMention[];
   notifications: CommentNotification[];
   kind: "comment" | "flow";
 };
@@ -52,7 +53,7 @@ export function ActivityPanel({
   const t = useTranslator();
   const [filter, setFilter] = useState<Filter>("all");
   const [body, setBody] = useState("");
-  const [selected, setSelected] = useState<CommentStage[]>([]);
+  const [mentions, setMentions] = useState<CommentMention[]>([]);
   const submission = useRef<{ payload: string; id: string } | null>(null);
   const eligible = readOnly ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageIds?.includes(stage.id));
   const op = usePending();
@@ -110,28 +111,18 @@ export function ActivityPanel({
     setFilter(next);
   }
 
-  function addStage(id: string) {
-    const stage = eligible.find((option) => option.id === id);
-    if (stage) setSelected((current) => current.some((item) => item.id === id) ? current : [...current, stage]);
-  }
-
-  function removeStage(id: string) {
-    setSelected((current) => current.filter((item) => item.id !== id));
-  }
-
-  function addAllStages() {
-    setSelected((current) => [...current, ...eligible.filter((stage) => !current.some((item) => item.id === stage.id))]);
-  }
-
   async function send(event: FormEvent) {
     event.preventDefault();
-    const text = body.trim();
-    if (readOnly || !text) return;
+    const draft = trimmedDraft(body, mentions);
+    if (readOnly || !draft.body) return;
     if (!op.begin()) return;
     setError(null);
     try {
-      const notifyStageIds = selected.map((stage) => stage.id);
-      const payload: { body: string; notifyStageIds?: string[] } = { body: text, ...(notifyStageIds.length ? { notifyStageIds } : {}) };
+      const notifyStageIds = [...new Set(draft.mentions.map((mention) => mention.stageId))];
+      const payload: { body: string; notifyStageIds?: string[]; mentions?: CommentMention[] } = {
+        body: draft.body,
+        ...(draft.mentions.length ? { notifyStageIds, mentions: draft.mentions } : {}),
+      };
       const signature = JSON.stringify(payload);
       let record = submission.current;
       if (!record || record.payload !== signature) {
@@ -143,7 +134,7 @@ export function ActivityPanel({
         method: "POST", body: JSON.stringify({ ...payload, submissionId: record.id }),
       });
       setBody("");
-      setSelected([]);
+      setMentions([]);
       submission.current = null;
       if (filter === "flow") {
         revealCommentId.current = result.comment?.id;
@@ -198,7 +189,7 @@ export function ActivityPanel({
           group.kind === "flow" ? (
             <article key={group.key} className="activity-flow" data-align="center">
               <div className="tiny comment-meta">{group.row.actorName} · {t("workflow")} · {formatWhen(group.row.at, language)}</div>
-              <ActivityMarkdown body={group.row.body} />
+              <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
             </article>
           ) : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}
             data-align={group.actorType === "human" ? "right" : "left"}>
@@ -233,7 +224,7 @@ export function ActivityPanel({
                       <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>{t("cancel")}</Button>
                     </div>
                   </form>
-                ) : <ActivityMarkdown body={row.body} />}
+                ) : <ActivityMarkdown body={row.body} mentions={row.mentions} />}
                 {row.notifications.length ? <ul className="comment-notifications">
                   {row.notifications.map((receipt, receiptIndex) => <li key={`${receipt.stageId}:${receiptIndex}`} className="comment-notification tiny"
                     data-stage-id={receipt.stageId} data-status={receipt.status}>{display(notificationText(receipt), language)}</li>)}
@@ -244,8 +235,8 @@ export function ActivityPanel({
         ))}
       </div>
       {!readOnly ? <form className="form-grid comment-composer" onSubmit={send}>
-        <CommentStageField body={body} onBodyChange={setBody} options={eligible} selected={selected}
-          onSelect={addStage} onRemove={removeStage} onAddAll={addAllStages} />
+        <CommentStageField body={body} mentions={mentions} options={eligible}
+          onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} />
         <Button type="submit">{t("postComment")}</Button>
       </form> : null}
       {!readOnly && !op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
@@ -339,11 +330,11 @@ function timeline(comments: CommentDto[], activity: ActivityDto[]): Row[] {
   const rows: Row[] = [
     ...comments.map((item) => ({
       rowKey: `c:${item.id}`, commentId: item.id, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
-      body: item.body, notifications: item.notifications ?? [], kind: "comment" as const,
+      body: item.body, mentions: item.mentions ?? [], notifications: item.notifications ?? [], kind: "comment" as const,
     })),
     ...activity.map((item) => ({
       rowKey: `a:${item.id}`, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
-      body: item.body, notifications: [], kind: "flow" as const,
+      body: item.body, mentions: [], notifications: [], kind: "flow" as const,
     })),
   ];
   return rows.sort((left, right) => left.at.localeCompare(right.at));
@@ -367,6 +358,21 @@ function groupTimeline(rows: Row[]): Group[] {
     groups.push({ key: `g:${row.rowKey}`, kind: "comment", actorType: row.actorType, actorName: row.actorName, rows: [row] });
   }
   return groups;
+}
+
+function trimmedDraft(body: string, mentions: CommentMention[]) {
+  const text = body.trim();
+  const lead = body.length - body.trimStart().length;
+  const tail = body.trimEnd().length;
+  return {
+    body: text,
+    mentions: mentions.flatMap((mention) => {
+      if (mention.end <= lead || mention.start >= tail) return [];
+      const start = Math.max(0, mention.start - lead);
+      const end = Math.min(text.length, mention.end - lead);
+      return end > start ? [{ ...mention, start, end }] : [];
+    }),
+  };
 }
 
 const skipMessages = {

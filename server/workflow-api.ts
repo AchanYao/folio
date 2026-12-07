@@ -8,12 +8,14 @@ import {
   normalizeStageModels,
   STAGE_TIMEOUT_MAX_SECONDS,
   STAGE_TIMEOUT_MIN_SECONDS,
+  type CommentMention,
   type LinkStageDto,
   type ModelCandidate,
   type StageKind,
   type TaskLinkDto,
   type TimeoutEscalationMode,
 } from "@shared/types.js";
+import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
@@ -235,11 +237,13 @@ export function mountWorkflowApi<E extends { Variables: object }>(
         }
         return stage;
       });
+      const mentions = readCommentMentions(body.mentions, commentBody, new Map(stages.map((stage) => [stage.id, commentMentionLabel(stage)])));
       const row: CommentRow = {
         id: newId("cmt"), task_id: task.id, stage_run_id: null, actor_type: "human", actor_name: actor.name,
         body: commentBody, created_at: new Date().toISOString(),
         // Reserve the submission before any network call. An interrupted process must not retry it.
         notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
+        mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
       };
       opts.store.insertComment(row, submissionId);
       return { task, row, stages, replay: false };
@@ -1071,6 +1075,27 @@ async function compensateStoredObject(
     schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
+}
+
+function readCommentMentions(value: unknown, body: string, labels: Map<string, string>): CommentMention[] | undefined {
+  if (value === undefined) return undefined; // Legacy clients submit stage IDs without rendering metadata.
+  const invalid = () => new HttpError(400, "invalid_comment_mentions", "阶段提及与评论正文或通知目标不一致。", undefined,
+    "Stage mentions must match the comment text and notification targets.");
+  if (!Array.isArray(value) || value.length > 30) throw invalid();
+  const mentions: CommentMention[] = [];
+  const represented = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw invalid();
+    const { stageId, label, start, end } = item as Record<string, unknown>;
+    if (typeof stageId !== "string" || typeof label !== "string" || labels.get(stageId) !== label
+      || typeof start !== "number" || typeof end !== "number" || !Number.isInteger(start) || !Number.isInteger(end)
+      || start < 0 || end <= start || end > body.length || body.slice(start, end) !== label) throw invalid();
+    mentions.push({ stageId, label, start, end });
+    represented.add(stageId);
+  }
+  mentions.sort((left, right) => left.start - right.start);
+  if (represented.size !== labels.size || mentions.some((mention, index) => index > 0 && mention.start < mentions[index - 1]!.end)) throw invalid();
+  return mentions;
 }
 
 function text(value: unknown, label: string, min: number, max: number): string {
