@@ -2345,6 +2345,25 @@ export class DeskStore {
         template.archive_agent_on_stage_deliver, template.archive_workspace_on_workflow_complete, template.reuse_stage_agent, timestamp, taskId);
   }
 
+  // Caller holds the IMMEDIATE transaction and has already accepted the tail plan.
+  // Retained rows stay; only positions after the current stage are archived and replaced.
+  replaceUnstartedTail(input: {
+    taskId: string;
+    currentPosition: number;
+    tail: WorkflowStageRow[];
+    previousAgentStages: Map<string, string>;
+    humanPrompt: { stageId: string; prompt: string } | null;
+    unlockStages: { linkId: string; templateStageId: string }[];
+    timestamp: string;
+  }): void {
+    if (input.humanPrompt) this.updateActiveStagePrompt(input.taskId, input.humanPrompt.stageId, input.humanPrompt.prompt, input.timestamp);
+    this.db.prepare("UPDATE task_stages SET archived_at = ? WHERE task_id = ? AND archived_at IS NULL AND position > ?")
+      .run(input.timestamp, input.taskId, input.currentPosition);
+    const ids = this.insertTaskStageSnapshot(input.taskId, input.tail, input.timestamp, input.timestamp, new Map(), input.previousAgentStages);
+    const updateLink = this.db.prepare("UPDATE task_links SET unlock_stage_id = ? WHERE id = ? AND source_task_id = ?");
+    for (const { linkId, templateStageId } of input.unlockStages) updateLink.run(ids.get(templateStageId), linkId, input.taskId);
+  }
+
   listStageRuns(taskId: string): StageRunRow[] {
     return this.db.prepare("SELECT * FROM stage_runs WHERE task_id = ? ORDER BY started_at ASC, rowid ASC").all(taskId) as StageRunRow[];
   }

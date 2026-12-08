@@ -529,6 +529,47 @@ describe("template migration ui", () => {
     await until(() => expect(dialog()).toBeNull());
   });
 
+  it("previews kept rows for the tail scope and confirms with that token", async () => {
+    const calls = stub((call) => {
+      if (call.path.endsWith("/template-migration/preview")) {
+        const tail = call.body?.scope === "tail";
+        return preview({
+          scope: tail ? "tail" : "full",
+          planToken: tail ? "tail-token" : "plan_1",
+          ...(tail ? {
+            stageDiff: [{
+              action: "unchanged" as const,
+              previous: { id: "stg_1", position: 0, name: "开发", kind: "agent" as const, status: "active" as const },
+              next: { id: "stg_1", position: 0, name: "开发", kind: "agent" as const },
+              configurationChanged: false, otherConfigurationChanged: false, promptDiff: null, resultStatus: null, kept: true,
+            }, {
+              action: "added" as const, previous: null,
+              next: { id: "stg_x", position: 1, name: "推送", kind: "agent" as const },
+              configurationChanged: false, otherConfigurationChanged: false, promptDiff: null, resultStatus: "pending" as const,
+            }],
+            nextStage: { id: "stg_x", position: 1, name: "推送", kind: "agent" as const },
+          } : {}),
+        });
+      }
+      if (call.path === "/api/tasks/tsk_1/template-migration") return { task: body().task, stages: body().stages };
+      return body();
+    });
+    await render(mount(), createElement(TaskDetail, detailProps()));
+    await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
+    await click("迁移模板版本");
+    await until(() => expect(dialog()?.querySelector("select")).toBeTruthy());
+    const select = dialog()!.querySelector("select")!;
+    expect([...select.options].map((option) => option.value)).toEqual(["full", "prompts_only", "tail"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual(["全量迁移（节点、配置与策略）", "仅迁移阶段提示词", "仅替换后续未开始阶段"]);
+    await act(async () => { select.value = "tail"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await until(() => expect(dialog()?.textContent).toContain("保留，不改"));
+    expect(dialog()?.textContent).toContain("保留已交付阶段和当前阶段及其运行");
+    expect(dialog()?.textContent).toContain("推送");
+    await click("确认迁移");
+    await until(() => expect(migrateCalls(calls).some((call) => call.body?.scope === "tail")).toBe(true));
+    expect(migrateCalls(calls).at(-1)?.body).toEqual({ planToken: "tail-token", scope: "tail" });
+  });
+
   it("renders archived stage history below the active pipeline", async () => {
     const archived: TaskStageDto = {
       ...body().stages[0]!,

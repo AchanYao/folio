@@ -14,6 +14,8 @@ In the migration preview, expand **Stage prompt changed** on a matched stage to 
 
 **Full migration** (the default) updates stages, settings, and policies and still requires a safe stopping point. **Stage prompts only** updates prompts on matching stages of the same type, even if a run is open. It preserves stage order, settings, policies, and unlock links and does not send anything to the current session. Updated prompts take effect on future stage execution or re-entry. API callers must confirm with the same scope as the preview. A one-click or MCP batch migration does not dispatch, interrupt, or message a running session.
 
+**Pending stages after the current one** is only for a single task. It keeps every delivered stage, the current stage, and that stage's run, and replaces only the stages after the current one that have not started. The run may still be open. A human-only current stage can receive an updated prompt in place; a running Agent or delay stage keeps its stored prompt. Template policies and other settings on kept stages stay as they are. The task must already have a current stage, the delivered prefix and the current stage must still line up with the template, and every later stage must still be pending. This scope is not included in one-click or MCP default migration. Confirm with the same scope as the preview.
+
 - [Send-back limits and guidance](#send-back)
 - [Paseo auto-archive](#auto-archive)
 - [Reusing a stage Agent](#reuse-stage-agent)

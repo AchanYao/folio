@@ -118,9 +118,13 @@ export function TemplateMigration({
       >
         <div className="migration-scope">
           <label htmlFor={scopeId}>{t("migrationScope")}</label>
-          <select id={scopeId} value={scope} disabled={op.pending} onChange={(event) => void load(event.target.value === "prompts_only" ? "prompts_only" : "full")}>
+          <select id={scopeId} value={scope} disabled={op.pending} onChange={(event) => {
+            const value = event.target.value;
+            void load(value === "prompts_only" || value === "tail" ? value : "full");
+          }}>
             <option value="full">{t("migrationScopeFull")}</option>
             <option value="prompts_only">{t("migrationScopePrompts")}</option>
+            <option value="tail">{t("migrationScopeTail")}</option>
           </select>
         </div>
         {!promptsOnly && preview?.nextStage ? <p className="note migration-next"><strong>{t("migrationNext")}</strong>{preview.nextStage.name} · {stageKindLabel(preview.nextStage.kind, language)}</p> : null}
@@ -146,6 +150,7 @@ export function TemplateMigration({
                 <p>{t("migrationScopePromptsHint")}</p>
                 {warnings.length > 0 ? <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null}
               </div> : null}
+              {scope === "tail" ? <div className="note"><p>{t("migrationScopeTailHint")}</p></div> : null}
               <section aria-label={t("migrationStageChanges")}>
                 <h4>{t("migrationStageChanges")} <small className="tiny">{preview.stageDiff.length}</small></h4>
                 {preview.stageDiff.length === 0 ? <p className="tiny">{t("migrationNoStageChanges")}</p> : (
@@ -158,6 +163,7 @@ export function TemplateMigration({
                           <span className="break"><small>{t("migrationNewStage")}</small>{row.next ? `${row.next.position + 1}. ${row.next.name} · ${stageKindLabel(row.next.kind, language)}` : "—"}</span>
                         </div>
                         {promptsOnly ? <PromptScopeRowNote row={row} /> : <div className="chips"><span className="chip">{t(ACTION_LABEL[row.action])}</span>
+                          {row.kept ? <span className="chip">{t("migrationKept")}</span> : null}
                           {row.otherConfigurationChanged ? <span className="tiny">{t("migrationConfigUpdated")}</span> : null}
                           {row.resultStatus && preview.canMigrate ? <span className="tiny">{t(RESULT_LABEL[row.resultStatus])}</span> : null}
                         </div>}

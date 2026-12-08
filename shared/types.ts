@@ -472,7 +472,7 @@ export type StageRunDto = {
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
 
-export const MIGRATION_SCOPES = ["full", "prompts_only"] as const;
+export const MIGRATION_SCOPES = ["full", "prompts_only", "tail"] as const;
 export type MigrationScope = typeof MIGRATION_SCOPES[number];
 
 export type TaskTemplateMigrationPreview = {
@@ -491,6 +491,8 @@ export type TaskTemplateMigrationPreview = {
     promptDiff: { before: string; after: string } | null;
     promptSkipReason?: "added" | "removed" | "kind_changed";
     resultStatus: "delivered" | "pending" | "archived_history" | null;
+    /** Tail scope: this row stays, including its id and run. */
+    kept?: boolean;
   }[];
   nextStage: MigrationStage | null;
   policyDiff: {
