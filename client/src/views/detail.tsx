@@ -1,10 +1,10 @@
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
-import { useLanguage, useTranslator } from "@/lib/language";
+import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { ResourceError, notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
-import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
@@ -44,6 +44,7 @@ type DetailPayload = {
   paseoPermissionPending?: boolean;
   closePreview?: ClosePreview;
   closedUpstreams?: { taskId: string; title: string }[];
+  stageStopReason: StageStopReasonDto | null;
 };
 
 type Tab = "activity" | "files" | "links" | "props";
@@ -77,11 +78,46 @@ const OPEN_RUN: Record<string, true> = {
   awaiting_delivery: true,
 };
 
+const STOP_LABEL: Record<StageStopReasonDto["kind"], MessageKey> = {
+  permission: "stopPermission",
+  execution_error: "stopExecutionError",
+  runtime_collected: "stopRuntimeCollected",
+  turn_finished: "stopTurnFinished",
+  unrecorded: "stopUnrecorded",
+};
+
 type RejectDraft = { taskId: string; stageId: string; expectedRunId: string | null; expectedUnreconciled: boolean; reason: string };
 
 function isAutoClosingFinalAgent(task: TaskDto, current: TaskStageDto | null, last: TaskStageDto | undefined) {
   return current?.id === last?.id && current?.kind === "agent" && current.autoAdvance && current.status !== "delivered"
     && task.status !== "closed" && task.status !== "done" && task.workflowState !== "closed" && task.workflowState !== "completed";
+}
+
+function StopReasonBlock({ reason, t }: { reason: StageStopReasonDto; t: Translator }) {
+  const assistant = reason.kind === "execution_error" ? reason.message
+    : reason.kind === "turn_finished" || reason.kind === "runtime_collected" ? reason.text : null;
+  return (
+    <div className="stop-reason" data-kind={reason.kind}>
+      <strong className="chip" data-stop-label>{t(STOP_LABEL[reason.kind])}</strong>
+      {reason.kind === "execution_error" && reason.collected ? <p>{t("stopCollectedNote")}</p> : null}
+      {reason.kind === "execution_error" && reason.text ? <Quoted text={reason.text} label={t("stopErrorHeading")} /> : null}
+      {reason.kind === "permission" && reason.text ? <Quoted text={reason.text} label={t("stopPermissionHeading")} /> : null}
+      {reason.kind === "permission" && !reason.text ? <p>{t("stopPermissionMissing")}</p> : null}
+      {assistant ? <Quoted text={assistant} label={t("stopAssistantHeading")} /> : null}
+      {(reason.kind === "turn_finished" || reason.kind === "runtime_collected") && !reason.text ? <p>{t("stopMessageMissing")}</p> : null}
+      {reason.kind === "unrecorded" ? <p>{t("stopReasonMissing")}</p> : null}
+    </div>
+  );
+}
+
+function Quoted({ label, text }: { label: string; text: string }) {
+  const id = useId();
+  return (
+    <div className="raw-diagnostic">
+      <span id={id}>{label}</span>
+      <pre className="break" tabIndex={0} role="region" aria-labelledby={id}>{text}</pre>
+    </div>
+  );
 }
 
 export function TaskDetail({
@@ -332,9 +368,14 @@ export function TaskDetail({
     : canAdvance ? (task.workflowState === "waiting_timer" ? "skipWaitAdvance" : "approveAdvance") : null;
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
+  const stop = data.stageStopReason;
+  const permissionPending = stop?.kind === "permission";
   const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected,
-    finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
+    permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
+  const rawOwnedByStop = stop?.kind === "execution_error" && action.rawRunId != null && action.rawRunId === run?.id;
+  const mcpOffCopy = primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack");
+  const showMcpOff = mcpInjected === false && Boolean(stop) && !mcpDisabled && action.detail !== mcpOffCopy;
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
   const items = data.acceptanceChecklist ?? parseAcceptanceChecklist(task.acceptanceCriteria).map((item) => ({
@@ -368,7 +409,7 @@ export function TaskDetail({
           <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
             <div className="decision-status">
               {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
-              <h3 className="chip" data-kind={task.workflowState}>{action.label}</h3>
+              <h3 className="chip" data-kind={permissionPending ? "blocked" : task.workflowState}>{action.label}</h3>
             </div>
             {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
             {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
@@ -376,6 +417,8 @@ export function TaskDetail({
                 ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
                 : action.detail}
             </p>}
+            {showMcpOff ? <p>{mcpOffCopy}</p> : null}
+            {stop ? <StopReasonBlock reason={stop} t={t} /> : null}
             {timeoutActive && run && current && (
               <div className="timeout-warning" role="alert">
                 <strong>{t("stageTimeoutTitle")}</strong>
@@ -467,7 +510,7 @@ export function TaskDetail({
             </fieldset>}
             {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
               disabled={workflow.pending || closeOperation.pending} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
-            {action.raw && <div className="raw-diagnostic">
+            {action.raw && !rawOwnedByStop && <div className="raw-diagnostic">
               <span id={diagnosticLabel}>{t("detailRawError")}</span>
               <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
             </div>}

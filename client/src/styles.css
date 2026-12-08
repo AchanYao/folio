@@ -1206,6 +1206,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .waiting-dependencies button { font-weight:600; text-align:left; overflow-wrap:anywhere; max-width:100%; }
 .raw-diagnostic { min-width:0; margin-top:4px; padding-top:8px; border-top:1px solid hsl(var(--border)); }
 .raw-diagnostic pre { margin:4px 0 0; max-height:5.25em; overflow:auto; font:12px/1.5 var(--mono); }
+.stop-reason { display:grid; gap:4px; min-width:0; }
+.stop-reason .raw-diagnostic pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:9em; }
 .inbox-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 12px; margin-bottom:8px; }
 .inbox-head h2 { margin:0; }
 #overview-inbox .row-link { grid-template-columns:minmax(0, 1fr); overflow-wrap:anywhere; gap:4px; }

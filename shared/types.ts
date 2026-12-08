@@ -434,6 +434,20 @@ export type TaskStageDto = {
 
 export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
 
+export const STAGE_STOP_KINDS = ["permission", "execution_error", "runtime_collected", "turn_finished", "unrecorded"] as const;
+export type StageStopKind = (typeof STAGE_STOP_KINDS)[number];
+
+/** Why the current agent stage stopped before delivery. Null when it is not in a stop state. */
+export type StageStopReasonDto = {
+  kind: StageStopKind;
+  /** Recorded permission, error, or assistant text. Null when that text was not stored. */
+  text: string | null;
+  /** Assistant text shown beside an execution error. */
+  message: string | null;
+  /** An execution error whose process was later collected, or a collection stop. */
+  collected: boolean;
+};
+
 export type StageRunDto = {
   id: string;
   taskId: string;

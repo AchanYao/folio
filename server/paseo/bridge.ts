@@ -1127,6 +1127,7 @@ export class PaseoBridge {
       lastError: clean(agent.lastError),
       pendingPermissions: agent.pendingPermissions.map((item) => ({
         ...item,
+        name: redactSensitiveText(item.name, known),
         title: clean(item.title),
         description: clean(item.description),
       })),

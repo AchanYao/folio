@@ -41,7 +41,7 @@ function errorReason(raw: string): MessageKey | null {
 
 type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, language, t }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, permissionPending = false, language, t }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -54,6 +54,8 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   mcpInjected: boolean | null;
   language: Language;
   t: Translator;
+  /** Same-endpoint pending permission while the workflow has not yet flipped to blocked. */
+  permissionPending?: boolean;
 }): Decision {
   const state = task.workflowState;
   const action = (label: MessageKey, detail: MessageKey, next?: string): Decision => ({ label: t(label), detail: t(detail), next });
@@ -120,13 +122,14 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     label: t("timedWait"), detail: run?.wakeAt ? t("resumeAtTime", formatWhen(run.wakeAt, language, "absolute")) : t("timedWaitsArePartOf"),
     next: primary === "skipWaitAdvance" ? t("detailSkipWaiting", t(primary)) : choose,
   };
+  if (permissionPending) return action("blocked", "checkTheCurrentTurnAnd", choose);
   if ((state === "awaiting_delivery" || (finalAgent && state === "waiting_human")) && run?.error?.trim()) return {
     ...action("needsManualAction", errorReason(run.error) ?? "detailUnknownExecution"),
     next: [finalAgent && t("finalAgentWillNotAdvance"), !finalAgent?.mcpDisabled && t("detailResumeExecution"), choose].filter(Boolean).join(" "),
     raw: run.error, rawRunId: run.id,
   };
   if (state === "awaiting_delivery" || (run?.kind === "agent" && run.status === "waiting_human")) {
-    const stoppedWithoutMcp = state === "awaiting_delivery" && !finalAgent && mcpInjected === false;
+    const stoppedWithoutMcp = !finalAgent && mcpInjected === false;
     if (finalAgent?.mcpDisabled) return action("awaitingDelivery", "finalAgentStoppedWithoutDelivery", choose);
     if (stoppedWithoutMcp) {
       return {
@@ -137,7 +140,6 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     }
     return action("awaitingDelivery", "awaitingDeliveryHelp", choose);
   }
-  if (finalAgent && task.status === "blocked") return action("blocked", "checkTheCurrentTurnAnd", choose);
   switch (state) {
     case "idle": return action("notStarted", "startTheFirstStageWhen");
     case "waiting_dependencies": return action("waitingOnDependencies193", finalAgent ? "finalAgentWaitingOnDependencies" : "theWorkflowResumesWhenThe");

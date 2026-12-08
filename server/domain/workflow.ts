@@ -2701,7 +2701,7 @@ export class WorkflowEngine {
         if (switching) {
           this.consumeAgentError(run, errorText ?? "");
           this.rememberBaseline(run, errorText ?? "");
-          if (run.status !== "running") this.resumeRun(run, false);
+          if (run.status !== "running") this.resumeRun(run, false, true);
           await this.switchModel(run, ticket, errorText ?? "429", safeLast, {
             reason: observedError ?? "429", lastMessage: result.lastMessage || null,
           }, result.turnId ?? null);
@@ -3578,7 +3578,7 @@ export class WorkflowEngine {
         : reported ?? (current ? snapshot : null);
   }
 
-  private resumeRun(run: StageRunRow, follow = true): void {
+  private resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false): void {
     if (run.auto_reject_parked === 1) return;
     const now = this.stamp();
     const task = this.store.getTask(run.task_id);
@@ -3592,7 +3592,9 @@ export class WorkflowEngine {
       // A late first binding can still be in `starting` until a live check.
       // A replacement already has a running origin, recorded before its respawn.
       const firstActivation = freshRun.status === "starting" && !parseHistory(freshRun.fallback_history_json).some(({ mode }) => mode === "respawn");
+      const clearLastMessage = !keepParkedMessage && (freshRun.status === "awaiting_delivery" || freshRun.status === "waiting_human");
       this.store.updateStageRun(freshRun.id, { status: "running", error: null, paseo_runtime_collected: 0,
+        ...(clearLastMessage ? { last_message: null } : {}),
         ...(firstActivation ? { started_at: now } : {}), updated_at: now });
       this.store.updateTask(freshTask.id, {
         workflow_state: "running",

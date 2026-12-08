@@ -9,6 +9,8 @@ import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
 import { dispatchTask } from "./domain/dispatch.js";
+import { readStageStopReason } from "./domain/stage-stop.js";
+import { redactSensitiveText } from "./redact.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
@@ -748,15 +750,19 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const archivedStages = store.listArchivedTaskStages(id);
   const runs = store.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
+  const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const artifacts = store.listArtifacts(id);
   const attachments = store.listAttachments(id);
   const evidencePack = buildEvidencePack(store, id, {
     deliveries: runs.filter((run) => run.status === "delivered" && run.delivery_summary?.trim()).length,
     artifacts: artifacts.length, attachments: attachments.length,
   });
+  const secrets = opts.secrets.allValues();
+  const redact = (value: string | null) => value == null ? value : redactSensitiveText(value, secrets);
   return {
     task: presentTask(task),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
+    stageStopReason: readStageStopReason(store, task, currentStage, currentRun, opts.secrets.allValues()),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
@@ -765,13 +771,19 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,
     artifacts: artifacts.map(presentArtifact),
-    activity: store.listActivity(id).map(presentActivity),
+    activity: store.listActivity(id).map((row) => {
+      const activity = presentActivity(row);
+      return { ...activity, body: redactSensitiveText(activity.body, secrets) };
+    }),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map(presentTaskStage),
-    runs: runs.map((row) => ({ ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id })),
+    runs: runs.map((row) => {
+      const run = { ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id };
+      return { ...run, error: redact(run.error), lastMessage: redact(run.lastMessage) };
+    }),
     comments: store.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
