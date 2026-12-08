@@ -869,7 +869,7 @@ function CreateDialog({
   const [error, setError] = useState<DisplayText | null>(null);
   const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
   const [templateId, setTemplateId] = useState("");
-  const [startNow, setStartNow] = useState(false);
+  const [startNow, setStartNow] = useState(true);
   const startHintId = useId();
   const [createdTask, setCreatedTask] = useState<Pick<TaskDto, "id" | "templateId"> | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -916,11 +916,17 @@ function CreateDialog({
     const first = projects[0]?.id ?? "";
     setProjectChoice(first);
     setTemplateId("");
-    setStartNow(false);
+    setStartNow(true);
     setCreatedTask(null);
     setError(null);
     setSubmitting(false);
   }, [kind, projects]);
+
+  const chosen = projects.find((item) => item.id === projectChoice);
+  const templateList = templates ?? [];
+  const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
+  const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
+  const willStartNow = startNow && canStartNow;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -970,7 +976,7 @@ function CreateDialog({
         }),
       });
       if (created.task.id) onTaskSaved();
-      if (startNow && (templateId || chosen?.defaultTemplateId)) {
+      if (willStartNow) {
         try {
           await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: startBody });
         } catch (err) {
@@ -988,10 +994,6 @@ function CreateDialog({
     }
   }
 
-  const chosen = projects.find((item) => item.id === projectChoice);
-  const templateList = templates ?? [];
-  const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
-  const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <form className="form-grid" onSubmit={submit}>
@@ -1053,9 +1055,9 @@ function CreateDialog({
                 {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={startNow && canStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
+            <label className="tiny"><input type="checkbox" checked={willStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
-            {!startNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
+            {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("description")}><textarea name="description" /></Field>
             <details className="stage-advanced">

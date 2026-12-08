@@ -237,12 +237,20 @@ describe("creating a task with a template preference", () => {
     expect([...select.options].find((option) => option.value === "")?.textContent).toContain("跟随项目默认（当前：Template B）");
     const start = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(start.disabled).toBe(false);
+    expect(start.checked).toBe(true);
+    expect(dialog().textContent).not.toContain("不立即启动时，将在真正启动时按最新模板绑定流程。");
     const resetPreference = scenario === "retry with project default";
     if (resetPreference) await act(async () => {
       select.value = "tpl_a";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    if (scenario !== "deferred") await click(() => start);
+    if (scenario === "deferred") {
+      await click(() => start);
+      expect(start.checked).toBe(false);
+      expect(dialog().textContent).toContain("不立即启动时，将在真正启动时按最新模板绑定流程。");
+    } else {
+      expect(start.checked).toBe(true);
+    }
     await act(async () => {
       dialog().querySelector<HTMLInputElement>("input[name='title']")!.value = "待启动新任务";
     });
@@ -264,5 +272,240 @@ describe("creating a task with a template preference", () => {
     expect(requests.filter((item) => item.method === "PATCH")).toEqual(resetPreference
       ? [{ method: "PATCH", url: "/api/tasks/tsk_new", body: { templateId: null } }] : []);
     expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1);
+  });
+});
+
+describe("default immediate start when creating a task", () => {
+  const deferredHelp = "不立即启动时，将在真正启动时按最新模板绑定流程。";
+  const deferredHelpEn = "If you don't start now, the workflow binds to the latest template when it starts.";
+
+  async function boot(options: {
+    projects: ProjectDto[];
+    templates: WorkflowTemplateDto[];
+    language?: "zh-CN" | "en";
+    failFirstStart?: boolean;
+  }) {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, options.language ?? "zh-CN");
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    let started = false;
+    let startAttempts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      requests.push({ url, method, body });
+      if (url === "/api/meta") return Response.json({ demo: false });
+      if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+      if (url === "/api/inbox") return Response.json({ items: [] });
+      if (url === "/api/connections") return Response.json({ connections: [] });
+      if (url === "/api/projects") return Response.json({ projects: options.projects });
+      if (url === "/api/templates") return Response.json({ templates: options.templates });
+      if (url === "/api/tasks" && method === "POST") {
+        return Response.json({ task: task({
+          id: "tsk_new", title: body.title, projectId: body.projectId, templateId: body.templateId,
+          description: body.description ?? "", acceptanceCriteria: body.acceptanceCriteria ?? "", nextAction: body.nextAction ?? "",
+        }) }, { status: 201 });
+      }
+      if (url === "/api/tasks/tsk_new" && method === "PATCH") {
+        return Response.json({ task: task({ id: "tsk_new", templateId: body.templateId }) });
+      }
+      if (url === "/api/tasks/tsk_new/start" && method === "POST") {
+        startAttempts += 1;
+        if (options.failFirstStart && startAttempts === 1) {
+          return Response.json({ error: { code: "no_template", message: "没有可用流程模板" } }, { status: 400 });
+        }
+        started = true;
+        const bound = body?.templateId ?? options.projects.find((item) => item.defaultTemplateId)?.defaultTemplateId ?? null;
+        return Response.json({ task: task({ id: "tsk_new", templateId: bound, workflowState: "waiting_human" }) });
+      }
+      if (url === "/api/tasks/tsk_new") {
+        return Response.json(payload(task({
+          id: "tsk_new", title: "待启动新任务", workflowState: started ? "waiting_human" : "idle",
+          templateId: started ? "tpl_b" : null,
+        })));
+      }
+      if (url.startsWith("/api/tasks")) return Response.json({ tasks: [] });
+      return Response.json({ [url.split(/[/?]/)[2]]: [] });
+    }));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(App)));
+    const posts = () => requests.filter((item) => item.method === "POST").map((item) => item.url);
+    return { requests, posts };
+  }
+
+  function dialog() {
+    return document.querySelector<HTMLElement>("[role='dialog']");
+  }
+
+  function checkbox() {
+    return dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  }
+
+  function selectWith(value: string) {
+    return [...dialog()!.querySelectorAll<HTMLSelectElement>("form select")]
+      .find((node) => [...node.options].some((option) => option.value === value))!;
+  }
+
+  async function choose(value: string) {
+    const select = selectWith(value);
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(select.value).toBe(value);
+  }
+
+  async function openTaskDialog(label: string) {
+    await until(() => expect(button(label)?.disabled).toBe(false));
+    await click(() => button(label));
+    await until(() => expect(dialog()).not.toBeNull());
+  }
+
+  async function save(label = "待启动新任务") {
+    await act(async () => {
+      dialog()!.querySelector<HTMLInputElement>("input[name='title']")!.value = label;
+    });
+    await click(() => dialog()!.querySelector("button[type='submit']"));
+  }
+
+  async function expectOpened(started: boolean) {
+    await until(() => expect(document.querySelector(".detail h2")?.textContent).toContain("待启动新任务"));
+    expect(location.pathname).toBe("/tasks/tsk_new");
+    if (started) expect(document.querySelector(".start-workflow")).toBeNull();
+    else expect(document.querySelector(".start-workflow")).not.toBeNull();
+  }
+
+  const withDefault = [project("pro_def", "With default", "tpl_b")];
+  const bare = [project("pro_none", "Bare", null)];
+  const both = [project("pro_none", "Bare", null), project("pro_def", "With default", "tpl_b")];
+  const templates = [template("tpl_a", "Template A"), template("tpl_b", "Template B")];
+
+  it.each(["新建任务", "创建第一张任务"])("starts from %s when the project default can start, without touching the checkbox", async (label) => {
+    const { requests, posts } = await boot({ projects: withDefault, templates });
+    await openTaskDialog(label);
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(selectWith("tpl_b").value).toBe("");
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+    await save();
+    await expectOpened(true);
+    expect(posts()).toEqual(["/api/tasks", "/api/tasks/tsk_new/start"]);
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      projectId: "pro_def", templateId: null, title: "待启动新任务",
+    });
+    expect(requests.find((item) => item.url === "/api/tasks/tsk_new/start")?.body).toEqual({});
+  });
+
+  it("checks the box when a template is chosen on a project with no default, then starts", async () => {
+    const { requests, posts } = await boot({ projects: bare, templates });
+    await openTaskDialog("新建任务");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("tpl_a");
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+    await save();
+    await expectOpened(true);
+    expect(posts()).toEqual(["/api/tasks", "/api/tasks/tsk_new/start"]);
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({ templateId: "tpl_a" });
+    expect(requests.find((item) => item.url === "/api/tasks/tsk_new/start")?.body).toEqual({ templateId: "tpl_a" });
+  });
+
+  it("keeps a cleared checkbox cleared across template and project changes until the dialog opens again", async () => {
+    await boot({ projects: [project("pro_def", "With default", "tpl_b"), project("pro_none", "Bare", null)], templates });
+    await openTaskDialog("新建任务");
+    expect(checkbox().checked).toBe(true);
+    await click(() => checkbox());
+    expect(checkbox().checked).toBe(false);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("tpl_a");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("pro_none");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("pro_def");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await click(() => checkbox());
+    expect(checkbox().checked).toBe(true);
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dialog()).toBeNull();
+    await openTaskDialog("新建任务");
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+  });
+
+  it("follows project and template changes while the checkbox is still opted in, and saves a backlog when nothing can start", async () => {
+    const { requests, posts } = await boot({ projects: both, templates });
+    await openTaskDialog("新建任务");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("pro_def");
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+    await choose("pro_none");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await choose("tpl_a");
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(dialog()!.textContent).not.toContain(deferredHelp);
+    await choose("");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelp);
+    await save();
+    await expectOpened(false);
+    expect(posts()).toEqual(["/api/tasks"]);
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      projectId: "pro_none", templateId: null,
+    });
+    expect(requests.some((item) => item.url.endsWith("/start"))).toBe(false);
+  });
+
+  it.each(["重试启动流程", "打开任务"] as const)("keeps the one created task when start fails, then handles %s", async (recovery) => {
+    const { requests, posts } = await boot({ projects: withDefault, templates, failFirstStart: true });
+    await openTaskDialog("新建任务");
+    expect(checkbox().checked).toBe(true);
+    await save();
+    await until(() => expect(button("重试启动流程")).toBeTruthy());
+    expect(dialog()!.textContent).toContain("任务已建立，但没有启动流程");
+    expect(button("打开任务")).toBeTruthy();
+    expect(posts()).toEqual(["/api/tasks", "/api/tasks/tsk_new/start"]);
+    expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1);
+    await click(() => button(recovery));
+    await expectOpened(recovery === "重试启动流程");
+    expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1);
+    expect(requests.filter((item) => item.url === "/api/tasks/tsk_new/start")).toHaveLength(recovery === "重试启动流程" ? 2 : 1);
+  });
+
+  it("uses the English checkbox and deferred explanation, checked only when start is possible", async () => {
+    await boot({
+      projects: [project("pro_def", "With default", "tpl_b"), project("pro_none", "Bare", null)],
+      templates,
+      language: "en",
+    });
+    await openTaskDialog("New task");
+    expect(checkbox().checked).toBe(true);
+    expect(checkbox().disabled).toBe(false);
+    expect(checkbox().closest("label")?.textContent).toContain("Start workflow after creating");
+    expect(dialog()!.textContent).not.toContain(deferredHelpEn);
+    await choose("pro_none");
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(true);
+    expect(dialog()!.textContent).toContain(deferredHelpEn);
   });
 });

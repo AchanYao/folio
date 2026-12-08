@@ -197,7 +197,10 @@ it.each(["guide", "topbar"])("continues after the first project from the %s, and
   await act(async () => reload.resolve());
   await mount();
   await click(taskAction, guide());
-  expect(dialog().querySelector('input[type="checkbox"]')).toHaveProperty("checked", false);
+  const created = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(created.checked).toBe(false);
+  expect(created.disabled).toBe(true);
+  expect(dialog().textContent).toContain("不立即启动时，将在真正启动时按最新模板绑定流程。");
   await save("title", title);
   expect(desk.writes()).toEqual(["/api/projects", "/api/tasks"]);
   expect(desk.tasks[0]).toMatchObject({ title, projectId: "pro_new", workflowState: "idle" });
@@ -249,8 +252,11 @@ it.each([
   if (templateId) await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', templateId);
   const checkbox = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(checkbox.disabled).toBe(!templateId);
-  expect(checkbox.checked).toBe(false);
-  if (start) await act(async () => checkbox.click());
+  expect(checkbox.checked).toBe(Boolean(templateId));
+  if (templateId && !start) {
+    await act(async () => checkbox.click());
+    expect(checkbox.checked).toBe(false);
+  }
   const criteria = "Scan both pages; verify the second stamp.";
   const advanced = advancedControl(form);
   expect(advanced, "advanced settings").toBeDefined();
@@ -272,7 +278,9 @@ it.each(["打开任务", "重试启动流程"])("finishes onboarding on save aft
   await mount();
   await click("新建任务", document.querySelector(".topbar"));
   await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', "tpl_a");
-  await act(async () => dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  const checkbox = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(checkbox.checked).toBe(true);
+  expect(checkbox.disabled).toBe(false);
   await save("title", title);
   expect(desk.writes()).toEqual(["/api/tasks", "/api/tasks/tsk_new/start"]);
   expect(dialog().textContent).toContain("任务已建立，但没有启动流程");
