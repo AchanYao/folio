@@ -8,7 +8,6 @@ export default tseslint.config(
       "node_modules/**",
       "data/**",
       "coverage/**",
-      "server/plugin/install-marker.generated.ts",
     ],
   },
   js.configs.recommended,

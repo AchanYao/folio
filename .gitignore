@@ -12,5 +12,3 @@ data/**
 coverage
 HANDOFF.md
 .codegraph/
-.paseo-plugin-install.json
-server/plugin/install-marker.generated.ts
