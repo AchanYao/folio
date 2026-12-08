@@ -24,6 +24,7 @@ import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, W
 import type { AttachmentRow } from "./db.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
+import { startWorktreeFromBody } from "./project-fields.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
 import { readBoundedBody, readJsonObject } from "./http-body.js";
@@ -375,7 +376,10 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const actor = human(c);
     const task = requireTask(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
-    await opts.engine.startWorkflow(task.id, { kind: "human", name: actor.name }, { templateId: optionalTaskTemplateId(body.templateId) });
+    await opts.engine.startWorkflow(task.id, { kind: "human", name: actor.name }, {
+      templateId: optionalTaskTemplateId(body.templateId),
+      worktree: startWorktreeFromBody(body),
+    });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
   });
 

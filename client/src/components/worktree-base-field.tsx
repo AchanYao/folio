@@ -10,11 +10,15 @@ export function WorktreeBaseField({
   cwd,
   value,
   onChange,
+  emptyLabel,
+  disabled: disabledProp = false,
 }: {
   connectionId: string;
   cwd: string;
   value: string;
   onChange: (value: string) => void;
+  emptyLabel?: string;
+  disabled?: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -48,13 +52,13 @@ export function WorktreeBaseField({
     });
   }, [connectionId, cwd]);
 
-  const disabled = !connectionId || cwd.trim() === "" || !listed;
+  const disabled = disabledProp || !connectionId || cwd.trim() === "" || !listed;
   const absent = value !== "" && !branches.includes(value);
   const missing = listed && absent;
   return (
     <Field label={t("worktreeBaseBranch")} hint={missing ? t("branchNotFoundInThe") : undefined}>
-      <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value="">{t("notSpecifiedUsePaseoDefault")}</option>
+      <select aria-label={t("worktreeBaseBranch")} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{emptyLabel ?? t("notSpecifiedUsePaseoDefault")}</option>
         {absent ? <option value={value}>{missing ? t("missingBranchOption", branchLabel(value, t)) : branchLabel(value, t)}</option> : null}
         {branches.map((branch, index) => <option key={`${branch}:${index}`} value={branch}>{branchLabel(branch, t)}</option>)}
       </select>

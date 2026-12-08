@@ -64,6 +64,8 @@ function payload(snoozed = false): Detail {
     rejectLimitPrompt: "",
     autoRejectCount: 0,
     autoRejectSourceStageId: null,
+    worktreeEnabled: null,
+    worktreeBase: null,
   };
   const stage: TaskStageDto = {
     id: "stg_1",

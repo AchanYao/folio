@@ -25,7 +25,7 @@ const now = "2026-12-01T01:00:00.000Z";
 const counts = { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 } satisfies Record<TaskStatus, number>;
 const project: ProjectDto = {
   id: "prj_follow", name: "跟进项目", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
-  maxConcurrency: 0, worktreeBase: null, createdAt: now, updatedAt: now, counts,
+  maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, createdAt: now, updatedAt: now, counts,
 };
 const schedule: ScheduleDetailDto = {
   id: "sch_morning", connectionId: "con_host", connectionName: "早报机", name: "早报", prompt: "汇总今天的变更",

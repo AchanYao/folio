@@ -255,7 +255,7 @@ function detailBody() {
     createdAt, updatedAt: createdAt, templateId: null, currentStageId: null, currentRunId: null, workflowState: "idle",
     closedAt: null, closedBy: null, closeReason: null, externalRef: null, externalUrl: "", externalSourceId: null,
     archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,
-    maxRejects: 3, rejectLimitPrompt: "", autoRejectCount: 0, autoRejectSourceStageId: null,
+    maxRejects: 3, rejectLimitPrompt: "", autoRejectCount: 0, autoRejectSourceStageId: null, worktreeEnabled: null, worktreeBase: null,
   };
   const stage: TaskStageDto[] = [];
   const run: StageRunDto[] = [];

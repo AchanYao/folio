@@ -243,7 +243,7 @@ function payload(): {
     acceptanceCriteria: "", createdAt, updatedAt: createdAt, templateId: "tpl_1", currentStageId: "stg_1", currentRunId: "run_1",
     workflowState: "awaiting_delivery", closedAt: null, closedBy: null, closeReason: null, externalRef: null, externalUrl: "",
     externalSourceId: null, archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,
-    maxRejects: 3, rejectLimitPrompt: "", autoRejectCount: 0, autoRejectSourceStageId: null,
+    maxRejects: 3, rejectLimitPrompt: "", autoRejectCount: 0, autoRejectSourceStageId: null, worktreeEnabled: null, worktreeBase: null,
   };
   const stage: TaskStageDto = {
     id: "stg_1", taskId: task.id, sourceStageId: null, position: 0, name: "开发", kind: "agent", promptTemplate: "",

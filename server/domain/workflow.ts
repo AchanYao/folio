@@ -17,6 +17,7 @@ import { redactSensitiveText } from "../redact.js";
 import type { CreateAgentOptions, CreatedAgent, WaitReceipt } from "../paseo/official.js";
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
+import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
@@ -61,8 +62,9 @@ type WorkspacePlacement =
   | { mode: "unverified"; error: string; unreachable: boolean }
   | { mode: "fail"; error: string; workspaceInvalid?: true };
 
-function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string) {
-  if (placement.mode !== "reuse") return { workspace_creation_nonce: nonce, cwd };
+function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string, recordCreation = true) {
+  if (placement.mode !== "reuse" && recordCreation) return { workspace_creation_nonce: nonce, cwd };
+  if (placement.mode !== "reuse") return { workspace_creation_nonce: null, cwd };
   const retainsOrigin = run.workspace_created_by_folio === 1 && run.paseo_workspace_id === placement.workspaceId
     && run.connection_id === placement.connectionId && (run.paseo_endpoint_generation ?? 0) === placement.endpointGeneration;
   return { workspace_creation_nonce: null, workspace_creation_cwd: retainsOrigin ? workspaceOriginCwd(run) : null };
@@ -373,7 +375,19 @@ export class WorkflowEngine {
     return this.now().toISOString();
   }
 
-  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean }): Promise<void> {
+  private freezeWorktree(task: TaskRow, worktree: StartWorktree | undefined): void {
+    const project = this.store.getProject(task.project_id);
+    const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
+    const enabled = !specified
+      ? (task.worktree_enabled !== null ? task.worktree_enabled : (project?.worktree_enabled ?? 1))
+      : worktree.enabled == null
+        ? (project?.worktree_enabled ?? 1)
+        : worktree.enabled;
+    const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
+    this.store.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: this.stamp() });
+  }
+
+  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree }): Promise<void> {
     if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
       throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
     }
@@ -395,6 +409,7 @@ export class WorkflowEngine {
       if (task.workflow_state !== "idle") {
         throw new HttpError(409, "workflow_busy", "流程已经启动。", undefined, "The workflow has already started.");
       }
+      this.freezeWorktree(task, options?.worktree);
       if (!hasSnapshot) {
         const templateId = override || task.template_id || this.store.getProject(task.project_id)?.default_template_id;
         if (!templateId) {
@@ -2116,7 +2131,7 @@ export class WorkflowEngine {
         frozenPrompt = this.store.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.store.updateStageRun(current.id, {
           spawn_nonce: nonce,
-          ...workspaceSpawnFields(current, placement, nonce, cwd),
+          ...workspaceSpawnFields(current, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.getProject(task.project_id))),
           ...(placement.mode === "reuse" && connectionId !== current.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -2215,7 +2230,7 @@ export class WorkflowEngine {
       const promptTemplate = this.store.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
       this.store.updateStageRun(fresh.id, {
         spawn_nonce: nonce,
-        ...workspaceSpawnFields(fresh, placement, nonce, cwd),
+        ...workspaceSpawnFields(fresh, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.getProject(task.project_id))),
         connection_id: connectionId,
         paseo_endpoint_generation: endpointGeneration,
         updated_at: this.stamp(),
@@ -2865,7 +2880,7 @@ export class WorkflowEngine {
           // The old workspace stays. The detail link hides while this run is starting
           // without an agent, and a failed replacement still has a worktree to reuse.
           spawn_nonce: nonce,
-          ...workspaceSpawnFields(this.store.getStageRun(run.id) ?? run, placement, nonce, cwd),
+          ...workspaceSpawnFields(this.store.getStageRun(run.id) ?? run, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.getProject(task.project_id))),
           ...(placement.mode === "reuse" && connectionId !== run.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -3108,6 +3123,7 @@ export class WorkflowEngine {
 
   private async resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null> {
     const project = this.store.getProject(task.project_id);
+    if (!effectiveWorktreeEnabled(task, project)) return { mode: "local" };
     const stages = this.store.listTaskStages(task.id);
     const roles = isolationRoles(stages.map((item) => ({
       position: item.position,
@@ -3200,6 +3216,8 @@ export class WorkflowEngine {
     const task = this.requireTask(run.task_id);
     const normalizedTitle = task.title.replace(/\r\n|[\r\n\u2028\u2029]/g, " ").trim();
     const project = this.store.getProject(task.project_id);
+    const enabled = effectiveWorktreeEnabled(task, project);
+    const base = effectiveWorktreeBase(task, project);
     const inject = this.injectsFolioMcp(connectionId);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
     // An unattended mode already runs every tool without prompts. Some providers (omp) reject
@@ -3243,8 +3261,8 @@ export class WorkflowEngine {
       ...(inject && !unattended ? { toolPolicy: { preapproved: tools.map((tool) => ({ kind: "mcp" as const, server: "folio", tool })) } } : {}),
       ...(placement.mode === "reuse"
         ? { workspaceId: placement.workspaceId }
-        : placement.mode === "branch-off" || (placement.mode === "local" && stage.isolate_workspace === 1)
-          ? { worktree: branchOffWorktree(branch, project?.worktree_base) }
+        : enabled && (placement.mode === "branch-off" || (placement.mode === "local" && stage.isolate_workspace === 1))
+          ? { worktree: branchOffWorktree(branch, base) }
           : {}),
     };
   }

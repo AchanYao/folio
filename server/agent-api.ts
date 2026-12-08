@@ -432,7 +432,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/start", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
-    return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"), body.templateId)) });
+    return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"), body)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {

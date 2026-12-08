@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
+import { TaskWorktreeFields, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
@@ -876,6 +877,9 @@ function CreateDialog({
   const [projectConnection, setProjectConnection] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
   const [worktreeBase, setWorktreeBase] = useState("");
+  const [worktreeEnabled, setWorktreeEnabled] = useState(true);
+  const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>("follow");
+  const [taskWorktreeBase, setTaskWorktreeBase] = useState("");
   const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const opened = useRef<string | null>(null);
@@ -883,6 +887,7 @@ function CreateDialog({
   useEffect(() => {
     if (kind !== "project") return;
     setWorktreeBase("");
+    setWorktreeEnabled(true);
   }, [kind]);
 
   useEffect(() => {
@@ -922,6 +927,12 @@ function CreateDialog({
     setSubmitting(false);
   }, [kind, projects]);
 
+  useEffect(() => {
+    if (kind !== "task") return;
+    setWorktreeMode("follow");
+    setTaskWorktreeBase("");
+  }, [kind, projectChoice]);
+
   const chosen = projects.find((item) => item.id === projectChoice);
   const templateList = templates ?? [];
   const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
@@ -947,13 +958,15 @@ function CreateDialog({
             defaultConnectionId: connection || null,
             defaultCwd: form.get("defaultCwd") ?? "",
             worktreeBase: worktreeBase || null,
+            worktreeEnabled,
             maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
           }),
         });
         onCreated({ project });
         return;
       }
-      const startBody = JSON.stringify(templateId ? { templateId } : {});
+      const worktree = taskWorktreePayload(worktreeMode, taskWorktreeBase);
+      const startBody = JSON.stringify({ ...(templateId ? { templateId } : {}), ...worktree });
       if (createdTask) {
         const path = `/api/tasks/${createdTask.id}`;
         if (!templateId && createdTask.templateId) {
@@ -973,6 +986,7 @@ function CreateDialog({
           description: form.get("description"),
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
+          ...worktree,
         }),
       });
       if (created.task.id) onTaskSaved();
@@ -1033,6 +1047,7 @@ function CreateDialog({
               <input name="defaultCwd" value={defaultCwd} onChange={(event) => setDefaultCwd(event.target.value)} />
             </Field>
             {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
+            <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => setWorktreeEnabled(event.target.checked)} />{t("worktreeEnabledLabel")}</label>
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
             <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
           </>
@@ -1055,6 +1070,15 @@ function CreateDialog({
                 {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
+            <TaskWorktreeFields
+              project={chosen}
+              templates={templateList}
+              templateId={templateId}
+              mode={worktreeMode}
+              base={taskWorktreeBase}
+              onMode={setWorktreeMode}
+              onBase={setTaskWorktreeBase}
+            />
             <label className="tiny"><input type="checkbox" checked={willStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}

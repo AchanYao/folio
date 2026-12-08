@@ -21,6 +21,7 @@ import { Pipeline } from "./detail/pipeline";
 import { PropertiesPanel } from "./detail/properties";
 import { detailStatus } from "./detail/status";
 import { ShareLinks } from "./detail/share-links";
+import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
 
 type DetailPayload = {
   task: TaskDto;
@@ -339,6 +340,7 @@ export function TaskDetail({
   const stages = data.stages;
   const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
   const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
+  const project = projects.find((item) => item.id === task.projectId);
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
   const last = stages.at(-1);
   const run = data.runs.find((item) => item.id === task.currentRunId) ?? null;
@@ -486,6 +488,8 @@ export function TaskDetail({
                 templates={templates}
                 templatesReady={templateResource ? templateResource.loaded && !templateResource.error : true}
                 projectDefaultTemplateId={projectDefaultTemplateId}
+                project={project}
+                stages={stages}
                 primary={primary}
                 stageId={stageId}
                 approval={approval}
@@ -613,6 +617,8 @@ function WorkflowBar({
   templates,
   templatesReady,
   projectDefaultTemplateId,
+  project,
+  stages,
   primary,
   stageId,
   approval,
@@ -640,6 +646,8 @@ function WorkflowBar({
   templates: WorkflowTemplateDto[];
   templatesReady: boolean;
   projectDefaultTemplateId: string | null;
+  project: ProjectDto | undefined;
+  stages: TaskStageDto[];
   primary: MessageKey | null;
   stageId: string | null;
   approval: Extract<AcceptanceAction, { kind: "approve_final_stage" }> | null;
@@ -666,6 +674,8 @@ function WorkflowBar({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualSummary, setManualSummary] = useState("");
   const [templateChoice, setTemplateChoice] = useState<string | null>(null);
+  const [worktreeMode, setWorktreeMode] = useState(taskWorktreeMode(task.worktreeEnabled));
+  const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
   const interventionId = useId();
   const manualRef = useRef<HTMLButtonElement>(null);
   const rejectRef = useRef<HTMLButtonElement>(null);
@@ -683,7 +693,24 @@ function WorkflowBar({
   const chosenCandidate = candidateIndex !== null && candidateChoices[candidateIndex] ? candidateIndex : null;
   const draftOpen = Boolean(rejectDraft);
   const draftRunId = rejectDraft?.expectedRunId;
+  const worktreeBody = taskWorktreePayload(worktreeMode, worktreeBase);
+  const worktreeFields = (
+    <TaskWorktreeFields
+      project={project}
+      templates={templates}
+      templateId={unbound ? selectedTemplateId : task.templateId ?? ""}
+      stages={unbound ? undefined : stages}
+      mode={worktreeMode}
+      base={worktreeBase}
+      onMode={setWorktreeMode}
+      onBase={setWorktreeBase}
+    />
+  );
   useEffect(() => { setCandidateIndex(null); }, [draftOpen, draftRunId]);
+  useEffect(() => {
+    setWorktreeMode(taskWorktreeMode(task.worktreeEnabled));
+    setWorktreeBase(task.worktreeBase ?? "");
+  }, [task.id, task.worktreeEnabled, task.worktreeBase]);
   useEffect(() => {
     // The timeout banner can open the shared send-back draft directly.
     if (rejectDraft) setInterventionOpen(true);
@@ -702,11 +729,15 @@ function WorkflowBar({
           </Field>
           <div className="detail-actions">
             <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
-              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId })}>{t("startWorkflow")}</Button>
+              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId, ...worktreeBody })}>{t("startWorkflow")}</Button>
           </div>
+          {worktreeFields}
         </div>
       ) : state === "idle" && stageCount > 0 ? (
-        <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, {})}>{t("startWorkflow")}</Button>
+        <div className="form-grid start-workflow">
+          {worktreeFields}
+          <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, worktreeBody)}>{t("startWorkflow")}</Button>
+        </div>
       ) : null}
       {paseoUnreachable ? (
         <div className="detail-actions unavailable-actions" role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>

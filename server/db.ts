@@ -37,6 +37,7 @@ export type ProjectRow = {
   default_cwd: string;
   max_concurrency: number;
   worktree_base: string | null;
+  worktree_enabled: number;
   created_at: string;
   updated_at: string;
 };
@@ -75,6 +76,8 @@ export type TaskRow = {
   reject_limit_prompt: string;
   auto_reject_count: number;
   auto_reject_source_stage_id: string | null;
+  worktree_enabled: number | null;
+  worktree_base: string | null;
   pending_stage_rejection_json?: string | null;
   project_name?: string;
 };
@@ -475,6 +478,7 @@ type ProjectInsert = {
   default_cwd?: string;
   max_concurrency?: number;
   worktree_base?: string | null;
+  worktree_enabled?: number;
 };
 
 type TaskInsert = {
@@ -504,6 +508,8 @@ type TaskInsert = {
   external_url?: string;
   external_source_id?: string | null;
   external_namespace?: string | null;
+  worktree_enabled?: number | null;
+  worktree_base?: string | null;
 };
 
 const STAGE_COLUMNS = {
@@ -651,6 +657,7 @@ export class DeskStore {
         default_cwd TEXT NOT NULL DEFAULT '',
         max_concurrency INTEGER NOT NULL DEFAULT 0,
         worktree_base TEXT,
+        worktree_enabled INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -683,6 +690,8 @@ export class DeskStore {
         external_ref TEXT,
         external_url TEXT NOT NULL DEFAULT '',
         external_source_id TEXT,
+        worktree_enabled INTEGER,
+        worktree_base TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -1091,6 +1100,7 @@ export class DeskStore {
     this.ensureColumn("projects", "default_cwd", "default_cwd TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "max_concurrency", "max_concurrency INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("projects", "worktree_base", "worktree_base TEXT");
+    this.ensureColumn("projects", "worktree_enabled", "worktree_enabled INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("tasks", "template_id", "template_id TEXT");
     this.ensureColumn("tasks", "current_stage_id", "current_stage_id TEXT");
     this.ensureColumn("tasks", "workflow_state", "workflow_state TEXT NOT NULL DEFAULT 'idle'");
@@ -1254,6 +1264,23 @@ export class DeskStore {
             AND status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
         )
     `);
+    this.ensureTaskWorktreeColumns();
+  }
+
+  private ensureTaskWorktreeColumns(): void {
+    const columns = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
+    const hadEnabled = columns.some((column) => column.name === "worktree_enabled");
+    this.ensureColumn("tasks", "worktree_enabled", "worktree_enabled INTEGER");
+    this.ensureColumn("tasks", "worktree_base", "worktree_base TEXT");
+    if (hadEnabled) return;
+    this.db.exec(`
+      UPDATE tasks SET worktree_enabled = 1
+      WHERE workflow_state != 'idle'
+         OR EXISTS (
+           SELECT 1 FROM task_stages
+           WHERE task_stages.task_id = tasks.id AND task_stages.archived_at IS NULL
+         )
+    `);
   }
 
   private convergeOpenStageRuns(): void {
@@ -1381,10 +1408,10 @@ export class DeskStore {
 
   insertProject(row: ProjectInsert): void {
     this.db
-      .prepare(
-        `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
+     .prepare(
+       `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, worktree_enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     )
       .run(
         row.id,
         row.name,
@@ -1394,6 +1421,7 @@ export class DeskStore {
         row.default_cwd ?? "",
         row.max_concurrency ?? 0,
         row.worktree_base ?? null,
+        row.worktree_enabled ?? 1,
         row.created_at,
         row.updated_at,
       );
@@ -1410,14 +1438,15 @@ export class DeskStore {
       default_cwd?: string;
       max_concurrency?: number;
       worktree_base?: string | null;
+      worktree_enabled?: number;
     },
   ): void {
     const current = this.getProject(id);
     if (!current) return;
     this.db
-      .prepare(
-        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, updated_at = ? WHERE id = ?`,
-      )
+     .prepare(
+       `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, updated_at = ? WHERE id = ?`,
+     )
       .run(
         patch.name,
         patch.summary,
@@ -1426,6 +1455,7 @@ export class DeskStore {
         patch.default_cwd === undefined ? current.default_cwd : patch.default_cwd,
         patch.max_concurrency === undefined ? current.max_concurrency : patch.max_concurrency,
         patch.worktree_base === undefined ? current.worktree_base : patch.worktree_base,
+        patch.worktree_enabled === undefined ? current.worktree_enabled : patch.worktree_enabled,
         patch.updated_at,
         id,
       );
@@ -1509,8 +1539,9 @@ export class DeskStore {
           id, project_id, title, description, status, owner_type, owner_name, owner_agent_key,
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
-          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
+          worktree_enabled, worktree_base
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1539,6 +1570,8 @@ export class DeskStore {
         row.archive_workspace_on_workflow_complete ?? 0,
         row.reuse_stage_agent ?? 0,
         row.status === "done" ? row.completed_at ?? null : null,
+        row.worktree_enabled ?? null,
+        row.worktree_base ?? null,
       );
   }
 
@@ -1588,7 +1621,8 @@ export class DeskStore {
          owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, current_stage_id = ?,
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
-         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?, updated_at = ? WHERE id = ?`,
+         completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?,
+         worktree_enabled = ?, worktree_base = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -1617,6 +1651,8 @@ export class DeskStore {
         next.closed_by,
         next.close_reason,
         waitingToEnter ? pendingRejection ?? null : null,
+        next.worktree_enabled ?? null,
+        next.worktree_base ?? null,
         next.updated_at,
         id,
       );

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FolioLanguage, TaskTemplateMigrationPreview, MigrationScope, MigrationStage } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
+import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
 import { STAGE_CONFIG_COLUMNS, type ConnectionRow, type DeskStore, type ProjectRow, type StageRunRow, type TaskRow, type TaskStageRow, type WorkflowStageRow, type WorkflowTemplateRow } from "../db.js";
 import { HttpError } from "../errors.js";
@@ -236,7 +237,7 @@ function planMigration(store: DeskStore, taskId: string, scope: MigrationScope, 
         }
       }
     }
-    if (delivered.size === deliveredStages.length) {
+    if (delivered.size === deliveredStages.length && effectiveWorktreeEnabled(task, project)) {
       const roles = isolationRoles(next.map((stage) => ({ position: stage.position, kind: stage.kind,
         isolateWorkspace: stage.isolate_workspace === 1, groupKey: stageWorkspaceGroup(stage, project) })));
       for (const [position, role] of roles) {
@@ -552,6 +553,7 @@ function planTail(store: DeskStore, input: {
 
   // Compare isolation on the snapshot migration will leave behind, not on the template alone.
   // Retained rows keep their old settings, so a template-only isolation change must not silently retarget a worktree.
+  if (effectiveWorktreeEnabled(task, project)) {
   const compositeRoles = isolationRoles([
     ...previous.filter((stage) => stage.position <= c).map((stage) => ({
       position: stage.position, kind: stage.kind, isolateWorkspace: stage.isolate_workspace === 1,
@@ -594,6 +596,7 @@ function planTail(store: DeskStore, input: {
       `待执行阶段「${stage.name}」需要复用已交付阶段「${owner.name}」的 worktree，但${reason["zh-CN"]}。`,
       `The pending stage “${stage.name}” needs the worktree from the delivered stage “${owner.name}”, but ${reason.en}.`,
     ));
+  }
   }
   if (blockingReasons.length) return finish(null, stageDiff, newTail[0] ? displayStage(newTail[0]) : null, hasChanges, affectedUnlockLinks);
 

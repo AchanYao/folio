@@ -28,7 +28,7 @@ import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
-import { parseWorktreeBase } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, taskWorktreeColumns } from "./project-fields.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
 
@@ -180,6 +180,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
       max_concurrency: concurrencyOf(body.maxConcurrency),
       worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
+      worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
       created_at: now,
       updated_at: now,
     };
@@ -196,6 +197,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const defaultConnectionId = body.defaultConnectionId === undefined ? undefined : projectRef(opts.store, body.defaultConnectionId, "connection");
     const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
     const worktreeBase = parseWorktreeBase(body.worktreeBase);
+    const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
     const current = opts.store.getProject(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "项目不存在。");
     const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
@@ -208,6 +210,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
       max_concurrency: maxConcurrency,
       worktree_base: worktreeBase,
+      worktree_enabled: worktreeEnabled,
       updated_at: now,
     });
     const saved = opts.store.getProject(current.id);
@@ -283,10 +286,12 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       max_rejects: 3,
       reject_limit_prompt: "",
       auto_reject_source_stage_id: null,
+      worktree_enabled: null,
+      worktree_base: null,
       created_at: now,
       updated_at: now,
     };
-    opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId) }));
+    opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId), ...taskWorktreeColumns(body) }));
     record(opts.store, row.id, actor, "created", "建立了任务。");
     opts.store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
     return c.json({ task: presentTask(opts.store.getTask(row.id)!) }, 201);
@@ -322,6 +327,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     opts.store.transaction(() => {
       const current = requireTask(opts.store, id);
       const templatePatch = taskTemplatePreferencePatch(opts.store, current, body);
+      assertWorktreePreferenceEditable(current, opts.store.taskHasStages(current.id), body);
       assertTaskNotClosed(current);
       if (body.status !== undefined) parseStatus(body.status, "patch");
       previousProject = current.project_id;
@@ -338,6 +344,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       }
       opts.store.updateTask(current.id, {
         ...templatePatch,
+        ...taskWorktreeColumns(body),
         ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
         ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
         ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),

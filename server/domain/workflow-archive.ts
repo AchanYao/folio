@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { isolationGroupKey } from "@shared/workspace-isolation.js";
+import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, StageRunRow } from "../db.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
@@ -155,8 +156,9 @@ export class WorkflowArchive {
       const generation = this.onlineGeneration(delivered);
       const fresh = this.store.getStageRun(delivered.id) ?? delivered;
       const project = this.store.getProject(task.project_id);
+      const enabled = effectiveWorktreeEnabled(task, project);
       const group = stage && isolationGroupKey(stage.connection_id ?? project?.default_connection_id ?? null, stage.cwd || project?.default_cwd || null);
-      const laterReuse = stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
+      const laterReuse = enabled && stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
         later.position > stage.position && later.kind === "agent" && group === isolationGroupKey(later.connection_id ?? project?.default_connection_id ?? null, later.cwd || project?.default_cwd || null));
       if (!fresh.paseo_workspace_id && (laterReuse || archiveWorkspaces)) {
         const bound = await this.resolveWorkspace(fresh, connectionId, () => Boolean(this.taskForArchive(scope)));

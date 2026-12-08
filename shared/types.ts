@@ -213,6 +213,8 @@ export type TaskDto = {
   rejectLimitPrompt: string;
   autoRejectCount: number;
   autoRejectSourceStageId: string | null;
+  worktreeEnabled: boolean | null;
+  worktreeBase: string | null;
   currentStageName?: string | null;
   currentStageKind?: StageKind | null;
   currentStagePosition?: number | null;
@@ -356,6 +358,7 @@ export type ProjectDto = {
   defaultCwd: string;
   maxConcurrency: number;
   worktreeBase: string | null;
+  worktreeEnabled: boolean;
   createdAt: string;
   updatedAt: string;
   counts: Record<TaskStatus, number>;

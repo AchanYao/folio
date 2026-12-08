@@ -334,8 +334,10 @@ function ProjectEditor({
   const [connectionId, setConnectionId] = useState(project?.defaultConnectionId ?? "");
   const [defaultCwd, setDefaultCwd] = useState(project?.defaultCwd ?? "");
   const [worktreeBase, setWorktreeBase] = useState(project?.worktreeBase ?? "");
+  const [worktreeEnabled, setWorktreeEnabled] = useState(project?.worktreeEnabled !== false);
   const op = usePending();
   const worktreeBaseTouched = useRef(false);
+  const worktreeEnabledTouched = useRef(false);
   const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const keepCwd = useRef(true);
@@ -346,9 +348,11 @@ function ProjectEditor({
     setConnectionId(project?.defaultConnectionId ?? "");
     setDefaultCwd(project?.defaultCwd ?? "");
     setWorktreeBase(project?.worktreeBase ?? "");
+    setWorktreeEnabled(project?.worktreeEnabled !== false);
     worktreeBaseTouched.current = false;
+    worktreeEnabledTouched.current = false;
     keepCwd.current = true;
-  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase]);
+  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled]);
   useEffect(() => {
     const requested = connectionId;
     const ticket = catalogSeq.current + 1;
@@ -387,6 +391,7 @@ function ProjectEditor({
           defaultConnectionId: connectionId || null,
           defaultCwd: form.get("defaultCwd"),
           ...worktreeBasePatch(worktreeBaseTouched.current, worktreeBase),
+          ...(worktreeEnabledTouched.current ? { worktreeEnabled } : {}),
           maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
         }),
       });
@@ -445,6 +450,10 @@ function ProjectEditor({
             <input name="defaultCwd" value={defaultCwd} placeholder={t("optionalEachStageCanOverride")} onChange={(event) => setDefaultCwd(event.target.value)} />
           </Field>
           {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
+          <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => {
+            worktreeEnabledTouched.current = true;
+            setWorktreeEnabled(event.target.checked);
+          }} />{t("worktreeEnabledLabel")}</label>
           <WorktreeBaseField connectionId={connectionId} cwd={defaultCwd} value={worktreeBase} onChange={(value) => {
             worktreeBaseTouched.current = true;
             setWorktreeBase(value);

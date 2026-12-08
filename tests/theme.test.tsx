@@ -18,7 +18,7 @@ const task: TaskDto = {
   completedAt: null, closedAt: null, closedBy: null, closeReason: null, templateId: null,
   archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,
   currentStageId: null, currentRunId: null, workflowState: "idle", externalRef: null, externalUrl: "",
-  externalSourceId: null, autoRejectCount: 0, maxRejects: 3, rejectLimitPrompt: "", autoRejectSourceStageId: null,
+  externalSourceId: null, autoRejectCount: 0, maxRejects: 3, rejectLimitPrompt: "", autoRejectSourceStageId: null, worktreeEnabled: null, worktreeBase: null,
   currentStageName: null, currentStagePosition: null, stageCount: 0, linkCount: 0,
 };
 let root: Root | undefined;

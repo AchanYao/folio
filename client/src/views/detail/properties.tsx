@@ -1,7 +1,7 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   TASK_STATUSES,
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { dispatchLabel, taskStatusLabel, errorText } from "@/lib/labels";
+import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 
 export function PropertiesPanel({
   task,
@@ -48,10 +49,17 @@ export function PropertiesPanel({
   const [editing, setEditing] = useState(false);
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
   const [templateEdit, setTemplateEdit] = useState<string | null>(null);
+  const [projectEdit, setProjectEdit] = useState(task.projectId);
+  const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>(taskWorktreeMode(task.worktreeEnabled));
+  const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
+  const worktreeModeTouched = useRef(false);
+  const worktreeBaseTouched = useRef(false);
   const closed = task.status === "closed" || task.workflowState === "closed";
   const locked = stages.length > 0 && (task.status === "done" || task.workflowState === "completed");
   const unboundEditable = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
   const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
+  const editedProject = projects.find((item) => item.id === projectEdit);
+  const worktreeProject = projects.find((item) => item.id === task.projectId);
   const defaultTemplate = templates.find((item) => item.id === projectDefaultTemplateId);
   const knownTemplate = templateEdit ?? task.templateId ?? "";
   const preferenceLabel = task.templateId
@@ -73,6 +81,8 @@ export function PropertiesPanel({
     };
     if (!locked && statusEdit && statusEdit !== task.status) body.status = statusEdit;
     if (unboundEditable && templateEdit !== null) body.templateId = templateEdit || null;
+    if (unboundEditable && worktreeModeTouched.current) body.worktreeEnabled = taskWorktreePayload(worktreeMode, worktreeBase).worktreeEnabled;
+    if (unboundEditable && worktreeBaseTouched.current) body.worktreeBase = taskWorktreePayload(worktreeMode, worktreeBase).worktreeBase;
     if (!op.begin()) return;
     setError(null);
     try {
@@ -104,7 +114,7 @@ export function PropertiesPanel({
         <Field label={t("title")}><input name="title" defaultValue={task.title} /></Field>
         <div className="split">
           <Field label={t("project")}>
-            <select name="projectId" defaultValue={task.projectId}>
+            <select name="projectId" value={projectEdit} onChange={(event) => setProjectEdit(event.target.value)}>
               {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </Field>
@@ -131,12 +141,38 @@ export function PropertiesPanel({
             {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
           </select>
         </Field> : null}
+        {unboundEditable ? (
+          <TaskWorktreeFields
+            project={editedProject}
+            templates={templates}
+            templateId={knownTemplate}
+            mode={worktreeMode}
+            base={worktreeBase}
+            onMode={(next) => { worktreeModeTouched.current = true; setWorktreeMode(next); }}
+            onBase={(next) => { worktreeBaseTouched.current = true; setWorktreeBase(next); }}
+          />
+        ) : null}
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setTemplateEdit(null); setError(null); }}>{t("cancel")}</Button></div>
-      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => { setStatusEdit(null); setTemplateEdit(null); setEditing(true); }}>{t("editProperties")}</Button>}</div>
-        <dl className="read-values">{[[t("project"), task.projectName], [t("status"), taskStatusLabel(task.status, language)], ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : [])].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
+      </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => {
+        setStatusEdit(null);
+        setTemplateEdit(null);
+        setProjectEdit(task.projectId);
+        setWorktreeMode(taskWorktreeMode(task.worktreeEnabled));
+        setWorktreeBase(task.worktreeBase ?? "");
+        worktreeModeTouched.current = false;
+        worktreeBaseTouched.current = false;
+        setEditing(true);
+      }}>{t("editProperties")}</Button>}</div>
+        <dl className="read-values">{[
+          [t("project"), task.projectName],
+          [t("status"), taskStatusLabel(task.status, language)],
+          ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : []),
+          [t("worktreeMode"), task.worktreeEnabled === true ? t("worktreeOn") : task.worktreeEnabled === false ? t("worktreeOff") : t("followProjectWorktree", worktreeProject?.worktreeEnabled === false ? t("worktreeOff") : t("worktreeOn"))],
+          [t("worktreeBaseBranch"), task.worktreeBase || (worktreeProject?.worktreeBase ? t("followProjectBase", worktreeProject.worktreeBase) : t("followProjectPaseoDefault"))],
+        ].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value || "—"}</dd></div>)}</dl>
         {closed && <p className="tiny">{t("closedTaskLocked")}</p>}
         <div><h3>{t("nextStep")}</h3><p className="break">{task.nextAction || t("notProvided")}</p></div>
       </div>}

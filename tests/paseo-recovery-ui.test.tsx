@@ -634,6 +634,8 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     rejectLimitPrompt: "",
     autoRejectCount: 0,
     autoRejectSourceStageId: null,
+    worktreeEnabled: null,
+    worktreeBase: null,
   };
   const stage: TaskStageDto = {
     id: "stg_1",

@@ -259,7 +259,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args);
-  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args.templateId)) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
   }
@@ -446,7 +446,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
   get_inbox: schema("读取收件箱。仅 admin。", {}),
   list_projects: schema("列出项目。仅 admin。", {}),
-  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), maxConcurrency: field("number", "并发上限") }, ["name"]),
+  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), maxConcurrency: field("number", "并发上限") }, ["name"]),
   update_project: schema("更新项目。仅 admin。id 与 projectId 至少填一个，运行时校验。", {
     id: field("string", "项目 id"),
     projectId: field("string", "项目 id，与 id 同义"),
@@ -456,6 +456,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultConnectionId: field("string", "默认连接，空字符串表示清除"),
     defaultCwd: field("string", "默认工作目录"),
     worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不改；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
+    worktreeEnabled: field("boolean", "是否默认启用 worktree。省略表示不改。关闭不清空已保存的基线"),
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),
@@ -485,6 +486,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     acceptanceCriteria: field("string", "验收标准，0 到 4000 字"),
     nextAction: field("string", "下一步，0 到 500 字"),
     autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
+    worktreeEnabled: field(["boolean", "null"], "任务 worktree 开关。省略或 null 跟随项目；true 强制启用；false 强制不启用。启动后锁定"),
+    worktreeBase: field(["string", "null"], "任务 worktree 基线。省略或 null 跟随项目当前基线；1 到 200 字符原样保存，不校验 ref"),
   }, ["projectId", "title"]),
   update_task: schema("更新任务。仅 admin。", {
     taskId: field("string", "任务 id"),
@@ -497,9 +500,14 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     reviewerName: field("string", "验收人"),
     nextAction: field("string", "下一步"),
     acceptanceCriteria: field("string", "验收标准"),
+    worktreeEnabled: field(["boolean", "null"], "仅未绑定且未启动的任务可改。null 跟随项目"),
+    worktreeBase: field(["string", "null"], "仅未绑定且未启动的任务可改。空字符串或 null 跟随项目当前基线"),
   }, ["taskId"]),
   start_workflow: schema("绑定并启动任务流程。仅 admin。", {
-    taskId: field("string", "任务 id"), templateId: field("string", "可覆盖未绑定任务的模板偏好与项目默认"),
+    taskId: field("string", "任务 id"),
+    templateId: field("string", "可覆盖未绑定任务的模板偏好与项目默认"),
+    worktreeEnabled: field(["boolean", "null"], "启动时覆盖任务偏好。省略沿用偏好或项目默认；null 清除覆盖并按项目当前开关固化"),
+    worktreeBase: field(["string", "null"], "启动时覆盖任务基线。省略保持原值；空字符串或 null 回到跟随项目当前基线"),
   }, ["taskId"]),
   close_task: schema("关闭不再需要做的任务，保留历史而不标记完成。若开启 Workspace 自动归档，关闭后按完成时相同规则异步归档合规的专属 Workspace，可能一并收起 Agent 与终端；结果见任务活动记录。仅 admin。", {
     taskId: field("string", "任务 id"), reason: field("string", "关闭原因，去首尾空白后 1–4000 字符"),

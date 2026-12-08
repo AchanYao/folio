@@ -77,6 +77,8 @@ export function presentTask(row: TaskRow): TaskDto {
     rejectLimitPrompt: row.reject_limit_prompt,
     autoRejectCount: row.auto_reject_count,
     autoRejectSourceStageId: null,
+    worktreeEnabled: row.worktree_enabled === null ? null : row.worktree_enabled === 1,
+    worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
   };
 }
 
@@ -144,6 +146,7 @@ export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
     defaultCwd: row.default_cwd,
     maxConcurrency: row.max_concurrency,
     worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
+    worktreeEnabled: row.worktree_enabled !== 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     counts,

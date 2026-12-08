@@ -56,6 +56,8 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "id" | "status">): TaskD
     maxRejects: 3,
     rejectLimitPrompt: "",
     autoRejectSourceStageId: null,
+    worktreeEnabled: null,
+    worktreeBase: null,
     currentStageName: null,
     currentStagePosition: null,
     stageCount: 0,

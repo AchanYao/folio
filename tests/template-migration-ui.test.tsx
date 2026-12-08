@@ -118,6 +118,8 @@ function body(): {
     rejectLimitPrompt: "",
     autoRejectCount: 1,
     autoRejectSourceStageId: null,
+    worktreeEnabled: null,
+    worktreeBase: null,
   };
   const stage: TaskStageDto = {
     id: "stg_1",

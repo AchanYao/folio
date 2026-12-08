@@ -9,7 +9,7 @@ import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
-import { parseWorktreeBase } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 
 export type AdminOptions = {
@@ -30,6 +30,7 @@ export function createProject(store: DeskStore, body: Record<string, unknown>) {
     default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
     max_concurrency: concurrencyOf(body.maxConcurrency),
     worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
+    worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
     created_at: now,
     updated_at: now,
   };
@@ -45,6 +46,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const defaultConnectionId = body.defaultConnectionId === undefined ? undefined : projectRef(store, body.defaultConnectionId, "connection");
   const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
   const worktreeBase = parseWorktreeBase(body.worktreeBase);
+  const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
   const current = store.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
   const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
@@ -57,6 +59,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
     default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
     max_concurrency: maxConcurrency,
     worktree_base: worktreeBase,
+    worktree_enabled: worktreeEnabled,
     updated_at: new Date().toISOString(),
   });
   const saved = store.getProject(current.id);
@@ -163,10 +166,12 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     max_rejects: 3,
     reject_limit_prompt: "",
     auto_reject_source_stage_id: null,
+    worktree_enabled: null,
+    worktree_base: null,
     created_at: now,
     updated_at: now,
   };
-  store.transaction(() => store.insertTask({ ...row, template_id: taskTemplatePreference(store, body.templateId) }));
+  store.transaction(() => store.insertTask({ ...row, template_id: taskTemplatePreference(store, body.templateId), ...taskWorktreeColumns(body) }));
   record(store, row.id, actor, "created", "建立了任务。");
   store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
   return store.getTask(row.id) ?? row;
@@ -179,7 +184,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
   try {
-    await startTask(opts, actor, task.id);
+    await startTask(opts, actor, task.id, body);
   } catch (error) {
     const latest = opts.store.getTask(task.id) ?? task;
     if (error instanceof HttpError && error.code === "no_template") return { task: latest, started: false };
@@ -201,6 +206,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
   const saved = store.transaction(() => {
     const current = requireTask(store, id);
     const templatePatch = taskTemplatePreferencePatch(store, current, body);
+    assertWorktreePreferenceEditable(current, store.taskHasStages(current.id), body);
     assertTaskNotClosed(current);
     if (body.status !== undefined) parseStatus(body.status);
     previousProjectId = current.project_id;
@@ -217,6 +223,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
     }
     store.updateTask(current.id, {
       ...templatePatch,
+      ...taskWorktreeColumns(body),
       ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
@@ -249,9 +256,12 @@ export async function deleteTask(opts: AdminOptions, id: string): Promise<void> 
   await opts.engine.drainWaitingSlots(projectId);
 }
 
-export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, templateId?: unknown): Promise<TaskRow> {
+export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown> = {}): Promise<TaskRow> {
   const task = requireTask(opts.store, taskId);
-  await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { templateId: optionalTaskTemplateId(templateId) });
+  await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, {
+    templateId: optionalTaskTemplateId(body.templateId),
+    worktree: startWorktreeFromBody(body),
+  });
   return opts.store.getTask(task.id) ?? task;
 }
 
