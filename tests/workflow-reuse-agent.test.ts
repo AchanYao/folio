@@ -53,7 +53,7 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   return { ...desk, request, connectionId, id, first, agentId, token, mcp, call, current, reject, remote, template, project };
 }
 
-it.each([true, false])("sends only the re-entry note, first read, and stage prompt on reuse (injection: %s)", async (inject) => {
+it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on the first read (injection: %s)", async (inject) => {
   const role = "角色 Brief：按原文执行。\n保留 <原文> & \"引号\"";
   const custom = "先读定稿。\nKeep this wording,  including spaces.";
   const f = await setup(true, [
@@ -98,19 +98,22 @@ it.each([true, false])("sends only the re-entry note, first read, and stage prom
   expect(f.session.creates).toHaveLength(2);
   expect(f.session.sends).toHaveLength(1);
   const text = f.session.sends[0]!.text;
-  expect(text).toBe(expectedReusePrompt("实现 Stage", 2, resumed.id, inject, role));
+  expect(text).toBe(expectedReusePrompt("实现 Stage", 2, resumed.id, inject, ""));
+  expect(text).not.toContain("Stage instructions:");
+  expect(text).not.toContain(role);
+  expect(text).not.toMatch(/unchanged/i);
   expect(text).not.toMatch(/说明 line 1|可验收 Criteria|Current stage:|<task-history|Attachments:|External artifacts:|Linked tasks:|Tools:|MCP folio|REJECT THRESHOLD|update_task|补测 <最新>|定稿通过|首轮 Done|historical comment|附件 Data|关联 Notes|产物 Build|参考 Peer/);
   expect(text).not.toContain(custom);
   expect(text).not.toContain(longDescription);
   expect(text).not.toContain(acceptance);
   expect(text).not.toContain("LONGDESC_TAIL");
   expect(text).not.toContain("LONGAC_TAIL");
-  expect(text).toContain(role);
   if (inject) {
     expect(text).toMatch(/omit stageRunId.*FOLIO_STAGE_RUN_ID/);
     expect(text).not.toContain(token!);
     expect(await f.call("get_task_context", { mode: "stage" }, token)).toMatchObject({
       task: { description: longDescription, acceptanceCriteria: acceptance },
+      currentStage: { promptTemplate: role },
       rejection: { reason },
     });
     await f.call("deliver_stage", { summary: "复用后交付" }, token);
@@ -120,6 +123,7 @@ it.each([true, false])("sends only the re-entry note, first read, and stage prom
     const context = await f.call("get_task_context", { taskId: id, mode: "stage" }, issued.secret);
     expect(context.rejection.reason).toBe(reason);
     expect(context.task).toMatchObject({ description: longDescription, acceptanceCriteria: acceptance });
+    expect(context.currentStage.promptTemplate).toBe(role);
     await f.engine.deliverStage(id, resumed.id, human, { summary: "复用后交付" });
   }
   expect(f.store.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");

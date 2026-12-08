@@ -287,6 +287,7 @@ export type StageRunRow = {
   rejection_json?: string | null;
   handoff_json?: string | null;
   reuse_dispatch_json?: string | null;
+  pending_stage_prompt?: string | null;
   reuse_baseline_json?: string | null;
   agent_token_id?: string | null;
   cwd: string | null;
@@ -586,6 +587,7 @@ const STAGE_COLUMNS = {
         rejection_json TEXT,
         handoff_json TEXT,
         reuse_dispatch_json TEXT,
+        pending_stage_prompt TEXT,
         reuse_baseline_json TEXT,
         agent_token_id TEXT,
         usage_json TEXT,
@@ -1175,7 +1177,49 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "paseo_session_failure", "paseo_session_failure TEXT");
     this.ensureColumn("stage_runs", "paseo_runtime_collected", "paseo_runtime_collected INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("stage_runs", "reuse_dispatch_json", "reuse_dispatch_json TEXT");
+    this.ensureColumn("stage_runs", "pending_stage_prompt", "pending_stage_prompt TEXT");
     this.ensureColumn("stage_runs", "reuse_baseline_json", "reuse_baseline_json TEXT");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS stage_prompt_confirmations (
+        id INTEGER PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT NOT NULL,
+        stage_run_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        endpoint_generation INTEGER NOT NULL,
+        agent_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_stage_prompt_confirmations_lookup
+        ON stage_prompt_confirmations(task_id, agent_id, id);
+    `);
+    const confirmationSql = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'stage_prompt_confirmations'").get() as { sql: string } | undefined;
+    if (confirmationSql && !/REFERENCES\s+tasks\s*\(/i.test(confirmationSql.sql)) {
+      this.db.exec(`
+        CREATE TABLE stage_prompt_confirmations_fk (
+          id INTEGER PRIMARY KEY,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          task_stage_id TEXT NOT NULL,
+          stage_run_id TEXT NOT NULL,
+          connection_id TEXT NOT NULL,
+          endpoint_generation INTEGER NOT NULL,
+          agent_id TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO stage_prompt_confirmations_fk(
+          id, task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, created_at
+        )
+        SELECT id, task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, created_at
+        FROM stage_prompt_confirmations
+        WHERE EXISTS (SELECT 1 FROM tasks WHERE tasks.id = stage_prompt_confirmations.task_id);
+        DROP TABLE stage_prompt_confirmations;
+        ALTER TABLE stage_prompt_confirmations_fk RENAME TO stage_prompt_confirmations;
+        CREATE INDEX IF NOT EXISTS idx_stage_prompt_confirmations_lookup
+          ON stage_prompt_confirmations(task_id, agent_id, id);
+      `);
+    }
     this.ensureColumn("stage_runs", "agent_token_id", "agent_token_id TEXT");
     this.ensureColumn("stage_runs", "usage_json", "usage_json TEXT");
     this.ensureColumn("stage_runs", "timeout_escalated_at", "timeout_escalated_at TEXT");
@@ -1648,6 +1692,7 @@ export class DeskStore {
   deleteTask(id: string): void {
     const tx = this.db.transaction(() => {
       this.enqueuePendingAttachmentDeletes(this.listAttachments(id));
+      this.db.prepare("DELETE FROM stage_prompt_confirmations WHERE task_id = ?").run(id);
       this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
     });
     tx();
@@ -2396,6 +2441,49 @@ export class DeskStore {
 
   latestBoundStageAgent(taskId: string, stageId: string): StageRunRow | null {
     return this.boundStageAgent(taskId, stageId)?.candidate ?? null;
+  }
+
+  setPendingStagePrompt(id: string, prompt: string): void {
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = ? WHERE id = ?").run(prompt, id);
+  }
+
+  clearPendingStagePrompt(id: string): void {
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL WHERE id = ?").run(id);
+  }
+
+  // Appends the frozen snapshot under the session that was actually sent.
+  // A later unbind or rebind of that run must not move or erase this record.
+  // A missing pending value confirms nothing, including an upgraded run.
+  confirmPendingStagePrompt(
+    id: string,
+    at: string,
+    session: { connectionId: string; endpointGeneration: number; agentId: string },
+  ): void {
+    const run = this.getStageRun(id);
+    if (!run || run.pending_stage_prompt == null || !session.agentId || !session.connectionId) return;
+    this.db.prepare(`INSERT INTO stage_prompt_confirmations(
+      task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      run.task_id, run.task_stage_id, run.id, session.connectionId, session.endpointGeneration,
+      session.agentId, run.pending_stage_prompt, at,
+    );
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL WHERE id = ?").run(id);
+  }
+
+  latestConfirmedStagePrompt(input: {
+    taskId: string;
+    stageIds: readonly string[];
+    connectionId: string;
+    endpointGeneration: number;
+    agentId: string;
+  }): string | null {
+    if (!input.stageIds.length || !input.agentId) return null;
+    const row = this.db.prepare(`SELECT prompt FROM stage_prompt_confirmations
+      WHERE task_id = ? AND task_stage_id IN (${input.stageIds.map(() => "?").join(", ")})
+        AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
+      ORDER BY id DESC LIMIT 1`)
+      .get(input.taskId, ...input.stageIds, input.connectionId, input.endpointGeneration, input.agentId) as { prompt: string } | undefined;
+    return row ? row.prompt : null;
   }
 
   private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {

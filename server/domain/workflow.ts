@@ -1957,6 +1957,13 @@ export class WorkflowEngine {
         ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
         updated_at: now,
       });
+      if (current.connection_id) {
+        this.store.confirmPendingStagePrompt(current.id, now, {
+          connectionId: current.connection_id,
+          endpointGeneration: binding.paseo_endpoint_generation ?? current.paseo_endpoint_generation ?? 0,
+          agentId,
+        });
+      }
       if (!current.paseo_unreachable_at) {
         const task = this.store.getTask(current.task_id);
         this.store.updateTask(current.task_id, {
@@ -2092,6 +2099,7 @@ export class WorkflowEngine {
         return;
       }
       const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
+      let frozenPrompt = "";
       const armed = this.store.transaction(() => {
         const current = this.store.getStageRun(run.id);
         if (!current || !this.runIsCurrent(current.id, "starting", expectedIndex)) return false;
@@ -2105,6 +2113,7 @@ export class WorkflowEngine {
         const tokenRow = this.store.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
         const recoveredHandoff = current.handoff_json ? null : this.handoffFromPendingSwitch(current, plan, now);
+        frozenPrompt = this.store.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.store.updateStageRun(current.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
@@ -2126,13 +2135,14 @@ export class WorkflowEngine {
           ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
           updated_at: now,
         });
+        this.store.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt));
         return true;
       });
       if (!armed || !token) return;
       const generation = this.observations.connectionGeneration(connectionId);
       const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, nonce, connectionId, placement, cwd, frozenPrompt),
           endpointGeneration,
       ));
       this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome);
@@ -2200,8 +2210,9 @@ export class WorkflowEngine {
       token = reused.token;
     }
     const nonce = randomBytes(16).toString("base64url");
-    const stamped = this.store.transaction(() => {
-      if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return false;
+    const frozenPrompt = this.store.transaction(() => {
+      if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return null;
+      const promptTemplate = this.store.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
       this.store.updateStageRun(fresh.id, {
         spawn_nonce: nonce,
         ...workspaceSpawnFields(fresh, placement, nonce, cwd),
@@ -2209,13 +2220,14 @@ export class WorkflowEngine {
         paseo_endpoint_generation: endpointGeneration,
         updated_at: this.stamp(),
       });
-      return true;
+      this.store.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate));
+      return promptTemplate;
     });
-    if (!stamped) return;
+    if (frozenPrompt === null) return;
     const generation = this.observations.connectionGeneration(connectionId);
     const outcome = await this.observations.command(() => this.bridge.createAgent(
         connectionId,
-        this.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd),
+        this.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd, frozenPrompt),
         endpointGeneration,
     ));
     if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
@@ -2341,16 +2353,26 @@ export class WorkflowEngine {
     const payload = JSON.stringify(dispatch);
     const nonce = randomBytes(16).toString("base64url");
     const now = this.stamp();
-    // Prompt-only migration can commit while reuse is awaiting the host checks above.
-    const latestStage = this.store.getTaskStage(run.task_stage_id) ?? stage;
-    const prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, latestStage.prompt_template);
+    let prompt = "";
     const prepared = this.store.transaction(() => {
       if (!stillCurrent() || !sameDispatchSettings()) return false;
+      const currentPrompt = (this.store.getTaskStage(run.task_stage_id) ?? stage).prompt_template;
+      const bound = this.store.latestStageAgent(this.store.getStageRun(run.id) ?? run);
+      const lastConfirmed = this.store.latestConfirmedStagePrompt({
+        taskId: task.id,
+        stageIds: bound?.stageIds ?? history.stageIds,
+        connectionId,
+        endpointGeneration,
+        agentId,
+      });
+      const decision = reuseStagePrompt(currentPrompt, lastConfirmed);
+      prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, decision.messagePrompt);
       // The old turn has the same bearer as its successor. Reserve its token ID,
       // but grant no access until the host acknowledgement or reconciliation.
       this.store.revokeRunTokens(run.id, now);
       this.store.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
         spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId, updated_at: now });
+      this.store.setPendingStagePrompt(run.id, decision.record);
       return true;
     });
     if (!prepared) return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
@@ -2376,6 +2398,7 @@ export class WorkflowEngine {
       this.store.revokeRunTokens(run.id, stamp);
       if (!unsent) token = this.issueToken(run, stage, stamp);
       this.store.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null, updated_at: stamp });
+      this.store.clearPendingStagePrompt(run.id);
     });
     if (unsent) {
       // No request left Folio. On recovery obtain a new pre-issued token and recheck the original Agent.
@@ -2449,6 +2472,13 @@ export class WorkflowEngine {
         reuse_dispatch_json: null, reuse_baseline_json: JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
         ...(usageHistory ? { usage_json: usageHistory } : {}),
         ...(online ? { status: "running" as const, started_at: now } : {}), updated_at: now });
+      if (run.connection_id) {
+        this.store.confirmPendingStagePrompt(run.id, now, {
+          connectionId: run.connection_id,
+          endpointGeneration: run.paseo_endpoint_generation ?? 0,
+          agentId: dispatch.agentId,
+        });
+      }
       this.activity(run.task_id, { kind: "system", name: "Folio" }, "stage_agent_reused", `沿用原阶段代理 ${dispatch.agentId} 继续「${stage?.name ?? run.task_stage_id}」（第 ${run.attempt} 次）。`);
       return true;
     });
@@ -2466,6 +2496,7 @@ export class WorkflowEngine {
 
   private handleCreateFailure(run: StageRunRow, outcome: { kind: "rejected" | "not_sent" | "unknown"; reason: string }, token: string, placement: WorkspacePlacement): void {
     if (outcome.kind === "rejected") {
+      this.store.clearPendingStagePrompt(run.id);
       // The pinned SDK also turns negative create replies into plain Errors.
       // An arbitrary create rejection does not establish that the workspace is gone.
       if ((placement.mode === "reuse" || placement.mode === "branch-off")
@@ -2480,6 +2511,7 @@ export class WorkflowEngine {
     }
     if (outcome.kind === "not_sent") {
       this.store.updateStageRun(run.id, { spawn_nonce: null, updated_at: this.stamp() });
+      this.store.clearPendingStagePrompt(run.id);
       this.deferredTokens.set(run.id, token);
     } else {
       this.deferredTokens.delete(run.id);
@@ -2818,6 +2850,7 @@ export class WorkflowEngine {
         switchedAt: now,
       };
       let token = "";
+      let frozenPrompt = "";
       const armed = this.store.transaction(() => {
         if (!still("running")) return false;
         this.captureCachedUsage(run);
@@ -2825,6 +2858,7 @@ export class WorkflowEngine {
         token = this.issueToken(run, stage, now);
         const tokenRow = this.store.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
+        frozenPrompt = this.store.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.store.updateStageRun(run.id, {
           status: "starting",
           paseo_agent_id: null,
@@ -2850,6 +2884,7 @@ export class WorkflowEngine {
           handoff_json: JSON.stringify(handoff),
           updated_at: now,
         });
+        this.store.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt));
         return true;
       });
       if (!armed || !token) return;
@@ -2858,7 +2893,7 @@ export class WorkflowEngine {
         const generation = this.observations.connectionGeneration(connectionId);
         const outcome = await this.observations.command(() => this.bridge.createAgent(
           connectionId,
-          this.agentOptions(stage, run, token, next, true, nonce, connectionId, placement, cwd),
+          this.agentOptions(stage, run, token, next, true, nonce, connectionId, placement, cwd, frozenPrompt),
           endpointGeneration,
         ));
         if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
@@ -3160,6 +3195,7 @@ export class WorkflowEngine {
     connectionId: string,
     placement: WorkspacePlacement,
     cwd: string,
+    promptTemplate: string,
   ): CreateAgentOptions {
     const task = this.requireTask(run.task_id);
     const normalizedTitle = task.title.replace(/\r\n|[\r\n\u2028\u2029]/g, " ").trim();
@@ -3170,10 +3206,6 @@ export class WorkflowEngine {
     // toolPolicy outright, so only send preapprovals when the mode would otherwise ask.
     const unattended = selected.modeId != null && selected.modeId === getUnattendedModeId(selected.provider.split("/")[0] ?? "");
     const tools = this.stageTools(task, stage);
-    // Callers load `stage` before host checks. A prompt-only migration can commit
-    // during that wait, so the opening text is the row at this create call.
-    // Other fields stay on the passed stage; this does not retarget the launch.
-    const promptTemplate = this.store.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
     const env: Record<string, string> = {
       FOLIO_BASE_URL: this.agentBaseUrl,
       FOLIO_TASK_ID: task.id,
@@ -3668,6 +3700,16 @@ const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Fol
 function appendStageInstructions(lead: string, promptTemplate: string): string {
   if (promptTemplate.trim() === "") return lead;
   return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+}
+
+function stagePromptRecord(prompt: string): string {
+  return prompt.trim() === "" ? "" : prompt;
+}
+
+function reuseStagePrompt(currentPrompt: string, lastConfirmed: string | null): { messagePrompt: string; record: string } {
+  const record = stagePromptRecord(currentPrompt);
+  const unchanged = record !== "" && lastConfirmed !== null && lastConfirmed === currentPrompt;
+  return { messagePrompt: unchanged || record === "" ? "" : currentPrompt, record };
 }
 
 function startupPrompt(taskId: string, normalizedTitle: string, promptTemplate: string): string {
