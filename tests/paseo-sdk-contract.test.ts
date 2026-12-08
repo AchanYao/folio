@@ -425,6 +425,19 @@ describe("locked Paseo SDK wire contract", () => {
     await session.deleteSchedule("sch_contract");
     expect(await session.listSchedules()).toEqual([]);
 
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    const agentCreated = await session.createSchedule({
+      prompt: "发给原会话",
+      cadence: { type: "cron", expression: "0 9 * * *" },
+      target: { type: "agent", agentId },
+    });
+    expect(agentCreated.target).toEqual({ type: "agent", agentId });
+    const agentCreate = [...modern.inbound].reverse().find((item) => item.type === "schedule/create");
+    expect(ScheduleCreateRequestSchema.safeParse(agentCreate).success).toBe(true);
+    expect(agentCreate?.target).toEqual({ type: "agent", agentId });
+    expect(JSON.stringify(agentCreate)).not.toContain("mcpServers");
+    expect(JSON.stringify(agentCreate)).not.toContain("config");
+
     for (const [type, schema] of [
       ["schedule/list", ScheduleListRequestSchema],
       ["schedule/inspect", ScheduleInspectRequestSchema],

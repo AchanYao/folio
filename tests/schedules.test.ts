@@ -3,12 +3,12 @@ import { once } from "node:events";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import type { ScheduleRecordRaw } from "../server/paseo/schedule-session.js";
-import { fixturePassphrase, authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -519,7 +519,242 @@ describe("paseo schedules", () => {
     expect(overLimit.status).toBe(400);
     expect(session.schedules[0]?.maxRuns).toBe(3);
   });
+
+  it("creates a schedule for an active or resumable closed agent and does not fall back to new-agent", async () => {
+    const session = new FakeSession();
+    const activeId = "11111111-1111-4111-8111-111111111111";
+    const closedId = "22222222-2222-4222-8222-222222222222";
+    session.agents.push(
+      sampleAgent({ id: activeId, title: "早会会话", status: "idle", resumable: true, updatedAt: "2026-12-01T00:00:00.000Z" }),
+      sampleAgent({ id: closedId, title: "可续会话", status: "closed", resumable: true, updatedAt: "2026-12-02T00:00:00.000Z" }),
+    );
+    const desk = await start(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const live = await connect(desk, auth, "在线机", true);
+    const offline = await connect(desk, auth, "离线机", false);
+
+    const created = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));
+    expect(created.status).toBe(201);
+    const schedule = (await created.json() as { schedule: ScheduleSummaryDto }).schedule;
+    expect(schedule.target).toEqual({ type: "agent", agentId: activeId });
+    expect(JSON.stringify(schedule)).not.toContain("mcpServers");
+    expect(session.schedules[0]?.target).toEqual({ type: "agent", agentId: activeId });
+    expect(session.refreshCalls).toBeGreaterThan(0);
+
+    const resumable = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, {
+      ...agentScheduleBody(closedId),
+      name: "可续",
+      prompt: "发给可续会话",
+    });
+    expect(resumable.status).toBe(201);
+    expect((await resumable.json() as { schedule: ScheduleSummaryDto }).schedule.target).toEqual({ type: "agent", agentId: closedId });
+    expect(session.schedules.every((item) => item.target.type === "agent")).toBe(true);
+
+    const explicit = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, {
+      name: "显式新建",
+      prompt: "仍然新建",
+      cadence: { type: "cron", expression: "0 10 * * *", timezone: "Asia/Shanghai" },
+      target: { type: "new-agent", config: { provider: "omp/viate/grok-4.7", cwd: "/work/explicit" } },
+    });
+    expect(explicit.status).toBe(201);
+    expect((await explicit.json() as { schedule: ScheduleSummaryDto }).schedule.target).toMatchObject({
+      type: "new-agent",
+      config: { provider: "omp", model: "viate/grok-4.7", cwd: "/work/explicit" },
+    });
+
+    const offlineAgent = await human(desk, auth, "POST", `/api/connections/${offline}/schedules`, agentScheduleBody(activeId));
+    expect(offlineAgent.status).toBe(409);
+    expect((await offlineAgent.json() as { error: { code: string } }).error.code).toBe("not_live");
+    expect(session.schedules.filter((item) => item.target.type === "new-agent").map((item) => item.name)).toEqual(["显式新建"]);
+  });
+
+  it("rejects an illegal or unavailable agent target without creating a new-agent schedule", async () => {
+    const session = new FakeSession();
+    const activeId = "11111111-1111-4111-8111-111111111111";
+    const archivedId = "33333333-3333-4333-8333-333333333333";
+    const deadId = "44444444-4444-4444-8444-444444444444";
+    session.agents.push(
+      sampleAgent({ id: activeId, title: "早会会话", status: "running" }),
+      sampleAgent({ id: archivedId, title: "已归档", status: "idle", archivedAt: "2026-11-01T00:00:00.000Z" }),
+      sampleAgent({ id: deadId, title: "不可续", status: "closed", resumable: false }),
+    );
+    const desk = await start(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const live = await connect(desk, auth, "在线机", true);
+    const before = () => session.schedules.length;
+
+    const cases: Array<{ body: Record<string, unknown>; status: number; code: string }> = [
+      { body: { ...agentScheduleBody(activeId), target: { type: "agent" } }, status: 400, code: "bad_target" },
+      { body: agentScheduleBody("agt_existing"), status: 400, code: "bad_target" },
+      { body: { ...agentScheduleBody(activeId), target: { type: "self", agentId: activeId } }, status: 400, code: "bad_target" },
+      { body: { ...agentScheduleBody(activeId), target: { type: "nope", agentId: activeId } }, status: 400, code: "bad_target" },
+      { body: { ...agentScheduleBody(activeId), provider: "omp/viate/grok-4.7", cwd: "/work/app" }, status: 400, code: "bad_target" },
+      { body: { ...agentScheduleBody(activeId), agentId: activeId }, status: 400, code: "bad_target" },
+      {
+        body: {
+          prompt: "混传",
+          cron: "0 9 * * *",
+          provider: "omp/viate/grok-4.7",
+          cwd: "/work/app",
+          target: { type: "new-agent", config: { provider: "omp/cursor/grok-4.7", cwd: "/work/other" } },
+        },
+        status: 400,
+        code: "bad_target",
+      },
+      {
+        body: { ...agentScheduleBody(activeId), target: { type: "agent", agentId: activeId, mcpServers: { folio: { url: "http://folio" } } } },
+        status: 400,
+        code: "mcp_injection_disabled",
+      },
+      { body: agentScheduleBody("55555555-5555-4555-8555-555555555555"), status: 404, code: "target_agent_not_found" },
+      { body: agentScheduleBody(archivedId), status: 409, code: "target_agent_unavailable" },
+      { body: agentScheduleBody(deadId), status: 409, code: "target_agent_unavailable" },
+    ];
+    for (const item of cases) {
+      const response = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, item.body);
+      const payload = await response.json() as { error: { code: string; message: string } };
+      expect(response.status, payload.error.message).toBe(item.status);
+      expect(payload.error.code).toBe(item.code);
+      expect(payload.error.code).not.toBe("daemon_capability");
+      expect(payload.error.message).not.toContain("结果未知");
+      expect(before()).toBe(0);
+    }
+
+    const refresh = vi.spyOn(session, "refreshAgent").mockRejectedValue(new Error("refresh timed out"));
+    const checked = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));
+    const checkedBody = await checked.json() as { error: { code: string; message: string } };
+    expect(checked.status).toBe(502);
+    expect(checkedBody.error.code).toBe("target_agent_check_failed");
+    expect(checkedBody.error.message).toContain("未创建");
+    expect(checkedBody.error.message).not.toContain("结果未知");
+    expect(checkedBody.error.code).not.toBe("schedule_timeout");
+    expect(session.schedules).toHaveLength(0);
+    refresh.mockRestore();
+
+    const refused = vi.spyOn(session, "createSchedule").mockRejectedValue(new Error("daemon refused this agent"));
+    const rejected = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));
+    expect(rejected.status).toBe(502);
+    expect((await rejected.json() as { error: { code: string } }).error.code).not.toBe("daemon_capability");
+    expect(session.schedules).toHaveLength(0);
+    expect(refused).toHaveBeenCalledTimes(1);
+    refused.mockRestore();
+
+    const timedOut = vi.spyOn(session, "createSchedule").mockRejectedValue(Object.assign(new Error("schedule/create timed out"), { name: "TimeoutError" }));
+    const timeout = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));
+    const timeoutBody = await timeout.json() as { error: { code: string; message: string } };
+    expect(timeout.status).toBe(504);
+    expect(timeoutBody.error.code).toBe("schedule_timeout");
+    expect(timeoutBody.error.message).toContain("结果未知");
+    expect(timedOut).toHaveBeenCalledTimes(1);
+    expect(session.schedules).toHaveLength(0);
+    timedOut.mockRestore();
+
+    const moved = vi.spyOn(session, "refreshAgent").mockImplementation(async (agentId) => {
+      const agent = session.agents.find((item) => item.id === agentId) ?? null;
+      const current = desk.store.getConnection(live);
+      if (current) desk.store.updateConnection(live, { endpoint_generation: current.endpoint_generation + 1, updated_at: "2026-12-07T00:00:00.000Z" });
+      return agent;
+    });
+    const drifted = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));
+    expect(drifted.status).toBe(409);
+    expect((await drifted.json() as { error: { message: string } }).error.message).toContain("未创建");
+    expect(session.schedules).toHaveLength(0);
+    moved.mockRestore();
+
+    const admin = await issueToken(desk, auth, "管家");
+    const bearer = await desk.app.request(`http://localhost/api/connections/${live}/schedules`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+      body: JSON.stringify(agentScheduleBody(activeId)),
+    });
+    expect(bearer.status).toBe(401);
+    expect(session.schedules).toHaveLength(0);
+  });
+
+  it("keeps an existing agent target through edits and failed logs, and refuses target changes", async () => {
+    const session = new FakeSession();
+    const desk = await start(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const password = "folio-host-pw-991";
+    const live = await connect(desk, auth, "机密机", true, password);
+    const agentId = "66666666-6666-4666-8666-666666666666";
+    session.schedules.push({
+      ...agentSchedule(),
+      id: "sch_bound",
+      target: { type: "agent", agentId },
+      runs: [{
+        id: "srun_fail",
+        scheduledFor: "2026-11-26T01:00:00.000Z",
+        startedAt: "2026-11-26T01:00:00.000Z",
+        endedAt: "2026-11-26T01:01:00.000Z",
+        status: "failed",
+        agentId,
+        workspaceId: null,
+        output: `输出 ${password}`,
+        error: `失败 ${password}`,
+      }],
+    });
+    session.schedules.push(agentSchedule());
+
+    const detail = await human(desk, auth, "GET", `/api/connections/${live}/schedules/sch_bound`);
+    expect(detail.status).toBe(200);
+    const shown = (await detail.json() as { schedule: ScheduleDetailDto }).schedule;
+    expect(shown.target).toEqual({ type: "agent", agentId });
+    expect(JSON.stringify(shown)).not.toContain(password);
+    const logs = await human(desk, auth, "GET", `/api/connections/${live}/schedules/sch_bound/logs`);
+    const runs = (await logs.json() as { runs: ScheduleRunDto[] }).runs;
+    expect(runs[0]).toMatchObject({ status: "failed" });
+    expect(runs[0]?.error).not.toContain(password);
+    expect(JSON.stringify(runs)).toContain("[REDACTED]");
+
+    const legacy = await human(desk, auth, "GET", `/api/connections/${live}/schedules/sch_agent`);
+    expect(legacy.status).toBe(200);
+    expect((await legacy.json() as { schedule: ScheduleDetailDto }).schedule.target).toEqual({ type: "agent", agentId: "agt_existing" });
+
+    for (const body of [
+      { target: { type: "new-agent", config: { provider: "omp", cwd: "/work/app" } } },
+      { agentId: "77777777-7777-4777-8777-777777777777" },
+      { targetType: "new-agent" },
+    ]) {
+      const rejected = await human(desk, auth, "PATCH", `/api/connections/${live}/schedules/sch_bound`, body);
+      expect(rejected.status).toBe(400);
+      expect((await rejected.json() as { error: { code: string; message: string } }).error.code).toBe("bad_target");
+    }
+    expect(session.schedules.find((item) => item.id === "sch_bound")?.target).toEqual({ type: "agent", agentId });
+
+    const patched = await human(desk, auth, "PATCH", `/api/connections/${live}/schedules/sch_bound`, {
+      name: "改名",
+      prompt: "改提示",
+      cadence: { type: "cron", expression: "15 8 * * *", timezone: "Asia/Shanghai" },
+      maxRuns: 2,
+      expiresAt: "2026-12-31T00:00:00Z",
+    });
+    expect(patched.status).toBe(200);
+    expect((await patched.json() as { schedule: ScheduleSummaryDto }).schedule.target).toEqual({ type: "agent", agentId });
+    const stored = session.schedules.find((item) => item.id === "sch_bound");
+    expect(stored).toMatchObject({
+      name: "改名",
+      prompt: "改提示",
+      maxRuns: 2,
+      target: { type: "agent", agentId },
+    });
+    expect((await human(desk, auth, "POST", `/api/connections/${live}/schedules/sch_bound/pause`, {})).status).toBe(200);
+    expect((await human(desk, auth, "POST", `/api/connections/${live}/schedules/sch_bound/resume`, {})).status).toBe(200);
+  });
 });
+
+function agentScheduleBody(agentId: string): Record<string, unknown> {
+  return {
+    name: "早会",
+    prompt: "把昨天的结论发回这个会话",
+    cron: "0 9 * * *",
+    timezone: "Asia/Shanghai",
+    maxRuns: 3,
+    expiresAt: "2026-12-31T09:00:00+08:00",
+    runOnCreate: false,
+    target: { type: "agent", agentId },
+  };
+}
 
 function secretSchedule(password: string): ScheduleRecordRaw {
   return {

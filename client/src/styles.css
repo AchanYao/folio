@@ -953,6 +953,23 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   gap: 2px;
 }
 .agent-card[data-active="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.agent-card .chip { max-width: 100%; overflow-wrap: anywhere; }
+.schedule-agent-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; min-width: 0; }
+.form-grid .schedule-agent-list { width: 100%; justify-self: stretch; }
+.schedule-agent-option {
+  text-align: left;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  background: hsl(var(--background));
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+.form-grid .schedule-agent-option { justify-self: stretch; width: 100%; max-width: none; }
+.schedule-agent-option[aria-selected="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.schedule-agent-option :is(strong, span) { min-width: 0; overflow-wrap: anywhere; }
 .host-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .host-name { font-size: 15px; font-weight: 650; }
 .host-card-head .detail-actions { margin-left: auto; justify-content: flex-end; }

@@ -19,6 +19,10 @@ type Catalog = ModelCatalog & {
 
 type Draft = {
   connectionId: string;
+  targetKind: "new-agent" | "agent";
+  agentId: string;
+  manualAgentId: string;
+  agentQuery: string;
   name: string;
   prompt: string;
   cron: string;
@@ -99,6 +103,7 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
   const current = schedules.find((item) => item.connectionId === selected?.connectionId && item.id === selected.id) ?? null;
   const detailMatches = detail && selected && detail.connectionId === selected.connectionId && detail.id === selected.id ? detail : null;
   const view = detailMatches ?? current;
+  const targetView = view ? describedTarget(view, connections) : null;
   const logKey = selected ? `${selected.connectionId}:${selected.id}` : "";
   const logsMatch = logBundle && logBundle.key === logKey ? logBundle.runs : null;
 
@@ -345,6 +350,7 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
               <span className="chips">
                 <span className="chip">{item.connectionName}</span>
                 <span className="chip" data-kind={item.status}>{SCHEDULE_STATUS[item.status]}</span>
+                <span className="chip">{scheduleTargetChip(item, connections)}</span>
               </span>
               <span className="muted">{cadenceText(item)} · 下次 {item.nextRunAt ? formatWhen(item.nextRunAt) : "未排期"}</span>
             </button>
@@ -383,7 +389,7 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
                 <div className="kv">
                   <span>Prompt</span><span className="break">{view.prompt}</span>
                   <span>Cron</span><span>{cadenceText(view)}</span>
-                  <span>目标</span><span className="break">{targetText(view.target)}</span>
+                  <span>目标</span><span className="break">{targetView?.text}</span>
                   <span>上限</span><span>{view.maxRuns ?? "不限"} · 过期 {view.expiresAt ? formatWhen(view.expiresAt) : "无"}</span>
                   <span>下次运行</span><span>{view.nextRunAt ? formatWhen(view.nextRunAt) : "未排期"}</span>
                   <span>上次运行</span><span>{view.lastRunAt ? formatWhen(view.lastRunAt) : "尚未运行"}</span>
@@ -397,6 +403,7 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
                   </div>
                 ) : null}
               </section>
+              {targetView?.missing ? <p className="note">当前在线会话列表中未找到该 Agent，可能已归档或已删除</p> : null}
               <section className="section">
                 <div className="host-card-head">
                   <h3>运行日志</h3>
@@ -613,6 +620,16 @@ function ScheduleForm({
   const located = locateModel(catalog, draft.provider);
   const modelOptions = modelChoices(catalog);
   const agentLocked = mode === "edit" && target != null && (target.target.type === "agent" || !target.target.config.model);
+  const existingAgent = mode === "create" && draft.targetKind === "agent";
+  const hideNewAgentFields = agentLocked || existingAgent;
+  const selectedHost = connections.find((item) => item.id === draft.connectionId);
+  const liveSnapshot = selectedHost?.freshness === "live";
+  const liveAgents = liveSnapshot ? selectableAgents(selectedHost) : [];
+  const agentChoices = liveAgents.filter((agent) => agentMatches(agent, draft.agentQuery));
+  const pickedAgent = liveAgents.find((agent) => agent.id === draft.agentId) ?? null;
+  const typedAgentId = draft.manualAgentId.trim();
+  const effectiveAgentId = typedAgentId || (liveSnapshot ? draft.agentId.trim() : "");
+  const boundAgent = mode === "edit" && target?.target.type === "agent" ? describedTarget(target, connections) : null;
 
   useEffect(() => {
     if (!draft.connectionId) return;
@@ -635,7 +652,7 @@ function ScheduleForm({
     catalogTicket.current += 1;
     setCatalog(null);
     setCatalogError(null);
-    setDraft({ ...draft, connectionId, provider: "", modeId: "", thinkingOptionId: "", cwd: "" });
+    setDraft({ ...draft, connectionId, provider: "", modeId: "", thinkingOptionId: "", cwd: "", agentId: "", manualAgentId: "", agentQuery: "" });
   }
 
   function setProvider(provider: string) {
@@ -654,7 +671,11 @@ function ScheduleForm({
       setError("替换提示词不能包含脱敏占位符 [redacted]");
       return;
     }
-    const body = mode === "edit" ? editPatch(initial, draft, agentLocked, promptRedacted) : createBody(draft);
+    if (existingAgent && effectiveAgentId === "") {
+      setError(liveSnapshot ? "请选择或填写一个已有 Agent 会话。" : "当前没有实时会话列表，请填写会话标识。");
+      return;
+    }
+    const body = mode === "edit" ? editPatch(initial, draft, agentLocked, promptRedacted) : createBody(draft, effectiveAgentId);
     setSaving(true);
     try {
       if (mode === "edit") {
@@ -682,7 +703,9 @@ function ScheduleForm({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={mode === "edit" ? "编辑定时任务" : "新建定时任务"} description={mode === "edit"
       ? "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。"
-      : "任务会写入所选 Paseo 宿主机。定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。"}>
+      : existingAgent
+        ? "任务会写入所选 Paseo 宿主机。定时触发时会把提示词发往所选已有 Agent 会话，不会注入 Folio MCP。"
+        : "任务会写入所选 Paseo 宿主机。定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。"}>
       <form className="form-grid" onSubmit={(event) => void save(event)}>
         <Field label="宿主机" required>
           <select aria-label="目标宿主机" value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
@@ -691,12 +714,63 @@ function ScheduleForm({
           </select>
         </Field>
         {catalogError ? <p className="note bad">{catalogError}</p> : null}
+        {mode === "create" ? (
+          <Field label="目标" required>
+            <select aria-label="定时任务目标" value={draft.targetKind} onChange={(event) => setDraft({ ...draft, targetKind: event.target.value === "agent" ? "agent" : "new-agent" })}>
+              <option value="new-agent">新建独立 Agent</option>
+              <option value="agent">已有 Agent 会话</option>
+            </select>
+          </Field>
+        ) : null}
         {agentLocked && target ? (
           <p className="note">
             {target.target.type === "agent"
               ? "此定时任务指向已有 Agent 会话，仅可修改名称、提示词、Cron 与限制"
               : "此定时任务未在宿主机上设置明确模型，当前表单只修改名称、提示词、Cron 与限制，不改动其原有模型配置。"}
           </p>
+        ) : null}
+        {boundAgent ? <p className="note">当前会话：{boundAgent.text}{boundAgent.missing ? "。当前在线会话列表中未找到该 Agent，可能已归档或已删除" : ""}</p> : null}
+        {existingAgent ? (
+          <>
+            {liveSnapshot ? (
+              <>
+                <Field label="筛选会话">
+                  <input aria-label="筛选会话" value={draft.agentQuery} onChange={(event) => setDraft({ ...draft, agentQuery: event.target.value })} />
+                </Field>
+                <div className="schedule-agent-list" role="listbox" aria-label="已有 Agent 会话">
+                  {agentChoices.map((agent) => (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      role="option"
+                      className="schedule-agent-option"
+                      data-agent-id={agent.id}
+                      aria-selected={typedAgentId === "" && draft.agentId === agent.id}
+                      onClick={() => setDraft({ ...draft, agentId: agent.id })}
+                    >
+                      <strong>{agent.title || agent.id.slice(0, 8)}</strong>
+                      <span>{agent.model || "未标明模型"}</span>
+                      <span>{agent.cwd || "未标明目录"}</span>
+                      <span>{AGENT_STATUS_LABEL[agent.status] ?? agent.status}</span>
+                    </button>
+                  ))}
+                </div>
+                {agentChoices.length === 0 ? <p className="muted">当前宿主机没有可选的已有会话。可以填写会话标识，保存时由服务端核验。</p> : null}
+              </>
+            ) : <p className="note">当前宿主机快照不是实时的，缓存会话不会出现在候选里。请填写会话标识，保存时由服务端核验。</p>}
+            <Field label="会话标识" hint={liveSnapshot ? "留空则使用上面选中的会话。填写后改用这个标识，并由服务端核验。" : "由服务端按这个标识实时核验。"}>
+              <input aria-label="会话标识" value={draft.manualAgentId} onChange={(event) => setDraft({ ...draft, manualAgentId: event.target.value })} />
+            </Field>
+            {effectiveAgentId ? (
+              <p className="note" data-effective-target={effectiveAgentId}>
+                {typedAgentId
+                  ? `将提交填写的会话标识：${typedAgentId}`
+                  : pickedAgent
+                    ? `已选会话：${pickedAgent.title || "未命名会话"} · ${pickedAgent.cwd || "未标明目录"} · ${AGENT_STATUS_LABEL[pickedAgent.status] ?? pickedAgent.status}`
+                    : `已选会话：${effectiveAgentId}`}
+              </p>
+            ) : null}
+          </>
         ) : null}
         <Field label="名称"><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
         {promptRedacted ? (
@@ -719,7 +793,7 @@ function ScheduleForm({
         <Field label="时区" hint={mode === "edit" ? "未修改不会提交。原本没有时区就保持为空。" : "留空则不传。默认建议 Asia/Shanghai。"}>
           <input value={draft.timezone} placeholder={mode === "create" ? "Asia/Shanghai" : ""} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} />
         </Field>
-        {agentLocked ? null : (
+        {hideNewAgentFields ? null : (
           <>
             <Field label="模型" required hint={draft.provider.startsWith("omp/") || draft.provider === "omp" ? "omp 无人值守定时建议选 full 模式" : undefined}>
               {modelOptions.length > 0 ? (
@@ -759,7 +833,7 @@ function ScheduleForm({
         <details>
           <summary>高级选项</summary>
           <div className="form-grid">
-            {agentLocked ? null : (
+            {hideNewAgentFields ? null : (
               <>
                 <Field label="隔离方式">
                   <select value={draft.isolation} onChange={(event) => setDraft({ ...draft, isolation: event.target.value as Draft["isolation"] })}>
@@ -786,8 +860,8 @@ function ScheduleForm({
   );
 }
 
-function createBody(draft: Draft): Record<string, unknown> {
-  return {
+function createBody(draft: Draft, agentId: string): Record<string, unknown> {
+  const body: Record<string, unknown> = {
     ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
     prompt: draft.prompt,
     cadence: {
@@ -795,16 +869,21 @@ function createBody(draft: Draft): Record<string, unknown> {
       expression: draft.cron.trim(),
       ...(draft.timezone.trim() ? { timezone: draft.timezone.trim() } : {}),
     },
-    provider: draft.provider.trim(),
-    cwd: draft.cwd.trim(),
-    ...(draft.modeId ? { modeId: draft.modeId } : {}),
-    ...(draft.thinkingOptionId ? { thinkingOptionId: draft.thinkingOptionId } : {}),
-    ...(draft.isolation ? { isolation: draft.isolation } : {}),
-    archiveOnFinish: draft.archiveOnFinish,
     ...(draft.maxRuns === "" ? {} : { maxRuns: Number(draft.maxRuns) }),
     ...(draft.expiresAt.trim() ? { expiresAt: draft.expiresAt.trim() } : {}),
     runOnCreate: draft.runOnCreate,
   };
+  if (draft.targetKind === "agent") {
+    body.target = { type: "agent", agentId };
+    return body;
+  }
+  body.provider = draft.provider.trim();
+  body.cwd = draft.cwd.trim();
+  if (draft.modeId) body.modeId = draft.modeId;
+  if (draft.thinkingOptionId) body.thinkingOptionId = draft.thinkingOptionId;
+  if (draft.isolation) body.isolation = draft.isolation;
+  body.archiveOnFinish = draft.archiveOnFinish;
+  return body;
 }
 
 function editPatch(initial: Draft, draft: Draft, agentLocked: boolean, promptRedacted: boolean): Record<string, unknown> {
@@ -851,6 +930,10 @@ function blankDraft(connectionId: string, mode: "create" | "edit", current: Sche
   if (mode === "create" || !current) {
     return {
       connectionId,
+      targetKind: "new-agent",
+      agentId: "",
+      manualAgentId: "",
+      agentQuery: "",
       name: "",
       prompt: "",
       cron: "",
@@ -870,6 +953,10 @@ function blankDraft(connectionId: string, mode: "create" | "edit", current: Sche
   const zone = current?.cadence.type === "cron" ? current.cadence.timezone ?? "" : "";
   return {
     connectionId: current.connectionId,
+    targetKind: current.target.type === "agent" ? "agent" : "new-agent",
+    agentId: current.target.type === "agent" ? current.target.agentId : "",
+    manualAgentId: "",
+    agentQuery: "",
     name: current?.name ?? "",
     prompt: current?.prompt ?? "",
     cron: current?.cadence.type === "cron" ? current.cadence.expression : "",
@@ -896,10 +983,55 @@ function cadenceText(schedule: ScheduleSummaryDto): string {
 }
 
 function targetText(target: ScheduleTargetDto): string {
-  if (target.type === "agent") return `agent ${target.agentId}`;
+  if (target.type === "agent") return `已有 Agent 会话 · ${target.agentId}`;
   const config = target.config;
   const model = config.model ? `${config.provider}/${config.model}` : config.provider;
-  return `new-agent ${model} · mode ${config.modeId || "默认"} · thinking ${config.thinkingOptionId || "默认"} · ${config.cwd} · ${config.isolation || "默认隔离"} · 归档 ${config.archiveOnFinish ? "是" : "否"}`;
+  return `新建会话 · ${model} · 模式 ${config.modeId || "默认"} · 思考档 ${config.thinkingOptionId || "默认"} · ${config.cwd} · ${config.isolation || "默认隔离"} · 归档 ${config.archiveOnFinish ? "是" : "否"}`;
+}
+
+const AGENT_STATUS_LABEL: Record<string, string> = {
+  initializing: "启动中",
+  idle: "空闲",
+  running: "运行中",
+  error: "出错",
+  closed: "已关闭",
+  unknown: "未知",
+};
+
+function describedTarget(schedule: ScheduleSummaryDto, connections: ConnectionDto[]): { text: string; missing: boolean } {
+  if (schedule.target.type !== "agent") return { text: targetText(schedule.target), missing: false };
+  const agentId = schedule.target.agentId;
+  const connection = connections.find((item) => item.id === schedule.connectionId);
+  if (connection?.freshness !== "live") return { text: `已有 Agent 会话 · ${agentId}`, missing: false };
+  const match = (connection.agents ?? []).find((agent) => agent.id === agentId && !agent.archivedAt);
+  if (!match) return { text: `已有 Agent 会话 · ${agentId}`, missing: true };
+  const parts = [match.title || "未命名会话", agentId, match.model, match.cwd, AGENT_STATUS_LABEL[match.status] ?? match.status].filter((part) => part);
+  return { text: `已有 Agent 会话 · ${parts.join(" · ")}`, missing: false };
+}
+
+function scheduleTargetChip(schedule: ScheduleSummaryDto, connections: ConnectionDto[]): string {
+  if (schedule.target.type !== "agent") return "新建会话";
+  const target = schedule.target;
+  const connection = connections.find((item) => item.id === schedule.connectionId);
+  const match = connection?.freshness === "live"
+    ? (connection.agents ?? []).find((agent) => agent.id === target.agentId && agent.archivedAt == null && agent.title)
+    : undefined;
+  if (match?.title) return `已有会话 · ${match.title}`;
+  const agentId = target.agentId;
+  return `已有会话 · ${agentId.length > 8 ? agentId.slice(0, 8) : agentId}`;
+}
+
+function selectableAgents(connection: ConnectionDto | undefined): ConnectionDto["agents"] {
+  if (!connection) return [];
+  return (connection.agents ?? [])
+    .filter((agent) => agent.archivedAt == null && !(agent.status === "closed" && agent.resumable !== true))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+function agentMatches(agent: ConnectionDto["agents"][number], query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [agent.title, agent.id, agent.model, agent.cwd, agent.provider].some((value) => value?.toLowerCase().includes(needle));
 }
 
 function sanitize(catalog: Catalog | null, draft: Draft): Draft {

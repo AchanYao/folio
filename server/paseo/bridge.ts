@@ -627,9 +627,37 @@ export class PaseoBridge {
   }
 
   async createSchedule(connectionId: string, input: ScheduleCreateInput): Promise<ScheduleSummaryDto> {
+    if (input.target.type === "agent") await this.verifyScheduleAgent(connectionId, input.target.agentId);
     const connection = this.requireConnection(connectionId);
     const schedule = await this.withSchedule(connectionId, (session) => session.createSchedule(input), "write");
     return this.scheduleSummary(connection.id, connection.name, schedule);
+  }
+
+  private async verifyScheduleAgent(connectionId: string, agentId: string): Promise<void> {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!runtime?.session || runtime.connection !== "connected" || !connection || runtime.endpointGeneration !== connection.endpoint_generation) {
+      throw new HttpError(409, "not_live", "宿主机当前未连接。");
+    }
+    const generation = connection.endpoint_generation;
+    const session = runtime.session;
+    let agent: NormalizedAgent | null;
+    try {
+      agent = await session.refreshAgent(agentId);
+    } catch {
+      throw new HttpError(502, "target_agent_check_failed", "核验目标 Agent 失败，未创建定时任务。", "目标 Agent 没有通过核验，定时任务没有创建。请确认会话后重试。");
+    }
+    if (!agent) throw new HttpError(404, "target_agent_not_found", "该宿主机上不存在此 Agent，未创建定时任务。");
+    if (agent.archivedAt != null) throw new HttpError(409, "target_agent_unavailable", "该 Agent 已归档，不能作为定时任务目标。");
+    if (agent.status === "closed" && agent.resumable !== true) {
+      throw new HttpError(409, "target_agent_unavailable", "该 Agent 已关闭且不可续跑，不能作为定时任务目标。");
+    }
+    const current = this.store.getConnection(connectionId);
+    const still = this.runtimes.get(connectionId);
+    if (!still?.session || still.session !== session || still.connection !== "connected" || !current
+      || current.endpoint_generation !== generation || still.endpointGeneration !== generation) {
+      throw new HttpError(409, "not_live", "Paseo 连接已变化，未创建定时任务。");
+    }
   }
 
   async updateSchedule(connectionId: string, scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleSummaryDto> {

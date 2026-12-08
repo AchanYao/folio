@@ -11,6 +11,8 @@ import { splitProviderModel } from "./paseo/schedule-session.js";
 const CRON_MACRO = /^@(yearly|annually|monthly|weekly|daily|midnight|hourly)$/;
 const CRON_FIELD = /^[\d*A-Za-z?,/-]+$/;
 const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const AGENT_GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const NEW_AGENT_FIELDS = ["provider", "cwd", "modeId", "thinkingOptionId", "isolation", "archiveOnFinish"] as const;
 
 export function mountScheduleApi<E extends { Variables: object }>(
   app: Hono<E>,
@@ -37,24 +39,10 @@ export function mountScheduleApi<E extends { Variables: object }>(
     rejectMcp(body);
     const cron = readCron(body, true);
     if (!cron) throw new HttpError(400, "bad_field", "Cron 表达式不能为空。");
-    const provider = splitProviderModel(text(body.provider, "模型", 1, 200), null);
-    if (!provider.model) throw new HttpError(400, "bad_provider", "模型需要是 provider/model。");
     const input: ScheduleCreateInput = {
       prompt: text(body.prompt, "提示词", 1, 20000),
       cadence: { type: "cron", expression: cron.expression, ...(cron.timezone ? { timezone: cron.timezone } : {}) },
-      target: {
-        type: "new-agent",
-        config: {
-          provider: provider.provider,
-          model: provider.model,
-          cwd: text(body.cwd, "工作目录", 1, 1000),
-          ...(optionalText(body.modeId, "模式", 80) ? { modeId: optionalText(body.modeId, "模式", 80) } : {}),
-          ...(optionalText(body.thinkingOptionId, "思考档", 80) ? { thinkingOptionId: optionalText(body.thinkingOptionId, "思考档", 80) } : {}),
-          ...(body.archiveOnFinish === undefined ? {} : { archiveOnFinish: flag(body.archiveOnFinish, "完成后自动归档") }),
-          ...(body.isolation === undefined ? {} : { isolation: isolationOf(body.isolation) }),
-          ...(optionalText(body.name, "名称", 80) ? { title: optionalText(body.name, "名称", 80) } : {}),
-        },
-      },
+      target: readCreateTarget(body),
       ...(optionalText(body.name, "名称", 80) ? { name: optionalText(body.name, "名称", 80) } : {}),
       ...(positive(body.maxRuns) ? { maxRuns: positive(body.maxRuns) } : {}),
       ...(body.expiresAt === undefined || body.expiresAt === "" ? {} : { expiresAt: iso(body.expiresAt) }),
@@ -101,6 +89,9 @@ export function mountScheduleApi<E extends { Variables: object }>(
     requireConnection(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     rejectMcp(body);
+    if (present(body, "target") || present(body, "targetType") || present(body, "agentId")) {
+      throw new HttpError(400, "bad_target", "创建后不能修改定时任务目标。");
+    }
     const input: ScheduleUpdateInput = {};
     if (body.name !== undefined) input.name = body.name === null ? null : text(body.name, "名称", 0, 80);
     if (body.prompt !== undefined) input.prompt = text(body.prompt, "提示词", 1, 20000);
@@ -182,6 +173,62 @@ function rejectMcp(value: unknown): void {
     if (key === "mcpServers") throw new HttpError(400, "mcp_injection_disabled", "定时任务不接受注入 MCP。");
     rejectMcp(child);
   }
+}
+
+function present(body: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined;
+}
+
+function readCreateTarget(body: Record<string, unknown>): ScheduleCreateInput["target"] {
+  if (present(body, "agentId") || present(body, "targetType")) {
+    throw new HttpError(400, "bad_target", "请用 target 指定已有 Agent，不能在顶层提交 agentId 或 targetType。");
+  }
+  if (!present(body, "target")) return newAgentTarget(body);
+  const target = body.target;
+  if (!target || typeof target !== "object" || Array.isArray(target)) {
+    throw new HttpError(400, "bad_target", "定时任务目标格式不正确。");
+  }
+  const record = target as Record<string, unknown>;
+  if (record.type === "agent") {
+    if (NEW_AGENT_FIELDS.some((key) => present(body, key))) {
+      throw new HttpError(400, "bad_target", "指向已有 Agent 时不能同时填写新建会话的模型、目录或运行方式。");
+    }
+    if (typeof record.agentId !== "string" || !AGENT_GUID.test(record.agentId)) {
+      throw new HttpError(400, "bad_target", "已有 Agent 的标识需要是 GUID。");
+    }
+    return { type: "agent", agentId: record.agentId };
+  }
+  if (record.type === "new-agent") {
+    if (NEW_AGENT_FIELDS.some((key) => present(body, key))) {
+      throw new HttpError(400, "bad_target", "不能同时提交新建会话配置和顶层的模型、目录或运行方式。");
+    }
+    const config = record.config;
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new HttpError(400, "bad_target", "新建会话需要提供配置。");
+    }
+    return { type: "new-agent", config: newAgentConfig(config as Record<string, unknown>, body.name) };
+  }
+  throw new HttpError(400, "bad_target", "不支持的定时任务目标类型。");
+}
+
+function newAgentTarget(body: Record<string, unknown>): ScheduleCreateInput["target"] {
+  return { type: "new-agent", config: newAgentConfig(body, body.name) };
+}
+
+function newAgentConfig(source: Record<string, unknown>, scheduleName: unknown): Extract<ScheduleCreateInput["target"], { type: "new-agent" }>["config"] {
+  const provider = splitProviderModel(text(source.provider, "模型", 1, 200), null);
+  if (!provider.model) throw new HttpError(400, "bad_provider", "模型需要是 provider/model。");
+  const title = optionalText(source.title, "名称", 80) ?? optionalText(scheduleName, "名称", 80);
+  return {
+    provider: provider.provider,
+    model: provider.model,
+    cwd: text(source.cwd, "工作目录", 1, 1000),
+    ...(optionalText(source.modeId, "模式", 80) ? { modeId: optionalText(source.modeId, "模式", 80) } : {}),
+    ...(optionalText(source.thinkingOptionId, "思考档", 80) ? { thinkingOptionId: optionalText(source.thinkingOptionId, "思考档", 80) } : {}),
+    ...(source.archiveOnFinish === undefined ? {} : { archiveOnFinish: flag(source.archiveOnFinish, "完成后自动归档") }),
+    ...(source.isolation === undefined ? {} : { isolation: isolationOf(source.isolation) }),
+    ...(title ? { title } : {}),
+  };
 }
 
 function readCron(body: Record<string, unknown>, required: boolean): { expression: string; timezone?: string } | undefined {
