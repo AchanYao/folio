@@ -1330,3 +1330,21 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
     from { opacity: 0.84; }
   }
 }
+
+.share-page {
+  display: grid;
+  gap: 16px;
+  width: min(960px, 100%);
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  min-width: 0;
+}
+.share-page h1, .share-page h2 { margin: 0; overflow-wrap: anywhere; }
+.share-page .activity-markdown { min-width: 0; overflow-wrap: anywhere; }
+.share-stages { list-style: none; margin: 0; padding: 0; }
+.share-stage, .share-link-row { display: grid; gap: 4px; min-width: 0; padding: 10px 0; border-top: 1px solid hsl(var(--border)); }
+.share-raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.share-form { display: grid; gap: 8px; }
+.share-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+.share-form input[type="datetime-local"] { width: 100%; min-width: 0; }
+.share-links { list-style: none; margin: 0; padding: 0; }

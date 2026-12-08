@@ -28,6 +28,7 @@ import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
 import { parseWorktreeBase } from "./project-fields.js";
 import { ownerHashKey } from "./site-passphrase.js";
+import { mountShareApi } from "./share-api.js";
 
 const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -47,6 +48,7 @@ export type DeskAppOptions = {
   storage: AttachmentStorage;
   engine: WorkflowEngine;
   paseoWebBaseUrl: string;
+  beforeShareWrite?: () => void | Promise<void>;
 };
 
 type Human = { kind: "human"; name: string };
@@ -706,6 +708,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   });
 
   mountWorkflowApi(app, opts, (c) => requireHuman(c, opts.store));
+  mountShareApi(app, { store: opts.store, demo: opts.demo, beforeShareWrite: opts.beforeShareWrite }, (c) => requireHuman(c, opts.store));
   mountHumanEventApi(app, { store: opts.store, secrets: opts.secrets, engine: opts.engine }, (c) => requireHuman(c, opts.store));
   mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c, forceWriteChecks) => {
     return requireHuman(c, opts.store, forceWriteChecks === true);

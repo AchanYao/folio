@@ -40,6 +40,7 @@ export function openDesk(
     now?: () => Date;
     timerPollMs?: number;
     scheduleListTimeoutMs?: number;
+    beforeShareWrite?: () => void | Promise<void>;
   },
 ): OpenedDesk {
   const paseoWebBaseUrl = resolvePaseoWebBaseUrl(env);
@@ -85,6 +86,7 @@ export function openDesk(
     storage,
     engine,
     paseoWebBaseUrl,
+    beforeShareWrite: extras?.beforeShareWrite,
   };
   const app = createApp(options);
   store.settleInterruptedCommentNotifications();

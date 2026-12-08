@@ -360,6 +360,17 @@ export type CommentRow = {
   mentions_json?: string | null;
 };
 
+export type TaskShareLinkRow = {
+  id: string;
+  task_id: string;
+  token_hash: string;
+  include_comments: number;
+  include_workflow: number;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+};
+
 export type AttachmentRow = {
   id: string;
   task_id: string;
@@ -829,6 +840,17 @@ export class DeskStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_share_links (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        include_comments INTEGER NOT NULL CHECK(include_comments IN (0, 1)),
+        include_workflow INTEGER NOT NULL CHECK(include_workflow IN (0, 1)),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_share_links_task ON task_share_links(task_id, created_at);
       CREATE TABLE IF NOT EXISTS comment_turn_dispatches (
         run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
         connection_id TEXT NOT NULL,
@@ -2491,6 +2513,35 @@ export class DeskStore {
 
   listComments(taskId: string): CommentRow[] {
     return this.db.prepare("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC").all(taskId) as CommentRow[];
+  }
+
+  insertTaskShareLink(row: TaskShareLinkRow): void {
+    this.db.prepare(`INSERT INTO task_share_links(
+      id, task_id, token_hash, include_comments, include_workflow, expires_at, revoked_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      row.id, row.task_id, row.token_hash, row.include_comments, row.include_workflow, row.expires_at, row.revoked_at, row.created_at,
+    );
+  }
+
+  listTaskShareLinks(taskId: string): TaskShareLinkRow[] {
+    return this.db.prepare("SELECT * FROM task_share_links WHERE task_id = ? ORDER BY created_at DESC, id DESC").all(taskId) as TaskShareLinkRow[];
+  }
+
+  getTaskShareLink(id: string): TaskShareLinkRow | null {
+    return (this.db.prepare("SELECT * FROM task_share_links WHERE id = ?").get(id) as TaskShareLinkRow | undefined) ?? null;
+  }
+
+  findTaskShareLinkByHash(hash: string): TaskShareLinkRow | null {
+    return (this.db.prepare("SELECT * FROM task_share_links WHERE token_hash = ?").get(hash) as TaskShareLinkRow | undefined) ?? null;
+  }
+
+  revokeTaskShareLink(id: string, taskId: string, revokedAt: string): boolean {
+    return this.db.prepare("UPDATE task_share_links SET revoked_at = ? WHERE id = ? AND task_id = ? AND revoked_at IS NULL")
+      .run(revokedAt, id, taskId).changes === 1;
+  }
+
+  deleteAllTaskShareLinks(): void {
+    this.db.prepare("DELETE FROM task_share_links").run();
   }
 
   taskHistoryCounts(taskId: string): { commentsTotal: number; runsTotal: number } {

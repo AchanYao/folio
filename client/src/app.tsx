@@ -14,7 +14,8 @@ import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText } from "@/lib/labels";
-import { pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { isSharePath, pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { SharePage } from "@/views/share-page";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
@@ -80,7 +81,18 @@ function overlayStartHolds(incoming: TaskDto[], seq: number, holds: Map<string, 
 }
 
 export function App() {
-  return <LanguageProvider><ThemeProvider><SessionGate /></ThemeProvider></LanguageProvider>;
+  return <LanguageProvider><ThemeProvider><AppRoot /></ThemeProvider></LanguageProvider>;
+}
+
+function AppRoot() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+  useEffect(() => {
+    const sync = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+  if (isSharePath(pathname)) return <SharePage />;
+  return <SessionGate />;
 }
 
 function SessionGate() {
@@ -740,6 +752,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 onChanged={() => setRevision((value) => value + 1)}
                 onClose={closeTask}
                 onOpenTask={openTask}
+                authRequired={authRequired}
               />
             ) : null}
             {view === "board" && !taskId ? (

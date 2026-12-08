@@ -32,6 +32,7 @@ const HANDOFF_CARRIERS = new RegExp(`(${JSON_STRING})(\\s*:\\s*)(${JSON_STRING})
 const TOKEN_PATTERNS: Array<[RegExp, string]> = [
   [/folio_run_[A-Za-z0-9_-]+/g, "[REDACTED]"],
   [/\bdesk_[A-Za-z0-9_-]+/g, "[REDACTED]"],
+  [/\bfsh_[A-Za-z0-9_-]+/g, "[REDACTED]"],
   [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]+/g, "[REDACTED]"],
   [/\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]+/g, "[REDACTED]"],
   [/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]"],

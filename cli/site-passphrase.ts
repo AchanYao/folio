@@ -52,7 +52,10 @@ export async function runPassphraseCommand(args: string[], resolveDataDir: (flag
       wasEnabled = store.transaction(() => {
         const enabled = Boolean(store.getSetting(ownerHashKey));
         if (hash) store.setSetting(ownerHashKey, hash);
-        else store.db.prepare("DELETE FROM settings WHERE key = ?").run(ownerHashKey);
+        else {
+          store.db.prepare("DELETE FROM settings WHERE key = ?").run(ownerHashKey);
+          store.deleteAllTaskShareLinks();
+        }
         store.db.prepare("DELETE FROM sessions").run();
         // Filesystem changes cannot roll back with SQLite. Unlink before commit so
         // a cleanup failure prevents the credential and session changes.

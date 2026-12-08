@@ -377,13 +377,13 @@ export function sampleAgent(patch: Partial<NormalizedAgent> = {}): NormalizedAge
   };
 }
 
-export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date; beforeShareWrite?: () => void | Promise<void> }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
   const root = await mkdtemp(path.join(tmpdir(), options?.demo ? "folio-demo-" : "folio-desk-"));
   const dataDir = path.join(root, options?.demo ? "demo" : "desk");
   const session = options?.session ?? new FakeSession();
   const opened = openDesk(
     { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
-    { opener: () => session, waitTimeoutMs: 30, now: options?.now },
+    { opener: () => session, waitTimeoutMs: 30, now: options?.now, beforeShareWrite: options?.beforeShareWrite },
   );
   const passphrase = options?.demo ? "demo-owner" : fixturePassphrase(opened.store);
   return { ...opened, root, passphrase, session };

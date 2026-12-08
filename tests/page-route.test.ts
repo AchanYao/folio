@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { pagePath, parsePagePath } from "../client/src/lib/page-route.js";
+import { isSharePath, pagePath, parsePagePath } from "../client/src/lib/page-route.js";
 
 it.each([
   ["/", "overview"], ["/tasks", "board"], ["/templates", "templates"],
@@ -20,4 +20,11 @@ it("encodes the ID as a single segment, decoding only once", () => {
 
 it.each(["//", "/unknown", "/hosts//", "/tasks//", "/tasks/a/b", "/tasks/a%2fb", "/tasks/%E0%A4%A", "/tasks/%GG"])("falls back for %s", (pathname) => {
   expect(parsePagePath(pathname)).toEqual({ view: "overview", taskId: null, pathname: "/" });
+});
+
+it("recognizes only the fragment share page, not a desk path and not a token in the path", () => {
+  expect(isSharePath("/share")).toBe(true);
+  expect(isSharePath("/share/")).toBe(true);
+  expect(isSharePath("/share/token")).toBe(false);
+  expect(isSharePath("/tasks")).toBe(false);
 });

@@ -20,6 +20,7 @@ import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
 import { PropertiesPanel } from "./detail/properties";
 import { detailStatus } from "./detail/status";
+import { ShareLinks } from "./detail/share-links";
 
 type DetailPayload = {
   task: TaskDto;
@@ -93,6 +94,7 @@ export function TaskDetail({
   onChanged,
   onClose,
   onOpenTask,
+  authRequired = false,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -103,6 +105,7 @@ export function TaskDetail({
   onChanged: () => void;
   onClose: () => void;
   onOpenTask: (id: string) => void;
+  authRequired?: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -348,7 +351,10 @@ export function TaskDetail({
   return (
     <div className="detail detail-page page-wrap">
       <header className="task-detail-heading">
-        <div className="chips"><Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button></div>
+        <div className="chips">
+          <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+          {authRequired ? <ShareLinks taskId={task.id} /> : null}
+        </div>
         <h2 className="break">{task.title}</h2>
         <div className="chips task-detail-meta">
           <span className="tiny">{task.projectName}</span>

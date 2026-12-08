@@ -31,3 +31,8 @@ export function parsePagePath(input: string): PageRoute {
   }
   return { view: "overview", taskId: null, pathname: paths.overview };
 }
+
+export function isSharePath(input: string): boolean {
+  const pathname = input.length > 1 && input.endsWith("/") ? input.slice(0, -1) : input;
+  return pathname === "/share";
+}
