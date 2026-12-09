@@ -697,8 +697,10 @@ describe("workflow M2 signoff probes", () => {
     const hidden = await bootHiddenReplacement(false);
     const list = hidden.session.listAgents.bind(hidden.session);
     let reads = 0;
-    hidden.session.listAgents = async () => {
-      const visible = await list();
+    hidden.session.listAgents = async (options) => {
+      const visible = await list(options);
+      // The hidden agent was omitted from the live directory; it is not an archived row.
+      if (options?.includeArchived) return visible.filter((agent) => agent.id !== hidden.hiddenId);
       reads += 1;
       return reads <= 3 ? visible.filter((agent) => agent.id !== hidden.hiddenId) : visible;
     };
@@ -931,8 +933,10 @@ describe("workflow M2 signoff probes", () => {
     const hidden = await bootHiddenReplacement(false);
     const list = hidden.session.listAgents.bind(hidden.session);
     let reads = 0;
-    hidden.session.listAgents = async () => {
-      const visible = await list();
+    hidden.session.listAgents = async (options) => {
+      const visible = await list(options);
+      // The hidden agent was omitted from the live directory; it is not an archived row.
+      if (options?.includeArchived) return visible.filter((agent) => agent.id !== hidden.hiddenId);
       reads += 1;
       return reads <= 3 ? visible.filter((agent) => agent.id !== hidden.hiddenId) : visible;
     };

@@ -1,5 +1,6 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
+import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
 import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
@@ -25,7 +26,9 @@ import {
  * Official-client adapter. Agent, catalog, and turn calls go through the public
  * `createPaseoApi` client. In-place model changes use `DaemonClient` from
  * `@getpaseo/client/internal/daemon-client` because `applyAgentConfig` is not
- * on the public client. Permission answers stay with the human inside Paseo. This adapter never sends one.
+ * on the public client. Creation-ledger reads use the same client: the public
+ * API has no one-shot `creation.subscribe` query. Permission answers stay with
+ * the human inside Paseo. This adapter never sends one.
  */
 export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
 
@@ -37,7 +40,7 @@ export type DeskSession = {
   close(): Promise<void>;
   getConnectionState(): DeskConnectionState;
   getServerId?(): string | null;
-  listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]>;
+  listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   subscribeAgents(
@@ -54,6 +57,11 @@ export type DeskSession = {
   ): Promise<void>;
   waitForFinish(agentId: string, timeoutMs: number): Promise<WaitReceipt>;
   createAgent(options: CreateAgentOptions): Promise<CreatedAgent>;
+  /**
+   * One-shot read of the host's creation ledger. `{ supported: false }` means
+   * the host has no ledger. A thrown `not_live` / `unknown` is not "never created".
+   */
+  inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult>;
   switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void>;
   listCatalog(): Promise<PaseoCatalog>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
@@ -131,6 +139,23 @@ export type CreatedAgent = {
   workspaceId: string | null;
   cwd: string | null;
 };
+
+export type CreationPhase = "accepted" | "workspace_ready" | "agent_ready" | "prompt_started" | "completed" | "failed";
+
+export type CreationLedgerSnapshot = {
+  kind: "agent";
+  idempotencyKey: string;
+  revision: number;
+  phase: CreationPhase;
+  workspaceId: string | null;
+  agentId: string | null;
+  error: string | null;
+  outcomeUnknown: boolean;
+};
+
+export type CreationInspectResult =
+  | { supported: false }
+  | { supported: true; snapshot: CreationLedgerSnapshot | null; error: string | null };
 
 export type SwitchAgentModelOptions = {
   provider: string;
@@ -308,7 +333,20 @@ export class OfficialSession implements DeskSession {
     return trimmed || null;
   }
 
-  async listAgents(options?: { includeBackground: true }): Promise<NormalizedAgent[]> {
+  async listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]> {
+    if (options?.includeArchived === true) {
+      // One complete page, including archived agents. A partial catalog cannot prove a miss.
+      const limit = 200;
+      const page = await this.client.agents.list({
+        filter: { includeArchived: true, includeBackground: true },
+        page: { limit },
+      });
+      if (!Array.isArray(page.entries) || page.entries.length > limit || page.pageInfo?.hasMore !== false
+        || page.pageInfo.nextCursor !== null || page.pageInfo.prevCursor !== null) {
+        throw new IncompleteArchiveDirectory();
+      }
+      return pageToAgents(page);
+    }
     if (options?.includeBackground !== true) return this.readPages();
 
     // Require one complete reply from the public directory, not a union of
@@ -504,6 +542,52 @@ export class OfficialSession implements DeskSession {
     };
   }
 
+  async inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult> {
+    if (this.getConnectionState().status !== "connected" || !this.daemon) {
+      throw Object.assign(new Error("这条连接当前不是实时的，没有核对创建账本。"), { code: "not_live" as const });
+    }
+    const features = this.daemon.getLastServerInfoMessage()?.features;
+    if (features?.creationLifecycle !== true) return { supported: false };
+    const liveServerId = this.getServerId();
+    if (!liveServerId) {
+      throw Object.assign(new Error("无法确认宿主机身份，创建结果未知。"), { code: "unknown" as const });
+    }
+    const expected = expectedServerId?.trim() ?? "";
+    if (expected && expected !== liveServerId) {
+      throw Object.assign(new Error("连接端点已变更，无法核对创建账本。"), { code: "not_live" as const });
+    }
+    let payload: unknown;
+    try {
+      payload = await (this.daemon as unknown as CreationSubscribeCaller).sendCorrelatedSessionRequest({
+        message: {
+          type: "creation.subscribe.request",
+          kind: "agent",
+          idempotencyKey,
+          subscribe: false,
+        },
+        responseType: "creation.subscribe.response",
+        timeout: this.connectTimeoutMs,
+      });
+    } catch (error) {
+      const code = commandFailureKind(error) === "not_sent" ? "not_live" : "unknown";
+      const message = error instanceof Error ? error.message : "创建账本查询失败。";
+      throw Object.assign(error instanceof Error ? error : new Error(message), { code });
+    }
+    if (this.getConnectionState().status !== "connected") {
+      throw Object.assign(new Error("核对创建账本期间连接已断开，结果未知。"), { code: "unknown" as const });
+    }
+    const parsed = CreationSubscribeResponseSchema.safeParse({ type: "creation.subscribe.response", payload });
+    if (!parsed.success) {
+      throw Object.assign(new Error("创建账本响应无法校验。"), { code: "unknown" as const });
+    }
+    const body = parsed.data.payload;
+    return {
+      supported: true,
+      snapshot: body.snapshot ? ledgerSnapshot(body.snapshot, idempotencyKey) : null,
+      error: body.error,
+    };
+  }
+
   async switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void> {
     const modelId = modelIdOf(options.provider);
     const daemon = this.daemon;
@@ -661,6 +745,47 @@ export class OfficialSession implements DeskSession {
     }
     return found;
   }
+}
+
+type CreationSubscribeCaller = {
+  sendCorrelatedSessionRequest(params: {
+    message: {
+      type: "creation.subscribe.request";
+      kind: "agent";
+      idempotencyKey: string;
+      subscribe: false;
+    };
+    responseType: "creation.subscribe.response";
+    timeout?: number;
+  }): Promise<unknown>;
+};
+
+function ledgerSnapshot(
+  snapshot: {
+    kind: string;
+    idempotencyKey: string;
+    revision: number;
+    phase: CreationPhase;
+    workspaceId: string | null;
+    agentId: string | null;
+    error: string | null;
+    outcomeUnknown?: boolean;
+  },
+  idempotencyKey: string,
+): CreationLedgerSnapshot {
+  if (snapshot.kind !== "agent" || snapshot.idempotencyKey !== idempotencyKey) {
+    throw Object.assign(new Error("创建账本与这次查询不一致。"), { code: "unknown" as const });
+  }
+  return {
+    kind: "agent",
+    idempotencyKey: snapshot.idempotencyKey,
+    revision: snapshot.revision,
+    phase: snapshot.phase,
+    workspaceId: snapshot.workspaceId,
+    agentId: snapshot.agentId,
+    error: snapshot.error,
+    outcomeUnknown: snapshot.outcomeUnknown === true,
+  };
 }
 
 function pageToAgents(page: Pick<DirectoryPage, "entries">): NormalizedAgent[] {

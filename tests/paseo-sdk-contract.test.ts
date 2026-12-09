@@ -7,6 +7,7 @@ import {
   ArchiveAgentRequestMessageSchema,
   ArchiveWorkspaceRequestSchema,
   CreateAgentRequestMessageSchema,
+  CreationSubscribeRequestSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   SendAgentMessageRequestSchema,
@@ -466,6 +467,88 @@ describe("locked Paseo SDK wire contract", () => {
     await legacy.close();
     await broken.close();
   });
+
+  it("reads a one-shot creation ledger only from a live matching host", async () => {
+    const key = "run_contract:nonce";
+    const offlineHost = await host(true, undefined, undefined, undefined, { lifecycle: true });
+    const offline = open(offlineHost.url);
+    await expect(offline.inspectCreationLive(key, "srv_folio_contract")).rejects.toMatchObject({ code: "not_live" });
+
+    const unsupported = await host(true);
+    const legacy = open(unsupported.url);
+    await legacy.connect();
+    await expect(legacy.inspectCreationLive(key, "srv_folio_contract")).resolves.toEqual({ supported: false });
+    expect(unsupported.inbound.some((item) => item.type === "creation.subscribe.request")).toBe(false);
+
+    const empty = await host(true, undefined, undefined, undefined, { lifecycle: true, snapshot: null, error: null });
+    const session = open(empty.url);
+    await session.connect();
+    await expect(session.inspectCreationLive(key, "srv_other")).rejects.toMatchObject({ code: "not_live" });
+    expect(empty.inbound.some((item) => item.type === "creation.subscribe.request")).toBe(false);
+    await expect(session.inspectCreationLive(key, "srv_folio_contract")).resolves.toEqual({
+      supported: true, snapshot: null, error: null,
+    });
+    const request = message(empty.inbound, "creation.subscribe.request");
+    const parsed = CreationSubscribeRequestSchema.safeParse(request);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data).toMatchObject({ kind: "agent", idempotencyKey: key, subscribe: false });
+
+    const completed = await host(true, undefined, undefined, undefined, {
+      lifecycle: true,
+      snapshot: {
+        kind: "agent",
+        idempotencyKey: key,
+        revision: 2,
+        phase: "completed",
+        workspaceId: null,
+        agentId: "agt_done",
+        error: null,
+      },
+    });
+    const done = open(completed.url);
+    await done.connect();
+    await expect(done.inspectCreationLive(key, "srv_folio_contract")).resolves.toMatchObject({
+      supported: true,
+      error: null,
+      snapshot: { phase: "completed", agentId: "agt_done", outcomeUnknown: false },
+    });
+
+    const invalid = await host(true, undefined, undefined, undefined, { lifecycle: true, invalid: true });
+    const broken = open(invalid.url);
+    await broken.connect();
+    await expect(broken.inspectCreationLive(key, "srv_folio_contract")).rejects.toMatchObject({ code: "unknown" });
+
+    const hung = await host(true, undefined, undefined, undefined, { lifecycle: true, hang: true });
+    const waiting = open(hung.url);
+    await waiting.connect();
+    const pending = waiting.inspectCreationLive(key, "srv_folio_contract").then(
+      () => ({ settled: "value" as const }),
+      (error: unknown) => ({ settled: "error" as const, error }),
+    );
+    const deadline = Date.now() + 3000;
+    while (!hung.inbound.some((item) => item.type === "creation.subscribe.request")) {
+      if (Date.now() > deadline) throw new Error("creation subscribe was not sent");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await waiting.close();
+    const dropped = await pending;
+    expect(dropped.settled).toBe("error");
+    if (dropped.settled === "error") expect(dropped.error).toMatchObject({ code: "unknown" });
+    await hung.close();
+
+    await offline.close();
+    await offlineHost.close();
+    await legacy.close();
+    await unsupported.close();
+    await session.close();
+    await empty.close();
+    await done.close();
+    await completed.close();
+    await broken.close();
+    await invalid.close();
+    await waiting.close();
+  }, 20_000);
 });
 
 function open(url: string): DeskSession {
@@ -483,7 +566,13 @@ function message(inbound: Array<Record<string, unknown>>, type: string): Record<
 async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   entries: unknown[];
   pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
-}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }, timeline?: { agent: unknown; entries: unknown[] }): Promise<Host> {
+}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }, timeline?: { agent: unknown; entries: unknown[] }, ledger?: {
+  lifecycle?: boolean;
+  hang?: boolean;
+  snapshot?: Record<string, unknown> | null;
+  error?: string | null;
+  invalid?: boolean;
+}): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -501,7 +590,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
               status: "server_info",
               protocolVersion: 1,
               serverId: "srv_folio_contract",
-              features: { agentConfigApply: allowApply, creationLifecycle: false, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true },
+              features: { agentConfigApply: allowApply, creationLifecycle: ledger?.lifecycle === true, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true },
             },
           },
         }));
@@ -557,6 +646,18 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
           window: { minSeq: 1, maxSeq: 1, nextSeq: 2 }, startCursor: cursor, endCursor: cursor,
           reset: false, staleCursor: false, gap: false, hasOlder: false, hasNewer: false, error: null, ...timeline,
         } } });
+        return;
+      }
+      if (inner.type === "creation.subscribe.request") {
+        if (!ledger || ledger.hang) return;
+        const payload = ledger.invalid
+          ? { requestId, snapshot: { phase: "nope" }, error: null }
+          : {
+            requestId,
+            snapshot: ledger.snapshot === undefined ? null : ledger.snapshot,
+            error: ledger.error ?? null,
+          };
+        reply({ type: "session", message: { type: "creation.subscribe.response", payload } });
         return;
       }
       if (inner.type === "create_agent_request") {

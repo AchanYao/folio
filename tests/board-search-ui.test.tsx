@@ -156,6 +156,28 @@ function defer(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+it("shows awaiting verification instead of running when the current create is unreconciled", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const unreconciled = task({
+    status: "in_progress",
+    workflowState: "running",
+    currentRunId: "run_1",
+    currentRunUnreconciled: true,
+  });
+  localStorage.setItem("folio.interface-language", "zh-CN");
+  mount(createElement(LanguageProvider, null, board({ tasks: [unreconciled] })));
+  const card = document.querySelector('.task-card .chip[data-kind="needs_check"]');
+  expect(card?.textContent).toContain("待对账");
+  expect(card?.textContent).not.toContain("运行中");
+  view?.unmount();
+  document.body.replaceChildren();
+  localStorage.setItem("folio.interface-language", "en");
+  mount(createElement(LanguageProvider, null, board({ tasks: [unreconciled], mode: "list" })));
+  const listed = document.querySelector('.chip[data-kind="needs_check"]');
+  expect(listed?.textContent).toContain("Awaiting verification");
+  expect(listed?.textContent).not.toContain("Running");
+});
+
 it.each(["zh-CN", "en"] as const)("renders five board lanes and six status filters in %s", async (language) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mount(createElement(LanguageProvider, null, createElement(LanguageSelect), board()));

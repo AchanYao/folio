@@ -12,9 +12,10 @@ import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { commandFailureKind } from "../paseo/explain.js";
+import { IncompleteArchiveDirectory, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type WaitReceipt } from "../paseo/official.js";
 import { WorkflowObservations, type CommandOutcome, type ObservationTarget, type ObservationTicket, type WorkflowObservation } from "../paseo/workflow-observations.js";
 import { redactSensitiveText } from "../redact.js";
-import type { CreateAgentOptions, CreatedAgent, WaitReceipt } from "../paseo/official.js";
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
@@ -46,6 +47,17 @@ const TERMINAL_RUN_STATUS: Record<string, true> = {
 };
 export const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
 const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
+export const UNRECONCILED_UNSUPPORTED_BODY = "宿主不支持创建账本核查，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
+export const UNRECONCILED_UNKNOWN_OUTCOME_BODY = "远端创建结果未知，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
+export const CREATE_RETRY_EXHAUSTED = "创建在途多次断连，远端确认仍未受理，已停止自动重试。";
+const MAX_CREATE_RETRIES = 2;
+const DEFAULT_CREATE_CONFIRM_DELAYS_MS = [3_000, 10_000];
+const IN_PROGRESS_PHASES: Record<string, true> = {
+  accepted: true,
+  workspace_ready: true,
+  agent_ready: true,
+  prompt_started: true,
+};
 const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
 const TITLE_UNITS = 180;
 const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
@@ -54,6 +66,15 @@ const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
   not_resumable: "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
   invalid_workspace: "原运行所在工作区无效。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
 };
+
+type LedgerRead =
+  | { kind: "unsupported" }
+  | { kind: "absent" }
+  | { kind: "in_progress" }
+  | { kind: "completed"; snapshot: CreationLedgerSnapshot }
+  | { kind: "failed"; snapshot: CreationLedgerSnapshot }
+  | { kind: "not_live"; retargeted: boolean }
+  | { kind: "unknown" };
 
 type WorkspacePlacement =
   | { mode: "local" }
@@ -325,6 +346,8 @@ export class WorkflowEngine {
   private readonly timerPollMs: number;
   private readonly directoryRetryMs: number;
   private readonly missingStartRetries: number;
+  private readonly createConfirmDelaysMs: number[];
+  private readonly createConfirms = new Map<string, { nonce: string; timer: NodeJS.Timeout }>();
   private timer: NodeJS.Timeout | undefined;
   private timerSweep: Promise<void> = Promise.resolve();
   private readonly archive: WorkflowArchive;
@@ -334,13 +357,14 @@ export class WorkflowEngine {
     private bridge: PaseoBridge,
     private agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,
-    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number },
+    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[] },
   ) {
     this.clock = options?.now ?? (() => new Date());
     this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
     this.timerPollMs = options?.timerPollMs ?? 15_000;
     this.directoryRetryMs = options?.directoryRetryMs ?? 25;
     this.missingStartRetries = options?.missingStartRetries ?? 2;
+    this.createConfirmDelaysMs = options?.createConfirmDelaysMs?.length ? options.createConfirmDelaysMs : DEFAULT_CREATE_CONFIRM_DELAYS_MS;
     this.observations = new WorkflowObservations(bridge, (event) => this.onObservation(event));
   }
 
@@ -362,6 +386,7 @@ export class WorkflowEngine {
     this.deferredTokens.clear();
     this.archive.close();
     this.missingStartProbes.clear();
+    this.clearCreateConfirms();
     clearInterval(this.timer);
     this.timer = undefined;
     await this.timerSweep;
@@ -1349,6 +1374,7 @@ export class WorkflowEngine {
       fallback_history_json: "[]",
       spawn_nonce: null,
       unreconciled_nonce: null,
+      create_retry_count: 0,
       pending_switch_json: null,
       rejection_json: rejectionJson,
       cwd: delay ? null : (stage.cwd || project.default_cwd || null),
@@ -1602,20 +1628,44 @@ export class WorkflowEngine {
 
   private markUnreachable(run: StageRunRow, reason: string): void {
     const task = this.store.getTask(run.task_id);
+    const fresh = this.store.getStageRun(run.id) ?? run;
     if (!task || task.current_run_id !== run.id || task.workflow_state === "waiting_slot"
-      || run.paseo_unreachable_at || (run.status !== "starting" && run.status !== "running")) return;
+      || (fresh.status !== "starting" && fresh.status !== "running")) return;
     const now = this.stamp();
     const safe = redactSensitiveText(reason.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, "[url redacted]"), this.bridge.knownSecrets());
+    const prefixed = `与 Paseo 通信中断：${safe}`;
+    // A lost create is already unreachable. Retarget still has to replace that
+    // reason, or a later reconnect can treat the new endpoint's empty ledger as proof.
+    if (fresh.paseo_unreachable_at) {
+      if (reason !== RETARGETED_RUN || fresh.paseo_unreachable_reason === prefixed) return;
+      this.store.updateStageRun(fresh.id, { paseo_unreachable_reason: prefixed, updated_at: now });
+      return;
+    }
     this.store.transaction(() => {
       if (this.humanBlockHeld(task)) this.store.noteHumanBlock(run.task_id, now);
-      this.store.updateStageRun(run.id, { paseo_unreachable_at: now, paseo_unreachable_reason: `与 Paseo 通信中断：${safe}`, updated_at: now });
+      this.store.updateStageRun(fresh.id, { paseo_unreachable_at: now, paseo_unreachable_reason: prefixed, updated_at: now });
       this.store.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
       this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_unreachable", "与 Paseo 通信中断，运行保持，恢复后自动查证。");
     });
     this.logRecovery(run, "unreachable", safe);
   }
 
-  private clearUnreachable(run: StageRunRow, outcome: string): void {
+  private clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
+    const fresh = this.store.getStageRun(run.id);
+    const task = this.store.getTask(run.task_id);
+    if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
+    const now = this.stamp();
+    const body = `Paseo 通信已恢复。${outcome}`;
+    const repeat = once && this.store.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
+    this.store.transaction(() => {
+      this.store.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
+      this.store.updateTask(task.id, { workflow_state: "running", status: this.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
+      if (!repeat) this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_recovered", body);
+    });
+    if (!repeat) this.logRecovery(run, "recovered", outcome);
+  }
+
+  private silenceUnreachable(run: StageRunRow): void {
     const fresh = this.store.getStageRun(run.id);
     const task = this.store.getTask(run.task_id);
     if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
@@ -1623,9 +1673,7 @@ export class WorkflowEngine {
     this.store.transaction(() => {
       this.store.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
       this.store.updateTask(task.id, { workflow_state: "running", status: this.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
-      this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_recovered", `Paseo 通信已恢复。${outcome}`);
     });
-    this.logRecovery(run, "recovered", outcome);
   }
 
   private logRecovery(run: StageRunRow, outcome: string, reason: string): void {
@@ -1861,6 +1909,11 @@ export class WorkflowEngine {
       return;
     }
     if (!remote && tokenOk) {
+      if (isUnreconciledRun(fresh)) {
+        this.silenceUnreachable(fresh);
+        this.observations.clearRetry(fresh.id);
+        return;
+      }
       const seen = (this.missingStartProbes.get(fresh.id) ?? 0) + 1;
       this.missingStartProbes.set(fresh.id, seen);
       if (seen < this.missingStartRetries) {
@@ -1868,8 +1921,7 @@ export class WorkflowEngine {
         return;
       }
       this.observations.clearRetry(fresh.id);
-      this.clearUnreachable(fresh, "当前目录暂未找到原代理，未重新创建。");
-      this.noteUnreconciledSpawn(fresh);
+      await this.reconcileMissingSpawn(fresh);
       return;
     }
     this.missingStartProbes.delete(fresh.id);
@@ -2062,6 +2114,257 @@ export class WorkflowEngine {
     this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
   }
 
+  // A directory miss is not proof the create never landed. Retry only after the
+  // host ledger says so twice; anything else stays on the original nonce.
+  private async reconcileMissingSpawn(run: StageRunRow): Promise<void> {
+    if (this.stopped || this.launching.has(run.id) || this.createConfirms.has(run.id)) return;
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if (!this.sameMissingSpawn(fresh, run)) return;
+    const ledger = await this.readCreationLedger(fresh);
+    if (!this.sameMissingSpawn(this.store.getStageRun(run.id), run)) return;
+    await this.applyCreationLedger(fresh, ledger, "first");
+  }
+
+  private async finishCreateConfirm(runId: string, nonce: string): Promise<void> {
+    if (this.stopped || this.launching.has(runId)) return;
+    const run = this.store.getStageRun(runId);
+    if (!run || run.spawn_nonce !== nonce || !this.sameMissingSpawn(run, run)) return;
+    // A generation bump makes the old snapshot unready. Record retarget before that,
+    // or the lost create stays parked on the transport error and can be retried later.
+    if (!this.runOnCurrentEndpoint(run)) {
+      this.markUnreachable(run, RETARGETED_RUN);
+      return;
+    }
+    if (!run.connection_id || !this.observations.ready(run.connection_id)) {
+      this.holdForRecovery(run, "连接尚未就绪。");
+      return;
+    }
+    const answer = await this.observations.directory(run.connection_id);
+    const fresh = this.store.getStageRun(runId);
+    if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
+    if (!answer.ok) {
+      this.holdForRecovery(fresh, answer.reason, answer.unreachable);
+      return;
+    }
+    const remote = matchSpawn(answer.value, fresh, parsePendingSwitch(fresh.pending_switch_json));
+    if (remote) {
+      this.adoptMatchedStart(fresh, remote);
+      return;
+    }
+    const ledger = await this.readCreationLedger(fresh);
+    if (!this.sameMissingSpawn(this.store.getStageRun(runId), run)) return;
+    await this.applyCreationLedger(fresh, ledger, "confirm");
+  }
+
+  private async applyCreationLedger(run: StageRunRow, ledger: LedgerRead, pass: "first" | "confirm"): Promise<void> {
+    if (ledger.kind === "not_live") {
+      if (ledger.retargeted) this.markUnreachable(run, RETARGETED_RUN);
+      else this.holdForRecovery(run, "连接尚未就绪，没有核对创建账本。");
+      return;
+    }
+    if (ledger.kind === "unknown") {
+      this.holdForRecovery(run, "创建账本结果未知，未重新创建。");
+      return;
+    }
+    if (ledger.kind === "unsupported") {
+      await this.reconcileWithoutLedger(run);
+      return;
+    }
+    if (ledger.kind === "in_progress") {
+      this.clearUnreachable(run, "远端创建仍在进行，继续等待原代理，未重新创建。", true);
+      this.observations.retry(run.id, this.createConfirmDelaysMs[0] ?? 3_000);
+      return;
+    }
+    if (ledger.kind === "completed") {
+      await this.settleCompletedCreation(run, ledger.snapshot);
+      return;
+    }
+    if (ledger.kind === "failed") {
+      this.settleFailedCreation(run, ledger.snapshot);
+      return;
+    }
+    if (pass === "first") {
+      this.scheduleCreateConfirm(run);
+      return;
+    }
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if ((fresh.create_retry_count ?? 0) >= MAX_CREATE_RETRIES) {
+      this.exhaustCreateRetries(fresh);
+      return;
+    }
+    await this.retryMissingCreate(fresh);
+  }
+
+  private async reconcileWithoutLedger(run: StageRunRow): Promise<void> {
+    if (!run.connection_id || run.paseo_endpoint_generation == null) {
+      this.markSpawnUnreconciled(run, UNRECONCILED_UNSUPPORTED_BODY);
+      return;
+    }
+    try {
+      const agents = await this.bridge.listArchivedAgents(run.connection_id, run.paseo_endpoint_generation);
+      const fresh = this.store.getStageRun(run.id);
+      if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
+      const found = matchSpawn(agents, fresh, parsePendingSwitch(fresh.pending_switch_json));
+      if (!found) {
+        this.markSpawnUnreconciled(fresh, UNRECONCILED_UNSUPPORTED_BODY);
+        return;
+      }
+      if (found.archivedAt) {
+        this.failSession(fresh, "archived");
+        return;
+      }
+      this.adoptMatchedStart(fresh, found);
+    } catch (error) {
+      const fresh = this.store.getStageRun(run.id) ?? run;
+      if (error instanceof IncompleteArchiveDirectory) {
+        this.markSpawnUnreconciled(fresh, UNRECONCILED_UNSUPPORTED_BODY);
+        return;
+      }
+      const reason = error instanceof Error ? error.message : "含归档目录无法完整读取。";
+      this.holdForRecovery(fresh, reason, commandLooksUnreachable(error));
+    }
+  }
+
+  private async settleCompletedCreation(run: StageRunRow, snapshot: CreationLedgerSnapshot): Promise<void> {
+    const agentId = snapshot.agentId;
+    if (!agentId || !run.connection_id) {
+      this.failSession(run, "missing");
+      return;
+    }
+    try {
+      const agent = await this.bridge.inspectLive(run.connection_id, agentId);
+      const fresh = this.store.getStageRun(run.id);
+      if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
+      if (!agent) {
+        this.failSession(fresh, "missing");
+        return;
+      }
+      if (agent.archivedAt) {
+        this.failSession(fresh, "archived");
+        return;
+      }
+      this.clearUnreachable(fresh, "远端创建已完成，继续跟踪原代理。");
+      const bound = this.store.getStageRun(fresh.id) ?? fresh;
+      if (!this.sameMissingSpawn(bound, run)) return;
+      const connection = this.store.getConnection(run.connection_id);
+      this.bindStartedAgent(bound, agent.id, agent.title, {
+        ...spawnWorkspaceBinding(bound, agent.workspaceId),
+        paseo_endpoint_generation: connection?.endpoint_generation ?? bound.paseo_endpoint_generation,
+      }, agent);
+    } catch (error) {
+      const fresh = this.store.getStageRun(run.id) ?? run;
+      const message = error instanceof Error ? error.message : "";
+      if (/no longer exists/i.test(message)) {
+        this.failSession(fresh, "missing");
+        return;
+      }
+      this.holdForRecovery(fresh, message || "无法核实已完成的创建。", commandLooksUnreachable(error));
+    }
+  }
+
+  private settleFailedCreation(run: StageRunRow, snapshot: CreationLedgerSnapshot): void {
+    if (snapshot.outcomeUnknown) {
+      this.markSpawnUnreconciled(run, UNRECONCILED_UNKNOWN_OUTCOME_BODY);
+      return;
+    }
+    const reason = snapshot.error?.trim() || "远端创建失败。";
+    if (/(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason)) {
+      this.failSession(run, "invalid_workspace", reason);
+      return;
+    }
+    this.failRun(run, reason);
+  }
+
+  private exhaustCreateRetries(run: StageRunRow): void {
+    const fresh = this.store.getStageRun(run.id);
+    if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
+    this.failRun(fresh, `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`);
+  }
+
+  private async retryMissingCreate(run: StageRunRow): Promise<void> {
+    if (this.stopped || this.launching.has(run.id)) return;
+    const fresh = this.store.getStageRun(run.id);
+    if (!fresh || !this.sameMissingSpawn(fresh, run) || !this.runOnCurrentEndpoint(fresh)) {
+      if (fresh && !this.runOnCurrentEndpoint(fresh)) this.markUnreachable(fresh, RETARGETED_RUN);
+      return;
+    }
+    const pending = parsePendingSwitch(fresh.pending_switch_json);
+    const stage = this.store.getTaskStage(fresh.task_stage_id);
+    const task = this.store.getTask(fresh.task_id);
+    if (!stage || !task) return;
+    this.clearCreateConfirm(fresh.id);
+    if (pending?.targetProvider) {
+      await this.continuePendingSwitch(fresh, stage, task, pending, false, true);
+      return;
+    }
+    await this.spawnAgent(fresh, this.deferredTokens.get(fresh.id) ?? "", true);
+  }
+
+  private markSpawnUnreconciled(run: StageRunRow, body: string): void {
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if (!this.sameMissingSpawn(fresh, run)) return;
+    this.clearUnreachable(fresh, "未能自动重试，已保留原令牌等待核实。", true);
+    this.noteUnreconciledSpawn(fresh, body);
+  }
+
+  private sameMissingSpawn(current: StageRunRow | null | undefined, expected: StageRunRow): boolean {
+    return Boolean(current && current.spawn_nonce && current.spawn_nonce === expected.spawn_nonce && !current.paseo_agent_id
+      && this.runIsCurrent(current.id, "starting", expected.candidate_index) && current.connection_id === expected.connection_id);
+  }
+
+  private async readCreationLedger(run: StageRunRow): Promise<LedgerRead> {
+    if (!run.connection_id || !run.spawn_nonce) return { kind: "unknown" };
+    const connection = this.store.getConnection(run.connection_id);
+    if (!connection || connection.endpoint_generation !== (run.paseo_endpoint_generation ?? 0)) {
+      return { kind: "not_live", retargeted: true };
+    }
+    try {
+      const result = await this.bridge.inspectCreation(run.connection_id, `${run.id}:${run.spawn_nonce}`, connection.endpoint_generation);
+      if (!result.supported) return { kind: "unsupported" };
+      if (result.error && !result.snapshot) return { kind: "unknown" };
+      if (!result.snapshot) return { kind: "absent" };
+      if (result.snapshot.phase === "failed") return { kind: "failed", snapshot: result.snapshot };
+      if (result.snapshot.phase === "completed") return { kind: "completed", snapshot: result.snapshot };
+      if (IN_PROGRESS_PHASES[result.snapshot.phase]) return { kind: "in_progress" };
+      return { kind: "unknown" };
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code) : "";
+      const message = error instanceof Error ? error.message : "";
+      if (code === "not_live" && /端点已变/.test(message)) return { kind: "not_live", retargeted: true };
+      if (code === "not_live") return { kind: "not_live", retargeted: false };
+      return { kind: "unknown" };
+    }
+  }
+
+  private scheduleCreateConfirm(run: StageRunRow): void {
+    const nonce = run.spawn_nonce;
+    if (!nonce || this.stopped) return;
+    const existing = this.createConfirms.get(run.id);
+    if (existing?.nonce === nonce) return;
+    if (existing) clearTimeout(existing.timer);
+    const count = run.create_retry_count ?? 0;
+    const delay = this.createConfirmDelaysMs[Math.min(count, this.createConfirmDelaysMs.length - 1)] ?? DEFAULT_CREATE_CONFIRM_DELAYS_MS[0]!;
+    const timer = setTimeout(() => {
+      const current = this.createConfirms.get(run.id);
+      if (current?.timer === timer) this.createConfirms.delete(run.id);
+      void this.finishCreateConfirm(run.id, nonce).catch((error: unknown) => this.reportReconcile(error));
+    }, delay);
+    timer.unref?.();
+    this.createConfirms.set(run.id, { nonce, timer });
+  }
+
+  private clearCreateConfirm(runId: string): void {
+    const pending = this.createConfirms.get(runId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.createConfirms.delete(runId);
+  }
+
+  private clearCreateConfirms(): void {
+    for (const pending of this.createConfirms.values()) clearTimeout(pending.timer);
+    this.createConfirms.clear();
+  }
+
   private handoffFromPendingSwitch(run: StageRunRow, pending: PendingSwitch, switchedAt: string): ModelRespawnHandoff {
     const secrets = this.bridge.knownSecrets();
     return {
@@ -2089,7 +2392,7 @@ export class WorkflowEngine {
     }
   }
 
-  private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false): Promise<void> {
+  private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false, countRetry = false): Promise<void> {
     if (this.stopped || this.launching.has(run.id) || !run.connection_id) return;
     const selected: ModelCandidate = {
       provider: pending.targetProvider,
@@ -2140,13 +2443,22 @@ export class WorkflowEngine {
       let frozenPrompt = "";
       const armed = this.store.transaction(() => {
         const current = this.store.getStageRun(run.id);
-        if (!current || !this.runIsCurrent(current.id, "starting", expectedIndex)) return false;
+        if (!current || current.paseo_agent_id || !this.runIsCurrent(current.id, "starting", expectedIndex)) return false;
+        if ((current.spawn_nonce ?? null) !== (run.spawn_nonce ?? null)) return false;
         const plan = parsePendingSwitch(current.pending_switch_json);
         if (!plan) return false;
-        token = this.deferredTokens.get(run.id) ?? "";
-        if (!token) {
-          this.store.revokeRunToken(plan.newTokenId, now);
+        const retryCount = current.create_retry_count ?? 0;
+        if (countRetry && retryCount >= MAX_CREATE_RETRIES) return false;
+        if (countRetry) {
+          this.store.revokeRunTokens(current.id, now);
+          this.deferredTokens.delete(run.id);
           token = this.issueToken(current, stage, now);
+        } else {
+          token = this.deferredTokens.get(run.id) ?? "";
+          if (!token) {
+            this.store.revokeRunToken(plan.newTokenId, now);
+            token = this.issueToken(current, stage, now);
+          }
         }
         const tokenRow = this.store.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
@@ -2170,9 +2482,27 @@ export class WorkflowEngine {
             lastMessage: recoveredHandoff?.lastMessage ?? plan.lastMessage,
             oldAgentId: connectionId === current.connection_id ? plan.oldAgentId : null,
           }),
+          ...(countRetry ? {
+            create_retry_count: retryCount + 1,
+            unreconciled_nonce: null,
+            paseo_unreachable_at: null,
+            paseo_unreachable_reason: null,
+          } : {}),
           ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
           updated_at: now,
         });
+        if (countRetry) {
+          const taskNow = this.store.getTask(current.task_id);
+          if (taskNow && taskNow.current_run_id === current.id) {
+            this.store.updateTask(current.task_id, {
+              workflow_state: "running",
+              status: this.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
+              updated_at: now,
+            });
+          }
+          this.activity(current.task_id, { kind: "system", name: "Folio" }, "spawn_retry",
+            `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
+        }
         this.store.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt));
         return true;
       });
@@ -2193,12 +2523,13 @@ export class WorkflowEngine {
     }
   }
 
-  private async spawnAgent(run: StageRunRow, token: string): Promise<void> {
+  private async spawnAgent(run: StageRunRow, suppliedToken: string, countRetry = false): Promise<void> {
+    let token = suppliedToken;
     const fresh = this.observedRun(run.id);
     // The durable reservation survives the in-memory launch lock. Only recovery
     // may settle an outstanding dispatch; starting alone doesn't permit a new one.
     if (this.stopped || fresh?.status !== "starting" || this.launching.has(fresh.id)
-      || fresh.paseo_agent_id || fresh.spawn_nonce || fresh.reuse_dispatch_json) return;
+      || fresh.paseo_agent_id || (!countRetry && fresh.spawn_nonce) || fresh.reuse_dispatch_json) return;
     const task = this.store.getTask(fresh.task_id);
     const stage = this.store.getTaskStage(fresh.task_stage_id);
     if (!task || !stage) return;
@@ -2252,16 +2583,43 @@ export class WorkflowEngine {
       token = reused.token;
     }
     const nonce = randomBytes(16).toString("base64url");
+    const armedAt = this.stamp();
     const frozenPrompt = this.store.transaction(() => {
-      if (!this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return null;
+      const current = this.store.getStageRun(fresh.id);
+      if (!current || current.paseo_agent_id || !this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return null;
+      const retryCount = current.create_retry_count ?? 0;
+      if (countRetry) {
+        if (current.spawn_nonce !== fresh.spawn_nonce || retryCount >= MAX_CREATE_RETRIES) return null;
+        this.store.revokeRunTokens(current.id, armedAt);
+        this.deferredTokens.delete(fresh.id);
+        token = this.issueToken(current, stage, armedAt);
+      } else if (current.spawn_nonce) return null;
       const promptTemplate = this.store.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
       this.store.updateStageRun(fresh.id, {
         spawn_nonce: nonce,
-        ...workspaceSpawnFields(fresh, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.getProject(task.project_id))),
+        ...workspaceSpawnFields(current, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.getProject(task.project_id))),
         connection_id: connectionId,
         paseo_endpoint_generation: endpointGeneration,
-        updated_at: this.stamp(),
+        ...(countRetry ? {
+          create_retry_count: retryCount + 1,
+          unreconciled_nonce: null,
+          paseo_unreachable_at: null,
+          paseo_unreachable_reason: null,
+        } : {}),
+        updated_at: armedAt,
       });
+      if (countRetry) {
+        const taskNow = this.store.getTask(fresh.task_id);
+        if (taskNow && taskNow.current_run_id === fresh.id) {
+          this.store.updateTask(fresh.task_id, {
+            workflow_state: "running",
+            status: this.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
+            updated_at: armedAt,
+          });
+        }
+        this.activity(fresh.task_id, { kind: "system", name: "Folio" }, "spawn_retry",
+          `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
+      }
       this.store.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate));
       return promptTemplate;
     });
@@ -3706,6 +4064,7 @@ export class WorkflowEngine {
     this.deferredTokens.delete(runId);
     this.directoryTerminal.delete(runId);
     this.missingStartProbes.delete(runId);
+    this.clearCreateConfirm(runId);
     const run = this.store.getStageRun(runId);
     if (run?.connection_id && run.paseo_agent_id) this.agentNotes.delete(`${run.connection_id}:${run.paseo_agent_id}`);
   }
@@ -3949,6 +4308,10 @@ function parsePendingSwitch(raw: string | null): PendingSwitch | null {
   } catch {
     return null;
   }
+}
+
+function commandLooksUnreachable(error: unknown): boolean {
+  return commandFailureKind(error) !== "rejected";
 }
 
 function matchSpawn(agents: NormalizedAgent[], run: StageRunRow, pending: PendingSwitch | null): NormalizedAgent | null {

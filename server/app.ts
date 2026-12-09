@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import type { DeskStore, TaskRow, TokenRow } from "./db.js";
+import { isUnreconciledRun, type DeskStore, type TaskRow, type TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
@@ -811,6 +811,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
 function presentListedTask(store: DeskStore, row: TaskRow) {
   const stages = store.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
+  const currentRun = row.current_run_id ? store.getStageRun(row.current_run_id) : null;
   const links = store.listTaskLinks(row.id);
   const waitingOn = row.workflow_state === "waiting_dependencies" ? links
     .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
@@ -826,6 +827,7 @@ function presentListedTask(store: DeskStore, row: TaskRow) {
     currentStagePosition: current ? current.position + 1 : null,
     stageCount: stages.length,
     linkCount: links.length,
+    currentRunUnreconciled: isUnreconciledRun(currentRun),
     waitingOn,
   };
 }

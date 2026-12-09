@@ -439,6 +439,10 @@ describe("paseo recovery ui", () => {
     await act(async () => { view?.render(createElement(TaskDetail, props())); });
 
     expect(document.querySelector(".decision-panel")?.textContent).toContain(help);
+    if (unreconciled) {
+      expect(document.querySelector(".decision-panel h3")?.getAttribute("data-kind")).toBe("needs_check");
+      expect(document.querySelector(".decision-panel")?.textContent).toContain("未能再次自动创建");
+    }
     expect(document.body.textContent).not.toMatch(/重试|重建当前阶段/);
     expect(button("打回重做").disabled).toBe(false);
     const actions = [...document.querySelectorAll(".workflow-controls button")].map((control) => control.textContent?.trim());

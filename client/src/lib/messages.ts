@@ -439,7 +439,7 @@ const messages = {
   selectWorkflowTemplate: ["选择流程模板", "Select a workflow template"],
   templatePreferenceDeleted: ["原预选模板已删除，请重新选择模板后再启动。", "The previously selected template was deleted. Choose another template before starting."],
   connectionInterrupted: ["通信中断", "Connection interrupted"],
-  unreconciledRunHelp: ["暂未找到原 Agent，原运行和令牌保留。请先在 Paseo 核实远端是否已启动；若已启动，等待 Folio 自动认领。", "Folio hasn't found the original Agent yet. Its run and token are preserved. Check whether it started in Paseo. If it did, wait for Folio to match it automatically."],
+  unreconciledRunHelp: ["未能再次自动创建：宿主无法权威确认这次创建是否已被受理。原运行和令牌保留。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。", "Folio did not create another agent automatically because this host cannot authoritatively confirm whether the create was accepted. The run and token are kept. Check whether it started in Paseo. If you confirm it did not, send the stage back."],
   awaitingVerification: ["待对账", "Awaiting verification"],
   restoreWorkspaceBeforeSendBack: ["如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。", "If this Workspace was archived in Paseo, restore it there before sending back the current stage."],
   autoSendBackLimitReached: ["自动打回已达硬上限（{0}/{1}），需要人工通过或打回。", "Automatic send-backs have reached the hard limit ({0}/{1}); a human must approve or send back."],

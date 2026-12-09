@@ -39,6 +39,7 @@ export function openDesk(
     storage?: AttachmentStorage;
     now?: () => Date;
     timerPollMs?: number;
+    createConfirmDelaysMs?: number[];
     scheduleListTimeoutMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
   },
@@ -63,6 +64,7 @@ export function openDesk(
   const engine = new WorkflowEngine(store, bridge, agentBaseUrl, extras?.waitTimeoutMs, {
     now: extras?.now,
     timerPollMs: extras?.timerPollMs,
+    createConfirmDelaysMs: extras?.createConfirmDelaysMs,
   });
   if (demo) seedDemoIfEmpty(store);
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);

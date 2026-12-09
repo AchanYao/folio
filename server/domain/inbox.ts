@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { DeskStore, DispatchRow, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
-import { closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND } from "./workflow.js";
+import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow.js";
 import { isTaskClosed } from "./task-closure.js";
 
 type InboxReason = InboxItemDto["reason"];
@@ -149,7 +149,11 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
     }
     if (task.workflow_state === "failed") {
       const failure = currentRun?.paseo_session_failure;
-      const detail = failure ? SESSION_FAILURE_DETAILS[failure] : null;
+      const exhausted = currentRun?.error?.includes(CREATE_RETRY_EXHAUSTED) === true;
+      const detail = failure ? SESSION_FAILURE_DETAILS[failure] : exhausted ? {
+        "zh-CN": `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`,
+        en: "Automatic create retries are exhausted and the host still has no record of this agent. Send back to the current or an earlier stage.",
+      } : null;
       candidates.push(item(task, "workflow_failed", detail ?? {
         "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
         en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
@@ -200,10 +204,22 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.unreconciled_nonce != null
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
-      candidates.push(item(task, "needs_check", {
-        "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
-        en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
-      }));
+      const reasonBody = (store.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
+      const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
+        ? {
+          "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
+          en: "The remote create outcome is unknown, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
+        }
+        : reasonBody === UNRECONCILED_UNSUPPORTED_BODY
+          ? {
+            "zh-CN": UNRECONCILED_UNSUPPORTED_BODY,
+            en: "This host has no creation ledger, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
+          }
+          : {
+            "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
+            en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
+          };
+      candidates.push(item(task, "needs_check", unreconciledDetail));
     }
     if (task.status === "awaiting_review") {
       candidates.push(item(task, "awaiting_review", parked ?? {

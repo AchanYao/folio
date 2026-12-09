@@ -118,7 +118,12 @@ class ControlledSession extends FakeSession {
   }
 }
 
-async function bootControlled(session: ControlledSession, dataDir?: string, endpoints?: Record<string, ControlledSession>): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+async function bootControlled(
+  session: ControlledSession,
+  dataDir?: string,
+  endpoints?: Record<string, ControlledSession>,
+  createConfirmDelaysMs?: number[],
+): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
   const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-recovery-"));
   const dir = dataDir ?? path.join(root, "desk");
   const desk = openDesk(
@@ -128,7 +133,7 @@ async function bootControlled(session: ControlledSession, dataDir?: string, endp
       const target = endpoints[url];
       if (!target) throw new Error(`unexpected test endpoint: ${url}`);
       return target;
-    }, waitTimeoutMs: 30, timerPollMs: 0 },
+    }, waitTimeoutMs: 30, timerPollMs: 0, ...(createConfirmDelaysMs ? { createConfirmDelaysMs } : {}) },
   );
   const passphrase = fixturePassphrase(desk.store);
   const openedDesk = { ...desk, root, passphrase, session };
@@ -157,6 +162,63 @@ type Prepared = {
   taskId: string;
   stageId: string;
 };
+
+function ledgerSession(): ControlledSession {
+  const session = new ControlledSession();
+  session.serverId = "srv_recovery";
+  session.creationLifecycle = true;
+  return session;
+}
+
+function transportClosed(): Error {
+  return Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
+}
+
+function ledgerResult(phase: "accepted" | "workspace_ready" | "agent_ready" | "prompt_started" | "completed" | "failed", extra: {
+  agentId?: string | null;
+  error?: string | null;
+  outcomeUnknown?: boolean;
+} = {}) {
+  return {
+    supported: true as const,
+    error: null,
+    snapshot: {
+      kind: "agent" as const,
+      idempotencyKey: "ledger",
+      revision: 1,
+      phase,
+      workspaceId: "workspace_1",
+      agentId: extra.agentId ?? null,
+      error: extra.error ?? null,
+      outcomeUnknown: extra.outcomeUnknown === true,
+    },
+  };
+}
+
+function failCreates(session: ControlledSession, times: number): void {
+  const original = ControlledSession.prototype.createAgent;
+  let left = times;
+  session.createAgent = async (options) => {
+    if (left > 0) {
+      left -= 1;
+      session.creates.push({ agentId: "agt_unknown", options });
+      throw transportClosed();
+    }
+    return original.call(session, options);
+  };
+}
+
+async function beginLostCreate(desk: Desk): Promise<Fixture> {
+  const prepared = await prepareAgentTask(desk);
+  desk.session.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
+  desk.session.emitAgents();
+  const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
+  expect(started.status).toBe(200);
+  await until(() => desk.session.creates.length >= 1);
+  const task = desk.store.getTask(prepared.taskId)!;
+  const runId = task.current_run_id!;
+  return { ...prepared, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId };
+}
 
 async function prepareAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"], url?: string): Promise<Prepared> {
   const auth = await login(desk.app, desk.passphrase);
@@ -1546,6 +1608,323 @@ describe("Paseo workflow transport recovery", () => {
     await flush();
     expect(snapshot(fixture)).toMatchObject({ currentRunId: replacement, run: ["rejected", null], tokens: 0, creates: 2 });
     expect(desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe("agt_late");
+  });
+
+  it("retries a create once when the ledger authoritatively has no record", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => snapshot(fixture).run?.[0] === "running" && session.creates.length === 2);
+    const run = desk.store.getStageRun(fixture.runId)!;
+    expect(run.create_retry_count).toBe(1);
+    expect(run.paseo_unreachable_at).toBeNull();
+    const [first, second] = session.creates;
+    expect(first?.options.idempotencyKey).not.toBe(second?.options.idempotencyKey);
+    expect(first?.options.env?.FOLIO_TOKEN).not.toBe(second?.options.env?.FOLIO_TOKEN);
+    expect(snapshot(fixture)).toMatchObject({ tokens: 1, originalRevoked: expect.any(String), creates: 2, slots: 1 });
+    expect(desk.store.listActivity(fixture.taskId).some((row) => row.kind === "spawn_retry")).toBe(true);
+    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+  });
+
+  it("uses the second confirmation after two lost creates and then binds the agent", async () => {
+    const session = ledgerSession();
+    failCreates(session, 2);
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => snapshot(fixture).run?.[0] === "running" && session.creates.length === 3);
+    expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(2);
+    expect(new Set(session.creates.map((item) => item.options.idempotencyKey)).size).toBe(3);
+    expect(snapshot(fixture).originalRevoked).toEqual(expect.any(String));
+    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(1);
+  });
+
+  it("keeps the retry count across restart, retires the previous token, and stops after the cap", async () => {
+    const session = ledgerSession();
+    failCreates(session, 99);
+    const desk = await bootControlled(session, undefined, undefined, [0, 10_000]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => (desk.store.getStageRun(fixture.runId)?.create_retry_count ?? 0) === 1 && session.creates.length === 2);
+    const firstToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
+    const secondToken = session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
+    expect(secondToken).not.toBe(firstToken);
+    expect(desk.store.listRunTokens(fixture.runId).find((row) => row.token_hash === hashToken(firstToken))?.revoked_at).toBeTruthy();
+    const dataDir = path.join(desk.root, "desk");
+    opened.splice(opened.findIndex((item) => item.root === desk.root), 1);
+    await desk.close();
+
+    const next = ledgerSession();
+    failCreates(next, 99);
+    next.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
+    const restarted = await bootControlled(next, dataDir, undefined, [0, 0]);
+    await restarted.start();
+    await until(() => restarted.store.getTask(fixture.taskId)?.workflow_state === "failed");
+    const run = restarted.store.getStageRun(fixture.runId)!;
+    expect(run.create_retry_count).toBe(2);
+    expect(run.status).toBe("error");
+    expect(run.error).toContain("创建在途多次断连");
+    expect(next.creates).toHaveLength(1);
+    expect(next.creates[0]?.options.env?.FOLIO_TOKEN).not.toBe(secondToken);
+    expect(restarted.store.activeRunTokens(fixture.runId)).toHaveLength(0);
+    expect(restarted.store.listRunTokens(fixture.runId).every((row) => row.revoked_at)).toBe(true);
+    const stale = await restarted.app.request(`http://localhost/api/agent/v1/tasks/${fixture.taskId}/deliver`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secondToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ summary: "旧令牌不能交付" }),
+    });
+    expect(stale.status).toBe(401);
+    const inbox = await json(restarted, fixture.auth, "GET", "/api/inbox");
+    expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({
+        taskId: fixture.taskId,
+        reason: "workflow_failed",
+        detail: expect.stringContaining("请打回当前或更早阶段重做"),
+      }),
+    ]) });
+    expect(restarted.store.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
+    expect(restarted.store.countRunningTasks(fixture.projectId)).toBe(0);
+  });
+
+  it("keeps polling an in-progress create and does not open another agent", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationSticky = ledgerResult("accepted");
+    const desk = await bootControlled(session, undefined, undefined, [5_000]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("远端创建仍在进行")));
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.getStageRun(fixture.runId)).toMatchObject({ status: "starting", unreconciled_nonce: null, create_retry_count: 0 });
+    const recovered = desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length;
+    await disconnect(desk, fixture.connectionId);
+    await reconnect(desk, fixture.connectionId);
+    desk.session.emitAgents();
+    await flush();
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length).toBe(recovered);
+    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+  });
+
+  it("binds a completed ledger entry that is still live and does not create another agent", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationScript = [ledgerResult("completed", { agentId: "agt_done" })];
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => session.pendingCheckCount() === 1);
+    session.resolveCheck(sampleAgent({ id: "agt_done", status: "running" }));
+    await until(() => snapshot(fixture).run?.[0] === "running");
+    expect(snapshot(fixture)).toMatchObject({
+      agentId: "agt_done", tokens: 1, originalRevoked: null, creates: 1, unreconciled: null,
+    });
+  });
+
+  it("fails a completed ledger entry whose agent is archived or gone", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationScript = [ledgerResult("completed", { agentId: "agt_done" })];
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => session.pendingCheckCount() === 1);
+    session.resolveCheck(sampleAgent({ id: "agt_done", status: "idle", archivedAt: "2026-11-28T03:56:38.000Z" }));
+    await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "archived");
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+
+    const missing = ledgerSession();
+    missing.createFailure = transportClosed();
+    missing.creationScript = [ledgerResult("completed", { agentId: "agt_gone" })];
+    const second = await bootControlled(missing, undefined, undefined, [0, 0]);
+    const gone = await beginLostCreate(second);
+    await until(() => missing.pendingCheckCount() === 1);
+    missing.rejectCheck(new Error("Previously created agent no longer exists"));
+    await until(() => second.store.getStageRun(gone.runId)?.paseo_session_failure === "missing");
+    expect(missing.creates).toHaveLength(1);
+  });
+
+  it("does not retry when the original agent appears or the run is closed during confirmation", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    const desk = await bootControlled(session, undefined, undefined, [400]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => session.creationReads.length >= 1);
+    const labels = session.creates[0]?.options.labels;
+    session.agents.push(sampleAgent({ id: "agt_late", status: "running", labels }));
+    session.emitAgents();
+    await until(() => session.pendingCheckCount() === 1 || snapshot(fixture).run?.[0] === "running");
+    if (session.pendingCheckCount() > 0) {
+      session.resolveCheck(sampleAgent({ id: "agt_late", status: "running", labels }));
+    }
+    await until(() => snapshot(fixture).run?.[0] === "running");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(session.creates).toHaveLength(1);
+    expect(snapshot(fixture).agentId).toBe("agt_late");
+    expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(0);
+
+    const closing = ledgerSession();
+    closing.createFailure = transportClosed();
+    const closedDesk = await bootControlled(closing, undefined, undefined, [400]);
+    const closed = await beginLostCreate(closedDesk);
+    await until(() => closing.creationReads.length >= 1);
+    const response = await json(closedDesk, closed.auth, "POST", `/api/tasks/${closed.taskId}/close`, {
+      reason: "不再需要", expectedRunId: closed.runId,
+    });
+    expect(response.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(closing.creates).toHaveLength(1);
+    expect(closedDesk.store.getStageRun(closed.runId)?.status).toBe("canceled");
+  });
+
+  it("does not retry a null ledger from a retargeted endpoint", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    const desk = await bootControlled(session, undefined, undefined, [250]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => session.creationReads.length >= 1);
+    const connection = desk.store.getConnection(fixture.connectionId)!;
+    desk.store.updateConnection(fixture.connectionId, {
+      endpoint_generation: connection.endpoint_generation + 1,
+      updated_at: new Date().toISOString(),
+    });
+    await until(() => (desk.store.getStageRun(fixture.runId)?.paseo_unreachable_reason ?? "").includes("端点已变"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(0);
+
+    const moved = ledgerSession();
+    moved.createFailure = transportClosed();
+    const other = await bootControlled(moved, undefined, undefined, [250]);
+    const retargeted = await beginLostCreate(other);
+    await until(() => moved.creationReads.length >= 1);
+    other.store.updateConnection(retargeted.connectionId, { server_id: "srv_other", updated_at: new Date().toISOString() });
+    await until(() => (other.store.getStageRun(retargeted.runId)?.paseo_unreachable_reason ?? "").includes("端点已变"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(moved.creates).toHaveLength(1);
+  });
+
+  it("does not retry a failed ledger entry, and keeps the token when the outcome is unknown", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationSticky = ledgerResult("failed", { error: "Workspace not found", outcomeUnknown: false });
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "invalid_workspace");
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+
+    const unknown = ledgerSession();
+    unknown.createFailure = transportClosed();
+    unknown.creationSticky = ledgerResult("failed", { error: "connection dropped", outcomeUnknown: true });
+    const held = await bootControlled(unknown, undefined, undefined, [0, 0]);
+    const kept = await beginLostCreate(held);
+    await until(() => snapshot(kept).unreconciled === held.store.getStageRun(kept.runId)?.spawn_nonce);
+    expect(unknown.creates).toHaveLength(1);
+    expect(snapshot(kept)).toMatchObject({ tokens: 1, originalRevoked: null, run: ["starting", null] });
+    const inbox = await json(held, kept.auth, "GET", "/api/inbox");
+    expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({
+        taskId: kept.taskId,
+        reason: "needs_check",
+        detail: expect.stringContaining("远端创建结果未知，未能自动重试"),
+      }),
+    ]) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(unknown.creates).toHaveLength(1);
+  });
+
+  it("fails an archived original on a host without a creation ledger and does not create another", async () => {
+    const session = new ControlledSession();
+    session.createFailure = transportClosed();
+    const original = session.listAgents.bind(session);
+    session.listAgents = async (options) => {
+      if (options?.includeArchived) {
+        const nonce = session.creates[0]?.options.labels?.["folio.spawn_nonce"];
+        return [sampleAgent({
+          id: "agt_archived",
+          status: "idle",
+          archivedAt: "2026-11-28T03:56:38.000Z",
+          labels: nonce ? { "folio.spawn_nonce": nonce } : {},
+        })];
+      }
+      return original(options);
+    };
+    const desk = await bootControlled(session);
+    const fixture = await beginLostCreate(desk);
+    await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "archived");
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+  });
+
+  it("does not repeat the unreconciled notice when a host without a ledger stays missing", async () => {
+    const session = new ControlledSession();
+    session.createFailure = transportClosed();
+    const desk = await bootControlled(session);
+    const fixture = await beginLostCreate(desk);
+    await until(() => snapshot(fixture).unreconciled === desk.store.getStageRun(fixture.runId)?.spawn_nonce);
+    const notices = () => desk.store.listActivity(fixture.taskId).filter((row) => row.kind === "spawn_unreconciled").length;
+    expect(notices()).toBe(1);
+    await disconnect(desk, fixture.connectionId);
+    await reconnect(desk, fixture.connectionId);
+    desk.session.emitAgents();
+    await flush();
+    await disconnect(desk, fixture.connectionId);
+    await reconnect(desk, fixture.connectionId);
+    desk.session.emitAgents();
+    await flush();
+    expect(notices()).toBe(1);
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+    expect(snapshot(fixture)).toMatchObject({ tokens: 1, originalRevoked: null });
+  });
+
+  it("stops after two automatic retries while the ledger is still empty", async () => {
+    const session = ledgerSession();
+    failCreates(session, 99);
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => desk.store.getTask(fixture.taskId)?.workflow_state === "failed");
+    expect(session.creates).toHaveLength(3);
+    expect(desk.store.getStageRun(fixture.runId)).toMatchObject({
+      status: "error",
+      create_retry_count: 2,
+    });
+    expect(desk.store.getStageRun(fixture.runId)?.error).toContain("已停止自动重试");
+    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(0);
+    expect(desk.store.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
+    expect(desk.store.countRunningTasks(fixture.projectId)).toBe(0);
+    const inbox = await json(desk, fixture.auth, "GET", "/api/inbox");
+    expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ taskId: fixture.taskId, reason: "workflow_failed", detail: expect.stringContaining("已停止自动重试") }),
+    ]) });
+  });
+
+  it("retries a disconnected cross-provider respawn only after the ledger says it was not accepted", async () => {
+    const session = ledgerSession();
+    const original = ControlledSession.prototype.createAgent;
+    let switchFailures = 1;
+    session.createAgent = async (options) => {
+      if (options.provider.startsWith("codex/") && switchFailures > 0) {
+        switchFailures -= 1;
+        session.creates.push({ agentId: "agt_unknown", options });
+        throw transportClosed();
+      }
+      return original.call(session, options);
+    };
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await startAgentTask(desk, ["omp/viate/grok-4.7", "codex/gpt-5.3"]);
+    desk.session.resolveWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "turn_quota" });
+    await until(() => session.pendingCheckCount() === 1);
+    const current = desk.store.getStageRun(fixture.runId)!;
+    session.resolveCheck(sampleAgent({ id: current.paseo_agent_id!, status: "error", lastError: "429 rate limit" }));
+    await until(() => session.creates.filter((item) => item.options.provider.startsWith("codex/")).length === 2);
+    await until(() => {
+      const run = desk.store.getStageRun(fixture.runId);
+      return run?.status === "running" && (run.provider ?? "").startsWith("codex/");
+    });
+    const switched = session.creates.filter((item) => item.options.provider.startsWith("codex/"));
+    expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(1);
+    expect(switched[0]?.options.idempotencyKey).not.toBe(switched[1]?.options.idempotencyKey);
+    expect(switched[0]?.options.env?.FOLIO_TOKEN).not.toBe(switched[1]?.options.env?.FOLIO_TOKEN);
+    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(1);
   });
 });
 

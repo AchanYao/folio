@@ -413,7 +413,7 @@ export function TaskDetail({
           <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
             <div className="decision-status">
               {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
-              <h3 className="chip" data-kind={permissionPending ? "blocked" : task.workflowState}>{action.label}</h3>
+              <h3 className="chip" data-kind={run?.unreconciled ? "needs_check" : permissionPending ? "blocked" : task.workflowState}>{action.label}</h3>
             </div>
             {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
             {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>

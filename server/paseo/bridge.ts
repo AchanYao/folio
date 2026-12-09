@@ -6,7 +6,7 @@ import { HttpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
-import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
+import { completeCatalogProjects, type CreationInspectResult, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
 import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
@@ -477,6 +477,30 @@ export class PaseoBridge {
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
     const session = this.requireLive(connectionId);
     return session.waitForFinish(agentId, timeoutMs);
+  }
+
+  async inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult> {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!runtime?.session || !connection) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有核对创建账本。");
+    if (runtime.endpointGeneration !== endpointGeneration || connection.endpoint_generation !== endpointGeneration) {
+      throw liveReadError("not_live", "Paseo 端点已变化，没有核对创建账本。");
+    }
+    this.applyConnectionState(connectionId, runtime.session.getConnectionState());
+    if (runtime.connection !== "connected") throw liveReadError("not_live", "Paseo 连接尚未就绪，没有核对创建账本。");
+    const session = runtime.session;
+    const epoch = runtime.sessionEpoch;
+    const result = await session.inspectCreationLive(idempotencyKey, connection.server_id);
+    const still = this.runtimes.get(connectionId);
+    if (!still || still.session !== session || still.sessionEpoch !== epoch || still.endpointGeneration !== endpointGeneration) {
+      throw liveReadError("unknown", "核对创建账本期间连接已变化，结果未知。");
+    }
+    if (still.connection !== "connected") throw liveReadError("unknown", "核对创建账本期间连接已断开，结果未知。");
+    return result;
+  }
+
+  async listArchivedAgents(connectionId: string, endpointGeneration: number): Promise<NormalizedAgent[]> {
+    return this.requireLiveEndpoint(connectionId, endpointGeneration).listAgents({ includeArchived: true });
   }
 
   async createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }> {

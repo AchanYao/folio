@@ -7,8 +7,8 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
-import type { DeskSession } from "../server/paseo/official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
+import { IncompleteArchiveDirectory, type DeskSession } from "../server/paseo/official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -74,17 +74,46 @@ export class FakeSession implements DeskSession {
   }
 
   serverId: string | null = null;
+  creationLifecycle = false;
+  creationReads: string[] = [];
+  /** Shifted once per supported ledger read. Empty falls through to `creationSticky`, then "no record". */
+  creationScript: Array<CreationInspectResult | Error> = [];
+  creationSticky: CreationInspectResult | null = null;
+  /** When set, `listAgents({ includeArchived: true })` returns this catalog instead of `agents`. */
+  archivedCatalog: NormalizedAgent[] | "incomplete" | null = null;
 
   getServerId(): string | null {
     const trimmed = this.serverId?.trim() ?? "";
     return trimmed || null;
   }
 
-  async listAgents(): Promise<NormalizedAgent[]> {
+  async listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]> {
     this.listCalls += 1;
     if (this.listGate) await this.listGate;
+    if (options?.includeArchived) {
+      if (this.archivedCatalog === "incomplete") throw new IncompleteArchiveDirectory();
+      return this.archivedCatalog ?? this.agents;
+    }
     if (this.failList) throw this.failList;
     return this.agents;
+  }
+
+  async inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult> {
+    this.creationReads.push(idempotencyKey);
+    if (!this.creationLifecycle) return { supported: false };
+    if (this.getConnectionState().status !== "connected") {
+      throw Object.assign(new Error("这条连接当前不是实时的，没有核对创建账本。"), { code: "not_live" });
+    }
+    const live = this.getServerId();
+    if (!live) throw Object.assign(new Error("无法确认宿主机身份，创建结果未知。"), { code: "unknown" });
+    if (expectedServerId && expectedServerId !== live) {
+      throw Object.assign(new Error("连接端点已变更，无法核对创建账本。"), { code: "not_live" });
+    }
+    const scripted = this.creationScript.shift();
+    if (scripted instanceof Error) throw scripted;
+    if (scripted) return scripted;
+    if (this.creationSticky) return this.creationSticky;
+    return { supported: true, snapshot: null, error: null };
   }
 
   async subscribeAgents(

@@ -288,6 +288,7 @@ export type StageRunRow = {
   fallback_history_json: string;
   spawn_nonce: string | null;
   unreconciled_nonce: string | null;
+  create_retry_count: number;
   pending_switch_json: string | null;
   rejection_json?: string | null;
   handoff_json?: string | null;
@@ -592,6 +593,7 @@ const STAGE_COLUMNS = {
         fallback_history_json TEXT NOT NULL DEFAULT '[]',
         spawn_nonce TEXT,
         unreconciled_nonce TEXT,
+        create_retry_count INTEGER NOT NULL DEFAULT 0,
         pending_switch_json TEXT,
         rejection_json TEXT,
         handoff_json TEXT,
@@ -1157,6 +1159,7 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "fallback_history_json", "fallback_history_json TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumn("stage_runs", "spawn_nonce", "spawn_nonce TEXT");
     this.ensureColumn("stage_runs", "unreconciled_nonce", "unreconciled_nonce TEXT");
+    this.ensureColumn("stage_runs", "create_retry_count", "create_retry_count INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("stage_runs", "paseo_unreachable_at", "paseo_unreachable_at TEXT");
     this.ensureColumn("stage_runs", "paseo_unreachable_reason", "paseo_unreachable_reason TEXT");
     this.ensureColumn("stage_runs", "pending_switch_json", "pending_switch_json TEXT");
@@ -2562,7 +2565,7 @@ export class DeskStore {
     return (this.db.prepare("SELECT * FROM stage_runs WHERE id = ?").get(id) as StageRunRow | undefined) ?? null;
   }
 
-  insertStageRun(row: Omit<StageRunRow, "workspace_created_by_folio" | "workspace_creation_nonce" | "workspace_creation_cwd">): void {
+  insertStageRun(row: Omit<StageRunRow, "workspace_created_by_folio" | "workspace_creation_nonce" | "workspace_creation_cwd" | "create_retry_count">): void {
     this.db
       .prepare(
         `INSERT INTO stage_runs(
@@ -2948,6 +2951,7 @@ export class DeskStore {
         | "fallback_history_json"
         | "spawn_nonce"
         | "unreconciled_nonce"
+        | "create_retry_count"
         | "pending_switch_json"
         | "handoff_json"
         | "reuse_dispatch_json"
@@ -2993,7 +2997,7 @@ export class DeskStore {
     this.db
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
-         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
+         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
          usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ? WHERE id = ?`,
@@ -3007,6 +3011,7 @@ export class DeskStore {
         next.fallback_history_json,
         next.spawn_nonce,
         next.unreconciled_nonce,
+        next.create_retry_count ?? 0,
         next.pending_switch_json,
         next.handoff_json ?? null,
         next.reuse_dispatch_json ?? null,

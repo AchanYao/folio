@@ -229,6 +229,8 @@ export type TaskDto = {
   reuseStageAgent: boolean;
   currentStageId: string | null;
   currentRunId: string | null;
+  /** Current run is `starting` and its spawn was left unreconciled. Board and list use this instead of a plain running chip. */
+  currentRunUnreconciled?: boolean;
   workflowState: WorkflowState;
   completedAt: string | null;
   closedAt: string | null;

@@ -484,11 +484,20 @@ export function Board({
   }
 }
 
+function unreconciledChip(task: TaskDto, language: Parameters<typeof workflowChip>[1]): string {
+  const state = translate(language, "awaitingVerification");
+  if (task.currentStageName && task.currentStagePosition && task.stageCount) {
+    return `${task.currentStagePosition}/${task.stageCount} ${task.currentStageName} · ${state}`;
+  }
+  return state;
+}
+
 function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   const waiting = task.workflowState === "waiting_dependencies";
-  const flow = workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
+  const unreconciled = task.currentRunUnreconciled === true;
+  const flow = unreconciled ? unreconciledChip(task, language) : workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
   const external = task.externalRef || (task.externalUrl ? t("external") : "");
   const dependencies = waiting ? task.waitingOn : undefined;
   const first = dependencies?.[0];
@@ -498,7 +507,7 @@ function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean
     <>
       <div className="chips">
         {project ? <span className="tiny">{task.projectName}</span> : null}
-        {flow ? <span className="chip" data-kind={task.workflowState}>{flow}</span> : null}
+        {flow ? <span className="chip" data-kind={unreconciled ? "needs_check" : task.workflowState}>{flow}</span> : null}
         {external ? <span className="chip">{external}</span> : null}
         {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
       </div>
