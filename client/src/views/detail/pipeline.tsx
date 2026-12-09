@@ -155,7 +155,7 @@ function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: stri
     {run.timeoutEscalationCount > 0 ? <p>{t("runTimeoutCount", run.timeoutEscalationCount)}</p> : null}
     {run.timeoutSnoozedUntil ? <p>{t("runTimeoutSnoozedUntil", formatWhen(run.timeoutSnoozedUntil, language))}</p> : null}
     {run.wakeAt && <p>{t("scheduledWakeTime", formatWhen(run.wakeAt, language), formatWhen(run.wakeAt, language, "absolute"))}</p>}
-    {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
+    {run.fallbackHistory.map((item, i) => <p className="break" key={i}>{item.fromProvider} → {item.toProvider} · {item.mode === "in_place" ? t("inPlace") : t("recreated")}{item.ruleName ? ` · ${t("modelSwitchRule")} ${item.ruleName}` : ""}{item.source ? ` · ${t(item.source === "mapping" ? "modelSwitchSourceMapping" : item.source === "global_fallback" ? "modelSwitchSourceGlobal" : "modelSwitchSourceStage")}` : ""} · {item.reason} · {formatWhen(item.switchedAt, language)}</p>)}
     {[...new Set([run.deliverySummary, run.lastMessage, errorShownAbove ? null : run.error])].filter((value) => value && value !== omit).map((value) => <p className="break" key={value}>{value}</p>)}
   </div>;
 }

@@ -40,6 +40,12 @@ import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
+import {
+  diagnoseModelSwitch,
+  listModelSwitchEvents,
+  readModelSwitchConfig,
+  saveModelSwitchConfig,
+} from "./model-switch.js";
 
 const STAGE_TOOLS = [
   "get_task_context",
@@ -76,6 +82,10 @@ const ADMIN_TOOLS = [
   "list_schedules",
   "preview_task_template_migration",
   "migrate_task_template",
+  "get_model_switch_config",
+  "update_model_switch_config",
+  "test_model_switch",
+  "list_model_switch_events",
 ] as const;
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
@@ -251,6 +261,24 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     };
   }
   if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId)) };
+  if (name === "get_model_switch_config") return { config: readModelSwitchConfig(opts.store) };
+  if (name === "update_model_switch_config") {
+    return {
+      config: saveModelSwitchConfig(opts.store, versionArg(args.version), args, new Date().toISOString(), {
+        actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "mcp",
+      }),
+    };
+  }
+  if (name === "test_model_switch") return { decision: diagnoseModelSwitch(opts.store, args, opts.bridge.knownSecrets()) };
+  if (name === "list_model_switch_events") {
+    return {
+      events: listModelSwitchEvents(opts.store, {
+        outcome: optional(args.outcome) ?? "",
+        taskId: optional(args.taskId) ?? "",
+        limit: typeof args.limit === "number" ? args.limit : undefined,
+      }),
+    };
+  }
   if (name === "preview_task_template_migration") {
     return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope);
   }
@@ -534,6 +562,59 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   preview_task_template_migration: schema("按范围只读预览模板迁移及阶段提示词变化。仅 admin。", {
     taskId: field("string", "任务 id"), scope: { type: "string", enum: [...MIGRATION_SCOPES], description: "默认全量迁移（full）" },
   }, ["taskId"]),
+  get_model_switch_config: schema("读取自动切模型配置。仅 admin。", {}),
+  update_model_switch_config: schema("更新自动切模型配置。仅 admin。version 必须等于当前版本，过期返回 409。", {
+    version: field("number", "当前配置版本，非负整数"),
+    enabled: field("boolean", "总开关"),
+    targetResolutionOrder: { type: "string", enum: ["mapping_first", "stage_first"], description: "目标解析顺序" },
+    sameProviderMode: { type: "string", enum: ["in_place_then_respawn", "in_place_only", "respawn_only"], description: "同提供方切换方式" },
+    maxSwitchesPerRun: field("number", "单次运行最大切换次数，1 到 20"),
+    cooldownSeconds: field("number", "冷却秒数，0 到 86400"),
+    rules: field("array", "故障识别规则，内置规则不可删除", { items: { type: "object", description: "规则", properties: {
+      id: field("string", "规则 id，自定义规则可省略"),
+      name: field("string", "名称，1 到 80 字符"),
+      category: { type: "string", enum: ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "custom"], description: "类别" },
+      enabled: field("boolean", "是否启用"),
+      builtin: field("boolean", "是否内置"),
+      matchType: { type: "string", enum: ["keyword", "regex"], description: "匹配方式" },
+      pattern: field("string", "匹配文本，1 到 500 字符"),
+      providerScope: field(["string", "null"], "提供方前缀或精确 provider/model，空为全部"),
+    } } }),
+    mappings: field("array", "来源映射", { items: { type: "object", description: "映射", properties: {
+      id: field("string", "映射 id，可省略"),
+      enabled: field("boolean", "是否启用"),
+      sourcePattern: field("string", "精确 provider/model，或前缀通配 provider/*"),
+      targets: field("array", "1 到 16 个目标", { items: { type: "object", description: "候选模型", properties: {
+        provider: field("string", "provider/model"),
+        modeId: field(["string", "null"], "模式，可省略"),
+        thinkingOptionId: field(["string", "null"], "思考档，可省略"),
+      } } }),
+    } } }),
+    globalFallbackChain: field("array", "全局兜底链，0 到 16 个", { items: { type: "object", description: "候选模型", properties: {
+      provider: field("string", "provider/model"),
+      modeId: field(["string", "null"], "模式，可省略"),
+      thinkingOptionId: field(["string", "null"], "思考档，可省略"),
+    } } }),
+  }, ["version", "enabled", "targetResolutionOrder", "sameProviderMode", "maxSwitchesPerRun", "cooldownSeconds", "rules", "mappings", "globalFallbackChain"]),
+  test_model_switch: schema("只读诊断自动切模型。不写库、不调用远端。仅 admin。", {
+    errorText: field("string", "报错原文"),
+    provider: field("string", "当前 provider/model"),
+    modeId: field(["string", "null"], "模式，可省略"),
+    thinkingOptionId: field(["string", "null"], "思考档，可省略"),
+    stageCandidates: field("array", "阶段候选，可省略", { items: { type: "object", description: "候选模型", properties: {
+      provider: field("string", "provider/model"),
+      modeId: field(["string", "null"], "模式，可省略"),
+      thinkingOptionId: field(["string", "null"], "思考档，可省略"),
+    } } }),
+    candidateIndex: field("number", "当前阶段候选下标，默认 0"),
+    switchesUsed: field("number", "已发生的切换次数，默认 0"),
+    draft: field("object", "未保存配置草稿，省略则用已保存配置"),
+  }, ["errorText", "provider"]),
+  list_model_switch_events: schema("列出自动切模型审计记录。仅 admin。", {
+    outcome: { type: "string", enum: ["switched", "skipped", "failed"], description: "结局筛选，可省略" },
+    taskId: field("string", "任务 id，可省略"),
+    limit: field("number", "条数，1 到 100，默认 50"),
+  }),
   migrate_task_template: schema("按相同范围和预览令牌确认迁移。仅 admin。预览过期或不可迁移时拒绝，不修改数据。", {
     taskId: field("string", "任务 id"), planToken: field("string", "预览返回的 planToken"),
     scope: { type: "string", enum: [...MIGRATION_SCOPES], description: "与预览的 scope 相同；默认 full" },
@@ -679,6 +760,13 @@ function templateDeleteId(args: Record<string, unknown>): string {
   const chosen = id || templateId;
   if (!chosen) throw new HttpError(400, "bad_field", "模板不能为空。");
   return chosen;
+}
+
+function versionArg(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "bad_field", "配置版本必须是非负整数。");
+  }
+  return value;
 }
 
 function optional(value: unknown): string | undefined {

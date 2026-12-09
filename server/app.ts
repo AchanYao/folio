@@ -18,6 +18,7 @@ import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LE
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
+import { mountHumanModelSwitchApi } from "./model-switch-api.js";
 import { mountScheduleApi } from "./schedules-api.js";
 import { presentActivity, presentArtifact, presentAssociation, presentDispatch, presentProject, presentTask, presentToken } from "./present.js";
 import { presentAttachment, presentComment, presentStageRun, presentTaskStage } from "./present.js";
@@ -727,6 +728,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   mountScheduleApi(app, { store: opts.store, bridge: opts.bridge }, (c, forceWriteChecks) => {
     return requireHuman(c, opts.store, forceWriteChecks === true);
   });
+  mountHumanModelSwitchApi(app, { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => requireHuman(c, opts.store));
   mountAgentApi(app, opts);
 
   if (opts.serveClient && opts.clientDir) mountClient(app, opts.clientDir);

@@ -23,16 +23,18 @@ function errorReason(raw: string): MessageKey | null {
   if (/^阶段『.+』的 worktree 来源已变更。?$/.test(firstLine)) return "detailWorkspaceSourceChanged";
   // Read only a diagnostic header or a complete known message. Words inside the
   // payload (paths, command output, and context for other errors) aren't evidence.
-  const diagnostic = firstLine.replace(/^(?:Error:\s*)?(?:Provider:\s*)?/i, "");
+  const diagnostic = firstLine.replace(/^(?:Error:\s*)?(?:Provider:\s*)?/i, "").replace(/^\[System Error\]\s*/i, "");
   // Paseo can return just the status code as the entire execution diagnostic.
   const httpStatus = /^(?:HTTP(?:\/\d+(?:\.\d+)?)?|status code)\s*[:=]?\s+(\d{3})(?=$|\s|:)/i.exec(diagnostic)?.[1]
-    ?? (line === text && /^\d{3}$/.test(diagnostic) ? diagnostic : null);
+    ?? (line === text && /^\d{3}$/.test(diagnostic) ? diagnostic : null)
+    ?? /^(\d{3})(?=\s)/.exec(diagnostic)?.[1];
   if (httpStatus) {
-    if (httpStatus === "429" || httpStatus === "529") return "detailQuota";
+    if (httpStatus === "402" || httpStatus === "429" || httpStatus === "529") return "detailQuota";
     if (httpStatus === "401" || httpStatus === "403") return "detailAuthRejected";
     return null;
   }
-  if (/^(?:(?:429|529)(?:\s*:\s*|\s+))?(?:insufficient_quota|quota exceeded|rate[ _-]limit(?:ed| exceeded)?|usage limit (?:reached|exceeded)|too many requests|(?:service )?overloaded)\.?$/i.test(diagnostic)) return "detailQuota";
+  if (/balance exhausted|usage balance|insufficient balance|out of balance|payment required|billing limit|third-party quota/i.test(diagnostic)) return "detailQuota";
+  if (/^(?:(?:402|429|529)(?:\s*:\s*|\s+))?(?:insufficient_quota|quota exceeded|rate[ _-]limit(?:ed| exceeded)?|usage limit (?:reached|exceeded)|too many requests|(?:service )?overloaded)\.?$/i.test(diagnostic)) return "detailQuota";
   if (/^(?:(?:401|403)(?:\s*:\s*|\s+))?(?:unauthorized|forbidden|auth failed|authentication (?:failed|required|rejected))\.?$/i.test(diagnostic)) return "detailAuthRejected";
   if (/^(?:ECONNREFUSED|ETIMEDOUT|connection refused|(?:request |connection )?timed out)\.?$/i.test(diagnostic)
     || /^connect (?:ECONNREFUSED|ETIMEDOUT)(?=\s|$)/i.test(diagnostic)) return "detailRequestTimedOut";

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
+import { decideModelSwitch, defaultFaultRules, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
@@ -15,6 +16,7 @@ import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { commandFailureKind } from "../paseo/explain.js";
 import { IncompleteArchiveDirectory, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type WaitReceipt } from "../paseo/official.js";
 import { WorkflowObservations, type CommandOutcome, type ObservationTarget, type ObservationTicket, type WorkflowObservation } from "../paseo/workflow-observations.js";
+import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
 import { redactSensitiveText } from "../redact.js";
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
@@ -25,7 +27,6 @@ import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
 
-const QUOTA = /429|rate[\s_-]*limit|quota|usage limit|insufficient_quota|too many requests|credit|limit exceeded|overloaded|529/i;
 const OPEN_RUN_STATUS: Record<string, true> = {
   starting: true,
   running: true,
@@ -127,6 +128,17 @@ type TurnBaseline = {
   turnId: string | null;
   updatedAt: string;
   lastError: string | null;
+  switchCount: number;
+};
+
+type SwitchMeta = {
+  source: ModelSwitchSource;
+  ruleId: string | null;
+  ruleName: string | null;
+  fromModeId: string | null;
+  fromThinkingOptionId: string | null;
+  toModeId: string | null;
+  toThinkingOptionId: string | null;
 };
 
 type ReuseDispatch = {
@@ -259,7 +271,7 @@ export function observedPermissions(store: DeskStore, run: StageRunRow): string[
 }
 
 export function isQuotaOrRateLimitError(message: string | null | undefined): boolean {
-  return QUOTA.test(message ?? "");
+  return matchFaultRule(message, null, defaultFaultRules()) !== null;
 }
 
 export type StageWakeInput = {
@@ -1582,6 +1594,7 @@ export class WorkflowEngine {
       turnId: note?.turnId ?? null,
       updatedAt: note?.updatedAt ?? this.stamp(),
       lastError: error,
+      switchCount: parseHistory(run.fallback_history_json).length,
     });
   }
 
@@ -1590,10 +1603,16 @@ export class WorkflowEngine {
     if (!baseline) return true;
     const turnId = agent.activeTurn?.turnId ?? null;
     const error = agent.lastError ?? "";
+    const switches = parseHistory(run.fallback_history_json).length;
     if (turnId && turnId !== baseline.turnId) return true;
+    if (switches > baseline.switchCount && error !== (baseline.lastError ?? "")) return true;
     if (turnId && baseline.turnId && turnId === baseline.turnId) return false;
     if (agent.updatedAt > baseline.updatedAt && error !== (baseline.lastError ?? "")) return true;
     return false;
+  }
+
+  private faultMatches(message: string | null | undefined, provider: string | null): boolean {
+    return matchFaultRule(message, provider, readModelSwitchConfig(this.store).rules) !== null;
   }
 
   private onObservation(event: WorkflowObservation): void | Promise<void> {
@@ -1995,13 +2014,21 @@ export class WorkflowEngine {
       const recoveredHandoff = switchPlan && !current.handoff_json ? this.handoffFromPendingSwitch(current, switchPlan, now) : null;
       const history = parseHistory(current.fallback_history_json);
       if (switchPlan) {
-        history.push({
+        const switchReason = recoveredHandoff?.reason ?? switchPlan.reason;
+        history.push(respawnHistory(current.provider ?? "", switchPlan, switchReason, now));
+        rememberModelSwitchEvent(this.store, {
+          outcome: "switched",
+          taskId: current.task_id,
+          stageName: this.store.getTaskStage(current.task_stage_id)?.name ?? "",
           fromProvider: current.provider ?? "",
           toProvider: switchPlan.targetProvider,
-          reason: recoveredHandoff?.reason ?? switchPlan.reason,
-          switchedAt: now,
+          source: switchPlan.source,
           mode: "respawn",
-        });
+          ruleId: switchPlan.ruleId,
+          ruleName: switchPlan.ruleName,
+          reasonCode: "switched",
+          errorExcerpt: switchReason,
+        }, now, this.bridge.knownSecrets());
         for (const row of tokens) {
           if (row.id !== switchPlan.newTokenId) this.store.revokeRunToken(row.id, now);
         }
@@ -2436,7 +2463,7 @@ export class WorkflowEngine {
         const handoff = this.storedHandoff(current) ?? this.handoffFromPendingSwitch(current, pending, now);
         const decision = await this.attemptFallbackReuse(
           current, task, stage, selected, pending.targetCandidateIndex, placement, connectionId, endpointGeneration,
-          pending.oldAgentId || handoff.previousAgentId || "", handoff,
+          pending.oldAgentId || handoff.previousAgentId || "", handoff, metaOf(pending),
         );
         if (decision === "handled") return;
       }
@@ -2481,7 +2508,8 @@ export class WorkflowEngine {
             reason: recoveredHandoff?.reason ?? plan.reason,
             lastMessage: recoveredHandoff?.lastMessage ?? plan.lastMessage,
             oldAgentId: connectionId === current.connection_id ? plan.oldAgentId : null,
-          }),
+            ...metaOf(plan),
+          } satisfies PendingSwitch),
           ...(countRetry ? {
             create_retry_count: retryCount + 1,
             unreconciled_nonce: null,
@@ -2835,7 +2863,7 @@ export class WorkflowEngine {
   // Persist the switch before any host call so a restart resumes the reuse check instead of creating.
   private armFallbackReuse(
     run: StageRunRow, handoff: ModelRespawnHandoff, selected: ModelCandidate, targetIndex: number, sourceAgentId: string,
-    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
+    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, meta: SwitchMeta,
   ): boolean {
     const now = this.stamp();
     return this.store.transaction(() => {
@@ -2867,6 +2895,7 @@ export class WorkflowEngine {
           reason: handoff.reason,
           lastMessage: handoff.lastMessage,
           oldAgentId: sameConnection ? sourceAgentId : null,
+          ...meta,
         } satisfies PendingSwitch),
         handoff_json: JSON.stringify(handoff),
         updated_at: now,
@@ -2878,7 +2907,7 @@ export class WorkflowEngine {
   private async attemptFallbackReuse(
     run: StageRunRow, task: TaskRow, stage: TaskStageRow, selected: ModelCandidate, targetIndex: number,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
-    sourceAgentId: string, handoff: ModelRespawnHandoff,
+    sourceAgentId: string, handoff: ModelRespawnHandoff, meta: SwitchMeta,
   ): Promise<"handled" | "create"> {
     const history = this.store.latestStageAgent(run);
     const agentId = history?.candidate.paseo_agent_id;
@@ -2892,7 +2921,7 @@ export class WorkflowEngine {
         this.activity(task.id, { kind: "system", name: "Folio" }, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
         return "create";
       }
-      if (!this.armFallbackReuse(run, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration)) return "handled";
+      if (!this.armFallbackReuse(run, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration, meta)) return "handled";
     }
     const fresh = this.store.getStageRun(run.id) ?? run;
     const reused = await this.tryStageAgentReuse(
@@ -2962,13 +2991,20 @@ export class WorkflowEngine {
       const switching = Boolean(pending?.targetProvider);
       const history = parseHistory(run.fallback_history_json);
       if (switching && pending) {
-        history.push({
+        history.push(respawnHistory(run.provider ?? "", pending, pending.reason, now));
+        rememberModelSwitchEvent(this.store, {
+          outcome: "switched",
+          taskId: run.task_id,
+          stageName: stage?.name ?? "",
           fromProvider: run.provider ?? "",
           toProvider: pending.targetProvider,
-          reason: pending.reason,
-          switchedAt: now,
+          source: pending.source,
           mode: "respawn",
-        });
+          ruleId: pending.ruleId,
+          ruleName: pending.ruleName,
+          reasonCode: "switched",
+          errorExcerpt: pending.reason,
+        }, now, this.bridge.knownSecrets());
       }
       const usageHistory = updateUsageHistory({ ...run, paseo_agent_id: dispatch.agentId }, null,
         { baseline: dispatch.usageBaseline ?? null, updatedAt: dispatch.usageBaselineUpdatedAt });
@@ -3143,7 +3179,7 @@ export class WorkflowEngine {
         continue;
       }
       if (agent.status === "error") {
-        if (isQuotaOrRateLimitError(agent.lastError) && !this.quotaFailureIsCurrent(run, agent)) continue;
+        if (this.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) continue;
         void this.onTerminal(
           ticket,
           { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
@@ -3175,7 +3211,7 @@ export class WorkflowEngine {
       return true;
     }
     if (agent.status === "error") {
-      if (isQuotaOrRateLimitError(agent.lastError) && !this.quotaFailureIsCurrent(run, agent)) return true;
+      if (this.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) return true;
       void this.onTerminal(
         ticket,
         { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
@@ -3231,7 +3267,9 @@ export class WorkflowEngine {
       if (result.status === "error") {
         const stage = this.store.getTaskStage(run.task_stage_id);
         const candidates = stage ? this.candidates(stage) : [];
-        const needsSnapshot = !confirmedSnapshot && (result.turnId || candidateIndex + 1 < candidates.length);
+        const config = readModelSwitchConfig(this.store);
+        const maySwitch = candidateIndex + 1 < candidates.length || config.mappings.some((item) => item.enabled) || config.globalFallbackChain.length > 0;
+        const needsSnapshot = !confirmedSnapshot && (result.turnId || maySwitch);
         const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
         if (!this.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !this.ownsObservation(run, ticket)) return;
         if (this.receiptRejected(run, result, watchSerial)) {
@@ -3240,19 +3278,45 @@ export class WorkflowEngine {
         }
         const errorText = needsSnapshot && observedError !== null
           ? redactSensitiveText(observedError, this.bridge.knownSecrets()) : observedError;
-        const quota = isQuotaOrRateLimitError(errorText);
-        const switching = quota && run.candidate_index + 1 < candidates.length;
+        const current = currentModel(run, candidates);
+        const decision = decideModelSwitch({
+          config,
+          errorText,
+          current,
+          stageCandidates: candidates,
+          candidateIndex: run.candidate_index,
+          history: parseHistory(run.fallback_history_json),
+          cooledProviders: listModelSwitchCooldowns(this.store, this.stamp()).map((row) => row.provider),
+        });
+        const switching = decision.action === "switch";
         const storedLast = switching && result.lastMessage
           ? redactSensitiveText(result.lastMessage, this.bridge.knownSecrets(), "model_handoff") : safeLast;
         if (storedLast) this.store.updateStageRun(run.id, { last_message: storedLast, updated_at: this.stamp() });
-        if (quota && result.turnId && !this.claimQuotaSwitch(run, result.turnId)) return;
-        if (switching) {
+        if (decision.action !== "ignore" && result.turnId && !this.claimQuotaSwitch(run, result.turnId, errorText ?? "")) return;
+        if (decision.action !== "ignore" && config.cooldownSeconds > 0 && current.provider) {
+          const failedAt = this.stamp();
+          const expiresAt = new Date(Date.parse(failedAt) + config.cooldownSeconds * 1000).toISOString();
+          rememberModelSwitchCooldown(this.store, {
+            provider: current.provider,
+            failedAt,
+            expiresAt,
+            ruleId: decision.match.ruleId,
+            reason: errorText ?? "",
+          }, this.bridge.knownSecrets());
+        }
+        if (decision.action === "switch") {
           this.consumeAgentError(run, errorText ?? "");
           this.rememberBaseline(run, errorText ?? "");
           if (run.status !== "running") this.resumeRun(run, false, true);
-          await this.switchModel(run, ticket, errorText ?? "429", safeLast, {
-            reason: observedError ?? "429", lastMessage: result.lastMessage || null,
-          }, result.turnId ?? null);
+          await this.switchModel(run, ticket, errorText ?? decision.match.excerpt, safeLast, {
+            reason: observedError ?? errorText ?? decision.match.excerpt, lastMessage: result.lastMessage || null,
+          }, result.turnId ?? null, decision);
+          return;
+        }
+        if (decision.action === "skip") {
+          this.consumeAgentError(run, errorText ?? "");
+          this.rememberBaseline(run, errorText ?? "");
+          this.parkSwitchSkip(run, decision, errorText ?? "");
           return;
         }
         this.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
@@ -3263,6 +3327,7 @@ export class WorkflowEngine {
   private async switchModel(
     run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null,
     interruption: Pick<ModelRespawnHandoff, "reason" | "lastMessage">, failedTurnId: string | null,
+    plan: Extract<ModelSwitchDecision, { action: "switch" }>,
   ): Promise<void> {
     const secrets = this.bridge.knownSecrets();
     reason = redactSensitiveText(reason, secrets);
@@ -3276,15 +3341,17 @@ export class WorkflowEngine {
     const sourceConnectionId = run.connection_id;
     const sourceAgentId = run.paseo_agent_id;
     const list = this.candidates(stage);
-    const nextIndex = run.candidate_index + 1;
-    const next = list[nextIndex];
-    const currentProvider = run.provider ?? list[run.candidate_index]?.provider ?? "";
-    if (!next) {
+    const next = plan.target;
+    const nextIndex = plan.nextCandidateIndex;
+    const current = currentModel(run, list);
+    const currentProvider = current.provider;
+    const meta = switchMeta(current, next, plan);
+    if (!next.provider) {
       this.failRun(run, reason);
       return;
     }
-    const sameProvider = currentProvider.split("/")[0] === next.provider.split("/")[0];
-    let mode: "in_place" | "respawn" = sameProvider ? "in_place" : "respawn";
+    let mode: "in_place" | "respawn" = plan.mode;
+    const allowRespawn = readModelSwitchConfig(this.store).sameProviderMode !== "in_place_only";
     const expectedIndex = run.candidate_index;
     const expectedGeneration = this.turnGenerationOf(run.id);
     const still = (status: StageRunRow["status"]): boolean => (
@@ -3298,7 +3365,7 @@ export class WorkflowEngine {
     };
     if (!stillOnEndpoint()) return;
     let continuationMessageId: string | null = null;
-    if (sameProvider) {
+    if (mode === "in_place") {
       let outcome = await this.observations.command(() => this.bridge.switchAgentModel(sourceConnectionId, sourceAgentId, {
           provider: next.provider,
           modeId: next.modeId ?? null,
@@ -3327,8 +3394,13 @@ export class WorkflowEngine {
             || !this.observations.currentConnection(sourceConnectionId, ticket.generation)) return;
         } else if (!stillOnEndpoint()) return;
       }
-      if (outcome.kind === "rejected") mode = "respawn";
-      else if (outcome.kind !== "accepted") {
+      if (outcome.kind === "rejected") {
+        if (!allowRespawn) {
+          this.parkSwitchFailure(run, plan, reason);
+          return;
+        }
+        mode = "respawn";
+      } else if (outcome.kind !== "accepted") {
         this.holdForRecovery(this.store.getStageRun(run.id) ?? run, outcome.reason);
         return;
       }
@@ -3368,7 +3440,7 @@ export class WorkflowEngine {
       if (task.reuse_stage_agent === 1 && crossProvider) {
         this.launching.add(run.id);
         const decision = await this.attemptFallbackReuse(
-          run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, oldAgentId, handoff,
+          run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, oldAgentId, handoff, meta,
         ).finally(() => {
           this.launching.delete(run.id);
         });
@@ -3412,7 +3484,8 @@ export class WorkflowEngine {
             reason: handoff.reason,
             lastMessage: handoff.lastMessage,
             oldAgentId: connectionId === run.connection_id ? oldAgentId : null,
-          }),
+            ...meta,
+          } satisfies PendingSwitch),
           handoff_json: JSON.stringify(handoff),
           updated_at: now,
         });
@@ -3440,13 +3513,7 @@ export class WorkflowEngine {
     }
     if (!still("running")) return;
     const history = parseHistory(run.fallback_history_json);
-    history.push({
-      fromProvider: currentProvider,
-      toProvider: next.provider,
-      reason,
-      switchedAt: now,
-      mode,
-    });
+    history.push(faultHistory(current, next, reason, now, mode, meta));
     const applied = this.store.transaction(() => {
       if (!still("running") || !this.runOnCurrentEndpoint(run)) return false;
       this.store.updateStageRun(run.id, {
@@ -3470,9 +3537,66 @@ export class WorkflowEngine {
       "model_switched",
       `因配额或限流，从 ${currentProvider} 自动切到 ${next.provider}（原地切换）。`,
     );
+    this.noteSwitched(run, stage.name, currentProvider, next.provider, meta, mode, reason);
     this.advanceTurnGeneration(run.id);
     this.deferredTokens.delete(run.id);
     this.followCreated(run.id);
+  }
+
+  private parkSwitchSkip(run: StageRunRow, decision: Extract<ModelSwitchDecision, { action: "skip" }>, error: string): void {
+    const sentence = skipSentence(decision.reason, decision.match.ruleName);
+    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
+    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
+    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_skipped", sentence);
+    rememberModelSwitchEvent(this.store, {
+      outcome: "skipped",
+      taskId: run.task_id,
+      stageName: this.store.getTaskStage(run.task_stage_id)?.name ?? "",
+      fromProvider: run.provider ?? "",
+      toProvider: null,
+      source: null,
+      mode: null,
+      ruleId: decision.match.ruleId,
+      ruleName: decision.match.ruleName,
+      reasonCode: decision.reason,
+      errorExcerpt: safe,
+    }, this.stamp(), this.bridge.knownSecrets());
+  }
+
+  private parkSwitchFailure(run: StageRunRow, plan: Extract<ModelSwitchDecision, { action: "switch" }>, error: string): void {
+    const sentence = `命中规则「${plan.match.ruleName}」，同提供方原地切换被拒绝且不允许重建，阶段停靠。`;
+    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
+    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
+    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_failed", sentence);
+    rememberModelSwitchEvent(this.store, {
+      outcome: "failed",
+      taskId: run.task_id,
+      stageName: this.store.getTaskStage(run.task_stage_id)?.name ?? "",
+      fromProvider: run.provider ?? "",
+      toProvider: plan.target.provider,
+      source: plan.source,
+      mode: "in_place",
+      ruleId: plan.match.ruleId,
+      ruleName: plan.match.ruleName,
+      reasonCode: "in_place_rejected",
+      errorExcerpt: safe,
+    }, this.stamp(), this.bridge.knownSecrets());
+  }
+
+  private noteSwitched(run: StageRunRow, stageName: string, fromProvider: string, toProvider: string, meta: SwitchMeta, mode: "in_place" | "respawn", reason: string): void {
+    rememberModelSwitchEvent(this.store, {
+      outcome: "switched",
+      taskId: run.task_id,
+      stageName,
+      fromProvider,
+      toProvider,
+      source: meta.source,
+      mode,
+      ruleId: meta.ruleId,
+      ruleName: meta.ruleName,
+      reasonCode: "switched",
+      errorExcerpt: reason,
+    }, this.stamp(), this.bridge.knownSecrets());
   }
 
   private parkIdle(run: StageRunRow, collected = false): void {
@@ -4122,8 +4246,13 @@ export class WorkflowEngine {
     });
   }
 
-  private claimQuotaSwitch(run: StageRunRow, turnId: string): boolean {
-    const key = `${run.connection_id ?? ""}:${run.paseo_agent_id ?? ""}:turn:${turnId}`;
+  private claimQuotaSwitch(run: StageRunRow, turnId: string, error: string): boolean {
+    const baseline = this.baselines.get(run.id);
+    // A switch moves the claim generation. The same turn must not be parked again
+    // when the host replays the error that already caused that switch.
+    if (baseline?.turnId && baseline.turnId === turnId && (baseline.lastError ?? "") === error) return false;
+    const generation = parseHistory(run.fallback_history_json).length;
+    const key = `${run.connection_id ?? ""}:${run.paseo_agent_id ?? ""}:switch:${generation}:turn:${turnId}`;
     if (this.consumedQuota.has(key)) return false;
     this.consumedQuota.add(key);
     return true;
@@ -4139,9 +4268,9 @@ export class WorkflowEngine {
     if (!this.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
     const snapshot = agent?.lastError ?? null;
     const current = agent ? this.quotaFailureIsCurrent(run, agent) : false;
-    return current && isQuotaOrRateLimitError(snapshot)
+    return current && this.faultMatches(snapshot, run.provider)
       ? snapshot
-      : isQuotaOrRateLimitError(reported)
+      : this.faultMatches(reported, run.provider)
         ? reported
         : reported ?? (current ? snapshot : null);
   }
@@ -4258,6 +4387,75 @@ function reuseContinuation(stageName: string, attempt: number, runId: string, in
   return appendStageInstructions(`${header}\n\n${STAGE_FIRST_READ}`, promptTemplate);
 }
 
+function currentModel(run: StageRunRow, candidates: ModelCandidate[]): ModelCandidate {
+  const provider = run.provider ?? candidates[run.candidate_index]?.provider ?? "";
+  const stageItem = candidates[run.candidate_index];
+  if (stageItem && stageItem.provider === provider) return stageItem;
+  const last = parseHistory(run.fallback_history_json).at(-1);
+  if (last && last.toProvider === provider) return { provider, modeId: last.toModeId ?? null, thinkingOptionId: last.toThinkingOptionId ?? null };
+  return { provider, modeId: null, thinkingOptionId: null };
+}
+
+function switchMeta(from: ModelCandidate, to: ModelCandidate, plan: Extract<ModelSwitchDecision, { action: "switch" }>): SwitchMeta {
+  return {
+    source: plan.source,
+    ruleId: plan.match.ruleId,
+    ruleName: plan.match.ruleName,
+    fromModeId: from.modeId ?? null,
+    fromThinkingOptionId: from.thinkingOptionId ?? null,
+    toModeId: to.modeId ?? null,
+    toThinkingOptionId: to.thinkingOptionId ?? null,
+  };
+}
+
+function metaOf(pending: PendingSwitch): SwitchMeta {
+  return {
+    source: pending.source,
+    ruleId: pending.ruleId,
+    ruleName: pending.ruleName,
+    fromModeId: pending.fromModeId,
+    fromThinkingOptionId: pending.fromThinkingOptionId,
+    toModeId: pending.toModeId,
+    toThinkingOptionId: pending.toThinkingOptionId,
+  };
+}
+
+function faultHistory(from: ModelCandidate, to: ModelCandidate, reason: string, switchedAt: string, mode: "in_place" | "respawn", meta: SwitchMeta): ModelSwitchEvent {
+  return {
+    fromProvider: from.provider,
+    toProvider: to.provider,
+    fromModeId: meta.fromModeId,
+    fromThinkingOptionId: meta.fromThinkingOptionId,
+    toModeId: meta.toModeId,
+    toThinkingOptionId: meta.toThinkingOptionId,
+    reason,
+    switchedAt,
+    mode,
+    source: meta.source,
+    ruleId: meta.ruleId,
+    ruleName: meta.ruleName,
+  };
+}
+
+function respawnHistory(fromProvider: string, pending: PendingSwitch, reason: string, switchedAt: string): ModelSwitchEvent {
+  return faultHistory(
+    { provider: fromProvider, modeId: pending.fromModeId, thinkingOptionId: pending.fromThinkingOptionId },
+    { provider: pending.targetProvider, modeId: pending.toModeId, thinkingOptionId: pending.toThinkingOptionId },
+    reason,
+    switchedAt,
+    "respawn",
+    metaOf(pending),
+  );
+}
+
+function skipSentence(reason: "disabled" | "no_target" | "max_switches_reached" | "all_targets_in_cooldown", ruleName: string): string {
+  const rule = `命中规则「${ruleName}」`;
+  if (reason === "disabled") return `${rule}，自动切模型已关闭，阶段停靠。`;
+  if (reason === "no_target") return `${rule}，没有可切换的目标模型，阶段停靠。`;
+  if (reason === "max_switches_reached") return `${rule}，已达本次运行自动切换上限，阶段停靠。`;
+  return `${rule}，候选模型都在冷却中，阶段停靠。`;
+}
+
 function parseHistory(raw: string): ModelSwitchEvent[] {
   try {
     const value = JSON.parse(raw) as unknown;
@@ -4278,7 +4476,7 @@ type PendingSwitch = {
   reason: string;
   lastMessage: string | null;
   oldAgentId: string | null;
-};
+} & SwitchMeta;
 
 function parsePendingSwitch(raw: string | null): PendingSwitch | null {
   if (!raw) return null;
@@ -4304,6 +4502,13 @@ function parsePendingSwitch(raw: string | null): PendingSwitch | null {
       reason: typeof value.reason === "string" ? value.reason : "",
       lastMessage: typeof value.lastMessage === "string" ? value.lastMessage : null,
       oldAgentId: typeof value.oldAgentId === "string" ? value.oldAgentId : null,
+      source: value.source === "mapping" || value.source === "global_fallback" || value.source === "stage_candidate" ? value.source : "stage_candidate",
+      ruleId: typeof value.ruleId === "string" ? value.ruleId : null,
+      ruleName: typeof value.ruleName === "string" ? value.ruleName : null,
+      fromModeId: typeof value.fromModeId === "string" ? value.fromModeId : null,
+      fromThinkingOptionId: typeof value.fromThinkingOptionId === "string" ? value.fromThinkingOptionId : null,
+      toModeId: typeof value.toModeId === "string" ? value.toModeId : null,
+      toThinkingOptionId: typeof value.toThinkingOptionId === "string" ? value.toThinkingOptionId : null,
     };
   } catch {
     return null;

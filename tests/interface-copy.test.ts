@@ -8,6 +8,7 @@ it("keeps localized interface literals in the message dictionary", () => {
     "app.tsx", "components/worktree-base-field.tsx", "components/ui/field.tsx", "components/ui/feedback.tsx",
     "components/ui/dialog.tsx", "lib/language.tsx", "lib/theme.tsx", "lib/labels.ts", "lib/format.ts", "lib/api.ts", "lib/use-resource.ts",
     "views/login.tsx", "views/overview.tsx", "views/board.tsx", "views/detail.tsx", "views/agents.tsx",
+    "views/model-switch.tsx",
     "views/template-batch-migration.tsx",
     "views/share-page.tsx",
     ...readdirSync(new URL("views/detail/", root)).filter((name) => name.endsWith(".tsx")).map((name) => `views/detail/${name}`),

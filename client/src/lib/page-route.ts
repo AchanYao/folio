@@ -4,6 +4,7 @@ const paths = {
   templates: "/templates",
   events: "/events",
   schedules: "/schedules",
+  modelSwitch: "/model-switch",
   agents: "/hosts",
 } as const;
 

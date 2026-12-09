@@ -57,6 +57,7 @@ describe("paseo recovery ui", () => {
     ["连接端点已变更，无法继续这次运行。", "连接端点已变更"],
     ["阶段『开发』的 worktree 来源已变更。", "工作区来源已变更"],
     ["provider: HTTP 429 Too Many Requests", "配额或频率限制"],
+    ["402 Grok Build usage balance exhausted (stopReason=error, model=viate/grok-4.7)", "配额或频率限制"],
     ["HTTP 403 Forbidden", "认证或访问权限"],
     ["Error: connect ECONNREFUSED 127.0.0.1:8000", "连接被拒绝或请求超时"],
   ] as const)("explains a terminal failure (%s) and retains the original diagnostic separately", async (error, explanation) => {

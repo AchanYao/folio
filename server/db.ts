@@ -959,6 +959,29 @@ export class DeskStore {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_external_events_delivery
         ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_external_events_key ON external_events(source_type, external_key);
+      CREATE TABLE IF NOT EXISTS model_switch_cooldowns (
+        provider TEXT PRIMARY KEY,
+        failed_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        rule_id TEXT,
+        reason TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS model_switch_events (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('switched', 'skipped', 'failed')),
+        task_id TEXT,
+        stage_name TEXT NOT NULL DEFAULT '',
+        from_provider TEXT NOT NULL DEFAULT '',
+        to_provider TEXT,
+        source TEXT,
+        mode TEXT,
+        rule_id TEXT,
+        rule_name TEXT,
+        reason_code TEXT NOT NULL,
+        error_excerpt TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_model_switch_events_created ON model_switch_events(created_at, id);
     `);
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS schedule_run_imports (

@@ -224,7 +224,7 @@ describe("dashboard resources", () => {
     expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
   });
 
-  it("keeps all six destinations named, hinted and selectable when the sidebar is collapsed", async () => {
+  it("keeps every destination named, hinted and selectable when the sidebar is collapsed", async () => {
     localStorage.setItem("folio.interface-language", "zh-CN");
     vi.stubGlobal("fetch", async (path: string) => {
       const { pathname } = new URL(path, window.location.origin);
@@ -237,7 +237,8 @@ describe("dashboard resources", () => {
 
     const destinations = [
       ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/templates", "流程模板", "Workflow templates"],
-      ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"], ["/hosts", "宿主机", "Hosts"],
+      ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"],
+      ["/model-switch", "自动切模型", "Model switch"], ["/hosts", "宿主机", "Hosts"],
     ] as const;
     const toggle = sidebarToggle();
     const nav = document.getElementById(toggle.getAttribute("aria-controls") ?? "");

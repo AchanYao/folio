@@ -537,9 +537,11 @@ describe("unified agent stage", () => {
     expect(exhausted.runs[0]?.status).toBe("awaiting_delivery");
     expect(failedDesk.store.getStageRun(failedRun)).toMatchObject({
       status: "awaiting_delivery",
-      error: "429 insufficient_quota",
       candidate_index: 0,
     });
+    const exhaustedError = failedDesk.store.getStageRun(failedRun)?.error ?? "";
+    expect(exhaustedError).toContain("429 insufficient_quota");
+    expect(exhaustedError).toContain("没有可切换的目标模型");
     expect(failedDesk.store.activeRunTokens(failedRun).map((row) => row.id)).toEqual(failedTokens);
 
     const permissionSession = new FakeSession();

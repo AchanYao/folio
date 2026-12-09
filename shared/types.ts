@@ -94,6 +94,13 @@ export type ModelSwitchEvent = {
   reason: string;
   switchedAt: string;
   mode: ModelSwitchMode;
+  source?: "stage_candidate" | "mapping" | "global_fallback";
+  ruleId?: string | null;
+  ruleName?: string | null;
+  fromModeId?: string | null;
+  fromThinkingOptionId?: string | null;
+  toModeId?: string | null;
+  toThinkingOptionId?: string | null;
 };
 
 export function normalizeStageModels(input: {

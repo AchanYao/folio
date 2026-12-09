@@ -64,6 +64,10 @@ const ADMIN_TOOLS = [
   "list_schedules",
   "preview_task_template_migration",
   "migrate_task_template",
+  "get_model_switch_config",
+  "update_model_switch_config",
+  "test_model_switch",
+  "list_model_switch_events",
 ];
 
 describe("agent mcp and admin", () => {

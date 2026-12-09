@@ -3,7 +3,7 @@ import { isSharePath, pagePath, parsePagePath } from "../client/src/lib/page-rou
 
 it.each([
   ["/", "overview"], ["/tasks", "board"], ["/templates", "templates"],
-  ["/events", "events"], ["/schedules", "schedules"], ["/hosts", "agents"],
+  ["/events", "events"], ["/schedules", "schedules"], ["/model-switch", "modelSwitch"], ["/hosts", "agents"],
 ] as const)("round-trips %s and strips a single trailing slash", (pathname, view) => {
   expect(pagePath(view)).toBe(pathname);
   expect(parsePagePath(pathname)).toEqual({ view, taskId: null, pathname });

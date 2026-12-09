@@ -410,12 +410,20 @@ function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
     if (typeof record.fromProvider !== "string" || typeof record.toProvider !== "string") continue;
     if (typeof record.reason !== "string" || typeof record.switchedAt !== "string") continue;
     if (record.mode !== "in_place" && record.mode !== "respawn") continue;
+    const source = record.source === "stage_candidate" || record.source === "mapping" || record.source === "global_fallback" ? record.source : undefined;
     events.push({
       fromProvider: record.fromProvider,
       toProvider: record.toProvider,
       reason: record.reason,
       switchedAt: record.switchedAt,
       mode: record.mode,
+      ...(source ? { source } : {}),
+      ...(typeof record.ruleId === "string" || record.ruleId === null ? { ruleId: record.ruleId } : {}),
+      ...(typeof record.ruleName === "string" || record.ruleName === null ? { ruleName: record.ruleName } : {}),
+      ...(typeof record.fromModeId === "string" || record.fromModeId === null ? { fromModeId: record.fromModeId } : {}),
+      ...(typeof record.fromThinkingOptionId === "string" || record.fromThinkingOptionId === null ? { fromThinkingOptionId: record.fromThinkingOptionId } : {}),
+      ...(typeof record.toModeId === "string" || record.toModeId === null ? { toModeId: record.toModeId } : {}),
+      ...(typeof record.toThinkingOptionId === "string" || record.toThinkingOptionId === null ? { toThinkingOptionId: record.toThinkingOptionId } : {}),
     });
   }
   return events;

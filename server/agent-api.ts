@@ -24,6 +24,7 @@ import {
   type AdminOptions,
 } from "./agent-admin.js";
 import { mountAgentMcp } from "./agent-mcp.js";
+import { mountAgentModelSwitchApi } from "./model-switch-api.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
@@ -517,6 +518,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   mountAgentEventRoutes(app, opts, (c) => requireAdmin(c));
+  mountAgentModelSwitchApi(app, { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => requireAdmin(c));
   mountAgentMcp(app, opts);
 }
 

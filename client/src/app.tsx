@@ -4,7 +4,7 @@ import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
-import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Search, Server, X } from "lucide-react";
+import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Search, Server, X } from "lucide-react";
 import { TASK_PRIORITIES, type ConnectionDto, type InboxItemDto, type MetaDto, type ProjectDto, type SessionDto, type TaskDto, type TaskPriority, type TokenDto, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -25,10 +25,11 @@ import { TaskDetail } from "./views/detail";
 import { Events } from "./views/events";
 import { Login } from "./views/login";
 import { Overview } from "./views/overview";
+import { ModelSwitch } from "./views/model-switch";
 import { Schedules } from "./views/schedules";
 import { Templates } from "./views/templates";
 
-const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["agents", "hosts", Server]] as const;
+const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["modelSwitch", "autoModelSwitch", Repeat], ["agents", "hosts", Server]] as const;
 const onboardingStorageKey = "folio.onboarding.v1";
 const inboxHeadingHash = "#overview-inbox-heading";
 const sidebarStorageKey = "folio.sidebar-collapsed";
@@ -793,6 +794,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
               />
             ) : null}
             {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
             {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
               {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
                 if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));

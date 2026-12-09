@@ -62,6 +62,15 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("opens the model switch page from its address and from manage navigation", async () => {
+  const { host } = await mount("/model-switch");
+  expect(location.pathname).toBe("/model-switch");
+  expect(activeNavigation()).toBe("自动切模型");
+  expect(host.textContent).toContain("自动切模型");
+  await click("管理");
+  expect(document.querySelector(".manage-menu")?.textContent).toContain("自动切模型");
+});
+
 it("opens the decoded task directly, leaves a missing task at its URL, and returns to the board", async () => {
   const { host, fetch } = await mount("/tasks/tsk_%E6%A1%88%3F%25/");
   expect(location.pathname).toBe("/tasks/tsk_%E6%A1%88%3F%25");

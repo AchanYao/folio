@@ -1367,6 +1367,14 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   }
 }
 
+.model-switch { min-width: 0; overflow-wrap: anywhere; }
+.model-switch :is(.stack, .panel, .field, .page-head, .detail-actions) { min-width: 0; max-width: 100%; }
+.model-switch .page-head { flex-wrap: wrap; }
+.model-switch :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; max-width: 100%; min-width: 0; }
+.model-switch .choice { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.model-switch .rule-card { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid hsl(var(--border)); }
+.model-switch .rule-card h3 { color: inherit; }
+
 .share-page {
   display: grid;
   gap: 16px;
