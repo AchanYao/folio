@@ -509,13 +509,13 @@ describe("worktree three-layer settings", () => {
     }));
     const saved = await json(desk, auth, "PATCH", `/api/templates/${template.id}`, { stages });
     expect(saved.status, JSON.stringify(await saved.clone().json())).toBe(200);
-    for (const scope of ["full", "tail"]) {
-      const preview = await json(desk, auth, "POST", `/api/tasks/${taskId}/template-migration/preview`, { scope });
-      expect(preview.status).toBe(200);
-      const body = await preview.json() as { canMigrate: boolean; blockingReasons: Array<{ code: string; message?: string }> };
-      expect(body.blockingReasons.map((reason) => reason.code), JSON.stringify(body.blockingReasons)).not.toContain("migration_workspace_broken");
-      expect(body.canMigrate, JSON.stringify(body.blockingReasons)).toBe(true);
-    }
+    const scoped = await json(desk, auth, "POST", `/api/tasks/${taskId}/template-migration/preview`, { scope: "full" });
+    expect(scoped.status).toBe(400);
+    const preview = await json(desk, auth, "POST", `/api/tasks/${taskId}/template-migration/preview`, {});
+    expect(preview.status).toBe(200);
+    const body = await preview.json() as { canMigrate: boolean; blockingReasons: Array<{ code: string; message?: string }> };
+    expect(body.blockingReasons.map((reason) => reason.code), JSON.stringify(body.blockingReasons)).not.toContain("migration_workspace_broken");
+    expect(body.canMigrate, JSON.stringify(body.blockingReasons)).toBe(true);
   });
 });
 

@@ -32,20 +32,17 @@ describe("task template migration API", () => {
     await patchTemplate(desk, template.id, [{ ...stage, id: template.stages[0]!.id, promptTemplate: after }]);
     const original = snapshot(desk, task.id);
     const admin = await issueToken(desk, "管家");
-    for (const scope of [undefined, "full", "prompts_only"] as const) {
-      const human = await responseJson<PreviewBody>(await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration/preview`, { scope }));
-      const suffix = scope ? `?scope=${scope}` : "";
-      const rest = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview${suffix}`));
-      const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: task.id, scope } });
-      expect(toolFailed(mcp.body)).toBe(false);
-      for (const result of [human, rest, toolJson<PreviewBody>(mcp.body)]) {
-        expect(result).toMatchObject({ scope: scope ?? "full", canMigrate: true, hasChanges: true, planToken: expect.any(String), stageDiff: [{
-          action: "updated", configurationChanged: true, otherConfigurationChanged: false,
-          previous: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name },
-          next: { id: template.stages[0]!.id, name: stage.name }, promptDiff: { before, after },
-        }] });
-        if (scope !== "prompts_only") expect(result.warnings).toContain("迁移后保持未启动，请手动启动流程。");
-      }
+    const human = await responseJson<PreviewBody>(await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration/preview`, {}));
+    const rest = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`));
+    const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: task.id } });
+    expect(toolFailed(mcp.body)).toBe(false);
+    for (const result of [human, rest, toolJson<PreviewBody>(mcp.body)]) {
+      expect(result).toMatchObject({ canMigrate: true, hasChanges: true, planToken: expect.any(String), stageDiff: [{
+        action: "updated", configurationChanged: true, otherConfigurationChanged: false,
+        previous: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name },
+        next: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name }, promptDiff: { before, after },
+      }] });
+      expect(result.warnings).toContain("迁移后保持未启动，请手动启动流程。");
     }
     expect(snapshot(desk, task.id)).toEqual(original);
   });
@@ -65,7 +62,7 @@ describe("task template migration API", () => {
       { ...move!, position: 3, autoAdvance: true, promptTemplate: "Move updated" },
     ]);
     expect(await previewTask(desk, task.id)).toMatchObject({ canMigrate: true, hasChanges: true, stageDiff: [
-      { action: "reordered", previous: { name: "Move", position: 0 }, next: { name: "Move", position: 3 },
+      { action: "updated", previous: { name: "Move", position: 0 }, next: { name: "Move", position: 3 },
         configurationChanged: true, otherConfigurationChanged: true, promptDiff: { before: "Move original", after: "Move updated" } },
       { action: "updated", previous: { name: "Rename" }, next: { name: "Renamed" }, configurationChanged: true, otherConfigurationChanged: true, promptDiff: null },
       { action: "unchanged", previous: { name: "Keep" }, configurationChanged: false, otherConfigurationChanged: false, promptDiff: null },
@@ -74,9 +71,9 @@ describe("task template migration API", () => {
     ] });
   });
 
-  it("ignores settings-only changes in prompts_only, validates scope, and allows admin confirmation on both surfaces", async () => {
+  it("applies settings-only changes as a patch, rejects explicit scopes, and allows admin confirmation on both surfaces", async () => {
     const desk = await bootDesk();
-    const project = await createProject(desk, "Scoped migration");
+    const project = await createProject(desk, "Patch migration");
     const template = await createTemplate(desk, [{ name: "Before", kind: "human_only", position: 0, promptTemplate: "old", autoAdvance: false }]);
     const task = await createTask(desk, project, "REST", template.id);
     const peer = await createTask(desk, project, "MCP", template.id);
@@ -86,16 +83,17 @@ describe("task template migration API", () => {
     const path = `/api/tasks/${task.id}/template-migration`;
     const agent = `/api/agent/v1/tasks/${task.id}/template-migration`;
     const original = snapshot(desk, task.id);
-    expect(await previewTask(desk, task.id)).toMatchObject({ scope: "full", canMigrate: true, stageDiff: [{ promptDiff: null }] });
-    const noChanges = await agentJson(desk, admin, "GET", `${agent}/preview?scope=prompts_only`);
-    expect(await noChanges.json()).toMatchObject({ scope: "prompts_only", hasChanges: false, canMigrate: false,
-      blockingReasons: [{ code: "migration_no_changes" }], stageDiff: [{ promptDiff: null }], policyDiff: { maxRejects: { before: 3, after: 3 } } });
-    const denied = await humanJson(desk, "POST", path, { scope: "prompts_only", planToken: "not-a-plan" });
+    expect(await previewTask(desk, task.id)).toMatchObject({
+      canMigrate: true, hasChanges: true, stageDiff: [{ action: "updated", promptDiff: null }],
+      policyDiff: { maxRejects: { before: 3, after: 9 } },
+    });
+    const denied = await humanJson(desk, "POST", path, { planToken: "not-a-plan" });
     expect(denied.status).toBe(409);
-    expect(await errorCode(denied)).toBe("migration_no_changes");
+    expect(await errorCode(denied)).toBe("migration_stale_plan");
     for (const response of [
       await humanJson(desk, "POST", `${path}/preview`, { scope: null }),
       await humanJson(desk, "POST", path, { scope: "", planToken: "anything" }),
+      await humanJson(desk, "POST", `${path}/preview`, { scope: "full" }),
       await agentJson(desk, admin, "GET", `${agent}/preview?scope=unknown`),
       await agentJson(desk, admin, "POST", agent, { scope: 42, planToken: "anything" }),
     ]) {
@@ -109,15 +107,15 @@ describe("task template migration API", () => {
     }
     expect(snapshot(desk, task.id)).toEqual(original);
     await patchTemplate(desk, template.id, [{ ...stage, promptTemplate: "new" }]);
-    const plan = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `${agent}/preview?scope=prompts_only`));
-    const migrated = await agentJson(desk, admin, "POST", agent, { scope: "prompts_only", planToken: plan.planToken });
+    const plan = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `${agent}/preview`));
+    const migrated = await agentJson(desk, admin, "POST", agent, { planToken: plan.planToken });
     expect(migrated.status).toBe(200);
-    expect(await migrated.json()).toMatchObject({ stages: [{ name: "Before", promptTemplate: "new", autoAdvance: false }] });
-    const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: peer.id, scope: "prompts_only" } });
+    expect(await migrated.json()).toMatchObject({ task: { maxRejects: 9 }, stages: [{ name: "After", promptTemplate: "new", autoAdvance: true }] });
+    const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: peer.id } });
     const confirmed = await rpc(desk, admin, 2, "tools/call", { name: "migrate_task_template",
-      arguments: { taskId: peer.id, scope: "prompts_only", planToken: toolJson<PreviewBody>(mcp.body).planToken } });
+      arguments: { taskId: peer.id, planToken: toolJson<PreviewBody>(mcp.body).planToken } });
     expect(toolFailed(confirmed.body)).toBe(false);
-    expect(toolJson(confirmed.body)).toMatchObject({ stages: [{ name: "Before", promptTemplate: "new", autoAdvance: false }] });
+    expect(toolJson(confirmed.body)).toMatchObject({ task: { maxRejects: 9 }, stages: [{ name: "After", promptTemplate: "new", autoAdvance: true }] });
   });
 
   it("previews and migrates a prompt-only change without resetting the send-back count", async () => {
@@ -389,11 +387,11 @@ describe("task template migration API", () => {
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/close`, { reason: "No longer needed", expectedRunId: null })).status).toBe(200);
     await patchTemplate(desk, template.id, [{ ...stage, id: template.stages[0]!.id, promptTemplate: "New role" }]);
     const before = snapshot(desk, task.id);
-    expect(await previewTask(desk, task.id)).toMatchObject({ canMigrate: false, hasChanges: true, planToken: null,
+    expect(await previewTask(desk, task.id)).toMatchObject({ canMigrate: false, hasChanges: false, planToken: null,
       blockingReasons: [{ code: "migration_task_closed" }] });
     const response = await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration`, { planToken: "not-a-plan" });
     expect(response.status).toBe(409);
-    expect(await errorCode(response)).toBe("task_closed");
+    expect(await errorCode(response)).toBe("migration_task_closed");
     expect(snapshot(desk, task.id)).toEqual(before);
     expect(desk.session.creates).toHaveLength(0);
   });
@@ -440,8 +438,10 @@ describe("task template migration API", () => {
     ]));
     const previewSchema = adminTools.find((tool) => tool.name === "preview_task_template_migration");
     expect(previewSchema?.inputSchema?.required).toEqual(["taskId"]);
+    expect(previewSchema?.inputSchema?.properties).not.toHaveProperty("scope");
     const migrateSchema = adminTools.find((tool) => tool.name === "migrate_task_template");
     expect(migrateSchema?.inputSchema?.required).toEqual(["taskId", "planToken"]);
+    expect(migrateSchema?.inputSchema?.properties).not.toHaveProperty("scope");
     const updateTemplate = adminTools.find((tool) => tool.name === "update_template");
     const stagesProperty = updateTemplate?.inputSchema?.properties?.stages;
     const stageList = stagesProperty && typeof stagesProperty === "object"
@@ -511,10 +511,10 @@ describe("task template migration API", () => {
     });
     expect(toolFailed(call.body)).toBe(true);
     expect(toolErrorCode(call.body)).toBe("forbidden");
-    expect((await agentJson(desk, runToken, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview?scope=prompts_only`)).status).toBe(403);
-    expect((await agentJson(desk, runToken, "POST", `/api/agent/v1/tasks/${task.id}/template-migration`, { scope: "prompts_only", planToken: "x" })).status).toBe(403);
+    expect((await agentJson(desk, runToken, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`)).status).toBe(403);
+    expect((await agentJson(desk, runToken, "POST", `/api/agent/v1/tasks/${task.id}/template-migration`, { planToken: "x" })).status).toBe(403);
     for (const name of ["preview_task_template_migration", "migrate_task_template"]) {
-      const denied = await rpc(desk, runToken, 3, "tools/call", { name, arguments: { taskId: task.id, scope: "prompts_only", planToken: "x" } });
+      const denied = await rpc(desk, runToken, 3, "tools/call", { name, arguments: { taskId: task.id, planToken: "x" } });
       expect(toolFailed(denied.body)).toBe(true);
       expect(toolErrorCode(denied.body)).toBe("forbidden");
     }

@@ -66,11 +66,11 @@ async function setPrompt(f: Awaited<ReturnType<typeof setup>>, prompt: string) {
   const stages = f.template.stages.map((stage) => ({ ...stage, promptTemplate: prompt }));
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { stages })).status).toBe(200);
   f.template.stages = stages;
-  const preview = await f.request(`/tasks/${f.id}/template-migration/preview`, "POST", { scope: "prompts_only" });
+  const preview = await f.request(`/tasks/${f.id}/template-migration/preview`, "POST", {});
   expect(preview.status).toBe(200);
   const plan = await preview.json() as { canMigrate: boolean; planToken: string | null };
   expect(plan.canMigrate).toBe(true);
-  expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: plan.planToken, scope: "prompts_only" })).status).toBe(200);
+  expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
 }
 
 it("omits an unchanged prompt on later reuses and sends the new text after it changes", async () => {
@@ -193,13 +193,12 @@ it("omits an unchanged prompt after a full stage remap and still sends the same 
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { stages: f.template.stages, maxRejects: 4 })).status).toBe(200);
   const preview = await f.request(`/tasks/${f.id}/template-migration/preview`, "POST", {});
   expect(preview.status).toBe(200);
-  const plan = await preview.json() as { canMigrate: boolean; planToken: string | null; scope: string };
-  expect(plan).toMatchObject({ canMigrate: true, scope: "full" });
+  const plan = await preview.json() as { canMigrate: boolean; planToken: string | null };
+  expect(plan.canMigrate).toBe(true);
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
   const mapped = f.store.listTaskStages(f.id);
-  expect(mapped[0]?.previous_agent_stage_id).toBeTruthy();
   expect(mapped[0]?.prompt_template).toBe(same);
-  expect((await f.request(`/tasks/${f.id}/stages/${mapped[0]!.id}/approve`, "POST", { expectedRunId: null })).status).toBe(200);
+  expect((await f.request(`/tasks/${f.id}/stages/${mapped[0]!.id}/approve`, "POST", { expectedRunId: first.id })).status).toBe(200);
   expect(f.session.creates.at(-1)!.options.prompt).toBe(expectedStartupPrompt(f.id, "原任务", same));
   const review = f.current();
   await f.engine.rejectStage(f.id, mapped[0]!.id, human, { reason: "回到先", expectedRunId: review.id });
@@ -372,11 +371,11 @@ it("confirms the prompt frozen at create, not a migration that landed while crea
   await entered.promise;
   const stages = f.template.stages.map((stage) => ({ ...stage, promptTemplate: "NEW" }));
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { stages })).status).toBe(200);
-  const preview = await f.request(`/tasks/${other.task.id}/template-migration/preview`, "POST", { scope: "prompts_only" });
+  const preview = await f.request(`/tasks/${other.task.id}/template-migration/preview`, "POST", {});
   expect(preview.status).toBe(200);
   const plan = await preview.json() as { canMigrate: boolean; planToken: string | null };
   expect(plan.canMigrate).toBe(true);
-  expect((await f.request(`/tasks/${other.task.id}/template-migration`, "POST", { planToken: plan.planToken, scope: "prompts_only" })).status).toBe(200);
+  expect((await f.request(`/tasks/${other.task.id}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
   release.resolve();
   await launching;
   await f.engine.reconcileAfterConnect();

@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
-import type { MigrationScope, TaskTemplateMigrationPreview } from "@shared/types";
+import type { TaskTemplateMigrationPreview } from "@shared/types";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
@@ -43,9 +43,7 @@ export function TemplateMigration({
 }) {
   const language = useLanguage();
   const t = useTranslator();
-  const scopeId = useId();
   const [open, setOpen] = useState(false);
-  const [scope, setScope] = useState<MigrationScope>("full");
   const [preview, setPreview] = useState<TaskTemplateMigrationPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<DisplayText | null>(null);
@@ -62,14 +60,13 @@ export function TemplateMigration({
     setError(null);
   }
 
-  async function load(nextScope: MigrationScope) {
+  async function load() {
     const current = ++seq.current;
-    setScope(nextScope);
     setPreview(null);
     setLoading(true);
     setError(null);
     try {
-      const next = await api.request<TaskTemplateMigrationPreview>(`/api/tasks/${taskId}/template-migration/preview`, { method: "POST", body: JSON.stringify({ scope: nextScope }) });
+      const next = await api.request<TaskTemplateMigrationPreview>(`/api/tasks/${taskId}/template-migration/preview`, { method: "POST", body: "{}" });
       if (seq.current === current) setPreview(next);
     } catch (err) {
       if (seq.current === current) setError(errorText(err));
@@ -80,14 +77,14 @@ export function TemplateMigration({
 
   function start() {
     setOpen(true);
-    void load("full");
+    void load();
   }
 
   async function confirm() {
-    if (loading || !preview?.canMigrate || !preview.hasChanges || preview.scope !== scope || !preview.planToken || !op.begin()) return;
+    if (loading || !preview?.canMigrate || !preview.hasChanges || !preview.planToken || !op.begin()) return;
     setError(null);
     try {
-      await api.request(`/api/tasks/${taskId}/template-migration`, { method: "POST", body: JSON.stringify({ scope: preview.scope, planToken: preview.planToken }) });
+      await api.request(`/api/tasks/${taskId}/template-migration`, { method: "POST", body: JSON.stringify({ planToken: preview.planToken }) });
       notify(message("migrationSuccess"));
       close();
       await onMigrated();
@@ -99,10 +96,10 @@ export function TemplateMigration({
     }
   }
 
-  const canConfirm = Boolean(preview?.canMigrate && preview.scope === scope && preview.planToken && preview.hasChanges) && !op.pending && !loading;
-  const promptsOnly = scope === "prompts_only";
+  const canConfirm = Boolean(preview?.canMigrate && preview.planToken && preview.hasChanges) && !op.pending && !loading;
   const flag = (value: boolean) => t(value ? "migrationOn" : "migrationOff");
   const warnings = preview?.warningsByLanguage?.[language] ?? preview?.warnings ?? [];
+  const summary = preview?.patchSummary;
 
   return (
     <>
@@ -116,18 +113,7 @@ export function TemplateMigration({
         title={t("migrateTemplateVersion")}
         description={t("migrationDescription")}
       >
-        <div className="migration-scope">
-          <label htmlFor={scopeId}>{t("migrationScope")}</label>
-          <select id={scopeId} value={scope} disabled={op.pending} onChange={(event) => {
-            const value = event.target.value;
-            void load(value === "prompts_only" || value === "tail" ? value : "full");
-          }}>
-            <option value="full">{t("migrationScopeFull")}</option>
-            <option value="prompts_only">{t("migrationScopePrompts")}</option>
-            <option value="tail">{t("migrationScopeTail")}</option>
-          </select>
-        </div>
-        {!promptsOnly && preview?.nextStage ? <p className="note migration-next"><strong>{t("migrationNext")}</strong>{preview.nextStage.name} · {stageKindLabel(preview.nextStage.kind, language)}</p> : null}
+        {preview?.nextStage ? <p className="note migration-next"><strong>{t("migrationNext")}</strong>{preview.nextStage.name} · {stageKindLabel(preview.nextStage.kind, language)}</p> : null}
         <div className="migration-body" tabIndex={preview ? 0 : undefined} aria-label={preview ? t("migrationPreviewDetails") : undefined}>
           {loading ? <p className="tiny" role="status">{t("migrationLoading")}</p> : null}
           {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
@@ -135,8 +121,8 @@ export function TemplateMigration({
             <div className="stack">
               <div className="chips">
                 <span className="chip">{t(CATEGORY_LABEL[preview.taskCategory])}</span>
-                <span className="chip">{t(preview.hasChanges ? "migrationHasChanges" : "migrationNoChanges")}</span>
-                {preview.canMigrate ? null : <span className="chip">{t("migrationUnavailable")}</span>}
+                <span className="chip">{t(preview.hasChanges ? "migrationHasChanges" : preview.blockingReasons.some((reason) => reason.code !== "migration_no_changes") ? "migrationUnavailable" : "migrationNoChanges")}</span>
+                {!preview.canMigrate && preview.hasChanges ? <span className="chip">{t("migrationUnavailable")}</span> : null}
               </div>
               {preview.blockingReasons.length > 0 ? (
                 <div className="note bad" role="alert">
@@ -146,11 +132,11 @@ export function TemplateMigration({
                   </ul>
                 </div>
               ) : null}
-              {promptsOnly ? <div className="note">
-                <p>{t("migrationScopePromptsHint")}</p>
-                {warnings.length > 0 ? <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null}
+              {summary && preview.hasChanges ? <p className="note">{t("migrationPatchSummary", summary.updatedStages.length, summary.insertedStages.length, summary.removedStages.length)}{summary.reordered ? ` ${t("migrationPatchReordered")}` : ""}</p> : null}
+              {preview.skippedItems.length > 0 ? <div className="note">
+                <strong>{t("migrationSkippedItems")}</strong>
+                <ul>{preview.skippedItems.map((item) => <li key={`${item.code}:${item.message}`}>{item.messageByLanguage?.[language] ?? item.message}</li>)}</ul>
               </div> : null}
-              {scope === "tail" ? <div className="note"><p>{t("migrationScopeTailHint")}</p></div> : null}
               <section aria-label={t("migrationStageChanges")}>
                 <h4>{t("migrationStageChanges")} <small className="tiny">{preview.stageDiff.length}</small></h4>
                 {preview.stageDiff.length === 0 ? <p className="tiny">{t("migrationNoStageChanges")}</p> : (
@@ -162,18 +148,17 @@ export function TemplateMigration({
                           <span aria-hidden="true">→</span>
                           <span className="break"><small>{t("migrationNewStage")}</small>{row.next ? `${row.next.position + 1}. ${row.next.name} · ${stageKindLabel(row.next.kind, language)}` : "—"}</span>
                         </div>
-                        {promptsOnly ? <PromptScopeRowNote row={row} /> : <div className="chips"><span className="chip">{t(ACTION_LABEL[row.action])}</span>
-                          {row.kept ? <span className="chip">{t("migrationKept")}</span> : null}
+                        <div className="chips"><span className="chip">{t(ACTION_LABEL[row.action])}</span>
                           {row.otherConfigurationChanged ? <span className="tiny">{t("migrationConfigUpdated")}</span> : null}
                           {row.resultStatus && preview.canMigrate ? <span className="tiny">{t(RESULT_LABEL[row.resultStatus])}</span> : null}
-                        </div>}
+                        </div>
                         {row.promptDiff ? <StagePromptDiff {...row.promptDiff} /> : null}
                       </li>
                     ))}
                   </ul>
                 )}
               </section>
-              {!promptsOnly && <><section aria-label={t("migrationPolicyChanges")}>
+              <section aria-label={t("migrationPolicyChanges")}>
                 <h4>{t("migrationPolicyChanges")}</h4>
                 <dl className="read-values">
                   <div><dt>{t("sendBackThreshold")}</dt><dd>{preview.policyDiff.maxRejects.before} → {preview.policyDiff.maxRejects.after}</dd></div>
@@ -207,27 +192,18 @@ export function TemplateMigration({
                   <h4>{t("migrationNotesHeading")}</h4>
                   <ul className="note">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
                 </section>
-              ) : null}</>}
+              ) : null}
             </div>
           ) : null}
         </div>
         <div className="detail-actions migration-actions">
           <Button ref={cancel} type="button" variant="ghost" disabled={op.pending} onClick={close}>{t("cancel")}</Button>
-          {error && !preview ? <Button type="button" disabled={loading || op.pending} onClick={() => void load(scope)}>{t("migrationRefreshPreview")}</Button> : null}
+          {error && !preview ? <Button type="button" disabled={loading || op.pending} onClick={() => void load()}>{t("migrationRefreshPreview")}</Button> : null}
           <Button type="button" variant={canConfirm || op.pending ? "default" : "outline"} disabled={!canConfirm} onClick={() => void confirm()}>{t(op.pending ? "migrationInProgress" : "migrationConfirm")}</Button>
         </div>
       </Dialog>
     </>
   );
-}
-
-function PromptScopeRowNote({ row }: { row: TaskTemplateMigrationPreview["stageDiff"][number] }) {
-  const t = useTranslator();
-  const key = row.action === "ambiguous" ? "migrationAmbiguous"
-    : row.promptSkipReason === "added" ? "migrationPromptSkipAdded"
-      : row.promptSkipReason === "removed" ? "migrationPromptSkipRemoved"
-        : row.promptSkipReason === "kind_changed" ? "migrationPromptSkipKind" : null;
-  return key ? <span className="tiny">{t(key)}</span> : null;
 }
 
 function StagePromptDiff({ before, after }: { before: string; after: string }) {

@@ -31,19 +31,17 @@ describe("template batch migration", () => {
       "unstarted", "paused", "running-prompt", "running-policy", "ambiguous", "queued", "current",
     ]);
     expect(summarize(plan)).toEqual([
-      ["unstarted", "migrated", "full", null],
-      ["paused", "migrated", "full", null],
-      ["running-prompt", "migrated", "prompts_only", "migration_unsafe_state"],
-      ["running-policy", "skipped", null, "migration_unsafe_state"],
-      ["ambiguous", "skipped", null, "migration_ambiguous_mapping"],
-      ["queued", "migrated", "full", null],
-      ["current", "up_to_date", null, "migration_no_changes"],
-    ]);
-    expect(plan.results.find((item) => item.title === "running-policy")?.reasons.map((reason) => reason.code)).toEqual([
-      "migration_unsafe_state", "migration_no_changes",
+      ["unstarted", "migrated", null],
+      ["paused", "migrated", null],
+      ["running-prompt", "migrated", null],
+      ["running-policy", "migrated", null],
+      ["ambiguous", "migrated", "migration_unaligned"],
+      ["queued", "migrated", null],
+      ["current", "up_to_date", "migration_no_changes"],
     ]);
     expect(plan.results.filter((item) => item.outcome === "migrated").every((item) => item.planToken)).toBe(true);
-    expect(plan.results.filter((item) => item.outcome !== "migrated").every((item) => item.planToken === null && item.scope === null)).toBe(true);
+    expect(plan.results.filter((item) => item.outcome !== "migrated").every((item) => item.planToken === null && !Object.hasOwn(item, "scope"))).toBe(true);
+    expect(plan.results.find((item) => item.title === "running-prompt")).toMatchObject({ skippedItems: [], patchSummary: { updatedStages: [{ name: "开发", fields: ["prompt_template"] }] } });
     expectCounts(plan.counts);
 
     const report = await apply(fixture.desk, fixture.template.id, entriesOf(plan));
@@ -55,9 +53,9 @@ describe("template batch migration", () => {
 
     expect(view(fixture, "unstarted")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: "idle", migrated: 1 });
     expect(view(fixture, "paused")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: "waiting_human", statuses: ["delivered", "pending"], migrated: 1 });
-    expect(view(fixture, "running-prompt")).toMatchObject({ prompt: "NEW", maxRejects: 3, workflow: before["running-prompt"]!.workflow, migrated: 1 });
-    expect(view(fixture, "running-policy")).toEqual(before["running-policy"]);
-    expect(view(fixture, "ambiguous")).toEqual(before.ambiguous);
+    expect(view(fixture, "running-prompt")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: before["running-prompt"]!.workflow, migrated: 1 });
+    expect(view(fixture, "running-policy")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: before["running-policy"]!.workflow, migrated: 1 });
+    expect(view(fixture, "ambiguous")).toEqual({ ...before.ambiguous, maxRejects: 9, migrated: 1 });
     expect(view(fixture, "queued")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: "waiting_dependencies", migrated: 1 });
     expect(view(fixture, "current")).toEqual(before.current);
     expect(view(fixture, "closed")).toEqual(before.closed);
@@ -67,7 +65,8 @@ describe("template batch migration", () => {
     for (const title of ["unstarted", "paused", "running-prompt", "queued"] as const) {
       expect(fixture.desk.store.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "负责人")).toBe(true);
     }
-    expect(report.results.find((item) => item.title === "running-prompt")?.reasons[0]?.code).toBe("migration_unsafe_state");
+    expect(report.results.find((item) => item.title === "ambiguous")).toMatchObject({ outcome: "migrated" });
+    expect(report.results.find((item) => item.title === "ambiguous")?.skippedItems.map((reason) => reason.code)).toContain("migration_ambiguous_mapping");
   });
 
   it("treats a rename of a running current task as up to date, not skipped", async () => {
@@ -75,8 +74,8 @@ describe("template batch migration", () => {
     const before = captures(fixture);
     const plan = await preview(fixture.desk, fixture.template.id);
     expect(summarize(plan)).toEqual([
-      ["unstarted", "up_to_date", null, "migration_no_changes"],
-      ["running-prompt", "up_to_date", null, "migration_unsafe_state"],
+      ["unstarted", "up_to_date", "migration_no_changes"],
+      ["running-prompt", "up_to_date", "migration_no_changes"],
     ]);
     expect(plan.counts).toMatchObject({ candidates: 2, migrated: 0, upToDate: 2, skipped: 0 });
     expect(captures(fixture)).toEqual(before);
@@ -88,10 +87,11 @@ describe("template batch migration", () => {
     const entries = entriesOf(plan).map((entry) => entry.taskId === fixture.tasks.unstarted ? { ...entry, planToken: "stale-token" } : entry);
     const report = await apply(fixture.desk, fixture.template.id, entries);
     expect(report.results.find((item) => item.taskId === fixture.tasks.unstarted)).toMatchObject({
-      outcome: "skipped", scope: null, reasons: [{ code: "migration_stale_plan" }],
+      outcome: "skipped", reasons: [{ code: "migration_stale_plan" }],
     });
     expect(view(fixture, "unstarted").prompt).toBe("OLD");
     expect(view(fixture, "paused").prompt).toBe("NEW");
+    expect(view(fixture, "paused").maxRejects).toBe(9);
     expect(view(fixture, "queued")).toMatchObject({ prompt: "NEW", workflow: "waiting_dependencies" });
     expect(fixture.desk.store.getWorkflowTemplate(fixture.template.id)?.max_rejects).toBe(9);
   });
@@ -107,10 +107,10 @@ describe("template batch migration", () => {
     expect(await errorCode(await humanJson(fixture.desk, "POST", "/api/templates/tpl_missing/task-migration/preview", {}))).toBe("not_found");
     expect(await errorCode(await humanJson(fixture.desk, "POST", "/api/templates/tpl_missing/task-migration", { entries: [first] }))).toBe("not_found");
     const foreign = await otherTemplateTask(fixture.desk);
-    const mixed = await apply(fixture.desk, fixture.template.id, [{ taskId: foreign, scope: "full", planToken: first!.planToken }, ...rest]);
+    const mixed = await apply(fixture.desk, fixture.template.id, [{ taskId: foreign, planToken: first!.planToken }, ...rest]);
     expect(mixed.results[0]).toMatchObject({ taskId: foreign, outcome: "skipped", reasons: [{ code: "migration_stale_plan" }] });
     expect(fixture.desk.store.listTaskStages(foreign).map((stage) => stage.prompt_template)).not.toContain("NEW");
-    expect(view(fixture, "paused").prompt).toBe("NEW");
+    expect(view(fixture, "paused").maxRejects).toBe(9);
     expect(view(fixture, "unstarted")).toEqual(before.unstarted);
   });
 
@@ -130,9 +130,9 @@ describe("template batch migration", () => {
     expect(crossOrigin.status).toBeGreaterThanOrEqual(400);
     const english = await humanJson(fixture.desk, "POST", path, {}, { [FOLIO_LANGUAGE_HEADER]: "en" });
     const body = await responseJson<{ migration: Plan }>(english);
-    const blocked = body.migration.results.find((item) => item.title === "running-prompt");
+    const blocked = body.migration.results.find((item) => item.title === "ambiguous");
     expect(blocked?.reasons[0]?.messageByLanguage?.en).toBe(blocked?.reasons[0]?.message);
-    expect(blocked?.reasons[0]?.message).toMatch(/open/i);
+    expect(blocked?.reasons[0]?.message).toMatch(/match/i);
     expect(captures(fixture)).toEqual(before);
   });
 
@@ -177,7 +177,7 @@ describe("template batch migration", () => {
       id: migrated.template.id, name: "默认迁移",
     }));
     expect(omitted.template.name).toBe("默认迁移");
-    expect(summarize(omitted.migration).find((row) => row[0] === "unstarted")).toEqual(["unstarted", "migrated", "full", null]);
+    expect(summarize(omitted.migration).find((row) => row[0] === "unstarted")).toEqual(["unstarted", "migrated", null]);
     expectCounts(omitted.migration.counts);
     expect(view(migrated, "unstarted")).toMatchObject({ prompt: "NEW", maxRejects: 9 });
     expect(migrated.desk.store.listActivity(migrated.tasks.unstarted!).some((row) => row.kind === "workflow_migrated" && row.actor_name === "管家")).toBe(true);
@@ -187,9 +187,9 @@ describe("template batch migration", () => {
     const turnedOn = toolJson<{ migration: Report }>(await callUpdate(explicit.desk, explicitAdmin, {
       templateId: explicit.template.id, migrateTasks: true, description: "显式迁移",
     }));
-    expect(turnedOn.migration.results.find((item) => item.title === "running-prompt")).toMatchObject({ outcome: "migrated", scope: "prompts_only" });
+    expect(turnedOn.migration.results.find((item) => item.title === "running-prompt")).toMatchObject({ outcome: "migrated", skippedItems: [] });
     expect(view(explicit, "running-policy").prompt).toBe("NEW");
-    expect(view(explicit, "running-policy").maxRejects).toBe(3);
+    expect(view(explicit, "running-policy").maxRejects).toBe(9);
 
     for (const migrateTasks of ["false", null]) {
       const rejected = await build();
@@ -234,10 +234,9 @@ describe("template batch migration", () => {
       const mcpItem = mcpReport.results.find((item) => item.title === planned.title);
       const webItem = planned.outcome === "migrated" ? webByTitle.get(planned.title) : planned;
       expect(mcpItem?.outcome).toBe(planned.outcome);
-      expect(mcpItem?.scope ?? null).toBe(planned.scope);
       expect(mcpItem?.reasons[0]?.code ?? null).toBe(planned.reasons[0]?.code ?? null);
-      expect({ outcome: webItem?.outcome, scope: webItem?.scope ?? null, code: webItem?.reasons[0]?.code ?? null }).toEqual({
-        outcome: mcpItem?.outcome, scope: mcpItem?.scope ?? null, code: mcpItem?.reasons[0]?.code ?? null,
+      expect({ outcome: webItem?.outcome, code: webItem?.reasons[0]?.code ?? null }).toEqual({
+        outcome: mcpItem?.outcome, code: mcpItem?.reasons[0]?.code ?? null,
       });
       expect(view(webDesk, planned.title as TaskName)).toEqual(view(mcpDesk, planned.title as TaskName));
     }
@@ -247,14 +246,14 @@ describe("template batch migration", () => {
   it("migrates the blocked task before remapping the upstream unlock stage", async () => {
     const web = await blockedPair();
     const plan = await preview(web.desk, web.template.id);
-    expect(plan.results.map((item) => [item.title, item.outcome, item.scope])).toEqual([
-      ["上游", "migrated", "full"],
-      ["下游", "migrated", "full"],
+    expect(plan.results.map((item) => [item.title, item.outcome])).toEqual([
+      ["上游", "migrated"],
+      ["下游", "migrated"],
     ]);
     const report = await apply(web.desk, web.template.id, entriesOf(plan));
     expect(summarize(report)).toEqual([
-      ["上游", "migrated", "full", null],
-      ["下游", "migrated", "full", null],
+      ["上游", "migrated", null],
+      ["下游", "migrated", null],
     ]);
     expect(web.desk.store.listTaskStages(web.upstream)[0]?.prompt_template).toBe("NEW");
     expect(web.desk.store.listTaskStages(web.downstream)[0]?.prompt_template).toBe("NEW");
@@ -267,8 +266,8 @@ describe("template batch migration", () => {
       stages: mcp.template.stages.map((stage) => stageBody(stage, stage.promptTemplate)),
     })).migration;
     expect(summarize(migration)).toEqual([
-      ["上游", "migrated", "full", null],
-      ["下游", "migrated", "full", null],
+      ["上游", "migrated", null],
+      ["下游", "migrated", null],
     ]);
     expect(activeUnlock(mcp.desk, mcp.upstream)?.task_id).toBe(mcp.upstream);
     expect(mcp.desk.store.listTaskStages(mcp.downstream)[0]?.prompt_template).toBe("NEW");
@@ -281,11 +280,11 @@ describe("template batch migration", () => {
     fixture.desk.store.db.prepare("UPDATE task_links SET unlock_stage_id = NULL WHERE id = ?").run(link!.id);
     const report = await apply(fixture.desk, fixture.template.id, entriesOf(plan));
     expect(summarize(report)).toEqual([
-      ["上游", "skipped", null, "migration_stale_plan"],
-      ["下游", "skipped", null, "migration_stale_plan"],
+      ["上游", "skipped", "migration_stale_plan"],
+      ["下游", "migrated", null],
     ]);
     expect(fixture.desk.store.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("OLD");
-    expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
+    expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("NEW");
   });
 
   it("records a task closed after preview as a stale plan and still closes it on the single-task route", async () => {
@@ -298,17 +297,92 @@ describe("template batch migration", () => {
     });
     const report = await apply(fixture.desk, fixture.template.id, entriesOf(plan));
     expect(report.results.find((item) => item.taskId === fixture.downstream)).toMatchObject({
-      outcome: "skipped", scope: null, reasons: [{ code: "migration_stale_plan" }],
+      outcome: "skipped", reasons: [{ code: "migration_stale_plan" }],
     });
-    expect(report.results.find((item) => item.taskId === fixture.upstream)).toMatchObject({ outcome: "migrated", scope: "full" });
+    expect(report.results.find((item) => item.taskId === fixture.upstream)).toMatchObject({ outcome: "migrated" });
     expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
     expect(fixture.desk.store.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("NEW");
     const single = await humanJson(fixture.desk, "POST", `/api/tasks/${fixture.downstream}/template-migration`, {
-      planToken: downstream.planToken, scope: "full",
+      planToken: downstream.planToken,
     });
     expect(single.status).toBe(409);
-    expect(await errorCode(single)).toBe("task_closed");
+    expect(await errorCode(single)).toBe("migration_task_closed");
     expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
+  });
+
+  it("skips a task with only a conflicting change instead of calling it current", async () => {
+    const desk = await bootDesk();
+    const project = await projectId(desk, "冲突项目");
+    const created = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
+      name: "冲突模板", maxRejects: 3,
+      stages: [
+        { name: "当前", kind: "human_only", position: 0, promptTemplate: "当前提示", autoAdvance: true },
+        { name: "后续", kind: "human_only", position: 1, promptTemplate: "后续提示", autoAdvance: false },
+      ],
+    }));
+    const templateId = created.template.id;
+    const task = await responseJson<{ task: { id: string } }>(await humanJson(desk, "POST", "/api/tasks", {
+      projectId: project, title: "删当前", description: "正文", templateId,
+    }));
+    bindTaskSnapshot(desk.store, task.task.id, templateId);
+    const stages = desk.store.listTaskStages(task.task.id);
+    desk.store.updateTaskStage(stages[0]!.id, { status: "active", updated_at: "run" });
+    desk.store.updateTask(task.task.id, { workflow_state: "running", current_stage_id: stages[0]!.id, updated_at: "run" });
+    const kept = created.template.stages[1]!;
+    expect((await humanJson(desk, "PATCH", `/api/templates/${templateId}`, { stages: [{ ...kept, position: 0 }] })).status).toBe(200);
+    const removed = await preview(desk, templateId);
+    expect(removed.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 });
+    expect(removed.results[0]).toMatchObject({ outcome: "skipped", title: "删当前" });
+    expect(removed.results[0]?.reasons.map((reason) => reason.code)).toContain("migration_current_stage_removed");
+    const before = desk.store.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template]);
+    const denied = await humanJson(desk, "POST", `/api/tasks/${task.task.id}/template-migration`, { planToken: `wp1_${"ab".repeat(32)}` });
+    expect(denied.status).toBe(409);
+    expect(desk.store.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template])).toEqual(before);
+
+    const pausedTemplate = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
+      name: "暂停模板",
+      stages: [
+        { name: "已交付", kind: "human_only", position: 0, promptTemplate: "停", autoAdvance: false },
+        { name: "未开始", kind: "human_only", position: 1, promptTemplate: "后", autoAdvance: true },
+      ],
+    }));
+    const pausedTask = await responseJson<{ task: { id: string } }>(await humanJson(desk, "POST", "/api/tasks", {
+      projectId: project, title: "删光后续", description: "正文", templateId: pausedTemplate.template.id,
+    }));
+    bindTaskSnapshot(desk.store, pausedTask.task.id, pausedTemplate.template.id);
+    const pausedStages = desk.store.listTaskStages(pausedTask.task.id);
+    desk.store.updateTaskStage(pausedStages[0]!.id, { status: "delivered", updated_at: "done" });
+    desk.store.updateTask(pausedTask.task.id, { workflow_state: "waiting_human", current_stage_id: pausedStages[0]!.id, updated_at: "pause" });
+    expect((await humanJson(desk, "PATCH", `/api/templates/${pausedTemplate.template.id}`, {
+      stages: [{ ...pausedTemplate.template.stages[0]!, position: 0 }],
+    })).status).toBe(200);
+    const emptied = await preview(desk, pausedTemplate.template.id);
+    expect(emptied.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 });
+    expect(emptied.results[0]?.reasons.map((reason) => reason.code)).toContain("migration_no_remaining_stage");
+    expect(desk.store.listTaskStages(pausedTask.task.id)).toHaveLength(2);
+
+    const bare = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
+      name: "空模板", stages: [{ name: "仅有", kind: "human_only", position: 0, promptTemplate: "有", autoAdvance: true }],
+    }));
+    const bareTask = await responseJson<{ task: { id: string } }>(await humanJson(desk, "POST", "/api/tasks", {
+      projectId: project, title: "模板空了", description: "正文", templateId: bare.template.id,
+    }));
+    bindTaskSnapshot(desk.store, bareTask.task.id, bare.template.id);
+    desk.store.db.prepare("UPDATE workflow_stages SET archived_at = ? WHERE template_id = ?").run("gone", bare.template.id);
+    const unavailable = await preview(desk, bare.template.id);
+    expect(unavailable.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 });
+    expect(unavailable.results[0]?.reasons.map((reason) => reason.code)).toContain("migration_template_unavailable");
+
+    const same = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
+      name: "无差异", stages: [{ name: "不变", kind: "human_only", position: 0, promptTemplate: "一样", autoAdvance: true }],
+    }));
+    const sameTask = await responseJson<{ task: { id: string } }>(await humanJson(desk, "POST", "/api/tasks", {
+      projectId: project, title: "已是最新", description: "正文", templateId: same.template.id,
+    }));
+    bindTaskSnapshot(desk.store, sameTask.task.id, same.template.id);
+    const current = await preview(desk, same.template.id);
+    expect(current.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 1, skipped: 0 });
+    expect(current.results[0]).toMatchObject({ outcome: "up_to_date", reasons: [{ code: "migration_no_changes" }] });
   });
 });
 
@@ -316,17 +390,17 @@ const TASKS = ["unstarted", "paused", "running-prompt", "running-policy", "ambig
 type TaskName = typeof TASKS[number];
 
 function summarize(report: { results: Report["results"] }) {
-  return report.results.map((item) => [item.title, item.outcome, item.scope, item.reasons[0]?.code ?? null]);
+  return report.results.map((item) => [item.title, item.outcome, item.reasons[0]?.code ?? null]);
 }
 
 function expectCounts(counts: Report["counts"]) {
-  expect(counts.migrated).toBe(counts.full + counts.promptsOnly);
+  expect(counts.partial).toBeLessThanOrEqual(counts.migrated);
   expect(counts.candidates).toBe(counts.migrated + counts.upToDate + counts.skipped);
 }
 
 function entriesOf(plan: Plan) {
-  return plan.results.filter((item) => item.outcome === "migrated" && item.planToken && item.scope).map((item) => ({
-    taskId: item.taskId, scope: item.scope, planToken: item.planToken,
+  return plan.results.filter((item) => item.outcome === "migrated" && item.planToken).map((item) => ({
+    taskId: item.taskId, planToken: item.planToken,
   }));
 }
 

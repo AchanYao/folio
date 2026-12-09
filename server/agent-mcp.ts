@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, MIGRATION_SCOPES } from "@shared/types.js";
+import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/types.js";
 import type { FolioActor, FolioVariables } from "./actors.js";
 import {
   approveTaskStage,
@@ -563,8 +563,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }),
   ingest_external_event: schema("投递一条标准化外部事件。仅 admin。", { sourceId: field("string", "事件源"), sourceType: field("string", "来源类型"), externalKey: field("string", "外部键"), deliveryId: field("string", "投递号"), eventType: field("string", "事件类型"), title: field("string", "标题"), body: field("string", "正文"), projectId: field("string", "项目"), templateId: field("string", "模板"), autoStart: field("boolean", "是否自动启动"), priority: field("string", "优先级") }, ["externalKey", "eventType", "title"]),
   list_external_events: schema("查看最近的外部事件。仅 admin。", { sourceId: field("string", "事件源"), status: field("string", "状态"), limit: field("number", "条数") }),
-  preview_task_template_migration: schema("按范围只读预览模板迁移及阶段提示词变化。仅 admin。", {
-    taskId: field("string", "任务 id"), scope: { type: "string", enum: [...MIGRATION_SCOPES], description: "默认全量迁移（full）" },
+  preview_task_template_migration: schema("只读预览统一 Workflow Patch 迁移、阶段差异与跳过原因。仅 admin。不要传 scope。", {
+    taskId: field("string", "任务 id"),
   }, ["taskId"]),
   get_model_switch_config: schema("读取自动切模型配置。仅 admin。", {}),
   update_model_switch_config: schema("更新自动切模型配置。仅 admin。version 必须等于当前版本，过期返回 409。", {
@@ -619,9 +619,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "任务 id，可省略"),
     limit: field("number", "条数，1 到 100，默认 50"),
   }),
-  migrate_task_template: schema("按相同范围和预览令牌确认迁移。仅 admin。预览过期或不可迁移时拒绝，不修改数据。", {
+  migrate_task_template: schema("按预览令牌确认统一 Patch 迁移。仅 admin。预览过期或不可迁移时拒绝，不修改数据。不要传 scope。", {
     taskId: field("string", "任务 id"), planToken: field("string", "预览返回的 planToken"),
-    scope: { type: "string", enum: [...MIGRATION_SCOPES], description: "与预览的 scope 相同；默认 full" },
   }, ["taskId", "planToken"]),
 };
 

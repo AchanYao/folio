@@ -577,7 +577,7 @@ it.each(["applied", "rejected", "unchanged"] as const)("verifies a same-provider
   }
 });
 
-it("does not inherit a removed explicit mode after template migration", async () => {
+it("updates a paused stage when the template removes its explicit mode and does not reuse that agent", async () => {
   const f = await setup(true, [{ name: "执行", kind: "agent", provider: "codex/gpt", modeId: "unattended", autoAdvance: false }, { name: "验收", kind: "human_only" }]);
   f.remote({ modeId: "unattended" });
   await f.call("deliver_stage", { summary: "暂停以迁移模板" });
@@ -585,14 +585,15 @@ it("does not inherit a removed explicit mode after template migration", async ()
     ? { ...stage, modeId: null, modelCandidates: [{ provider: "codex/gpt" }] }
     : stage);
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { stages })).status).toBe(200);
-  const { planToken } = await (await f.request(`/tasks/${f.id}/template-migration/preview`, "POST")).json();
-  expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken })).status).toBe(200);
+  const preview = await (await f.request(`/tasks/${f.id}/template-migration/preview`, "POST", {})).json();
+  expect(preview.canMigrate).toBe(true);
+  expect(preview.planToken).toEqual(expect.any(String));
+  expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: preview.planToken })).status).toBe(200);
+  expect(f.store.listTaskStages(f.id)[0]?.mode_id).toBeNull();
   const task = f.store.getTask(f.id)!;
-  await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: null });
-  expect(f.session.sends).toEqual([]);
-  expect(f.session.creates).toHaveLength(2);
-  expect(f.session.creates[1]?.options.modeId).toBeNull();
-  expect(f.current().paseo_agent_id).toBe(f.session.creates[1]?.agentId);
+  await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: task.current_run_id });
+  expect(f.current().paseo_agent_id).not.toBe(f.agentId);
+  expect(f.store.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("无法确认原代理已恢复模型默认设置"))).toBe(true);
 });
 
 it("links only a migrated stage with a one-to-one prior identity", async () => {
@@ -602,8 +603,8 @@ it("links only a migrated stage with a one-to-one prior identity", async () => {
   const { planToken } = await (await f.request(`/tasks/${f.id}/template-migration/preview`, "POST")).json();
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken })).status).toBe(200);
   const task = f.store.getTask(f.id)!;
-  expect(task.current_stage_id).not.toBe(f.first.task_stage_id);
-  await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "迁移后重做", expectedRunId: null });
+  expect(task.current_stage_id).toBe(f.first.task_stage_id);
+  await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "迁移后重做", expectedRunId: task.current_run_id });
   expect(f.current().paseo_agent_id).toBe(f.agentId);
   expect(f.session.creates).toHaveLength(1);
   expect((await f.mcp("get_task_context")).status).toBe(200);

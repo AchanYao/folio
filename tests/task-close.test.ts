@@ -84,7 +84,7 @@ it("closes idle, scoped, and unstaged work without implementation, acceptance or
   expect((await f.post(`/tasks/${scoped}/template-migration/preview`, {})).blockingReasons).toContainEqual(expect.objectContaining({ code: "migration_task_closed" }));
   const migration = await f.req(`/tasks/${scoped}/template-migration`, "POST", { planToken: `tm1_${"0".repeat(64)}` });
   expect(migration.status).toBe(409);
-  expect(await migration.json()).toMatchObject({ error: { code: "task_closed" } });
+  expect(await migration.json()).toMatchObject({ error: { code: "migration_task_closed" } });
 });
 
 it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stage from %s without launching implementation", async (state) => {

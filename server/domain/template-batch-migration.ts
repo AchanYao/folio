@@ -1,12 +1,8 @@
 import type {
-  FolioLanguage,
-  MigrationScope,
-  TemplateTaskMigrationPlan,
-  TemplateTaskMigrationPlanItem,
-  TemplateTaskMigrationReason,
-  TemplateTaskMigrationReport,
-  TemplateTaskMigrationResult,
+  FolioLanguage, TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason,
+  TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary,
 } from "@shared/types.js";
+import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
 import type { DeskStore } from "../db.js";
 import { HttpError } from "../errors.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -17,16 +13,11 @@ const NON_CANDIDATE: Record<string, true> = {
   migration_task_completed: true,
   migration_not_bound: true,
 };
-const BENIGN: Record<string, true> = { migration_no_changes: true, migration_unsafe_state: true };
 const STALE_ZH = "预览已过期：模板、任务状态或解锁关联已变化，请重新预览后再确认。";
 const STALE_EN = "The preview expired because the template, task state, or unlock links changed. Preview again before confirming.";
 
 type Actor = { kind: "human" | "agent" | "system"; name: string };
-type PreviewReason = { code: string; message: string; messageByLanguage?: Record<FolioLanguage, string> };
 
-// One planner for the web prompt and MCP. Scope order is fixed: full, otherwise unchanged
-// snapshots are current, otherwise prompts only, otherwise skipped. Closed, completed, and
-// unbound tasks are not candidates.
 export function planTemplateTaskMigration(store: DeskStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
   if (!store.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
   const results: TemplateTaskMigrationPlanItem[] = [];
@@ -39,14 +30,15 @@ export function planTemplateTaskMigration(store: DeskStore, templateId: string, 
 
 export function migrateTemplateTasks(store: DeskStore, templateId: string, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
   const plan = planTemplateTaskMigration(store, templateId, language);
-  const executable = plan.results.filter((item) => item.outcome === "migrated" && item.planToken && item.scope);
+  const executable = plan.results.filter((item) => item.outcome === "migrated" && item.planToken);
   const executed = new Map<string, TemplateTaskMigrationResult>();
   for (const taskId of migrationOrder(store, executable.map((item) => item.taskId))) {
     const item = executable.find((candidate) => candidate.taskId === taskId);
     if (item) executed.set(taskId, executePlanned(store, item, actor, language));
   }
   const results = plan.results.map((item) => executed.get(item.taskId) ?? {
-    taskId: item.taskId, title: item.title, outcome: item.outcome, scope: null, reasons: item.reasons,
+    taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary,
+    skippedItems: item.skippedItems, reasons: item.reasons,
   });
   return { templateId, counts: countsOf(results), results };
 }
@@ -58,13 +50,8 @@ export function applyTemplateTaskMigration(store: DeskStore, templateId: string,
   const runnable: typeof entries = [];
   for (const entry of entries) {
     const task = store.getTask(entry.taskId);
-    if (!task || task.template_id !== templateId) {
-      results.set(entry.taskId, { taskId: entry.taskId, title: task?.title ?? "", outcome: "skipped", scope: null, reasons: [staleReason(language)] });
-      continue;
-    }
-    // A task closed after preview is a stale plan for this batch. The single-task route still returns task_closed.
-    if (isTaskClosed(task)) {
-      results.set(entry.taskId, { taskId: entry.taskId, title: task.title, outcome: "skipped", scope: null, reasons: [staleReason(language)] });
+    if (!task || task.template_id !== templateId || isTaskClosed(task)) {
+      results.set(entry.taskId, skipped(entry.taskId, task?.title ?? "", staleReason(language)));
       continue;
     }
     runnable.push(entry);
@@ -74,57 +61,51 @@ export function applyTemplateTaskMigration(store: DeskStore, templateId: string,
     const entry = runnable.find((candidate) => candidate.taskId === taskId);
     const task = entry ? tasks.get(entry.taskId) : undefined;
     if (!entry || !task) continue;
-    let promptReasons: TemplateTaskMigrationReason[] = [];
-    if (entry.scope === "prompts_only") {
-      try {
-        promptReasons = dedupe(reasonsOf(previewTaskTemplateMigration(store, entry.taskId, "full", language).blockingReasons));
-      } catch (error) {
-        if (!(error instanceof HttpError && error.status === 404)) throw error;
-      }
-    }
     try {
-      migrateTaskTemplate(store, entry.taskId, entry.planToken, actor, entry.scope);
+      const planned = previewTaskTemplateMigration(store, entry.taskId, undefined, language);
+      if (planned.planToken !== entry.planToken || !planned.canMigrate) {
+        results.set(entry.taskId, skipped(entry.taskId, task.title, staleReason(language)));
+        continue;
+      }
+      migrateTaskTemplate(store, entry.taskId, entry.planToken, actor);
       results.set(entry.taskId, {
-        taskId: entry.taskId, title: task.title, outcome: "migrated", scope: entry.scope,
-        reasons: entry.scope === "prompts_only" ? promptReasons : [],
+        taskId: entry.taskId, title: task.title, outcome: "migrated",
+        patchSummary: planned.patchSummary, skippedItems: reasonsOf(planned.skippedItems), reasons: reasonsOf(planned.skippedItems),
       });
     } catch (error) {
       if (error instanceof HttpError && error.status === 409) {
         const reason = error.code === "task_closed" ? staleReason(language) : reasonFromError(error, language);
-        results.set(entry.taskId, { taskId: entry.taskId, title: task.title, outcome: "skipped", scope: null, reasons: [reason] });
+        results.set(entry.taskId, skipped(entry.taskId, task.title, reason));
         continue;
       }
       throw error;
     }
   }
-  const ordered = entries.map((entry) => results.get(entry.taskId)!);
-  return { templateId, counts: countsOf(ordered), results: ordered };
+  return { templateId, counts: countsOf(entries.map((entry) => results.get(entry.taskId)!)), results: entries.map((entry) => results.get(entry.taskId)!) };
 }
 
 function classifyTask(store: DeskStore, taskId: string, title: string, language?: FolioLanguage): TemplateTaskMigrationPlanItem | null {
-  let full;
+  let preview;
   try {
-    full = previewTaskTemplateMigration(store, taskId, "full", language);
+    preview = previewTaskTemplateMigration(store, taskId, undefined, language);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
     throw error;
   }
-  const fullReasons = reasonsOf(full.blockingReasons);
-  if (fullReasons.some((reason) => NON_CANDIDATE[reason.code])) return null;
-  if (full.canMigrate && full.planToken) return planned(taskId, title, "migrated", "full", full.planToken, []);
-  const codes = fullReasons.map((reason) => reason.code);
-  if (full.hasChanges === false && codes.length > 0 && codes.every((code) => BENIGN[code])) {
-    return planned(taskId, title, "up_to_date", null, null, fullReasons);
+  const blocking = reasonsOf(preview.blockingReasons);
+  if (blocking.some((reason) => NON_CANDIDATE[reason.code])) return null;
+  const skippedItems = reasonsOf(preview.skippedItems);
+  if (preview.canMigrate && preview.planToken) {
+    return item(taskId, title, "migrated", preview.planToken, preview.patchSummary, skippedItems, skippedItems);
   }
-  const prompts = previewTaskTemplateMigration(store, taskId, "prompts_only", language);
-  if (prompts.canMigrate && prompts.planToken) {
-    return planned(taskId, title, "migrated", "prompts_only", prompts.planToken, dedupe(fullReasons));
+  const conflicts = blocking.filter((reason) => reason.code !== "migration_no_changes");
+  if (!preview.hasChanges && skippedItems.length === 0 && conflicts.length === 0) {
+    return item(taskId, title, "up_to_date", null, EMPTY_PATCH_SUMMARY, [], blocking);
   }
-  return planned(taskId, title, "skipped", null, null, dedupe([...fullReasons, ...reasonsOf(prompts.blockingReasons)]));
+  const reasons = skippedItems.length ? skippedItems : conflicts;
+  return item(taskId, title, "skipped", null, EMPTY_PATCH_SUMMARY, reasons, reasons);
 }
 
-// Full migration rewrites the source task's unlock stage id. A downstream full token
-// includes that link, so the blocked task has to migrate before its upstream.
 function migrationOrder(store: DeskStore, taskIds: string[]): string[] {
   const index = new Map(taskIds.map((id, position) => [id, position]));
   const waiting = new Map(taskIds.map((id) => [id, new Set<string>()]));
@@ -156,44 +137,43 @@ function migrationOrder(store: DeskStore, taskIds: string[]): string[] {
 }
 
 function executePlanned(store: DeskStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationResult {
-  if (item.outcome !== "migrated" || !item.scope || !item.planToken) {
-    return { taskId: item.taskId, title: item.title, outcome: item.outcome, scope: null, reasons: item.reasons };
+  if (item.outcome !== "migrated" || !item.planToken) {
+    return { taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.reasons };
   }
   try {
-    migrateTaskTemplate(store, item.taskId, item.planToken, actor, item.scope);
-    return {
-      taskId: item.taskId,
-      title: item.title,
-      outcome: "migrated",
-      scope: item.scope,
-      reasons: item.scope === "prompts_only" ? item.reasons : [],
-    };
+    migrateTaskTemplate(store, item.taskId, item.planToken, actor);
+    return { taskId: item.taskId, title: item.title, outcome: "migrated", patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.skippedItems };
   } catch (error) {
-    if (error instanceof HttpError && error.status === 409) {
-      return { taskId: item.taskId, title: item.title, outcome: "skipped", scope: null, reasons: [reasonFromError(error, language)] };
-    }
+    if (error instanceof HttpError && error.status === 409) return skipped(item.taskId, item.title, reasonFromError(error, language));
     throw error;
   }
 }
 
-function planned(taskId: string, title: string, outcome: TemplateTaskMigrationResult["outcome"], scope: MigrationScope | null, planToken: string | null, reasons: TemplateTaskMigrationReason[]): TemplateTaskMigrationPlanItem {
-  return { taskId, title, outcome, scope, planToken, reasons };
+function item(
+  taskId: string, title: string, outcome: TemplateTaskMigrationResult["outcome"], planToken: string | null,
+  patchSummary: WorkflowPatchSummary, skippedItems: TemplateTaskMigrationReason[], reasons: TemplateTaskMigrationReason[],
+): TemplateTaskMigrationPlanItem {
+  return { taskId, title, outcome, planToken, patchSummary, skippedItems, reasons };
 }
 
-function parseEntries(value: unknown): Array<{ taskId: string; scope: MigrationScope; planToken: string }> {
+function skipped(taskId: string, title: string, reason: TemplateTaskMigrationReason): TemplateTaskMigrationResult {
+  return { taskId, title, outcome: "skipped", patchSummary: EMPTY_PATCH_SUMMARY, skippedItems: [reason], reasons: [reason] };
+}
+
+function parseEntries(value: unknown): Array<{ taskId: string; planToken: string }> {
   if (!Array.isArray(value) || value.length === 0) throw badEntries();
   const seen = new Set<string>();
-  const entries: Array<{ taskId: string; scope: MigrationScope; planToken: string }> = [];
+  const entries: Array<{ taskId: string; planToken: string }> = [];
   for (const item of value) {
     if (!item || typeof item !== "object") throw badEntries();
     const record = item as Record<string, unknown>;
-    const { taskId, scope, planToken } = record;
+    if ("scope" in record) throw badEntries();
+    const { taskId, planToken } = record;
     if (typeof taskId !== "string" || !taskId.trim()) throw badEntries();
-    if (scope !== "full" && scope !== "prompts_only") throw badEntries();
     if (typeof planToken !== "string" || !planToken.trim() || planToken.length > 128) throw badEntries();
     if (seen.has(taskId)) throw badEntries();
     seen.add(taskId);
-    entries.push({ taskId, scope, planToken });
+    entries.push({ taskId, planToken });
   }
   return entries;
 }
@@ -202,36 +182,23 @@ function badEntries(): HttpError {
   return new HttpError(400, "bad_field", "迁移条目（entries）无效。", undefined, "The migration entries are invalid.");
 }
 
-function countsOf(results: Array<Pick<TemplateTaskMigrationResult, "outcome" | "scope">>): TemplateTaskMigrationReport["counts"] {
+function countsOf(results: Array<Pick<TemplateTaskMigrationResult, "outcome" | "skippedItems">>): TemplateTaskMigrationReport["counts"] {
   let migrated = 0;
-  let full = 0;
-  let promptsOnly = 0;
+  let partial = 0;
   let upToDate = 0;
   let skipped = 0;
   for (const result of results) {
     if (result.outcome === "migrated") {
       migrated += 1;
-      if (result.scope === "full") full += 1;
-      else if (result.scope === "prompts_only") promptsOnly += 1;
+      if (result.skippedItems.length > 0) partial += 1;
     } else if (result.outcome === "up_to_date") upToDate += 1;
     else if (result.outcome === "skipped") skipped += 1;
   }
-  return { candidates: results.length, migrated, full, promptsOnly, upToDate, skipped };
+  return { candidates: results.length, migrated, partial, upToDate, skipped };
 }
 
-function reasonsOf(reasons: PreviewReason[]): TemplateTaskMigrationReason[] {
+function reasonsOf(reasons: { code: string; message: string; messageByLanguage?: TemplateTaskMigrationReason["messageByLanguage"] }[]): TemplateTaskMigrationReason[] {
   return reasons.map(({ code, message, messageByLanguage }) => ({ code, message, ...(messageByLanguage ? { messageByLanguage } : {}) }));
-}
-
-function dedupe(reasons: TemplateTaskMigrationReason[]): TemplateTaskMigrationReason[] {
-  const seen = new Set<string>();
-  const unique: TemplateTaskMigrationReason[] = [];
-  for (const reason of reasons) {
-    if (seen.has(reason.code)) continue;
-    seen.add(reason.code);
-    unique.push(reason);
-  }
-  return unique;
 }
 
 function staleReason(language?: FolioLanguage): TemplateTaskMigrationReason {

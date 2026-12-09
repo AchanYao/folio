@@ -9,7 +9,7 @@ import { Templates } from "../client/src/views/templates.js";
 import type { StageRunDto, TaskDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
 import type { TaskTemplateMigrationPreview } from "../shared/types.js";
 
-type Call = { method: string; path: string; body: { scope?: Preview["scope"]; planToken?: string; stages?: Array<Record<string, unknown>> } | null };
+type Call = { method: string; path: string; body: { planToken?: string; stages?: Array<Record<string, unknown>> } | null };
 type Preview = TaskTemplateMigrationPreview;
 
 const request = api.request.bind(api);
@@ -201,12 +201,19 @@ function body(): {
 
 function preview(overrides: Partial<Preview> = {}): Preview {
   return {
-    scope: "full",
     canMigrate: true,
     hasChanges: true,
     planToken: "plan_1",
     taskCategory: "in_progress",
     blockingReasons: [],
+    skippedItems: [],
+    patchSummary: {
+      updatedStages: [{ id: "stg_2", name: "独立审查", fields: ["name", "auto_advance"] }],
+      insertedStages: [{ name: "验收", kind: "human_only" }],
+      removedStages: [{ id: "stg_0", name: "旧阶段" }],
+      reordered: true,
+      policies: ["maxRejects", "archiveAgentOnStageDeliver"],
+    },
     stageDiff: [
       {
         action: "unchanged",
@@ -296,18 +303,19 @@ function migrateCalls(calls: Call[]) {
 }
 
 describe("template migration ui", () => {
-  it("discards out-of-order previews and retries a stale plan in the selected scope", async () => {
-    const full = Promise.withResolvers<Preview>();
-    const scoped = Promise.withResolvers<Preview>();
+  it("discards a preview from a closed dialog and retries a stale plan after refreshing", async () => {
+    const first = Promise.withResolvers<Preview>();
+    const second = Promise.withResolvers<Preview>();
     let attempts = 0;
     const calls = stub((call) => {
       if (call.path.endsWith("/template-migration/preview")) {
-        if (call.body?.scope === "full") return full.promise;
         attempts += 1;
-        return attempts === 1 ? scoped.promise : preview({ scope: "prompts_only", planToken: "prompt-fresh" });
+        if (attempts === 1) return first.promise;
+        if (attempts === 2) return second.promise;
+        return preview({ planToken: "plan-recovered" });
       }
       if (call.path.endsWith("/template-migration")) {
-        if (attempts === 1) throw new ApiError(409, "migration_stale_plan", "预览已过期");
+        if (attempts === 2) throw new ApiError(409, "migration_stale_plan", "预览已过期");
         return body();
       }
       return body();
@@ -315,17 +323,18 @@ describe("template migration ui", () => {
     await render(mount(), createElement(TaskDetail, detailProps()));
     await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
     await click("迁移模板版本");
-    const select = dialog()!.querySelector<HTMLSelectElement>("select")!;
-    expect(select.value).toBe("full");
+    expect(dialog()!.querySelector("select")).toBeNull();
+    expect(dialog()?.textContent).toContain("正在计算迁移计划");
     expect(button("确认迁移").disabled).toBe(true);
-    await act(async () => { select.value = "prompts_only"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click("取消");
+    await until(() => expect(dialog()).toBeNull());
+    await click("迁移模板版本");
+    await until(() => expect(dialog()?.querySelector("select")).toBeNull());
     expect(button("确认迁移").disabled).toBe(true);
-    await act(async () => scoped.resolve(preview({ scope: "prompts_only", planToken: "prompt-old" })));
+    await act(async () => second.resolve(preview({ planToken: "plan-b" })));
     await until(() => expect(button("确认迁移").disabled).toBe(false));
-    await act(async () => full.resolve(preview({ canMigrate: false, planToken: null })));
+    await act(async () => first.resolve(preview({ canMigrate: false, hasChanges: false, planToken: null })));
     expect(button("确认迁移").disabled).toBe(false);
-    expect(dialog()?.textContent).not.toContain("策略变化");
-    expect(dialog()?.textContent).not.toContain("待解锁依赖");
     await click("确认迁移");
     await until(() => expect(dialog()?.textContent).toContain("预览已过期"));
     expect(button("确认迁移").disabled).toBe(true);
@@ -334,10 +343,10 @@ describe("template migration ui", () => {
     await click("确认迁移");
     await until(() => expect(dialog()).toBeNull());
     expect(migrateCalls(calls).map(({ body }) => body)).toEqual([
-      { scope: "prompts_only", planToken: "prompt-old" }, { scope: "prompts_only", planToken: "prompt-fresh" },
+      { planToken: "plan-b" }, { planToken: "plan-recovered" },
     ]);
     expect(calls.filter(({ path }) => path.endsWith("/template-migration/preview")).map(({ body }) => body)).toEqual([
-      { scope: "full" }, { scope: "prompts_only" }, { scope: "prompts_only" },
+      {}, {}, {},
     ]);
   });
 
@@ -424,7 +433,7 @@ describe("template migration ui", () => {
   it("blocks confirmation and lists every blocking reason without writing", async () => {
     const calls = stub((call) => {
       if (call.path.endsWith("/template-migration/preview")) {
-        return preview({ canMigrate: false, planToken: null, blockingReasons: [{ code: "active_run", message: "当前阶段仍在运行，请先结束或等待。" }] });
+        return preview({ canMigrate: false, hasChanges: false, planToken: null, blockingReasons: [{ code: "migration_current_stage_removed", message: "模板已删除当前阶段，已保留该阶段。" }] });
       }
       return body();
     });
@@ -432,8 +441,10 @@ describe("template migration ui", () => {
     await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
 
     await click("迁移模板版本");
-    await until(() => expect(document.body.textContent).toContain("当前阶段仍在运行，请先结束或等待。"));
+    await until(() => expect(document.body.textContent).toContain("模板已删除当前阶段，已保留该阶段。"));
     expect(document.body.textContent).toContain("迁移受阻");
+    expect(document.body.textContent).toContain("暂不能迁移");
+    expect(document.body.textContent).not.toContain("无变更");
     expect(button("确认迁移").disabled).toBe(true);
     await act(async () => { button("确认迁移").click(); });
     expect(migrateCalls(calls)).toEqual([]);
@@ -491,7 +502,7 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(1));
-    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1", scope: "full" } });
+    expect(migrateCalls(calls)[0]).toEqual({ method: "POST", path: "/api/tasks/tsk_1/template-migration", body: { planToken: "plan_1" } });
     await until(() => expect(dialog()).toBeNull());
     await until(() => expect(changed).toBe(1));
     expect(calls.filter((call) => call.method === "GET" && call.path === "/api/tasks/tsk_1")).toHaveLength(readsBefore + 1);
@@ -528,30 +539,23 @@ describe("template migration ui", () => {
 
     await click("确认迁移");
     await until(() => expect(migrateCalls(calls)).toHaveLength(2));
-    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2", scope: "full" });
+    expect(migrateCalls(calls)[1]?.body).toEqual({ planToken: "plan_2" });
     await until(() => expect(dialog()).toBeNull());
   });
 
-  it("previews kept rows for the tail scope and confirms with that token", async () => {
+  it("shows the patch summary and skipped items without a scope selector", async () => {
     const calls = stub((call) => {
       if (call.path.endsWith("/template-migration/preview")) {
-        const tail = call.body?.scope === "tail";
         return preview({
-          scope: tail ? "tail" : "full",
-          planToken: tail ? "tail-token" : "plan_1",
-          ...(tail ? {
-            stageDiff: [{
-              action: "unchanged" as const,
-              previous: { id: "stg_1", position: 0, name: "开发", kind: "agent" as const, status: "active" as const },
-              next: { id: "stg_1", position: 0, name: "开发", kind: "agent" as const },
-              configurationChanged: false, otherConfigurationChanged: false, promptDiff: null, resultStatus: null, kept: true,
-            }, {
-              action: "added" as const, previous: null,
-              next: { id: "stg_x", position: 1, name: "推送", kind: "agent" as const },
-              configurationChanged: false, otherConfigurationChanged: false, promptDiff: null, resultStatus: "pending" as const,
-            }],
-            nextStage: { id: "stg_x", position: 1, name: "推送", kind: "agent" as const },
-          } : {}),
+          planToken: "patch-token",
+          patchSummary: {
+            updatedStages: [{ id: "stg_2", name: "审查", fields: ["prompt_template"] }],
+            insertedStages: [{ name: "推送", kind: "agent" }],
+            removedStages: [{ id: "stg_0", name: "旧阶段" }],
+            reordered: false,
+            policies: [],
+          },
+          skippedItems: [{ code: "migration_workspace_broken", message: "阶段「推送」的 worktree 相关变更已跳过。" }],
         });
       }
       if (call.path === "/api/tasks/tsk_1/template-migration") return { task: body().task, stages: body().stages };
@@ -560,17 +564,13 @@ describe("template migration ui", () => {
     await render(mount(), createElement(TaskDetail, detailProps()));
     await until(() => expect(maybeButton("迁移模板版本")).toBeTruthy());
     await click("迁移模板版本");
-    await until(() => expect(dialog()?.querySelector("select")).toBeTruthy());
-    const select = dialog()!.querySelector("select")!;
-    expect([...select.options].map((option) => option.value)).toEqual(["full", "prompts_only", "tail"]);
-    expect([...select.options].map((option) => option.textContent)).toEqual(["全量迁移（节点、配置与策略）", "仅迁移阶段提示词", "仅替换后续未开始阶段"]);
-    await act(async () => { select.value = "tail"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-    await until(() => expect(dialog()?.textContent).toContain("保留，不改"));
-    expect(dialog()?.textContent).toContain("保留已交付阶段和当前阶段及其运行");
-    expect(dialog()?.textContent).toContain("推送");
+    await until(() => expect(dialog()?.textContent).toContain("跳过的变更"));
+    expect(dialog()!.querySelector("select")).toBeNull();
+    expect(dialog()?.textContent).toContain("补丁：更新 1 个阶段，新增 1，移除 1");
+    expect(dialog()?.textContent).toContain("阶段「推送」的 worktree 相关变更已跳过。");
     await click("确认迁移");
-    await until(() => expect(migrateCalls(calls).some((call) => call.body?.scope === "tail")).toBe(true));
-    expect(migrateCalls(calls).at(-1)?.body).toEqual({ planToken: "tail-token", scope: "tail" });
+    await until(() => expect(migrateCalls(calls)).toHaveLength(1));
+    expect(migrateCalls(calls)[0]?.body).toEqual({ planToken: "patch-token" });
   });
 
   it("renders archived stage history below the active pipeline", async () => {

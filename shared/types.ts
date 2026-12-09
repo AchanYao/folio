@@ -526,16 +526,26 @@ export type StageRunDto = {
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
 
-export const MIGRATION_SCOPES = ["full", "prompts_only", "tail"] as const;
-export type MigrationScope = typeof MIGRATION_SCOPES[number];
+export type WorkflowPatchSummary = {
+  updatedStages: { id: string; name: string; fields: string[] }[];
+  insertedStages: { name: string; kind: StageKind }[];
+  removedStages: { id: string; name: string }[];
+  reordered: boolean;
+  policies: Array<"maxRejects" | "rejectLimitPrompt" | "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent">;
+};
+
+export const EMPTY_PATCH_SUMMARY: WorkflowPatchSummary = {
+  updatedStages: [], insertedStages: [], removedStages: [], reordered: false, policies: [],
+};
 
 export type TaskTemplateMigrationPreview = {
-  scope: MigrationScope;
   canMigrate: boolean;
   hasChanges: boolean;
   planToken: string | null;
   taskCategory: "unstarted" | "in_progress" | "completed";
   blockingReasons: { code: string; message: string; messageByLanguage?: Record<FolioLanguage, string> }[];
+  skippedItems: { code: string; message: string; messageByLanguage?: Record<FolioLanguage, string> }[];
+  patchSummary: WorkflowPatchSummary;
   stageDiff: {
     action: "unchanged" | "updated" | "added" | "removed" | "reordered" | "ambiguous";
     previous: (MigrationStage & { status: TaskStageStatus }) | null;
@@ -543,10 +553,7 @@ export type TaskTemplateMigrationPreview = {
     configurationChanged: boolean;
     otherConfigurationChanged: boolean;
     promptDiff: { before: string; after: string } | null;
-    promptSkipReason?: "added" | "removed" | "kind_changed";
     resultStatus: "delivered" | "pending" | "archived_history" | null;
-    /** Tail scope: this row stays, including its id and run. */
-    kept?: boolean;
   }[];
   nextStage: MigrationStage | null;
   policyDiff: {
@@ -578,8 +585,7 @@ export type TemplateTaskMigrationReason = {
 export type TemplateTaskMigrationCounts = {
   candidates: number;
   migrated: number;
-  full: number;
-  promptsOnly: number;
+  partial: number;
   upToDate: number;
   skipped: number;
 };
@@ -588,7 +594,8 @@ export type TemplateTaskMigrationResult = {
   taskId: string;
   title: string;
   outcome: "migrated" | "up_to_date" | "skipped";
-  scope: MigrationScope | null;
+  patchSummary: WorkflowPatchSummary;
+  skippedItems: TemplateTaskMigrationReason[];
   reasons: TemplateTaskMigrationReason[];
 };
 

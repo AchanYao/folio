@@ -78,7 +78,7 @@ it("keeps template body Chinese and translates every template toast in place", a
       return { template: { id: template.id, name: template.name }, references: { projectDefaults: [], eventSourceDefaults: [], eventSourceRoutingRules: [], unboundPreferenceTaskCount: 0, boundTaskCount: 0 } };
     }
     if (method === "DELETE") { templates = []; return { ok: true }; }
-    if (url.includes("/task-migration/preview")) return { migration: { templateId: template.id, counts: { candidates: 0, migrated: 0, full: 0, promptsOnly: 0, upToDate: 0, skipped: 0 }, results: [] } };
+    if (url.includes("/task-migration/preview")) return { migration: { templateId: template.id, counts: { candidates: 0, migrated: 0, partial: 0, upToDate: 0, skipped: 0 }, results: [] } };
     if (method === "POST" || method === "PATCH") { templates = [template]; return { template }; }
     throw new Error(`Unexpected ${method} ${url}`);
   });

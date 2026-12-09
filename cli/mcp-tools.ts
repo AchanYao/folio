@@ -1,4 +1,3 @@
-import { MIGRATION_SCOPES } from "../shared/types.js";
 
 export type ToolEnv = { base: string; token: string; fetchImpl?: typeof fetch };
 
@@ -106,8 +105,8 @@ export const extendedTools = [
   { name: "list_connections", description: "列出 Paseo 连接，不包含密码。仅 admin 令牌。", inputSchema: { type: "object", properties: {} } },
   { name: "ingest_external_event", description: "投递一条标准化外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { externalKey: { type: "string" }, eventType: { type: "string" }, title: { type: "string" } }, required: ["externalKey", "eventType", "title"] } },
   { name: "list_external_events", description: "查看最近的外部事件。仅 admin 令牌。", inputSchema: { type: "object", properties: { sourceId: { type: "string" }, status: { type: "string" }, limit: { type: "number" } } } },
-  { name: "preview_task_template_migration", description: "按范围只读预览模板迁移及阶段提示词变化。仅 admin 令牌。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, scope: { type: "string", enum: MIGRATION_SCOPES, description: "默认全量迁移（full）" } }, required: ["taskId"] } },
-  { name: "migrate_task_template", description: "按相同范围和预览令牌确认迁移。仅 admin 令牌。预览过期或不可迁移时拒绝。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, planToken: { type: "string" }, scope: { type: "string", enum: MIGRATION_SCOPES, description: "与预览的 scope 相同；默认 full" } }, required: ["taskId", "planToken"] } },
+  { name: "preview_task_template_migration", description: "只读预览统一 Workflow Patch 迁移、阶段差异与跳过原因。仅 admin 令牌。不要传 scope。", inputSchema: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] } },
+  { name: "migrate_task_template", description: "按预览令牌确认统一 Patch 迁移。仅 admin 令牌。预览过期或不可迁移时拒绝。不要传 scope。", inputSchema: { type: "object", properties: { taskId: { type: "string" }, planToken: { type: "string" } }, required: ["taskId", "planToken"] } },
 ] as const;
 
 export async function callTool(name: string, args: Record<string, unknown>, env: ToolEnv): Promise<string> {

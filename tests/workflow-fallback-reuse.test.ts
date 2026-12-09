@@ -677,7 +677,8 @@ it("does not reuse a migrated agent whose explicit mode can no longer be restore
   const migrated = await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: previewBody.planToken });
   expect(migrated.status, JSON.stringify(await migrated.json())).toBe(200);
   const task = f.store.getTask(f.id)!;
-  await f.engine.rejectStage(f.id, task.current_stage_id!, human, { reason: "用新配置重做", expectedRunId: null });
+  // The patch keeps the delivered run pointer. The old snapshot replace cleared it.
+  await f.engine.rejectStage(f.id, task.current_stage_id!, human, { reason: "用新配置重做", expectedRunId: task.current_run_id });
   await expect.poll(() => f.session.creates.length).toBe(3);
   releaseQuota(f.session);
   await settleSwitch(f, 4);

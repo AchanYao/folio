@@ -2464,45 +2464,51 @@ export class DeskStore {
     return ids;
   }
 
-  // The caller must validate the complete plan and invoke this within the same IMMEDIATE transaction.
-  replaceTaskStageSnapshot(input: {
+  // Caller holds the IMMEDIATE transaction. Does not touch current_run_id or send anything to Paseo.
+  writeWorkflowPatch(input: {
     taskId: string;
-    template: WorkflowTemplateRow;
-    stages: WorkflowStageRow[];
-    delivered: Map<string, string | null>;
-    previousAgentStages: Map<string, string>;
-    currentTemplateStageId: string | null;
-    unlockStages: { linkId: string; templateStageId: string }[];
     timestamp: string;
+    updates: { id: string; values: Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>> }[];
+    archiveIds: string[];
+    inserts: {
+      id: string;
+      source_stage_id: string | null;
+      previous_agent_stage_id: string | null;
+      position: number;
+      values: Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>;
+    }[];
+    layout: { id: string; position: number; default_reject_position: number | null }[];
+    policy: {
+      max_rejects: number;
+      reject_limit_prompt: string;
+      archive_agent_on_stage_deliver: number;
+      archive_workspace_on_workflow_complete: number;
+      reuse_stage_agent: number;
+    } | null;
   }): void {
-    const { taskId, template, stages, delivered, timestamp } = input;
-    this.db.prepare("UPDATE task_stages SET archived_at = ? WHERE task_id = ? AND archived_at IS NULL").run(timestamp, taskId);
-    const ids = this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp, delivered, input.previousAgentStages);
-    const updateLink = this.db.prepare("UPDATE task_links SET unlock_stage_id = ? WHERE id = ? AND source_task_id = ?");
-    for (const { linkId, templateStageId } of input.unlockStages) updateLink.run(ids.get(templateStageId), linkId, taskId);
-    this.db.prepare(`UPDATE tasks SET current_stage_id = ?, current_run_id = NULL, pending_stage_rejection_json = NULL, max_rejects = ?, reject_limit_prompt = ?,
-      archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?, updated_at = ? WHERE id = ?`)
-      .run(input.currentTemplateStageId === null ? null : ids.get(input.currentTemplateStageId), template.max_rejects, template.reject_limit_prompt,
-        template.archive_agent_on_stage_deliver, template.archive_workspace_on_workflow_complete, template.reuse_stage_agent, timestamp, taskId);
-  }
-
-  // Caller holds the IMMEDIATE transaction and has already accepted the tail plan.
-  // Retained rows stay; only positions after the current stage are archived and replaced.
-  replaceUnstartedTail(input: {
-    taskId: string;
-    currentPosition: number;
-    tail: WorkflowStageRow[];
-    previousAgentStages: Map<string, string>;
-    humanPrompt: { stageId: string; prompt: string } | null;
-    unlockStages: { linkId: string; templateStageId: string }[];
-    timestamp: string;
-  }): void {
-    if (input.humanPrompt) this.updateActiveStagePrompt(input.taskId, input.humanPrompt.stageId, input.humanPrompt.prompt, input.timestamp);
-    this.db.prepare("UPDATE task_stages SET archived_at = ? WHERE task_id = ? AND archived_at IS NULL AND position > ?")
-      .run(input.timestamp, input.taskId, input.currentPosition);
-    const ids = this.insertTaskStageSnapshot(input.taskId, input.tail, input.timestamp, input.timestamp, new Map(), input.previousAgentStages);
-    const updateLink = this.db.prepare("UPDATE task_links SET unlock_stage_id = ? WHERE id = ? AND source_task_id = ?");
-    for (const { linkId, templateStageId } of input.unlockStages) updateLink.run(ids.get(templateStageId), linkId, input.taskId);
+    if (!this.db.inTransaction) throw new Error("writeWorkflowPatch requires an open transaction");
+    const archive = this.db.prepare("UPDATE task_stages SET archived_at = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
+    for (const id of input.archiveIds) archive.run(input.timestamp, input.timestamp, id, input.taskId);
+    for (const update of input.updates) {
+      const keys = STAGE_CONFIG_COLUMNS.filter((column) => column !== "default_reject_position" && column !== "kind" && Object.hasOwn(update.values, column));
+      if (!keys.length) continue;
+      this.db.prepare(`UPDATE task_stages SET ${keys.map((column) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL`)
+        .run(...keys.map((column) => update.values[column]), input.timestamp, update.id, input.taskId);
+    }
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, @previousAgentStageId, @timestamp, @timestamp)`,
+    );
+    for (const row of input.inserts) {
+      insert.run({
+        ...row.values, id: row.id, taskId: input.taskId, sourceId: row.source_stage_id,
+        previousAgentStageId: row.previous_agent_stage_id, position: row.position, timestamp: input.timestamp,
+      });
+    }
+    const place = this.db.prepare("UPDATE task_stages SET position = ?, default_reject_position = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
+    for (const row of input.layout) place.run(row.position, row.default_reject_position, input.timestamp, row.id, input.taskId);
+    if (input.policy) this.updateTask(input.taskId, { ...input.policy, updated_at: input.timestamp });
   }
 
   listStageRuns(taskId: string): StageRunRow[] {

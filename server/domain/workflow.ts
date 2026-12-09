@@ -2774,6 +2774,9 @@ export class WorkflowEngine {
         || (!selected.thinkingOptionId && previous?.thinkingOptionId && agent.thinkingOptionId)) {
         return skip("无法确认原代理已恢复模型默认设置");
       }
+    } else if ((!selected.modeId && agent.modeId) || (!selected.thinkingOptionId && agent.thinkingOptionId)) {
+      // In-place migration keeps the stage id, so the old candidate list is gone. A live explicit mode still cannot be cleared by omitting it.
+      return skip("无法确认原代理已恢复模型默认设置");
     }
     const configMatches = (snapshot: NormalizedAgent) => {
       const provider = snapshot.provider.includes("/") || !snapshot.model ? snapshot.provider : `${snapshot.provider}/${snapshot.model}`;

@@ -2,7 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowPatchSummary, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
 import { ApiError, api } from "../client/src/lib/api.js";
 import { ChineseManagementBody, LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect, useLanguage } from "../client/src/lib/language.js";
 import type { Language } from "../client/src/lib/messages.js";
@@ -37,14 +37,14 @@ describe("template save migration prompt", () => {
     await click("保存模板");
     await until(() => expect(dialog()?.textContent).toContain("模板已保存"));
     const prompt = dialog()!;
-    expect(prompt.textContent).toContain("将全量迁移");
+    expect(prompt.textContent).toContain("将应用补丁");
     expect(prompt.textContent).toContain("未启动");
-    expect(prompt.textContent).toContain("将仅迁移阶段提示词");
     expect(prompt.textContent).toContain("运行中");
-    expect(prompt.textContent).toContain("不会中断运行中的会话");
+    expect(prompt.textContent).toContain("补丁：更新 2 个阶段，新增 1，移除 0");
+    expect(prompt.textContent).toContain("部分变更已跳过，其余补丁仍会应用，且不会中断运行中的会话。");
     expect(prompt.textContent).toContain("暂不能迁移");
     expect(prompt.textContent).toContain("结构变了");
-    expect(prompt.textContent).toContain("还在跑");
+    expect(prompt.textContent).toContain("当前阶段被删");
     expect(prompt.textContent).toContain("已是最新：1 个任务");
     expect(calls.filter((call) => call.path.endsWith("/task-migration") && !call.path.endsWith("/preview"))).toEqual([]);
 
@@ -52,8 +52,8 @@ describe("template save migration prompt", () => {
     await until(() => expect(dialog()?.textContent).toContain("已迁移"));
     const apply = calls.find((call) => call.path === "/api/templates/tpl_1/task-migration");
     expect(apply?.body).toEqual({ entries: [
-      { taskId: "tsk_full", scope: "full", planToken: "token-full" },
-      { taskId: "tsk_prompt", scope: "prompts_only", planToken: "token-prompt" },
+      { taskId: "tsk_full", planToken: "token-full" },
+      { taskId: "tsk_prompt", planToken: "token-prompt" },
     ] });
     expect(dialog()?.textContent).toContain("未启动");
     expect(dialog()?.textContent).toContain("运行中");
@@ -115,7 +115,7 @@ describe("template save migration prompt", () => {
       const current = stub((call) => {
         if (call.path === "/api/templates" && call.method === "GET") return { templates: [templateFixture()] };
         if (call.method === "PATCH") return { template: templateFixture() };
-        if (call.path.endsWith("/task-migration/preview")) return { migration: { ...mixedPlan(), results: [mixedPlan().results[3]!], counts: { candidates: 1, migrated: 0, full: 0, promptsOnly: 0, upToDate: 1, skipped: 0 } } };
+        if (call.path.endsWith("/task-migration/preview")) return { migration: { ...mixedPlan(), results: [mixedPlan().results[3]!], counts: { candidates: 1, migrated: 0, partial: 0, upToDate: 1, skipped: 0 } } };
         return {};
       });
       await render(mount(), createElement(Templates, { connections: [] }));
@@ -162,11 +162,12 @@ describe("template save migration prompt", () => {
       taskId: `tsk_${index}`,
       title: `Blocked task ${index} with a long title that should wrap inside the dialog`,
       outcome: "skipped" as const,
-      scope: null,
       planToken: null,
-      reasons: [{ code: "migration_unsafe_state", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }],
+      patchSummary: patchSummary(0, 0, 0),
+      skippedItems: [{ code: "migration_workspace_broken", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }],
+      reasons: [{ code: "migration_workspace_broken", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }],
     }));
-    long.counts = { candidates: 24, migrated: 0, full: 0, promptsOnly: 0, upToDate: 0, skipped: 24 };
+    long.counts = { candidates: 24, migrated: 0, partial: 0, upToDate: 0, skipped: 24 };
     stub((call) => {
       if (call.path === "/api/templates" && call.method === "GET") return { templates: [templateFixture()] };
       if (call.method === "PATCH") return { template: templateFixture() };
@@ -259,12 +260,12 @@ describe("template save migration prompt", () => {
 function mixedPlan(): TemplateTaskMigrationPlan {
   return {
     templateId: "tpl_1",
-    counts: { candidates: 4, migrated: 2, full: 1, promptsOnly: 1, upToDate: 1, skipped: 1 },
+    counts: { candidates: 4, migrated: 2, partial: 1, upToDate: 1, skipped: 1 },
     results: [
-      { taskId: "tsk_full", title: "未启动", outcome: "migrated", scope: "full", planToken: "token-full", reasons: [] },
-      { taskId: "tsk_prompt", title: "运行中", outcome: "migrated", scope: "prompts_only", planToken: "token-prompt", reasons: [{ code: "migration_unsafe_state", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }] },
-      { taskId: "tsk_skip", title: "结构变了", outcome: "skipped", scope: null, planToken: null, reasons: [{ code: "migration_unsafe_state", message: "还在跑" }] },
-      { taskId: "tsk_current", title: "已最新", outcome: "up_to_date", scope: null, planToken: null, reasons: [{ code: "migration_no_changes", message: "无需迁移" }] },
+      { taskId: "tsk_full", title: "未启动", outcome: "migrated", planToken: "token-full", patchSummary: patchSummary(2, 1, 0), skippedItems: [], reasons: [] },
+      { taskId: "tsk_prompt", title: "运行中", outcome: "migrated", planToken: "token-prompt", patchSummary: patchSummary(1, 0, 0), skippedItems: [{ code: "migration_workspace_broken", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }], reasons: [{ code: "migration_workspace_broken", message: "还在跑", messageByLanguage: { "zh-CN": "还在跑", en: "A stage run is still open" } }] },
+      { taskId: "tsk_skip", title: "结构变了", outcome: "skipped", planToken: null, patchSummary: patchSummary(0, 0, 0), skippedItems: [{ code: "migration_current_stage_removed", message: "当前阶段被删" }], reasons: [{ code: "migration_current_stage_removed", message: "当前阶段被删" }] },
+      { taskId: "tsk_current", title: "已最新", outcome: "up_to_date", planToken: null, patchSummary: patchSummary(0, 0, 0), skippedItems: [], reasons: [{ code: "migration_no_changes", message: "无需迁移" }] },
     ],
   };
 }
@@ -272,19 +273,29 @@ function mixedPlan(): TemplateTaskMigrationPlan {
 function blockedPlan(): TemplateTaskMigrationPlan {
   return {
     templateId: "tpl_1",
-    counts: { candidates: 1, migrated: 0, full: 0, promptsOnly: 0, upToDate: 0, skipped: 1 },
-    results: [{ taskId: "tsk_skip", title: "结构变了", outcome: "skipped", scope: null, planToken: null, reasons: [{ code: "migration_unsafe_state", message: "还在跑" }] }],
+    counts: { candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 },
+    results: [{ taskId: "tsk_skip", title: "结构变了", outcome: "skipped", planToken: null, patchSummary: patchSummary(0, 0, 0), skippedItems: [{ code: "migration_unlock_stage_broken", message: "还在跑" }], reasons: [{ code: "migration_unlock_stage_broken", message: "还在跑" }] }],
   };
 }
 
 function appliedReport(): TemplateTaskMigrationReport {
   return {
     templateId: "tpl_1",
-    counts: { candidates: 2, migrated: 1, full: 1, promptsOnly: 0, upToDate: 0, skipped: 1 },
+    counts: { candidates: 2, migrated: 1, partial: 0, upToDate: 0, skipped: 1 },
     results: [
-      { taskId: "tsk_full", title: "未启动", outcome: "migrated", scope: "full", reasons: [] },
-      { taskId: "tsk_prompt", title: "运行中", outcome: "skipped", scope: null, reasons: [{ code: "migration_stale_plan", message: "预览已过期" }] },
+      { taskId: "tsk_full", title: "未启动", outcome: "migrated", patchSummary: patchSummary(2, 1, 0), skippedItems: [], reasons: [] },
+      { taskId: "tsk_prompt", title: "运行中", outcome: "skipped", patchSummary: patchSummary(0, 0, 0), skippedItems: [{ code: "migration_stale_plan", message: "预览已过期" }], reasons: [{ code: "migration_stale_plan", message: "预览已过期" }] },
     ],
+  };
+}
+
+function patchSummary(updated: number, inserted: number, removed: number): WorkflowPatchSummary {
+  return {
+    updatedStages: Array.from({ length: updated }, (_, index) => ({ id: `stg_${index}`, name: `阶段 ${index}`, fields: ["prompt_template"] })),
+    insertedStages: Array.from({ length: inserted }, (_, index) => ({ name: `新阶段 ${index}`, kind: "human_only" as const })),
+    removedStages: Array.from({ length: removed }, (_, index) => ({ id: `old_${index}`, name: `旧阶段 ${index}` })),
+    reordered: false,
+    policies: [],
   };
 }
 

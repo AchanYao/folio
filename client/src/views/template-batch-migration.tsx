@@ -21,14 +21,17 @@ export function TemplateBatchMigrationDialog({
   const [report, setReport] = useState<TemplateTaskMigrationReport | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<DisplayText | null>(null);
-  const ready = plan.results.filter((item) => item.outcome === "migrated" && item.planToken && item.scope);
-  const full = plan.results.filter((item) => item.outcome === "migrated" && item.scope === "full");
-  const prompts = plan.results.filter((item) => item.outcome === "migrated" && item.scope === "prompts_only");
+  const ready = plan.results.filter((item) => item.outcome === "migrated" && item.planToken);
   const skipped = plan.results.filter((item) => item.outcome === "skipped");
   const reasonText = (reasons: TemplateTaskMigrationReason[]) => {
     const first = reasons[0];
     if (!first) return t("templateMigrationNoReason");
     return first.messageByLanguage?.[language] ?? first.message;
+  };
+  const summaryText = (item: TemplateTaskMigrationPlan["results"][number]) => {
+    const summary = item.patchSummary;
+    const line = t("migrationPatchSummary", summary.updatedStages.length, summary.insertedStages.length, summary.removedStages.length);
+    return summary.reordered ? `${line} ${t("migrationPatchReordered")}` : line;
   };
 
   async function apply() {
@@ -39,7 +42,7 @@ export function TemplateBatchMigrationDialog({
       const response = await api.request<{ migration: TemplateTaskMigrationReport }>(`/api/templates/${templateId}/task-migration`, {
         method: "POST",
         body: JSON.stringify({
-          entries: ready.map((item) => ({ taskId: item.taskId, scope: item.scope, planToken: item.planToken })),
+          entries: ready.map((item) => ({ taskId: item.taskId, planToken: item.planToken })),
         }),
       });
       setReport(response.migration);
@@ -66,14 +69,10 @@ export function TemplateBatchMigrationDialog({
           </ul>
         ) : (
           <>
-            {full.length > 0 ? <section>
-              <p className="tiny">{t("templateMigrationFullHeading")}</p>
-              <ul className="template-batch-list">{full.map((item) => <li key={item.taskId}>{item.title}</li>)}</ul>
-            </section> : null}
-            {prompts.length > 0 ? <section>
-              <p className="tiny">{t("templateMigrationPromptsHeading")}</p>
-              <ul className="template-batch-list">{prompts.map((item) => <li key={item.taskId}>{item.title}</li>)}</ul>
-              <p className="note">{t("templateMigrationPromptsNote")}</p>
+            {ready.length > 0 ? <section>
+              <p className="tiny">{t("templateMigrationPatchHeading")}</p>
+              <ul className="template-batch-list">{ready.map((item) => <li key={item.taskId}>{item.title} · {summaryText(item)}{item.reasons.length > 0 ? ` · ${reasonText(item.reasons)}` : ""}</li>)}</ul>
+              {ready.some((item) => item.reasons.length > 0) ? <p className="note">{t("templateMigrationPartialNote")}</p> : null}
             </section> : null}
             {skipped.length > 0 ? <section>
               <p className="tiny">{t("templateMigrationSkippedHeading")}</p>
