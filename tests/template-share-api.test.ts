@@ -62,7 +62,10 @@ it("exports only the committed portable definition and imports it into a second 
 
   const exported = await result<typeof envelope & { exportedAt: string }>(await source.post(`/templates/${original.id}/export`), 200);
   const { connectionId: _connectionId, cwd: _cwd, ...portableAgent } = stages[0]!;
-  const expected = { ...portable, stages: [{ ...portableAgent, rebindHints: { hadConnectionOverride: true, hadCwdOverride: true } }, ...stages.slice(1)] };
+  const sharedStage = <T extends { kind: string }>(stage: T) => stage.kind === "agent" ? { ...stage, allowAgentSpawnTasks: false } : stage;
+  const exportedAgent = sharedStage(portableAgent);
+  const sharedRest = stages.slice(1).map((stage) => sharedStage(stage));
+  const expected = { ...portable, stages: [{ ...exportedAgent, rebindHints: { hadConnectionOverride: true, hadCwdOverride: true } }, ...sharedRest] };
   expect(exported).toEqual({ format: envelope.format, schemaVersion: 1, exportedAt: expect.any(String), template: expected });
   for (const secret of [original.id, ...original.stages.map((s) => s.id), host.id, url, "fixture-relay-password", "source-daemon-identity", token, runToken, srcProject.id, historical.id, sourceRun.id,
     "源端宿主机名称", "/source-private/repo", "/source-project/private", "源端私密历史任务", "源端私密评论"]) {
@@ -87,7 +90,7 @@ it("exports only the committed portable definition and imports it into a second 
   expect(imported.catalogConnectionId).toBe(localHost.id);
   expect(imported.stages.every((stage) => stage.connectionId === null && stage.cwd === null && !original.stages.some(({ id }) => id === stage.id))).toBe(true);
   const reExport = await result<typeof envelope>(await target.post(`/templates/${imported.id}/export`), 200);
-  expect(reExport.template).toEqual({ ...expected, stages: [portableAgent, ...stages.slice(1)] });
+  expect(reExport.template).toEqual({ ...expected, stages: [exportedAgent, ...sharedRest] });
   expect((await result<{ template: WorkflowTemplateDto }>(await target.get(`/templates/${sameName.id}`), 200)).template).toEqual(sameName);
   expect(target.store.listTaskStages(existing.id)).toEqual(priorStages);
   expect(target.store.listStageRuns(existing.id)).toEqual(priorRuns);
@@ -118,7 +121,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   const targetHost = (await result<{ connection: { id: string } }>(await target.post("/connections", { name: "目标目录宿主机", url: "ws://localhost:6214/ws" }), 201)).connection;
   const stages = Array.from({ length: 18 }, (_, position) => ({
     ...baseStage, position, name: `阶段 ${position + 1}`, kind: "agent", promptTemplate: "", autoAdvance: true,
-    isolateWorkspace: position === 0, modelCandidates: [{ provider: "codex/model-a", modeId: "edit", thinkingOptionId: "high" }],
+    isolateWorkspace: position === 0, allowAgentSpawnTasks: false, modelCandidates: [{ provider: "codex/model-a", modeId: "edit", thinkingOptionId: "high" }],
   }));
   const definition = { ...portable, stages };
   const header = { format: "folio.workflow-template", schemaVersion: 1, exportedAt: "2035-01-02T03:04:05.000Z" };

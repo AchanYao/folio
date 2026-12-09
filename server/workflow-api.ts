@@ -617,7 +617,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints", "timeoutSeconds", "timeoutEscalation"]);
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks"]);
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
         throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
       }
@@ -634,7 +634,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
       }
     } else if (kind === "delay") {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"]);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks"]);
       if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
         throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
       }
@@ -642,7 +642,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
       }
     } else {
-      shareFields(stage, label, SHARE_STAGE_FIELDS);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentSpawnTasks"]);
     }
     // Validate before normalization so an invalid isolation value cannot be discarded.
     const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
@@ -706,6 +706,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       auto_advance: kind === "delay" ? 1 : autoAdvanceOf(record.autoAdvance),
       default_reject_position: defaultRejectPositionOf(record.defaultRejectPosition),
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
+      allow_agent_spawn_tasks: allowAgentSpawnTasksOf(kind, record.allowAgentSpawnTasks),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
     };
@@ -1005,6 +1006,17 @@ function autoAdvanceOf(value: unknown): number {
 function allowAgentEditTaskOf(value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
+  return value ? 1 : 0;
+}
+
+function allowAgentSpawnTasksOf(kind: string, value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== "boolean") {
+    throw new HttpError(400, "bad_field", "允许阶段 Agent 创建子任务需要是布尔值。", undefined, "Allowing the stage agent to create child tasks must be a boolean.");
+  }
+  if (value && kind !== "agent") {
+    throw new HttpError(400, "bad_field", "只有代理阶段可以创建子任务。", undefined, "Only an agent stage can create child tasks.");
+  }
   return value ? 1 : 0;
 }
 

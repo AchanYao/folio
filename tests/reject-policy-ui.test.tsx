@@ -243,6 +243,7 @@ function stage(kind: TaskStageDto["kind"], position: number): TaskStageDto {
     waitTimezone: null,
     defaultRejectPosition: kind === "agent" ? 0 : null,
     allowAgentEditTask: false,
+    allowAgentSpawnTasks: false,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

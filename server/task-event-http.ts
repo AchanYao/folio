@@ -1,0 +1,132 @@
+import type { Context } from "hono";
+import type { DeskStore } from "./db.js";
+import type { WorkflowEngine } from "./domain/workflow.js";
+import { EventQueryError, formatTaskEventSse, parseEventCursor, parseEventLimit, parseEventTypes, type TaskEventDto, type TaskEventFilter } from "./domain/task-events.js";
+import { HttpError } from "./errors.js";
+import type { FolioActor } from "./actors.js";
+
+const HEARTBEAT_MS = 15_000;
+
+export function readEventFilter(c: Context): TaskEventFilter {
+  try {
+    const taskId = c.req.query("taskId");
+    return {
+      taskId: taskId && taskId.trim() ? taskId.trim() : undefined,
+      types: parseEventTypes(c.req.query("types")),
+      afterSeq: parseEventCursor(c.req.query("afterSeq"), c.req.header("last-event-id")),
+      limit: parseEventLimit(c.req.query("limit")),
+    };
+  } catch (error) {
+    if (error instanceof EventQueryError) throw new HttpError(400, "bad_field", error.message, undefined, error.message);
+    throw error;
+  }
+}
+
+export function listEvents(store: DeskStore, filter: TaskEventFilter) {
+  return store.listTaskEvents(filter);
+}
+
+export function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let unsubscribe = () => {};
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  const pending: TaskEventDto[] = [];
+  let wake: (() => void) | null = null;
+  const matches = (event: TaskEventDto) => {
+    if (filter.taskId && event.taskId !== filter.taskId) return false;
+    if (filter.types && !filter.types.includes(event.type)) return false;
+    return true;
+  };
+  return new ReadableStream({
+    start(controller) {
+      const push = (chunk: string) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          closed = true;
+        }
+      };
+      unsubscribe = store.onCommit((batch) => {
+        for (const event of batch.events) {
+          if (matches(event)) pending.push(event);
+        }
+        wake?.();
+      });
+      const seen = new Set<number>();
+      let cursor = filter.afterSeq;
+      for (;;) {
+        const page = store.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
+        for (const event of page.events) {
+          seen.add(event.seq);
+          push(formatTaskEventSse(event));
+        }
+        cursor = page.nextAfterSeq;
+        if (!page.hasMore) break;
+      }
+      timer = setInterval(() => push(": ping\n\n"), HEARTBEAT_MS);
+      const stop = () => {
+        if (closed) return;
+        closed = true;
+        unsubscribe();
+        clearInterval(timer);
+        wake?.();
+        try {
+          controller.close();
+        } catch {
+          // The client already went away.
+        }
+      };
+      signal.addEventListener("abort", stop, { once: true });
+      const pump = async () => {
+        while (!closed) {
+          const batch = pending.splice(0).filter((event) => event.seq > cursor && !seen.has(event.seq));
+          batch.sort((left, right) => left.seq - right.seq);
+          for (const event of batch) {
+            seen.add(event.seq);
+            cursor = Math.max(cursor, event.seq);
+            push(formatTaskEventSse(event));
+          }
+          if (closed) return;
+          if (pending.length > 0) continue;
+          const pendingWake = Promise.withResolvers<void>();
+          wake = pendingWake.resolve;
+          if (closed) pendingWake.resolve();
+          await pendingWake.promise;
+          wake = null;
+        }
+      };
+      void pump();
+    },
+    cancel() {
+      closed = true;
+      unsubscribe();
+      clearInterval(timer);
+      wake?.();
+    },
+  });
+}
+
+export function eventStreamResponse(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): Response {
+  return new Response(openTaskEventStream(store, filter, signal), {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export function workflowActorFromAgent(actor: FolioActor) {
+  if (actor.kind === "run") {
+    return { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
+  }
+  return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
+}
+
+export async function declareFromAgent(engine: WorkflowEngine, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+  if (actor.kind === "run" && actor.taskId !== taskId) {
+    throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+  }
+  return engine.declareStageWait(taskId, workflowActorFromAgent(actor), body);
+}

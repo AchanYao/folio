@@ -25,6 +25,7 @@ import {
 } from "./agent-admin.js";
 import { mountAgentMcp } from "./agent-mcp.js";
 import { mountAgentModelSwitchApi } from "./model-switch-api.js";
+import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
@@ -231,6 +232,44 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     recheckRun(opts.store, actor);
     const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env));
     return c.json({ task: presentTask(task) });
+  });
+
+  app.get("/api/agent/v1/task-events", (c) => {
+    const actor = actorOf(c);
+    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "阶段令牌不能读取事件流。", undefined, "Stage tokens cannot read the event stream.");
+    return c.json(listEvents(opts.store, readEventFilter(c)));
+  });
+
+  app.get("/api/agent/v1/task-events/stream", (c) => {
+    const actor = actorOf(c);
+    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "阶段令牌不能读取事件流。", undefined, "Stage tokens cannot read the event stream.");
+    return eventStreamResponse(opts.store, readEventFilter(c), c.req.raw.signal);
+  });
+
+  app.post("/api/agent/v1/tasks/:id/stage-wait", async (c) => {
+    const actor = actorOf(c);
+    recheckRun(opts.store, actor);
+    return c.json(await declareFromAgent(opts.engine, actor, c.req.param("id"), await readJson(c)));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/stage-wait/cancel", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readJson(c);
+    const expected = body.expectedRunId;
+    return c.json(await opts.engine.cancelStageWait(
+      c.req.param("id"),
+      workflowActorFromAgent(actor),
+      typeof expected === "string" || expected === null ? expected : undefined,
+    ));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/child-tasks", async (c) => {
+    const actor = actorOf(c);
+    recheckRun(opts.store, actor);
+    if (actor.kind === "run" && actor.taskId !== c.req.param("id")) {
+      throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    }
+    return c.json(await opts.engine.spawnChildTasks(c.req.param("id"), workflowActorFromAgent(actor), await readJson(c)), 201);
   });
 
   app.post("/api/agent/v1/tasks/:id/reject", async (c) => {

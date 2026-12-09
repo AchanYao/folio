@@ -48,6 +48,7 @@ type StageDraft = {
   isolateWorkspace: boolean;
   autoAdvance: boolean;
   allowAgentEditTask: boolean;
+  allowAgentSpawnTasks: boolean;
   defaultRejectKey: string | null;
   candidates: CandidateDraft[];
   delayMode: DelayMode;
@@ -902,6 +903,8 @@ function StageEditor({
               {followerName ? <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateWorktreeInherited", followerName)} <TemplateDocsLink language={policyLanguage} section="workspace-isolation" /></p> : null}
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文</label>
+              <label className="tiny" lang={policyLanguage}><input type="checkbox" checked={stage.allowAgentSpawnTasks} onChange={(event) => onChange({ allowAgentSpawnTasks: event.target.checked })} /> {translate(policyLanguage, "allowAgentSpawnTasks")}</label>
+              <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "allowAgentSpawnRisk")}</p>
               {rejectTarget}
               <div className="split" lang={policyLanguage}>
                 <Field label={translate(policyLanguage, "templateTimeoutThreshold")} hint={translate(policyLanguage, "templateTimeoutRange")}>
@@ -1050,6 +1053,7 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
   const target = earlier.find((item) => item.key === stage.defaultRejectKey);
   if (target) tags.push(translate(language, "templateStageDefaultSendBack", target.name || translate(language, "templateStageUnnamed")));
   if (stage.allowAgentEditTask) tags.push(translate(language, "templateStageCanEditTask"));
+  if (stage.allowAgentSpawnTasks) tags.push(translate(language, "templateStageCanSpawnTasks"));
   if (stage.timeoutAmount.trim()) {
     const unit = { seconds: "templateTimeoutSeconds", minutes: "templateTimeoutMinutes", hours: "templateTimeoutHours", days: "templateTimeoutDays" } as const;
     tags.push(translate(language, "templateTimeoutSummary", stage.timeoutAmount, translate(language, unit[stage.timeoutUnit])));
@@ -1143,6 +1147,7 @@ function blankStage(kind: StageKind): StageDraft {
     isolateWorkspace: false,
     autoAdvance: true,
     allowAgentEditTask: false,
+    allowAgentSpawnTasks: false,
     defaultRejectKey: null,
     candidates: [{ provider: "", modeId: "", thinkingOptionId: "" }],
     delayMode: "relative",
@@ -1239,6 +1244,7 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
   draft.isolateWorkspace = "isolateWorkspace" in stage && stage.isolateWorkspace;
   draft.autoAdvance = "autoAdvance" in stage ? stage.autoAdvance : true;
   draft.allowAgentEditTask = stage.allowAgentEditTask;
+  draft.allowAgentSpawnTasks = stage.allowAgentSpawnTasks === true;
   draft.candidates = candidates.map((item) => ({
     provider: item.provider,
     modeId: item.modeId ?? "",
@@ -1309,6 +1315,7 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     kind: stage.kind,
     promptTemplate: stage.promptTemplate,
     allowAgentEditTask: stage.allowAgentEditTask,
+    allowAgentSpawnTasks: stage.kind === "agent" && stage.allowAgentSpawnTasks,
     defaultRejectPosition: targetIndex >= 0 && targetIndex < position ? targetIndex : null,
   };
   if (stage.kind === "delay") {

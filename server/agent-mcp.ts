@@ -56,6 +56,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "add_evidence",
   "deliver_stage",
+  "wait_for_task_events",
 ] as const;
 
 const ADMIN_TOOLS = [
@@ -86,6 +87,8 @@ const ADMIN_TOOLS = [
   "update_model_switch_config",
   "test_model_switch",
   "list_model_switch_events",
+  "list_task_events",
+  "cancel_stage_wait",
 ] as const;
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
@@ -127,10 +130,12 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
       if (message.method === "tools/list") {
         const runReject = runRejectListed(opts.store, actor);
         const runEdit = runEditTaskAllowed(opts.store, actor);
+        const runSpawn = runSpawnListed(opts.store, actor);
         const names = actor.kind === "agent"
-          ? [...STAGE_TOOLS, ...ADMIN_TOOLS]
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...ADMIN_TOOLS]
           : [
               ...STAGE_TOOLS,
+              ...(runSpawn ? ["spawn_child_tasks" as const] : []),
               ...(runReject ? ["reject_stage" as const] : []),
               ...(runEdit ? ["update_task" as const] : []),
             ];
@@ -152,10 +157,14 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const name = typeof params?.name === "string" ? params.name : "";
         const args = asRecord(params?.arguments) ?? {};
         if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "缺少工具名。" } });
+        if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", "当前阶段不允许创建子任务。") });
+        }
         const runRejectCall = name === "reject_stage" && actor.kind === "run";
         const runEditCall = name === "update_task" && actor.kind === "run";
-        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && ADMIN_SET[name] === true) || runRejectCall || runEditCall;
-        if (!STAGE_SET[name] && !ADMIN_SET[name]) {
+        const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || name === "spawn_child_tasks";
+        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && (ADMIN_SET[name] === true || name === "spawn_child_tasks")) || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run");
+        if (!known) {
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
         if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
@@ -213,6 +222,8 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
+  if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
+  if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);
   if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
@@ -316,7 +327,32 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     }).map(presentExternalEvent);
     return { events };
   }
+  if (name === "list_task_events") {
+    const types = typeof args.types === "string" ? args.types.split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+    return opts.store.listTaskEvents({
+      taskId: typeof args.taskId === "string" && args.taskId.trim() ? args.taskId.trim() : undefined,
+      types,
+      afterSeq: typeof args.afterSeq === "number" && Number.isInteger(args.afterSeq) && args.afterSeq >= 0 ? args.afterSeq : 0,
+      limit: typeof args.limit === "number" && Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit)) : 50,
+    });
+  }
+  if (name === "cancel_stage_wait") {
+    const expected = args.expectedRunId;
+    return opts.engine.cancelStageWait(text(args.taskId, "任务"), workflowActor(actor), typeof expected === "string" || expected === null ? expected : undefined);
+  }
   throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+}
+
+function workflowActor(actor: FolioActor) {
+  if (actor.kind === "run") return { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
+  return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
+}
+
+function runSpawnListed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const run = store.getStageRun(actor.stageRunId);
+  const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+  return stage?.allow_agent_spawn_tasks === 1 && stage.task_id === actor.taskId;
 }
 
 function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
@@ -417,6 +453,7 @@ const STAGE_ITEM: JsonField = {
     autoAdvance: { type: "boolean", description: "交付后是否自动进入下一阶段" },
     defaultRejectPosition: { type: "number", description: "省略目标时打回的阶段 position，必须更早" },
     allowAgentEditTask: { type: "boolean", description: "是否允许阶段 Agent 编辑任务需求正文，默认 false" },
+    allowAgentSpawnTasks: { type: "boolean", description: "是否允许阶段 Agent 创建子任务，仅代理阶段可用，默认 false" },
     delaySeconds: { type: "number", description: "相对等待秒数" },
     waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
     waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
@@ -477,6 +514,51 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     attachmentIds: { type: "array", items: field("string", "本任务附件 id"), description: "最多 20 项" },
   }, ["kind", "title"]),
   deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
+  wait_for_task_events: schema("暂停当前代理阶段，直到列出的任务事件全部发生。不会把当前阶段标成已交付，也不会远程停止 Paseo。", {
+    taskId: field("string", "任务 id，阶段令牌可省略"),
+    expectedRunId: field("string", "当前运行 id。人和管理令牌必填"),
+    reason: field("string", "等待说明，最多 2000 字"),
+    conditions: field("array", "1 到 20 条等待条件，全部满足后继续当前阶段", {
+      items: {
+        type: "object",
+        description: "一条等待条件",
+        properties: {
+          targetTaskId: { type: "string", description: "目标任务 id" },
+          targetStageId: { type: "string", description: "目标阶段 id。stage.delivered 和 stage.entered 必填" },
+          eventType: { type: "string", description: "stage.delivered、stage.entered、stage.rejected、task.done 或 task.closed" },
+        },
+        required: ["targetTaskId", "eventType"],
+      },
+    }),
+  }, ["conditions"]),
+  spawn_child_tasks: schema("在当前项目创建子任务。阶段令牌仅在阶段允许时可用。waitForCompletion 为 true 时，子任务完成后才放行父任务的下一阶段。", {
+    taskId: field("string", "父任务 id，阶段令牌可省略"),
+    autoStart: field("boolean", "是否立即启动子任务，默认 true"),
+    tasks: field("array", "1 到 20 个子任务", {
+      items: {
+        type: "object",
+        description: "子任务",
+        properties: {
+          title: { type: "string", description: "标题" },
+          description: { type: "string", description: "说明" },
+          templateId: { type: "string", description: "流程模板，省略则用项目默认模板" },
+          waitForCompletion: { type: "boolean", description: "是否等待子任务完成，默认 true" },
+          projectId: { type: "string", description: "必须等于父任务项目，或不传" },
+        },
+        required: ["title"],
+      },
+    }),
+  }, ["tasks"]),
+  list_task_events: schema("按序号增量读取任务事件。仅 admin。", {
+    taskId: field("string", "只看这个任务，可省略"),
+    types: field("string", "逗号分隔的事件类型，可省略"),
+    afterSeq: field("number", "只返回更大的序号，默认 0"),
+    limit: field("number", "1 到 200，默认 50"),
+  }),
+  cancel_stage_wait: schema("取消阶段等待并继续当前阶段。仅 admin。", {
+    taskId: field("string", "任务 id"),
+    expectedRunId: field(["string", "null"], "当前运行 id；等待中为 null"),
+  }, ["taskId", "expectedRunId"]),
   get_inbox: schema("读取收件箱。仅 admin。", {}),
   list_projects: schema("列出项目。仅 admin。", {}),
   create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), maxConcurrency: field("number", "并发上限") }, ["name"]),

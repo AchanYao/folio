@@ -6,6 +6,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import { selectPendingStage } from "@shared/pending-stage";
 import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { StageWaitDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
@@ -48,6 +49,7 @@ type DetailPayload = {
   paseoPermissionPending?: boolean;
   closePreview?: ClosePreview;
   closedUpstreams?: { taskId: string; title: string }[];
+  stageWait?: StageWaitDto | null;
   stageStopReason: StageStopReasonDto | null;
 };
 
@@ -67,11 +69,13 @@ const REJECT_STATES: Record<string, true> = {
   blocked: true,
   failed: true,
   completed: true,
+  waiting_dependencies: true,
 };
 
 const workflowNotices: Partial<Record<string, MessageKey>> = {
   start: "workflowStartRequested", approve: "stageApprovalSubmitted", reject: "sendBackSubmitted", accept: "taskAccepted",
   snooze: "stageTimeoutSnoozed",
+  cancel: "stageWaitCanceled",
 };
 
 const OPEN_RUN: Record<string, true> = {
@@ -341,6 +345,11 @@ export function TaskDetail({
   const closed = task.status === "closed" || task.workflowState === "closed";
   const canClose = !closed && task.status !== "done" && task.workflowState !== "completed";
   const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
+  const blockedWait = !closed && data.stageWait?.blocked ? data.stageWait : null;
+  const blockedWaitDetail = blockedWait
+    ? blockedWait.conditions.filter((condition) => condition.blocked).map((condition) =>
+      t("stageWaitBlocked", quoteTitle(condition.targetTitle, language))).join(language === "en" ? " " : "")
+    : null;
   const stages = data.stages;
   const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
   const openRuns = data.runs.filter((item) => OPEN_RUN[item.status]);
@@ -424,11 +433,18 @@ export function TaskDetail({
               <h3 className="chip" data-kind={run?.unreconciled ? "needs_check" : permissionPending ? "blocked" : task.workflowState}>{action.label}</h3>
             </div>
             {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
-            {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage ? "status" : undefined}>
-              {task.workflowState === "waiting_dependencies" && closedUpstreams.length
-                ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
-                : action.detail}
+            {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage || blockedWaitDetail ? "status" : undefined}>
+              {blockedWaitDetail
+                ?? (task.workflowState === "waiting_dependencies" && closedUpstreams.length
+                  ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
+                  : action.detail)}
             </p>}
+            {blockedWaitDetail && <div className="detail-actions">
+              <Button type="button" size="sm" disabled={workflow.pending || posting}
+                onClick={() => act(`/api/tasks/${task.id}/stage-wait/cancel`, { expectedRunId: task.currentRunId })}>
+                {t("cancelStageWait")}
+              </Button>
+            </div>}
             {showMcpOff ? <p>{mcpOffCopy}</p> : null}
             {stop ? <StopReasonBlock reason={stop} t={t} /> : null}
             {timeoutActive && run && current && (
@@ -474,6 +490,7 @@ export function TaskDetail({
                 ].filter(Boolean).join(" · ")}</span>
               </li>)}
             </ul>}
+            {data.stageWait && <StageWaitNotice taskId={task.id} expectedRunId={task.currentRunId} wait={data.stageWait} pending={workflow.pending || posting} onCancel={(path, body) => act(path, body)} />}
             {closed && <>
               <p className="tiny">{task.closedBy}{task.closedAt && <> · <time dateTime={task.closedAt}>{formatWhen(task.closedAt, language, "absolute")}</time></>}</p>
               <p className="closure-reason"><strong>{t("closeTaskReason")}</strong>{"\n"}{task.closeReason}</p>
@@ -896,4 +913,39 @@ function linkableAgentStage(task: TaskDto, stages: TaskStageDto[]): TaskStageDto
 
 function firstTemplateStage(templates: WorkflowTemplateDto[], templateId: string) {
   return templates.find((template) => template.id === templateId)?.stages.slice().sort((left, right) => left.position - right.position)[0];
+}
+
+const STAGE_WAIT_EVENT: Record<StageWaitDto["conditions"][number]["eventType"], MessageKey> = {
+  "stage.delivered": "stageWaitDelivered",
+  "stage.entered": "stageWaitEntered",
+  "stage.rejected": "stageWaitRejected",
+  "task.done": "stageWaitDone",
+  "task.closed": "stageWaitClosed",
+};
+
+function StageWaitNotice({ taskId, expectedRunId, wait, pending, onCancel }: {
+  taskId: string;
+  expectedRunId: string | null;
+  wait: StageWaitDto;
+  pending: boolean;
+  onCancel: (path: string, body: { expectedRunId: string | null }) => void;
+}) {
+  const t = useTranslator();
+  const open = wait.conditions.filter((condition) => !condition.blocked);
+  if (wait.blocked && !wait.reason && open.length === 0) return null;
+  return <div className="stage-wait" role="status">
+    {(wait.reason || !wait.blocked) && <p>{wait.reason || t("stageWaitActive")}</p>}
+    {open.length > 0 && <ul className="waiting-dependencies">
+      {open.map((condition) => <li key={`${condition.targetTaskId}:${condition.targetStageId ?? ""}:${condition.eventType}`}>
+        {t("stageWaitTarget", condition.targetTitle, t(STAGE_WAIT_EVENT[condition.eventType]))}
+        {condition.stageName ? <span className="tiny"> · {condition.stageName}</span> : null}
+      </li>)}
+    </ul>}
+    {!wait.blocked && <div className="detail-actions">
+      <Button type="button" size="sm" variant="outline" disabled={pending}
+        onClick={() => onCancel(`/api/tasks/${taskId}/stage-wait/cancel`, { expectedRunId })}>
+        {t("cancelStageWait")}
+      </Button>
+    </div>}
+  </div>;
 }

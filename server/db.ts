@@ -19,6 +19,17 @@ import type {
   WorkflowState,
 } from "@shared/types.js";
 import { newId } from "./crypto.js";
+import {
+  listTaskEventRows,
+  matchStageWaitEvent,
+  maxTaskEventSeq,
+  presentTaskEvent,
+  redactEventPayload,
+  refreshStageWaitStates,
+  type TaskEventDto,
+  type TaskEventFilter,
+  type TaskEventRow,
+} from "./domain/task-events.js";
 import { HttpError } from "./errors.js";
 import {
   logWorkflowTemplateDeleted,
@@ -232,6 +243,7 @@ export type WorkflowStageRow = {
   auto_advance: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
+  allow_agent_spawn_tasks: number;
   created_at: string;
   updated_at: string;
 };
@@ -260,6 +272,7 @@ export type TaskStageRow = {
   auto_advance: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
+  allow_agent_spawn_tasks: number;
   status: TaskStageStatus;
   archived_at: string | null;
   carried_workspace_run_id: string | null;
@@ -462,13 +475,42 @@ export type WorkflowStageInput = {
   auto_advance: number;
   default_reject_position: number | null;
   allow_agent_edit_task: number;
+  allow_agent_spawn_tasks?: number;
+};
+
+export type StageWaitRow = {
+  id: string;
+  task_id: string;
+  task_stage_id: string;
+  stage_run_id: string;
+  reason: string;
+  status: "active" | "satisfied" | "canceled";
+  created_after_seq: number;
+  resumed_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+  satisfied_at: string | null;
+  canceled_at: string | null;
+};
+
+export type StageWaitConditionRow = {
+  id: string;
+  wait_id: string;
+  target_task_id: string;
+  target_title: string;
+  target_stage_id: string | null;
+  event_type: string;
+  satisfied_at: string | null;
+  event_seq: number | null;
+  event_at: string | null;
+  summary_json: string | null;
 };
 
 export const STAGE_CONFIG_COLUMNS = [
   "name", "kind", "prompt_template", "connection_id", "cwd", "provider", "mode_id", "thinking_option_id",
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
   "timeout_seconds", "timeout_escalation",
-  "auto_advance", "default_reject_position", "allow_agent_edit_task",
+  "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
 type ProjectInsert = {
@@ -541,6 +583,7 @@ const STAGE_COLUMNS = {
         auto_advance INTEGER NOT NULL DEFAULT 1,
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`,
@@ -568,6 +611,7 @@ const STAGE_COLUMNS = {
         auto_advance INTEGER NOT NULL DEFAULT 1,
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
         archived_at TEXT,
         carried_workspace_run_id TEXT,
@@ -635,6 +679,9 @@ const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", st
 
 export class DeskStore {
   readonly db: Database.Database;
+  private knownSecretSource: () => readonly string[] = () => [];
+  private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[] }> = [];
+  private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
 
   constructor(file: string) {
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
@@ -1205,6 +1252,57 @@ export class DeskStore {
     this.ensureColumn("task_stages", "default_reject_position", "default_reject_position INTEGER");
     this.ensureColumn("workflow_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("task_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("workflow_stages", "allow_agent_spawn_tasks", "allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("task_stages", "allow_agent_spawn_tasks", "allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS task_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        stage_id TEXT,
+        stage_run_id TEXT,
+        at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_events_task_seq ON task_events(task_id, seq);
+      CREATE TABLE IF NOT EXISTS stage_waits (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        task_stage_id TEXT NOT NULL,
+        stage_run_id TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK(status IN ('active', 'satisfied', 'canceled')),
+        created_after_seq INTEGER NOT NULL,
+        resumed_run_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        satisfied_at TEXT,
+        canceled_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_stage_waits_task_status ON stage_waits(task_id, status);
+      CREATE TABLE IF NOT EXISTS stage_wait_conditions (
+        id TEXT PRIMARY KEY,
+        wait_id TEXT NOT NULL REFERENCES stage_waits(id) ON DELETE CASCADE,
+        target_task_id TEXT NOT NULL,
+        target_title TEXT NOT NULL DEFAULT '',
+        target_stage_id TEXT,
+        event_type TEXT NOT NULL,
+        satisfied_at TEXT,
+        event_seq INTEGER,
+        event_at TEXT,
+        summary_json TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_stage_wait_conditions_target ON stage_wait_conditions(target_task_id, satisfied_at);
+      CREATE TABLE IF NOT EXISTS stage_run_children (
+        stage_run_id TEXT NOT NULL,
+        child_task_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (stage_run_id, child_task_id)
+      );
+    `);
+    this.ensureColumn("stage_wait_conditions", "target_title", "target_title TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("workflow_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "carried_workspace_run_id", "carried_workspace_run_id TEXT");
@@ -1699,6 +1797,7 @@ export class DeskStore {
         next.updated_at,
         id,
       );
+    this.recordTaskChanges(current, next);
     if (current.status === "blocked" && next.status !== "blocked" && this.humanBlockMarked(id)) {
       this.insertActivity({
         id: newId("act"),
@@ -2381,7 +2480,7 @@ export class DeskStore {
        ON CONFLICT(id) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}, updated_at = excluded.updated_at`,
     );
     for (const stage of stages) {
-      insert.run({ ...stage, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
+      insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
@@ -2937,7 +3036,24 @@ export class DeskStore {
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn).immediate();
+    this.commitLayers.push({ events: [], readyTaskIds: [] });
+    try {
+      const result = this.db.transaction(fn).immediate();
+      const layer = this.commitLayers.pop()!;
+      const parent = this.commitLayers.at(-1);
+      if (parent) {
+        parent.events.push(...layer.events);
+        for (const taskId of layer.readyTaskIds) {
+          if (!parent.readyTaskIds.includes(taskId)) parent.readyTaskIds.push(taskId);
+        }
+      } else {
+        this.flushCommit(layer);
+      }
+      return result;
+    } catch (error) {
+      this.commitLayers.pop();
+      throw error;
+    }
   }
 
   countRunningTasks(projectId: string, exceptTaskId?: string): number {
@@ -3382,6 +3498,191 @@ export class DeskStore {
     const sql = `SELECT * FROM external_events ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?`;
     return this.db.prepare(sql).all(...args) as ExternalEventRow[];
   }
+
+  setKnownSecrets(source: () => readonly string[]): void {
+    this.knownSecretSource = source;
+  }
+
+  onCommit(listener: (batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void): () => void {
+    this.commitListeners.add(listener);
+    return () => {
+      this.commitListeners.delete(listener);
+    };
+  }
+
+  appendTaskEvent(input: {
+    type: string;
+    taskId: string;
+    projectId: string;
+    stageId?: string | null;
+    stageRunId?: string | null;
+    at: string;
+    payload?: Record<string, unknown>;
+  }): TaskEventDto {
+    const payload = redactEventPayload(input.payload ?? {}, this.knownSecretSource());
+    const id = newId("evt");
+    const row = this.db.prepare(
+      `INSERT INTO task_events(id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq, id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json`,
+    ).get(id, input.type, input.taskId, input.projectId, input.stageId ?? null, input.stageRunId ?? null, input.at, JSON.stringify(payload)) as TaskEventRow;
+    const ready = matchStageWaitEvent(this.db, row);
+    this.noteCommit(row, ready);
+    return presentTaskEvent(row);
+  }
+
+  listTaskEvents(filter: TaskEventFilter): { events: TaskEventDto[]; nextAfterSeq: number; hasMore: boolean } {
+    const { rows, hasMore } = listTaskEventRows(this.db, filter);
+    const events = rows.map(presentTaskEvent);
+    return { events, nextAfterSeq: events.at(-1)?.seq ?? filter.afterSeq, hasMore };
+  }
+
+  maxTaskEventSeq(): number {
+    return maxTaskEventSeq(this.db);
+  }
+
+  refreshStageWaitStates(at: string): void {
+    const ready = refreshStageWaitStates(this.db, at);
+    this.noteCommit(null, ready);
+  }
+
+  private recordTaskChanges(current: TaskRow, next: TaskRow): void {
+    const stageId = next.current_stage_id;
+    const stageRunId = next.current_run_id ?? null;
+    if (current.status !== next.status) {
+      this.appendTaskEvent({
+        type: "task.status_changed",
+        taskId: next.id,
+        projectId: next.project_id,
+        stageId,
+        stageRunId,
+        at: next.updated_at,
+        payload: { from: current.status, to: next.status },
+      });
+    }
+    if ((current.workflow_state ?? "idle") !== (next.workflow_state ?? "idle")) {
+      this.appendTaskEvent({
+        type: "workflow.state_changed",
+        taskId: next.id,
+        projectId: next.project_id,
+        stageId,
+        stageRunId,
+        at: next.updated_at,
+        payload: { from: current.workflow_state ?? "idle", to: next.workflow_state ?? "idle" },
+      });
+    }
+  }
+
+  private noteCommit(event: TaskEventRow | null, readyTaskIds: string[]): void {
+    const layer = this.commitLayers.at(-1);
+    if (layer) {
+      if (event) layer.events.push(event);
+      for (const taskId of readyTaskIds) {
+        if (!layer.readyTaskIds.includes(taskId)) layer.readyTaskIds.push(taskId);
+      }
+      return;
+    }
+    if (this.db.inTransaction) return;
+    this.flushCommit({ events: event ? [event] : [], readyTaskIds });
+  }
+
+  private flushCommit(layer: { events: TaskEventRow[]; readyTaskIds: string[] }): void {
+    if (layer.events.length === 0 && layer.readyTaskIds.length === 0) return;
+    const batch = { events: layer.events.map(presentTaskEvent), readyTaskIds: layer.readyTaskIds };
+    for (const listener of this.commitListeners) {
+      try {
+        listener(batch);
+      } catch (error) {
+        console.error("[folio] commit listener", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  activeStageWait(taskId: string): StageWaitRow | null {
+    return (this.db.prepare("SELECT * FROM stage_waits WHERE task_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1").get(taskId) as StageWaitRow | undefined) ?? null;
+  }
+
+  stageWaitConditions(waitId: string): StageWaitConditionRow[] {
+    return this.db.prepare("SELECT * FROM stage_wait_conditions WHERE wait_id = ? ORDER BY rowid ASC").all(waitId) as StageWaitConditionRow[];
+  }
+
+  stageWaitForRun(runId: string): StageWaitRow | null {
+    return (this.db.prepare("SELECT * FROM stage_waits WHERE resumed_run_id = ? ORDER BY satisfied_at DESC LIMIT 1").get(runId) as StageWaitRow | undefined) ?? null;
+  }
+
+  insertStageWait(wait: StageWaitRow, conditions: StageWaitConditionRow[]): void {
+    this.db.prepare(
+      `INSERT INTO stage_waits(id, task_id, task_stage_id, stage_run_id, reason, status, created_after_seq, resumed_run_id, created_at, updated_at, satisfied_at, canceled_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(wait.id, wait.task_id, wait.task_stage_id, wait.stage_run_id, wait.reason, wait.status, wait.created_after_seq, wait.resumed_run_id, wait.created_at, wait.updated_at, wait.satisfied_at, wait.canceled_at);
+    const insert = this.db.prepare(
+      `INSERT INTO stage_wait_conditions(id, wait_id, target_task_id, target_title, target_stage_id, event_type, satisfied_at, event_seq, event_at, summary_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const condition of conditions) {
+      insert.run(condition.id, condition.wait_id, condition.target_task_id, condition.target_title, condition.target_stage_id, condition.event_type, condition.satisfied_at, condition.event_seq, condition.event_at, condition.summary_json);
+    }
+  }
+
+  markStageWait(id: string, status: StageWaitRow["status"], at: string, resumedRunId?: string | null): void {
+    this.db.prepare(
+      `UPDATE stage_waits SET status = ?, updated_at = ?,
+         satisfied_at = CASE WHEN ? = 'satisfied' THEN ? ELSE satisfied_at END,
+         canceled_at = CASE WHEN ? = 'canceled' THEN ? ELSE canceled_at END,
+         resumed_run_id = COALESCE(?, resumed_run_id)
+       WHERE id = ?`,
+    ).run(status, at, status, at, status, at, resumedRunId ?? null, id);
+  }
+
+  cancelActiveStageWaits(taskId: string, at: string): void {
+    this.db.prepare(
+      "UPDATE stage_waits SET status = 'canceled', canceled_at = ?, updated_at = ? WHERE task_id = ? AND status = 'active'",
+    ).run(at, at, taskId);
+  }
+
+  hasUnsatisfiedStageWait(taskId: string): boolean {
+    const row = this.db.prepare(
+      `SELECT 1 AS n FROM stage_waits w
+       WHERE w.task_id = ? AND w.status = 'active'
+         AND EXISTS (SELECT 1 FROM stage_wait_conditions c WHERE c.wait_id = w.id AND c.satisfied_at IS NULL)
+       LIMIT 1`,
+    ).get(taskId) as { n: number } | undefined;
+    return Boolean(row);
+  }
+
+  activeWaitFullySatisfied(taskId: string): boolean {
+    const wait = this.activeStageWait(taskId);
+    if (!wait) return false;
+    return !this.hasUnsatisfiedStageWait(taskId);
+  }
+
+  listActiveWaitEdges(): Array<{ upstreamId: string; downstreamId: string }> {
+    return this.db.prepare(
+      `SELECT c.target_task_id AS upstreamId, w.task_id AS downstreamId
+       FROM stage_wait_conditions c
+       JOIN stage_waits w ON w.id = c.wait_id
+       WHERE w.status = 'active' AND c.satisfied_at IS NULL`,
+    ).all() as Array<{ upstreamId: string; downstreamId: string }>;
+  }
+
+  countRunChildren(stageRunId: string): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM stage_run_children WHERE stage_run_id = ?").get(stageRunId) as { n: number };
+    return row.n;
+  }
+
+  insertRunChild(stageRunId: string, childTaskId: string, at: string): void {
+    this.db.prepare("INSERT INTO stage_run_children(stage_run_id, child_task_id, created_at) VALUES (?, ?, ?)").run(stageRunId, childTaskId, at);
+  }
+
+  bindSatisfiedWaitRun(taskId: string, stageId: string, runId: string): void {
+    this.db.prepare(
+      `UPDATE stage_waits SET resumed_run_id = ?
+       WHERE id = (
+         SELECT id FROM stage_waits
+         WHERE task_id = ? AND task_stage_id = ? AND status = 'satisfied' AND resumed_run_id IS NULL
+         ORDER BY satisfied_at DESC LIMIT 1
+       )`,
+    ).run(runId, taskId, stageId);
+  }
 }
 
 export const STANDARD_TEMPLATE_ID = "tpl_standard_workflow";
@@ -3445,5 +3746,6 @@ function standardStage(
     auto_advance: 1,
     default_reject_position: defaultRejectPosition,
     allow_agent_edit_task: 0,
+    allow_agent_spawn_tasks: 0,
   };
 }

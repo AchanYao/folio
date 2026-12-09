@@ -4,7 +4,8 @@ export const TEMPLATE_SHARE_FORMAT = "folio.workflow-template";
 
 export type RebindHints = { hadConnectionOverride?: boolean; hadCwdOverride?: boolean };
 
-type PortableStageBase = Pick<WorkflowStageDto, "position" | "name" | "promptTemplate" | "defaultRejectPosition" | "allowAgentEditTask">;
+type PortableStageBase = Pick<WorkflowStageDto, "position" | "name" | "promptTemplate" | "defaultRejectPosition" | "allowAgentEditTask">
+  & Partial<Pick<WorkflowStageDto, "allowAgentSpawnTasks">>;
 
 export type PortableStage = PortableStageBase & (
   | ({ kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; rebindHints?: RebindHints }
@@ -45,6 +46,7 @@ function portableStage(stage: WorkflowStageDto): PortableStage {
     promptTemplate: stage.promptTemplate,
     defaultRejectPosition: stage.defaultRejectPosition,
     allowAgentEditTask: stage.allowAgentEditTask,
+    ...(stage.kind === "agent" ? { allowAgentSpawnTasks: stage.allowAgentSpawnTasks } : {}),
   };
   if (stage.kind === "agent") {
     const hints = {

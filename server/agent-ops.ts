@@ -134,6 +134,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
       promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
       allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
+      allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
@@ -267,8 +268,8 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
       const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
       const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
       const linksMeta = collectionMeta(linkTotal, context.links.length);
-      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
-        id, position, name, kind, status, autoAdvance, allowAgentEditTask,
+      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
+        id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks,
         ...(id === activeStageId || !promptTemplate
           ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
           : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),

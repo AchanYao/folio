@@ -306,7 +306,7 @@ function templateFixture(): WorkflowTemplateDto {
     provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: false, autoAdvance: false,
     delaySeconds: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
     timeoutSeconds: null, timeoutEscalation: null,
-    allowAgentEditTask: false, createdAt, updatedAt: createdAt,
+    allowAgentEditTask: false, allowAgentSpawnTasks: false, createdAt, updatedAt: createdAt,
   });
   return {
     id: "tpl_1", name: "研发", description: "", catalogConnectionId: null, maxRejects: 3, rejectLimitPrompt: "",

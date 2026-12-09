@@ -2,6 +2,7 @@ import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
 import type { DeskStore, DispatchRow, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
 import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow.js";
+import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
 
 type InboxReason = InboxItemDto["reason"];
@@ -67,6 +68,7 @@ const RANK: Record<InboxReason, number> = {
   permission: 0,
   paseo_unreachable: 0,
   upstream_closed: 0,
+  stage_wait_blocked: 0,
   blocked: 1,
   workflow_failed: 1,
   execution_error: 1,
@@ -105,6 +107,16 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       candidates.push(item(task, "upstream_closed", {
         "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
         en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
+      }));
+    }
+    const waited = task.workflow_state === "waiting_dependencies" && typeof store.activeStageWait === "function"
+      ? blockedStageWait(store, task.id)
+      : null;
+    const waitTitles = waited?.conditions.filter((condition) => condition.blocked).map((condition) => condition.targetTitle) ?? [];
+    if (waitTitles.length > 0) {
+      candidates.push(item(task, "stage_wait_blocked", {
+        "zh-CN": `阶段等待的目标 ${waitTitles.map((title) => `「${title}」`).join("、")} 已关闭、删除或目标阶段不存在。这次等待不会完成。`,
+        en: `Stage-wait targets ${waitTitles.map((title) => `“${title}”`).join(", ")} were closed, deleted, or the stage is gone. This wait will not be satisfied.`,
       }));
     }
     if (unreachable) {
@@ -302,6 +314,7 @@ function waitingStart(
   switch (reason) {
     case "paseo_unreachable": return run?.paseo_unreachable_at ?? runUpdate;
     case "stage_timeout": return run?.timeout_escalated_at ?? runUpdate;
+    case "stage_wait_blocked": return store.activeStageWait(task.id)?.updated_at ?? task.updated_at;
     case "upstream_closed": {
       let earliest = task.updated_at;
       let earliestMs = Infinity;

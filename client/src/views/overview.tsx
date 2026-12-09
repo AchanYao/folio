@@ -26,6 +26,7 @@ const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   execution_error: "continueInPaseoOrApprove",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
   upstream_closed: "resolveClosedDependency",
+  stage_wait_blocked: "cancelStageWait",
   stage_timeout: "stageTimeoutNext",
 };
 

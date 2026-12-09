@@ -29,6 +29,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "add_evidence",
   "deliver_stage",
+  "wait_for_task_events",
 ];
 
 describe("blocker record removal", () => {

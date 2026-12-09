@@ -18,6 +18,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "add_evidence",
   "deliver_stage",
+  "wait_for_task_events",
 ];
 const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 

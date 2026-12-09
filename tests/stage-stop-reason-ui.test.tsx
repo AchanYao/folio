@@ -250,7 +250,7 @@ function payload(): {
     connectionId: "con_1", cwd: "/work/app", provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null,
     modelCandidates: [], isolateWorkspace: false, autoAdvance: false, delaySeconds: null, timeoutSeconds: null,
     timeoutEscalation: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
-    allowAgentEditTask: false, status: "active", createdAt, updatedAt: createdAt,
+    allowAgentEditTask: false, allowAgentSpawnTasks: false, status: "active", createdAt, updatedAt: createdAt,
   };
   const run: StageRunDto = {
     id: "run_1", taskId: task.id, taskStageId: stage.id, attempt: 1, kind: "agent", status: "awaiting_delivery",

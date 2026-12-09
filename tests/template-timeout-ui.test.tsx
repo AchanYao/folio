@@ -31,6 +31,7 @@ function stage(overrides: Partial<WorkflowStageDto> = {}): WorkflowStageDto {
     waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
     timeoutSeconds: null, timeoutEscalation: null, createdAt, updatedAt: createdAt,
     ...overrides,
+    allowAgentSpawnTasks: overrides.allowAgentSpawnTasks ?? false,
   };
 }
 

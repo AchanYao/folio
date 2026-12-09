@@ -24,6 +24,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "add_evidence",
   "deliver_stage",
+  "wait_for_task_events",
 ];
 const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 

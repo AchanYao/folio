@@ -192,7 +192,7 @@ function stage(id: string, name: string, status: TaskStageDto["status"], positio
     id, taskId: "tsk_1", sourceStageId: null, position, name, kind: "agent", promptTemplate: "",
     connectionId: null, cwd: null, provider: "codex/gpt", modeId: null, thinkingOptionId: null, modelCandidates: [],
     isolateWorkspace: false, autoAdvance: true, delaySeconds: null, timeoutSeconds: null, timeoutEscalation: null,
-    waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
+    waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false,
     status, createdAt: "2026-12-07T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z",
   };
 }
@@ -219,7 +219,7 @@ function templateFixture(): WorkflowTemplateDto {
       id: "stg_1", templateId: "tpl_1", position: 0, name: "开发", kind: "agent", promptTemplate: "",
       connectionId: null, cwd: null, provider: "codex/gpt", modeId: null, thinkingOptionId: null, modelCandidates: [],
       isolateWorkspace: false, autoAdvance: true, delaySeconds: null, timeoutSeconds: null, timeoutEscalation: null,
-      waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
+      waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false,
       createdAt: "2026-12-07T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z",
     }],
   };

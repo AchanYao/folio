@@ -13,6 +13,8 @@ import { dispatchTask } from "./domain/dispatch.js";
 import { readStageStopReason } from "./domain/stage-stop.js";
 import { redactSensitiveText } from "./redact.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
+import { presentStageWait } from "./domain/stage-waits.js";
+import { eventStreamResponse, listEvents, readEventFilter } from "./task-event-http.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
@@ -305,6 +307,28 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/tasks/:id", (c) => {
     requireHuman(c, opts.store);
     return c.json(taskDetail(opts, c.req.param("id")));
+  });
+
+  app.get("/api/task-events", (c) => {
+    requireHuman(c, opts.store);
+    return c.json(listEvents(opts.store, readEventFilter(c)));
+  });
+
+  app.get("/api/task-events/stream", (c) => {
+    requireHuman(c, opts.store);
+    return eventStreamResponse(opts.store, readEventFilter(c), c.req.raw.signal);
+  });
+
+  app.post("/api/tasks/:id/stage-wait", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    return c.json(await opts.engine.declareStageWait(c.req.param("id"), actor, await readBody(c)));
+  });
+
+  app.post("/api/tasks/:id/stage-wait/cancel", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const body = await readBody(c);
+    const expected = body.expectedRunId;
+    return c.json(await opts.engine.cancelStageWait(c.req.param("id"), actor, typeof expected === "string" || expected === null ? expected : undefined));
   });
 
   app.put("/api/tasks/:id/acceptance-checks/:itemKey", async (c) => {
@@ -830,6 +854,10 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     comments: store.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
+    stageWait: (() => {
+      const wait = store.activeStageWait(id);
+      return wait ? presentStageWait(store, wait) : null;
+    })(),
     currentWorkspace: resolveCurrentWorkspace({
       task,
       store,

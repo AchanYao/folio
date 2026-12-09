@@ -168,6 +168,7 @@ function taskStage(allowAgentEditTask: boolean): TaskStageDto {
     waitTimezone: null,
     defaultRejectPosition: null,
     allowAgentEditTask,
+    allowAgentSpawnTasks: false,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

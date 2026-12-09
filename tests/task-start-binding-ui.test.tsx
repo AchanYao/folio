@@ -48,6 +48,7 @@ function workflowStage(templateId: string, isolateWorkspace: boolean): WorkflowS
     modelCandidates: [], isolateWorkspace, autoAdvance: true, delaySeconds: null,
     timeoutSeconds: null, timeoutEscalation: null, waitUntil: null, waitUntilTime: null,
     waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
+    allowAgentSpawnTasks: false,
     createdAt, updatedAt: createdAt,
   };
 }
@@ -59,7 +60,7 @@ function boundStage(): TaskStageDto {
     modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: true,
     autoAdvance: false, delaySeconds: null, timeoutSeconds: null, timeoutEscalation: null,
     waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
-    allowAgentEditTask: false, status: "pending", createdAt, updatedAt: createdAt,
+    allowAgentEditTask: false, allowAgentSpawnTasks: false, status: "pending", createdAt, updatedAt: createdAt,
   };
 }
 

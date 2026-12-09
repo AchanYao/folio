@@ -101,6 +101,7 @@ describe("workflow engine", () => {
       "add_artifact",
       "add_evidence",
       "deliver_stage",
+      "wait_for_task_events",
     ]);
     expect(first?.worktree).toBeUndefined();
 

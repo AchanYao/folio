@@ -38,6 +38,7 @@ const STAGE_TOOLS = [
   "add_artifact",
   "add_evidence",
   "deliver_stage",
+  "wait_for_task_events",
 ];
 
 const ADMIN_TOOLS = [
@@ -68,6 +69,8 @@ const ADMIN_TOOLS = [
   "update_model_switch_config",
   "test_model_switch",
   "list_model_switch_events",
+  "list_task_events",
+  "cancel_stage_wait",
 ];
 
 describe("agent mcp and admin", () => {
@@ -934,7 +937,7 @@ describe("agent mcp and admin", () => {
 
     const listed = await rpc(desk, admin, 4, "tools/list", {});
     const tools = listed.body.result?.tools ?? [];
-    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, ...ADMIN_TOOLS]);
+    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, "spawn_child_tasks", ...ADMIN_TOOLS]);
     const required: Record<string, string[]> = {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],

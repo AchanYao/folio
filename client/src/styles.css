@@ -780,6 +780,7 @@ progress { width: 100%; }
 .chip[data-kind="active"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
 .chip[data-kind="waiting_human"],
 .chip[data-kind="waiting_timer"],
+.chip[data-kind="stage_wait_blocked"],
 .chip[data-kind="waiting_dependencies"],
 .chip[data-kind="waiting_slot"],
 .chip[data-kind="awaiting_delivery"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
@@ -1221,6 +1222,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .waiting-dependencies { list-style:none; margin:0; padding:0; }
 .waiting-dependencies li { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; padding-block:4px; border-top:1px solid hsl(var(--border)); }
 .waiting-dependencies button { font-weight:600; text-align:left; overflow-wrap:anywhere; max-width:100%; }
+.stage-wait { display:grid; gap:8px; min-width:0; overflow-wrap:anywhere; }
+.stage-wait ul { min-width:0; }
 .raw-diagnostic { min-width:0; margin-top:4px; padding-top:8px; border-top:1px solid hsl(var(--border)); }
 .raw-diagnostic pre { margin:4px 0 0; max-height:5.25em; overflow:auto; font:12px/1.5 var(--mono); }
 .stop-reason { display:grid; gap:4px; min-width:0; }

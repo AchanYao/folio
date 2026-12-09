@@ -46,7 +46,7 @@ const dispatch: Record<DispatchState, MessageKey> = {
 const inbox: Record<InboxItemDto["reason"], MessageKey> = {
   paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
   workflow_failed: "workflowFailed", awaiting_review: "awaitingAcceptance", blocked: "blocked", needs_check: "needsConfirmation",
-  upstream_closed: "upstreamClosed", stage_timeout: "stageTimeoutBadge",
+  upstream_closed: "upstreamClosed", stage_wait_blocked: "stageWaitBlockedBadge", stage_timeout: "stageTimeoutBadge",
 };
 
 export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);
