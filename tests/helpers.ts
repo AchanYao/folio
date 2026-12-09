@@ -158,10 +158,17 @@ export class FakeSession implements DeskSession {
     const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
     if (expected.kind === "active") return agent.status === "running" && agent.activeTurn?.turnId === expected.turnId
       && prompts.some((prompt) => prompt.clientMessageId === messageId && prompt.turnId === expected.turnId) ? expected.turnId : null;
-    const latest = prompts.at(-1);
-    return agent.status === expected.snapshot.status && agent.updatedAt === expected.snapshot.updatedAt && agent.lastError === expected.snapshot.lastError
-      && latest?.clientMessageId === messageId && latest.turnId && latest.turnId !== expected.previousTurnId
-      && (!agent.activeTurn || agent.activeTurn.turnId === latest.turnId) ? latest.turnId : null;
+    const seen = expected.snapshot;
+    if (agent.status !== seen.status || agent.updatedAt !== seen.updatedAt || agent.lastError !== seen.lastError
+      || (agent.activeTurn?.turnId ?? null) !== (seen.activeTurn?.turnId ?? null)) return null;
+    let latest: string | null = agent.activeTurn?.turnId ?? null;
+    let admitted: string | null = null;
+    for (const prompt of prompts) {
+      if (prompt.turnId && prompt.turnId === expected.previousTurnId) continue;
+      if (prompt.turnId) latest = prompt.turnId;
+      if (prompt.clientMessageId === messageId && prompt.turnId) admitted = prompt.turnId;
+    }
+    return admitted && latest && latest !== expected.previousTurnId ? latest : null;
   }
 
   async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" }): Promise<void> {

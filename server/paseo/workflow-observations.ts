@@ -122,6 +122,10 @@ export class WorkflowObservations {
     return Boolean(check?.inFlight && this.current(check.ticket));
   }
 
+  retryPending(runId: string): boolean {
+    return this.retries.get(runId)?.timer != null;
+  }
+
   accept(ticket: ObservationTicket, agent: NormalizedAgent): void {
     if (this.current(ticket) && agent.id === ticket.agentId) this.bridge.acceptWorkflowObservation(ticket.connectionId, agent);
   }
@@ -132,19 +136,23 @@ export class WorkflowObservations {
       this.emit({ kind: "wait", ticket, serial, answer }));
   }
 
-  verify(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
-    if (this.closed || !this.ready(target.connectionId)) return Promise.resolve();
+  verify(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<"started" | "deduped" | "not_ready"> {
+    if (this.closed || !this.ready(target.connectionId)) return Promise.resolve("not_ready");
     const previous = this.checks.get(target.runId);
     const ticket = this.ticket(target);
     if (!supersede && previous?.inFlight && previous.ticket.generation === ticket.generation
       && previous.ticket.agentId === ticket.agentId && previous.ticket.candidateIndex === ticket.candidateIndex
-      && previous.ticket.turnGeneration === ticket.turnGeneration) return Promise.resolve();
+      && previous.ticket.turnGeneration === ticket.turnGeneration) return Promise.resolve("deduped");
     ticket.check = ++this.sequence;
     const check = { ticket, inFlight: true };
     this.checks.set(target.runId, check);
+    // A new read replaces a redundant timer, but a failure on this same ready
+    // generation must keep climbing the backoff. Only a real reconnect resets it.
+    this.disarmRetry(target.runId);
     return this.read(() => this.bridge.inspectLive(ticket.connectionId, ticket.agentId))
       .then((answer) => this.emit({ kind: "check", ticket, answer, finish }))
-      .finally(() => { check.inFlight = false; });
+      .finally(() => { check.inFlight = false; })
+      .then(() => "started" as const);
   }
 
   newerCheck(ticket: ObservationTicket): boolean {
@@ -200,6 +208,13 @@ export class WorkflowObservations {
   clearRetry(runId: string): void {
     clearTimeout(this.retries.get(runId)?.timer);
     this.retries.delete(runId);
+  }
+
+  private disarmRetry(runId: string): void {
+    const entry = this.retries.get(runId);
+    if (!entry?.timer) return;
+    clearTimeout(entry.timer);
+    entry.timer = undefined;
   }
 
   forget(runId: string): void {

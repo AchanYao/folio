@@ -711,7 +711,25 @@ it("keeps old error snapshots out of recovery but accepts an identical new 429",
   expect(f.current().paseo_agent_id).toBe(f.session.creates[1]?.agentId);
 });
 
-it.each(["idle", "running"] as const)("keeps the original binding and bearer on a different prompt's 429 (was %s)", async (status) => {
+it.each(["idle", "running"] as const)("does not spend a reused run's fallback on a 429 before its dispatch is admitted (was %s)", async (status) => {
+  const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "omp/backup" }] },
+    { name: "检查", kind: "human_only" }]);
+  await f.call("deliver_stage", { summary: "首轮完成" });
+  f.remote({ status, activeTurn: status === "running" ? { turnId: "previous", startedAt: "2026-01-01" } : null, updatedAt: "2026-01-01" });
+  await f.reject();
+  const resumed = f.current();
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "manual-unrelated", turnId: "unrelated-turn" });
+  f.remote({ status: "error", activeTurn: null, updatedAt: "2026-01-03", lastError: "429 quota on another prompt" });
+  f.session.emitAgents();
+  await setImmediate();
+  expect(f.session.creates.map(({ agentId }) => agentId)).toEqual([f.agentId]);
+  expect(f.current()).toMatchObject({
+    id: resumed.id, status: "running", provider: "codex/gpt", paseo_agent_id: f.agentId, candidate_index: 0,
+  });
+  expect(f.current().reuse_baseline_json).toEqual(expect.any(String));
+});
+
+it.each(["idle", "running"] as const)("switches a reused run when a later admitted turn hits 429 (was %s)", async (status) => {
   const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "omp/backup" }] },
     { name: "检查", kind: "human_only" }]);
   await f.call("deliver_stage", { summary: "首轮完成" });
@@ -724,32 +742,99 @@ it.each(["idle", "running"] as const)("keeps the original binding and bearer on 
   });
   await f.reject();
   const resumed = f.current();
-  expect((await f.mcp("get_task_context")).status).toBe(200);
-
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
   f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "manual-unrelated", turnId: "unrelated-turn" });
   f.remote({ status: "error", activeTurn: null, updatedAt: "2026-01-03", lastError: "429 quota on another prompt" });
   f.session.emitAgents();
-  await setImmediate();
-  expect(f.session.creates.map(({ agentId }) => agentId)).toEqual([f.agentId]);
-  expect(f.session.sends.map(({ id }) => id)).toEqual([f.agentId]);
-  expect(f.current()).toMatchObject({ id: resumed.id, status: "running", paseo_agent_id: f.agentId, candidate_index: 0 });
-  expect(await f.call("add_comment", { body: "续跑绑定未被替换" })).toMatchObject({ comment: { stageRunId: resumed.id } });
+  await expect.poll(() => f.current().provider).toBe("omp/backup");
+  expect(f.current()).toMatchObject({
+    id: resumed.id, candidate_index: 1, paseo_agent_id: f.session.creates[1]?.agentId, reuse_baseline_json: null,
+  });
+  expect(f.session.creates).toHaveLength(2);
 });
 
-it.each([false, true])("parks a reused run at idle only for its own prompt (unrelated=%s)", async (unrelated) => {
+it.each([false, true])("parks a reused run after its dispatch is admitted, including a later human turn (later=%s)", async (later) => {
   const f = await setup();
   f.remote({ status: "idle", activeTurn: null });
   await f.reject();
   const resumed = f.current();
+  expect(resumed.reuse_baseline_json).toEqual(expect.any(String));
   f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
-  if (unrelated) f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "manual-unrelated", turnId: "unrelated-turn" });
+  if (later) f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "manual-unrelated", turnId: "unrelated-turn" });
   f.remote({ status: "idle", activeTurn: null, updatedAt: "2026-11-23T00:00:00.000Z" });
   f.session.releaseWait({ status: "idle", error: null, lastMessage: "previous output" });
   f.session.releaseWait({ status: "idle", error: null, lastMessage: "turn output" });
-  await setImmediate();
-  expect(f.current()).toMatchObject({ id: resumed.id, status: unrelated ? "running" : "awaiting_delivery", paseo_agent_id: f.agentId });
+  await expect.poll(() => f.current().status).toBe("awaiting_delivery");
+  expect(f.current()).toMatchObject({ id: resumed.id, status: "awaiting_delivery", paseo_agent_id: f.agentId, reuse_baseline_json: null });
   expect(f.session.creates).toHaveLength(1);
   await f.call("deliver_stage", { summary: "原代理仍可交付" });
+});
+
+it("keeps a reused run running when the timeline has not admitted the dispatch", async () => {
+  const f = await setup();
+  f.remote({ status: "idle", activeTurn: null });
+  await f.reject();
+  const resumed = f.current();
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "manual-only", turnId: "human-turn" });
+  f.remote({ status: "idle", activeTurn: null, updatedAt: "2026-11-23T00:00:00.000Z" });
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: "previous output" });
+  f.session.releaseWait({ status: "idle", error: null, lastMessage: "someone else" });
+  await setImmediate();
+  expect(f.current()).toMatchObject({ id: resumed.id, status: "running", paseo_agent_id: f.agentId });
+  expect(f.current().reuse_baseline_json).toEqual(expect.any(String));
+  expect(f.session.creates).toHaveLength(1);
+});
+
+it("recovers a leftover reuse baseline after a later human turn and then allows reject", async () => {
+  const f = await setup();
+  await f.reject();
+  const resumed = f.current();
+  const now = "2026-12-08T09:59:40.000Z";
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "human-later", turnId: "human-turn" });
+  f.store.updateStageRun(resumed.id, {
+    paseo_unreachable_at: now, paseo_unreachable_reason: "与 Paseo 通信中断：Transport closed (code 1006)", updated_at: now,
+  });
+  f.store.updateTask(f.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
+  await expect(f.reject("打回被中断拦住")).rejects.toMatchObject({ status: 409, code: "paseo_unreachable" });
+  f.remote({ status: "closed", activeTurn: null, updatedAt: "2026-12-08T10:00:00.000Z" });
+  f.session.emitAgents();
+  await expect.poll(() => f.current().paseo_unreachable_at).toBeNull();
+  expect(f.current()).toMatchObject({
+    id: resumed.id, status: "awaiting_delivery", paseo_agent_id: f.agentId, reuse_baseline_json: null, paseo_runtime_collected: 1,
+  });
+  expect(f.store.getTask(f.id)).toMatchObject({ status: "in_progress", workflow_state: "awaiting_delivery" });
+  expect(f.store.listActivity(f.id).some((row) => row.kind === "paseo_recovered")).toBe(true);
+  expect(f.session.creates).toHaveLength(1);
+  await f.engine.rejectStage(f.id, resumed.task_stage_id, { kind: "human", name: "Owner" }, {
+    reason: "恢复后可以打回", expectedRunId: resumed.id,
+  });
+});
+
+it("attributes a leftover baseline 429 to the later admitted turn and still records the continuation", async () => {
+  const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "codex/second" }] }]);
+  await f.reject();
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
+  f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "human-later", turnId: "human-turn" });
+  f.remote({ status: "error", activeTurn: null, lastError: "429 usage_limit_reached", updatedAt: "2026-01-04" });
+  f.session.emitAgents();
+  await expect.poll(() => f.current().provider).toBe("codex/second");
+  expect(JSON.parse(f.current().reuse_baseline_json!)).toMatchObject({
+    turnId: "human-turn", messageId: f.session.sends.at(-1)!.messageId,
+  });
+  expect(f.session.creates).toHaveLength(1);
+});
+
+it("records an in-place continuation baseline after the reuse fence was already cleared", async () => {
+  const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "codex/second" }] }]);
+  await f.reject();
+  const resumed = f.current();
+  f.store.updateStageRun(resumed.id, { reuse_baseline_json: null, updated_at: resumed.updated_at });
+  f.remote({ status: "error", activeTurn: null, lastError: "429 quota", updatedAt: "2026-01-02" });
+  f.session.emitAgents();
+  await expect.poll(() => f.current().provider).toBe("codex/second");
+  expect(JSON.parse(f.current().reuse_baseline_json!)).toMatchObject({ messageId: f.session.sends.at(-1)!.messageId });
+  expect(f.session.creates).toHaveLength(1);
 });
 
 it("does not park a reused run on the interrupted turn's anonymous idle receipt", async () => {
@@ -849,7 +934,8 @@ it.each([
         f.session.emitAgents();
       }
     }
-    const staysRunning = foreignPrompt || scenario === "identified during live check";
+    const staysRunning = scenario === "different prompt" || scenario === "unproved anonymous error"
+      || scenario === "identified during live check";
     if (foreignPrompt) await expect.poll(() => proof.mock.calls.length).toBeGreaterThan(0);
     if (!staysRunning) await expect.poll(() => f.current().status).toBe("awaiting_delivery");
     const detail = await (await f.request(`/tasks/${f.id}`, "GET")).json();

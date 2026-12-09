@@ -546,7 +546,7 @@ export class WorkflowEngine {
         this.captureCachedUsage(run);
         this.store.updateStageRun(run.id, {
           status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0,
-          paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null,
+          paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null,
         });
       }
       this.store.revokeTaskRunTokens(taskId, now);
@@ -628,6 +628,7 @@ export class WorkflowEngine {
           finished_at: now,
           updated_at: now,
           auto_reject_parked: 0,
+          reuse_baseline_json: null,
         });
         this.advanceTurnGeneration(candidate.id);
         this.store.updateTaskStage(last.id, { status: "delivered", updated_at: now });
@@ -1000,7 +1001,7 @@ export class WorkflowEngine {
           const unmet = this.unmetBlocks(task.id);
           if (unmet.length > 0) {
             this.store.revokeRunTokens(run.id, now);
-            this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now });
+            this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
             this.advanceTurnGeneration(run.id);
             this.forgetRun(run.id);
             this.markWaiting(task, unmet, stage.id, run.rejection_json ?? null);
@@ -1461,6 +1462,7 @@ export class WorkflowEngine {
         finished_at: now,
         updated_at: now,
         auto_reject_parked: 0,
+        reuse_baseline_json: null,
       });
       this.store.revokeRunTokens(freshRun.id, now);
       this.store.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
@@ -1625,6 +1627,7 @@ export class WorkflowEngine {
           if (run.connection_id !== connectionId) continue;
           if (state.ready) {
             this.directoryTerminal.delete(run.id);
+            if (!this.launching.has(run.id)) this.observations.clearRetry(run.id);
             void this.reconcileRun(run.id).catch((error: unknown) => this.reportReconcile(error));
           } else {
             this.markUnreachable(run, state.reason ?? "连接尚未就绪。");
@@ -1705,6 +1708,12 @@ export class WorkflowEngine {
       candidateIndex: run.candidate_index, turnGeneration: this.turnGenerationOf(run.id) };
   }
 
+  private requestLiveCheck(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
+    return this.observations.verify(target, supersede, finish).then((outcome) => {
+      if (outcome === "not_ready" && !this.stopped) this.observations.retry(target.runId, this.directoryRetryMs);
+    });
+  }
+
   private observedRun(runId: string): StageRunRow | null {
     const run = this.store.getStageRun(runId);
     if (!run || run.kind !== "agent" || run.auto_reject_parked === 1 || !OPEN_RUN_STATUS[run.status]) return null;
@@ -1746,7 +1755,21 @@ export class WorkflowEngine {
       && this.observations.currentConnection(ticket.connectionId, ticket.generation)) {
       this.captureUsage(run, answer.value.lastUsage, answer.value.usageUpdatedAt);
     }
-    if (!this.ownsObservation(run, ticket) || this.watches.get(run.id)?.serial !== serial) return;
+    if (!this.ownsObservation(run, ticket) || this.watches.get(run.id)?.serial !== serial) {
+      // The wait already ended. A generation change used to return here without arming another
+      // check, and the run stayed in `tracked`, so a later startup scan skipped it too.
+      if (this.watches.get(run.id)?.serial === serial) {
+        this.tracked.delete(run.id);
+        if (!answer.ok) {
+          const fresh = this.observedRun(run.id);
+          if (fresh && this.runOnCurrentEndpoint(fresh) && (fresh.status === "starting" || fresh.status === "running")
+            && !this.observations.verifying(fresh.id) && !this.observations.retryPending(fresh.id)) {
+            this.holdForRecovery(fresh, answer.reason, answer.unreachable);
+          }
+        }
+      }
+      return;
+    }
     if (!answer.ok) {
       await this.exclusive(run.id, async () => {
         if (this.stopped) return;
@@ -1755,7 +1778,7 @@ export class WorkflowEngine {
         this.holdForRecovery(fresh, answer.reason, answer.unreachable);
       });
     } else if (run.reuse_baseline_json && answer.value.status !== "timeout") {
-      await this.observations.verify(ticket, false, answer.value);
+      await this.requestLiveCheck(ticket, false, answer.value);
     } else {
       await this.onTerminal(ticket, answer.value, serial);
     }
@@ -1774,11 +1797,14 @@ export class WorkflowEngine {
         this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt);
       }
       if (!this.ownsObservation(run, ticket)) {
-        if (!this.observations.newerCheck(ticket)) {
+        // A newer check suppresses another read only while that check or its retry is still
+        // outstanding. A finished check whose retry was lost has to be replaced, or the outage sticks.
+        const abandoned = Boolean(run.paseo_unreachable_at)
+          && !this.observations.verifying(run.id) && !this.observations.retryPending(run.id);
+        if (abandoned || !this.observations.newerCheck(ticket)) {
           const target = this.observationTarget(run);
           if (target && this.runOnCurrentEndpoint(run)) {
-            if (this.observations.ready(target.connectionId)) void this.observations.verify(target);
-            else this.observations.retry(run.id, this.directoryRetryMs);
+            void this.requestLiveCheck(target);
           }
         }
         return;
@@ -1843,6 +1869,7 @@ export class WorkflowEngine {
           return;
         }
         turnId = proof.value;
+        this.store.updateStageRun(run.id, { reuse_baseline_json: null, updated_at: this.stamp() });
       }
       this.observations.clearRetry(run.id);
       if (!agent) return this.failSession(run, "missing");
@@ -1957,7 +1984,7 @@ export class WorkflowEngine {
       if (fresh.status !== "starting" || freshTask.current_run_id !== fresh.id) return null;
       const now = this.stamp();
       this.store.revokeRunTokens(fresh.id, now);
-      this.store.updateStageRun(fresh.id, { status: "canceled", finished_at: now, updated_at: now });
+      this.store.updateStageRun(fresh.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
       this.advanceTurnGeneration(fresh.id);
       this.forgetRun(fresh.id);
       // Stay on this run's host. A later project default must not receive the rebuilt agent.
@@ -2964,7 +2991,7 @@ export class WorkflowEngine {
           return;
         }
         if (proof.value) {
-          this.confirmReuse(current, dispatch, true);
+          this.confirmReuse(current, dispatch, true, true);
           return;
         }
       }
@@ -2976,7 +3003,7 @@ export class WorkflowEngine {
     }
   }
 
-  private confirmReuse(run: StageRunRow, dispatch: ReuseDispatch, online: boolean): void {
+  private confirmReuse(run: StageRunRow, dispatch: ReuseDispatch, online: boolean, admitted = false): void {
     const stage = this.store.getTaskStage(run.task_stage_id);
     const now = this.stamp();
     const confirmed = this.store.transaction(() => {
@@ -3010,7 +3037,7 @@ export class WorkflowEngine {
         { baseline: dispatch.usageBaseline ?? null, updatedAt: dispatch.usageBaselineUpdatedAt });
       this.store.updateStageRun(run.id, { paseo_agent_id: dispatch.agentId, paseo_agent_title: dispatch.title,
         paseo_workspace_id: dispatch.workspaceId, cwd: dispatch.cwd, workspace_created_by_folio: 0,
-        reuse_dispatch_json: null, reuse_baseline_json: JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
+        reuse_dispatch_json: null, reuse_baseline_json: admitted ? null : JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
         ...(usageHistory ? { usage_json: usageHistory } : {}),
         ...(switching && pending ? {
           provider: pending.targetProvider,
@@ -3080,7 +3107,7 @@ export class WorkflowEngine {
     const run = this.observedRun(runId);
     if (run?.paseo_unreachable_at) {
       const target = this.observationTarget(run);
-      if (target) void this.observations.verify(target);
+      if (target) void this.requestLiveCheck(target);
     } else {
       this.follow(runId);
     }
@@ -3122,11 +3149,13 @@ export class WorkflowEngine {
       const needsCheck = !agent ? "missing" : agent.archivedAt ? `archived:${agent.archivedAt}`
         : agent.status === "closed" ? (agent.resumable === false ? "not_resumable" : "closed") : null;
       const key = needsCheck ? `${generation}:${needsCheck}` : null;
-      if (key && this.directoryTerminal.get(run.id) !== key) {
+      const abandoned = Boolean(run.paseo_unreachable_at)
+        && !this.observations.verifying(run.id) && !this.observations.retryPending(run.id);
+      if (key && (this.directoryTerminal.get(run.id) !== key || abandoned)) {
         this.directoryTerminal.set(run.id, key);
-        void this.observations.verify(target, !first);
+        void this.requestLiveCheck(target, !first);
       } else if (!key && this.directoryTerminal.delete(run.id) && this.observations.verifying(run.id)) {
-        void this.observations.verify(target, true);
+        void this.requestLiveCheck(target, true);
       }
     }
     for (const agent of agents) {
@@ -3143,7 +3172,7 @@ export class WorkflowEngine {
         if (changed || (unresolved && !this.observations.verifying(run.id))) {
           this.unresolvedCommentProofs.set(run.id, fingerprint);
           this.observations.clearRetry(run.id);
-          void this.observations.verify(target, changed);
+          void this.requestLiveCheck(target, changed);
         }
         continue;
       }
@@ -3151,17 +3180,21 @@ export class WorkflowEngine {
         const previous = this.agentNotes.get(`${connectionId}:${agent.id}`);
         const turn = agent.activeTurn?.turnId ?? null;
         if (!first && turn && turn !== previous?.turnId && this.noteAgent(connectionId, agent, run.candidate_index)) {
-          void this.observations.verify(target, true);
+          void this.requestLiveCheck(target, true);
         }
         continue;
       }
-      if (run.paseo_unreachable_at) continue;
+      if (run.paseo_unreachable_at) {
+        // Directory rows can only ask for a live check. They must not clear the outage themselves.
+        if (!this.observations.retryPending(run.id)) void this.requestLiveCheck(target);
+        continue;
+      }
       const ticket = this.observations.ticket(target);
       this.backfillWorkspace(run, agent, connection.endpoint_generation);
       if (run.auto_reject_parked === 1) continue;
       if (!this.noteAgent(connectionId, agent, run.candidate_index)) continue;
       if (run.reuse_baseline_json && (agent.status === "error" || agent.status === "idle" || agent.pendingPermissions.length > 0)) {
-        void this.observations.verify(target);
+        void this.requestLiveCheck(target);
         continue;
       }
       const note = this.agentNotes.get(`${connectionId}:${agent.id}`);
@@ -3324,6 +3357,12 @@ export class WorkflowEngine {
     });
   }
 
+  private stageAgentWasReused(run: StageRunRow): boolean {
+    const agentId = run.paseo_agent_id;
+    if (!agentId) return false;
+    return this.store.listActivity(run.task_id).some((row) => row.kind === "stage_agent_reused" && row.body.includes(agentId));
+  }
+
   private async switchModel(
     run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null,
     interruption: Pick<ModelRespawnHandoff, "reason" | "lastMessage">, failedTurnId: string | null,
@@ -3365,6 +3404,9 @@ export class WorkflowEngine {
     };
     if (!stillOnEndpoint()) return;
     let continuationMessageId: string | null = null;
+    // A cleared reuse fence is not "never reused". Only that run keeps a continuation
+    // baseline; a normal in-place switch must not grow one or the next 429 waits forever.
+    const reuseFence = Boolean(run.reuse_baseline_json) || this.stageAgentWasReused(run);
     if (mode === "in_place") {
       let outcome = await this.observations.command(() => this.bridge.switchAgentModel(sourceConnectionId, sourceAgentId, {
           provider: next.provider,
@@ -3388,8 +3430,9 @@ export class WorkflowEngine {
         ));
         // The admitted continuation may publish a new active turn before its
         // ACK and supersede the failure's observation ticket. That does not
-        // invalidate the send; the run, endpoint and connection must still match.
-        if (run.reuse_baseline_json && outcome.kind === "accepted") {
+        // invalidate the send. This cannot depend on the old reuse fence: a
+        // proven dispatch clears it before the switch is recorded.
+        if (reuseFence && outcome.kind === "accepted") {
           if (!still("running") || !this.runOnCurrentEndpoint(run)
             || !this.observations.currentConnection(sourceConnectionId, ticket.generation)) return;
         } else if (!stillOnEndpoint()) return;
@@ -3522,9 +3565,9 @@ export class WorkflowEngine {
         candidate_index: nextIndex,
         fallback_history_json: JSON.stringify(history),
         pending_switch_json: null,
-        reuse_baseline_json: run.reuse_baseline_json && continuationMessageId
+        reuse_baseline_json: reuseFence && continuationMessageId
           ? JSON.stringify({ turnId: failedTurnId, messageId: continuationMessageId } satisfies ReuseBaseline)
-          : null,
+          : run.reuse_baseline_json,
         updated_at: now,
       });
       return true;
@@ -3748,7 +3791,7 @@ export class WorkflowEngine {
     }
     this.captureCachedUsage(current);
     this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
-      paseo_session_failure: sessionFailure ?? null, finished_at: now, updated_at: now });
+      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, finished_at: now, updated_at: now });
     this.advanceTurnGeneration(current.id);
     this.store.revokeRunTokens(current.id, now);
     this.store.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
@@ -4096,6 +4139,7 @@ export class WorkflowEngine {
     const connectionId = run.connection_id;
     if (!connectionId || !this.observations.ready(connectionId)) {
       this.markUnreachable(run, "连接尚未就绪。");
+      if (run.status === "starting" || run.status === "running") this.observations.retry(run.id, this.directoryRetryMs);
       return;
     }
     if ((run.paseo_agent_id || run.paseo_workspace_id || run.spawn_nonce) && !this.runOnCurrentEndpoint(run)) {
@@ -4103,7 +4147,7 @@ export class WorkflowEngine {
       return;
     }
     const target = this.observationTarget(run);
-    if (target) await this.observations.verify(target);
+    if (target) await this.requestLiveCheck(target);
     else if (run.status === "starting") await this.recoverStarting(run, connectionId);
     else this.markUnreachable(run, "当前运行缺少可用于查证的代理标识。");
   }
@@ -4143,7 +4187,7 @@ export class WorkflowEngine {
 
   private cancelOpenRuns(taskId: string, now: string): void {
     for (const run of this.openRuns(taskId)) {
-      this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now });
+      this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
       this.advanceTurnGeneration(run.id);
       this.store.revokeRunTokens(run.id, now);
       this.forgetRun(run.id);

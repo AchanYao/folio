@@ -29,6 +29,16 @@ import { finishFromWait, openLiveSession, type DeskSession } from "../server/pas
 import { normalizeAgent } from "../server/paseo/normalize.js";
 import { truncateUtf16 } from "../server/domain/task-history.js";
 type Host = { url: string; inbound: Array<Record<string, unknown>>; close: () => Promise<void> };
+type TimelinePage = {
+  agent: unknown;
+  entries: unknown[];
+  hasOlder?: boolean;
+  hasNewer?: boolean;
+  gap?: boolean;
+  staleCursor?: boolean;
+  startCursor?: { epoch: string; seq: number } | null;
+  endCursor?: { epoch: string; seq: number } | null;
+};
 
 const sessions: DeskSession[] = [];
 
@@ -132,7 +142,7 @@ describe("locked Paseo SDK wire contract", () => {
     }
   });
 
-  it.each(["matched", "idle", "later-prompt", "later-rejected-prompt", "later-turn-event", "rejected-start", "changed-snapshot", "changed-error", "previous-turn"] as const)("attributes a terminal snapshot only to the latest admitted prompt (%s)", async (kind) => {
+  it.each(["matched", "idle", "later-prompt", "later-rejected-prompt", "later-turn-event", "rejected-start", "changed-snapshot", "changed-error", "previous-turn"] as const)("attributes a terminal snapshot to the latest admitted turn after the dispatch (%s)", async (kind) => {
     const messageId = "reuse:run_contract:nonce";
     const timestamp = "2026-11-25T00:00:00.000Z";
     const prompt = (seq: number, clientMessageId: string, turnId?: string) => ({
@@ -155,8 +165,54 @@ describe("locked Paseo SDK wire contract", () => {
         ...(kind === "changed-snapshot" ? { updatedAt: "2026-11-24T00:00:00.000Z" } : {}),
         ...(kind === "changed-error" ? { lastError: "a different failure at the same timestamp" } : {}),
       });
+      const admittedLater = kind === "later-prompt" || kind === "later-turn-event" ? "later"
+        : kind === "matched" || kind === "idle" || kind === "later-rejected-prompt" ? "new" : null;
       await expect(session.matchPromptTurn("agt_contract", messageId, { kind: "observed", previousTurnId: "old", snapshot: observed }))
-        .resolves.toBe(kind === "matched" || kind === "idle" ? "new" : null);
+        .resolves.toBe(admittedLater);
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("pages backward to an admitted dispatch and stops on the previous turn, a gap, or the page bound", async () => {
+    const messageId = "reuse:run_contract:nonce";
+    const timestamp = "2026-11-25T00:00:00.000Z";
+    const prompt = (seq: number, clientMessageId: string, turnId?: string) => ({
+      provider: "omp", timestamp, seqStart: seq, seqEnd: seq,
+      sourceSeqRanges: [{ startSeq: seq, endSeq: seq }], collapsed: ["identity"], turnId,
+      item: { type: "user_message", text: "test prompt", clientMessageId },
+    });
+    const snapshot = { ...agentSnapshot(), id: "agt_contract", status: "closed", activeTurn: null, updatedAt: timestamp };
+    const tail = Array.from({ length: 32 }, (_, index) => prompt(200 - index, `later-${index}`, `later-${index}`)).reverse();
+    const older = [prompt(1, "previous", "old"), prompt(2, messageId, "folio-turn")];
+    const daemon = await host(true, undefined, undefined, (request) => {
+      if (request.direction === "before") {
+        return { agent: snapshot, entries: older, hasOlder: true, hasNewer: true, startCursor: { epoch: "epoch", seq: 2 } };
+      }
+      return { agent: snapshot, entries: tail, hasOlder: true, hasNewer: false, startCursor: { epoch: "epoch", seq: 100 } };
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const observed = normalizeAgent(snapshot);
+      await expect(session.matchPromptTurn("agt_contract", messageId, { kind: "observed", previousTurnId: "old", snapshot: observed }))
+        .resolves.toBe("later-0");
+      const requests = daemon.inbound.filter((item) => item.type === "fetch_agent_timeline_request");
+      expect(requests.map((item) => item.direction)).toEqual(["tail", "before"]);
+      expect(requests[1]).toMatchObject({ cursor: { epoch: "epoch", seq: 100 }, wholeTurns: true });
+
+      const gapped = await host(true, undefined, undefined, (request) => request.direction === "before"
+        ? { agent: snapshot, entries: older, hasOlder: true, gap: true, startCursor: { epoch: "epoch", seq: 2 } }
+        : { agent: snapshot, entries: tail, hasOlder: true, startCursor: { epoch: "epoch", seq: 100 } });
+      const gapSession = open(gapped.url);
+      try {
+        await gapSession.connect();
+        await expect(gapSession.matchPromptTurn("agt_contract", messageId, { kind: "observed", previousTurnId: "old", snapshot: observed })).resolves.toBeNull();
+      } finally {
+        await gapSession.close();
+        await gapped.close();
+      }
     } finally {
       await session.close();
       await daemon.close();
@@ -566,7 +622,7 @@ function message(inbound: Array<Record<string, unknown>>, type: string): Record<
 async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   entries: unknown[];
   pageInfo: { nextCursor: string | null; prevCursor: string | null; hasMore: boolean };
-}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }, timeline?: { agent: unknown; entries: unknown[] }, ledger?: {
+}, fetchOne?: (agentId: string) => { agent: unknown; project: null; error: string | null }, timeline?: TimelinePage | ((request: { direction?: string; cursor?: { epoch?: string; seq?: number } }) => TimelinePage), ledger?: {
   lifecycle?: boolean;
   hang?: boolean;
   snapshot?: Record<string, unknown> | null;
@@ -640,11 +696,13 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
         return;
       }
       if (inner.type === "fetch_agent_timeline_request" && timeline) {
-        const cursor = { epoch: "epoch", seq: 1 };
+        const request = FetchAgentTimelineRequestMessageSchema.parse(inner);
+        const page = typeof timeline === "function" ? timeline(request) : timeline;
+        const cursor = page.startCursor ?? { epoch: "epoch", seq: 1 };
         reply({ type: "session", message: { type: "fetch_agent_timeline_response", payload: {
-          requestId, agentId: inner.agentId, direction: "tail", projection: "projected", epoch: cursor.epoch,
-          window: { minSeq: 1, maxSeq: 1, nextSeq: 2 }, startCursor: cursor, endCursor: cursor,
-          reset: false, staleCursor: false, gap: false, hasOlder: false, hasNewer: false, error: null, ...timeline,
+          requestId, agentId: inner.agentId, direction: request.direction ?? "tail", projection: "projected", epoch: cursor.epoch,
+          window: { minSeq: 1, maxSeq: 1, nextSeq: 2 }, startCursor: cursor, endCursor: page.endCursor ?? cursor,
+          reset: false, staleCursor: false, gap: false, hasOlder: false, hasNewer: false, error: null, ...page,
         } } });
         return;
       }

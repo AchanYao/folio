@@ -459,32 +459,45 @@ export class OfficialSession implements DeskSession {
   }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
-    const page = await this.client.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 32, wholeTurns: true });
-    const raw = page.agent;
-    if (page.agentId !== agentId || raw?.id !== agentId || raw.archivedAt || page.hasNewer || page.gap || page.staleCursor) return null;
-    // Rejected starts can leave a submitted prompt in history, but they have no admitted turn.
-    if (expected.kind === "active") {
-      return raw.status === "running" && raw.activeTurn?.turnId === expected.turnId
-        && page.entries.some(({ item, turnId }) => turnId === expected.turnId
-          && item.type === "user_message" && item.clientMessageId === messageId) ? expected.turnId : null;
-    }
-    // The timeline arrives with its own host snapshot. A newer state (even one
-    // with the same timestamp) cannot attribute the earlier refresh's terminal.
-    const agent = normalizeAgent(raw);
-    const seen = expected.snapshot;
-    const activeTurn = agent.activeTurn?.turnId ?? null;
-    if (agent.status !== seen.status || agent.updatedAt !== seen.updatedAt || agent.lastError !== seen.lastError
-      || activeTurn !== (seen.activeTurn?.turnId ?? null) || agent.pendingPermissions.length !== seen.pendingPermissions.length
-      || agent.pendingPermissions.some((permission, index) => permission.id !== seen.pendingPermissions[index]?.id)) return null;
-    // Terminal snapshots often omit activeTurn. Use the latest interaction in
-    // the complete tail, including later tagged events and rejected prompts.
-    let latestTurn = activeTurn;
-    for (let index = page.entries.length - 1; index >= 0; index--) {
-      const { item, turnId } = page.entries[index]!;
-      if (turnId && latestTurn && turnId !== latestTurn) return null;
-      latestTurn ??= turnId ?? null;
-      if (item.type !== "user_message") continue;
-      return item.clientMessageId === messageId && turnId && turnId !== expected.previousTurnId && turnId === latestTurn ? turnId : null;
+    // A reused dispatch can sit behind later human turns. Walk the public timeline
+    // backward until that message is admitted, the pre-reuse turn appears, or the
+    // page bound is exhausted. 16 tail pages cover a few hundred entries.
+    const handle = this.client.agents.ref(agentId);
+    let cursor: { epoch: string; seq: number } | undefined;
+    let latestTurn: string | null = null;
+    for (let pageIndex = 0; pageIndex < 16; pageIndex++) {
+      const page = await handle.timeline.refetch({
+        direction: pageIndex === 0 ? "tail" : "before",
+        limit: 32,
+        wholeTurns: true,
+        ...(cursor ? { cursor } : {}),
+      });
+      const raw = page.agent;
+      if (page.agentId !== agentId || raw?.id !== agentId || raw.archivedAt || page.gap || page.staleCursor) return null;
+      if (pageIndex === 0 && page.hasNewer) return null;
+      if (expected.kind === "active") {
+        return raw.status === "running" && raw.activeTurn?.turnId === expected.turnId
+          && page.entries.some(({ item, turnId }) => turnId === expected.turnId
+            && item.type === "user_message" && item.clientMessageId === messageId) ? expected.turnId : null;
+      }
+      if (pageIndex === 0) {
+        const agent = normalizeAgent(raw);
+        const seen = expected.snapshot;
+        const activeTurn = agent.activeTurn?.turnId ?? null;
+        if (agent.status !== seen.status || agent.updatedAt !== seen.updatedAt || agent.lastError !== seen.lastError
+          || activeTurn !== (seen.activeTurn?.turnId ?? null) || agent.pendingPermissions.length !== seen.pendingPermissions.length
+          || agent.pendingPermissions.some((permission, index) => permission.id !== seen.pendingPermissions[index]?.id)) return null;
+        latestTurn = activeTurn;
+      }
+      for (let index = page.entries.length - 1; index >= 0; index--) {
+        const { item, turnId } = page.entries[index]!;
+        if (turnId && turnId === expected.previousTurnId) return null;
+        if (pageIndex === 0 && turnId) latestTurn ??= turnId;
+        if (item.type !== "user_message" || item.clientMessageId !== messageId || !turnId || turnId === expected.previousTurnId) continue;
+        return latestTurn && latestTurn !== expected.previousTurnId ? latestTurn : turnId;
+      }
+      if (!page.hasOlder || !page.startCursor) return null;
+      cursor = page.startCursor;
     }
     return null;
   }
