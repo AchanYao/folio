@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Restored only around the optional global npm install. umask 077 would otherwise
+# publish @getpaseo/cli as owner-only files.
+caller_umask=$(umask)
 
 fail() { printf 'Folio: %s\n' "$*" >&2; exit 1; }
 
@@ -152,3 +155,18 @@ elif [[ "$bin_on_path" = 0 ]]; then
   printf 'To append this directory to PATH for the current shell:\n  export PATH="$PATH":%q\n' "$bin_dir"
 fi
 printf 'Next: %q start\nReinstalling leaves user data intact. To load the new version, stop and start it using the installed command above.\n' "$bin_dir/folio"
+
+# Folio is already active. Paseo detection never reads the installer pipe:
+# curl | bash must not lose the rest of this script to npm or the prompt.
+if [[ "${FOLIO_SKIP_PASEO_SETUP-}" == "1" ]]; then
+  printf 'Paseo installation check was skipped.\n'
+else
+  umask "$caller_umask"
+  paseo_status=0
+  (cd -- "$release" && node --import tsx ./cli/paseo-install.ts) < /dev/null || paseo_status=$?
+  umask 077
+  if [[ "$paseo_status" != 0 ]]; then
+    printf 'Folio: %s\n' 'Folio is ready. The Paseo installation check did not complete; follow the next step printed above.' >&2
+    exit "$paseo_status"
+  fi
+fi

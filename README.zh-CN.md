@@ -18,13 +18,19 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 ### macOS、Linux 和 WSL2
 
-需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
+需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
 安装脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并把 `folio` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，安装器会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据。停止并重新启动运行中的站点即可切换版本。
+
+**本机 Paseo：** Folio 安装完成后，安装器只检查、不执行本机 Paseo。检查项包括 `PATH` 上的可执行文件 `paseo`（WSL2 会跳过 Windows 的 `drvfs` 或 `9p`/`drvfs` 挂载目录，因此 WSL 里不会把 Windows 侧的 Paseo 当成已安装）、`~/.local/bin/paseo`、npm 全局 `paseo`，以及完整的 Desktop：macOS 的 `/Applications/Paseo.app` 或 `~/Applications/Paseo.app`，Linux 的 `/opt/Paseo` 或 `/usr/bin/Paseo`。已经安装的 Desktop 或 CLI，无论正在运行还是已停止，都原样保留，即使设置了 `FOLIO_INSTALL_PASEO=1`。残缺安装或非空的 Paseo 数据目录（`~/.paseo`，或已设置的 `PASEO_HOME`）不算未安装：安装器以 `paseo-detect` 非零退出，不提问、不安装，已装 Folio 仍可用。
+
+确认未安装后，安装器在控制终端（`/dev/tty`，默认**不装**）询问是否执行 `npm install -g @getpaseo/cli`。回答 `y` 或 `yes` 才安装；空回车、`n`、`no`、其他文本或 EOF 不安装并退出 0。管道安装（`curl … | bash`）或重定向的 stdin 不算回答。没有控制终端时不挂起、不安装，除非 `FOLIO_INSTALL_PASEO=1`。该变量是唯一的非交互同意，且只在确认未安装后生效；`0`、`true`、`yes` 都不算同意。`FOLIO_SKIP_PASEO_SETUP=1` 跳过探测、提问和安装，并优先于 `FOLIO_INSTALL_PASEO=1`。Node.js 22.16+ 的下限只在即将补装时检查。探测或补装失败时非零退出，标明 `paseo-detect` 或 `paseo-install`，不回显 npm 原始输出，已装 Folio 仍可用。Ctrl+C 不安装并非零退出。安装器不会启动或改写 Paseo，不修改 shell 配置，也不添加 Folio 宿主机。npm 全局 bin 不在 `PATH` 时，按终端提示添加。
+
+**手动连接：** 打开 Paseo Desktop 或执行 `paseo daemon start`。执行 `folio start` 并登录后，在「宿主机」添加连接并测试。
 
 ### 原生 Windows（无需 WSL）
 
@@ -40,7 +46,7 @@ irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | 
 
 日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义数据目录请使用当前用户专用的本地 NTFS 目录；站点 CLI 会拒绝不安全的 ACL，不会修改既有权限。重复运行安装命令即可升级或重装。正在运行的站点继续使用旧版本，执行 `folio stop`、`folio start` 后切换。数据库、登录口令、连接和附件均保留。
 
-**本机 Paseo：** 安装器检查 PATH、npm 全局目录、已知 Desktop 安装位置和卸载记录，以及本机 Paseo 数据目录（`%USERPROFILE%\.paseo` 和设置的 `PASEO_HOME`）。无论已安装的 Desktop 或 CLI 正在运行还是已停止，均原样保留。只有确认未安装才执行 `npm install -g @getpaseo/cli`；残缺安装或数据痕迹（例如损坏的 `paseo.pid`）不视为未安装。探测或补装失败时，安装器返回非零并标明环节，已装 Folio 仍可用。请检查 Desktop 安装或 npm 权限，也可设置 `FOLIO_SKIP_PASEO_SETUP=1` 只装 Folio。npm 全局目录不在 PATH 时，按终端提示添加。
+**本机 Paseo：** 安装器检查 PATH、npm 全局目录、已知 Desktop 安装位置和卸载记录，以及本机 Paseo 数据目录（`%USERPROFILE%\.paseo` 和设置的 `PASEO_HOME`），不会执行找到的程序。已经安装的 Desktop 或 CLI，无论正在运行还是已停止，都原样保留，即使设置了 `FOLIO_INSTALL_PASEO=1`。残缺安装或数据痕迹（例如损坏的 `paseo.pid`）不算未安装：安装器以 `paseo-detect` 非零退出，不提问，已装 Folio 仍可用。确认未安装后，在真实控制台（`CONIN$` / `CONOUT$`，默认**不装**）询问是否执行 `npm install -g @getpaseo/cli`。回答 `y` 或 `yes` 才安装；空回车、`n`、`no`、其他文本或 EOF 不安装并退出 0。管道输入（`irm … | iex` 或 `echo y |`）不算回答。没有控制台时不挂起、不安装，除非 `FOLIO_INSTALL_PASEO=1`。该变量是唯一的非交互同意，且只在确认未安装后生效。`FOLIO_SKIP_PASEO_SETUP=1` 跳过探测、提问和安装，并优先于 `FOLIO_INSTALL_PASEO=1`。22.x 的 22.16、24.x 或 26+ 只在即将补装时要求。失败时非零退出，标明 `paseo-detect` 或 `paseo-install`，不回显 npm 原始输出，已装 Folio 仍可用。Ctrl+C 不安装并非零退出。安装器不会启动或改写 Paseo，也不会添加 Folio 宿主机。npm 全局目录不在 PATH 时，按终端提示添加。
 
 **手动连接：** 打开 Paseo Desktop 或执行 `paseo daemon start`。执行 `folio start` 并登录后，在「宿主机」添加连接，填写实际的环回 WebSocket 地址（例如 Paseo 配置确实使用该端口时填 `ws://127.0.0.1:6767/ws`），再点「测试连接」。需要密码时只填在单独的密码栏。如果测试失败，请确认 Paseo 正在运行，检查端口和密码，并使用环回 TCP 监听，而非仅命名管道。安装器不会启动、连接或重新配置 Paseo，不接收密码，也不会新增或改动任何 Folio 连接。
 

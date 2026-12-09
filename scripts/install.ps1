@@ -341,12 +341,19 @@
     }
 
     if ($env:FOLIO_SKIP_PASEO_SETUP -eq '1') { Write-Host 'Paseo installation check was skipped.'; return }
-    Push-Location -LiteralPath $release
-    try {
-      # Use the release's tsx loader even when the installer ran outside the source tree.
-      $ErrorActionPreference = 'Continue'
-      & $node --import tsx (Join-Path $release 'cli\paseo-install.ts') $npm
-      if ($LASTEXITCODE -ne 0) { throw 'Folio is ready. The Paseo installation check did not complete; follow the next step printed above.' }
-    } finally { Pop-Location }
+    # Close stdin so irm | iex or `echo y |` cannot be consumed or treated as consent.
+    # The question is read from the real console (CONIN$/CONOUT$), not this pipe.
+    $ErrorActionPreference = 'Continue'
+    $paseoScript = Join-Path $release 'cli\paseo-install.ts'
+    $paseo = New-Object System.Diagnostics.Process
+    $paseo.StartInfo.FileName = $node
+    $paseo.StartInfo.WorkingDirectory = $release
+    $paseo.StartInfo.UseShellExecute = $false
+    $paseo.StartInfo.RedirectStandardInput = $true
+    $paseo.StartInfo.Arguments = '--import tsx "' + $paseoScript.Replace('"','\"') + '" "' + $npm.Replace('"','\"') + '"'
+    if (-not $paseo.Start()) { throw 'Folio is ready. The Paseo installation check did not complete; follow the next step printed above.' }
+    $paseo.StandardInput.Close()
+    $paseo.WaitForExit()
+    if ($paseo.ExitCode -ne 0) { throw 'Folio is ready. The Paseo installation check did not complete; follow the next step printed above.' }
   }
 }

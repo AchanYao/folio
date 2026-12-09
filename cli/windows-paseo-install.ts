@@ -3,6 +3,10 @@ import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
+import {
+  type PaseoSetupState, type PaseoTerminal, PaseoPromptInterrupted, continueIfAbsent, envValue,
+  explainPaseoFailure, nodeSupportsPaseoCli, sanitizeChildEnv, windowsControlTerminal,
+} from "./paseo-setup.js";
 
 type CommandOptions = { env: NodeJS.ProcessEnv; timeoutMs: number; verbatim?: boolean };
 export type WindowsCommandRunner = (command: string, args: string[], options: CommandOptions) => {
@@ -10,9 +14,11 @@ export type WindowsCommandRunner = (command: string, args: string[], options: Co
 };
 
 export function provisionWindowsPaseo({ env = process.env, run = runCommand, nodeVersion = process.versions.node,
-  npm = undefined }: { env?: NodeJS.ProcessEnv; run?: WindowsCommandRunner; nodeVersion?: string; npm?: string } = {}):
-  { state: "present" } | { state: "installed-cli"; npmBin?: string } {
-  let phase = "paseo-detect";
+  npm = undefined, terminal }: {
+  env?: NodeJS.ProcessEnv; run?: WindowsCommandRunner; nodeVersion?: string; npm?: string; terminal?: PaseoTerminal;
+} = {}): PaseoSetupState {
+  if (envValue(env, "FOLIO_SKIP_PASEO_SETUP") === "1") return { state: "skipped" };
+  let phase: "paseo-detect" | "paseo-install" = "paseo-detect";
   let lock: Database.Database | undefined;
   try {
     const user = envValue(env, "USERPROFILE") || homedir();
@@ -27,64 +33,62 @@ export function provisionWindowsPaseo({ env = process.env, run = runCommand, nod
     // Same lock for all Folio installs of this Windows user, even across npm prefixes.
     lock = new Database(path.join(lockDir, "paseo-setup.sqlite"), { timeout: 0 });
     lock.exec("BEGIN EXCLUSIVE");
-
-    const defaultHome = path.join(user, ".paseo");
-    const configuredHome = envValue(env, "PASEO_HOME");
-    const targetHome = configuredHome ? path.resolve(expand(configuredHome, env).replace(/^~(?=[\\/]|$)/, () => user)) : defaultHome;
-    const desktop = path.join(local, "Programs", "Paseo");
-    const jump = path.join(user, ".local", "bin", "paseo.cmd");
-    const roamingNpm = path.join(roaming, "npm");
-    const candidates = (dirs: string[]) => dirs.flatMap((dir) => ["paseo.cmd", "paseo.exe", "paseo"].map((name) => path.join(dir, name)));
-    const knownCommands = [...candidates([...entries, roamingNpm]), jump];
-    if (knownCommands.some(isFile) || (isFile(path.join(desktop, "Paseo.exe")) &&
-        isFile(path.join(desktop, "resources", "bin", "paseo.cmd")))) return { state: "present" };
-
-    npm ??= entries.map((dir) => path.join(dir, "npm.cmd")).find(isFile);
-    if (!npm) throw new Error();
-    const childEnv = { ...env };
-    // Neither the registry process nor npm needs Folio/Paseo credentials.
-    for (const key of Object.keys(childEnv)) {
-      if (/^(?:PSModulePath|FOLIO_TOKEN|DESK_TOKEN|(?:FOLIO_)?PASEO_PASSWORD|PASEO_LOCAL_CREDENTIAL)$/i.test(key)) delete childEnv[key];
-    }
+    const childEnv = sanitizeChildEnv(env);
+    let resolvedNpm = npm;
+    let resolvedPrefix = "";
     const invokeNpm = (args: string[], timeoutMs: number) => {
+      if (!resolvedNpm) throw new Error();
       const key = "FOLIO_NPM_COMMAND";
       return run(path.join(envValue(env, "SystemRoot") || "C:\\Windows", "System32", "cmd.exe"),
         ["/d", "/v:off", "/s", "/c", `""%${key}%" ${args.map((arg) => `"${arg}"`).join(" ")}"`],
-        { env: { ...childEnv, [key]: npm }, timeoutMs, verbatim: true });
+        { env: { ...childEnv, [key]: resolvedNpm }, timeoutMs, verbatim: true });
     };
-    const query = invokeNpm(["prefix", "-g"], 30_000);
-    const prefix = query.stdout.trim();
-    if (query.status !== 0 || !path.isAbsolute(prefix) || /[\r\n]/.test(prefix)) throw new Error();
-    const npmCommands = candidates([prefix, path.dirname(npm)]);
-    if (npmCommands.some(isFile)) return { state: "present" };
-    const packageRoot = (dir: string) => path.join(dir, "node_modules", "@getpaseo", "cli");
-    const registry = run(path.join(envValue(env, "SystemRoot") || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(registryScript, "utf16le").toString("base64")],
-      { env: childEnv, timeoutMs: 15_000 });
-    if (registry.status !== 0 || !["absent", "installed"].includes(registry.stdout.trim())) throw new Error();
-    if (registry.stdout.trim() === "installed") return { state: "present" };
-    // Check traces only after looking for a complete installation. A populated
-    // home is normal for an existing CLI or Desktop; never read its contents.
-    if ([desktop, ...knownCommands, ...npmCommands, ...[prefix, path.dirname(npm), roamingNpm].map(packageRoot)].some(exists) ||
-        [defaultHome, targetHome].some(hasHomeTraces)) throw new Error();
+    const detect = (): "present" | "absent" => {
+      const defaultHome = path.join(user, ".paseo");
+      const configuredHome = envValue(env, "PASEO_HOME");
+      const targetHome = configuredHome ? path.resolve(expand(configuredHome, env).replace(/^~(?=[\\/]|$)/, () => user)) : defaultHome;
+      const desktop = path.join(local, "Programs", "Paseo");
+      const jump = path.join(user, ".local", "bin", "paseo.cmd");
+      const roamingNpm = path.join(roaming, "npm");
+      const candidates = (dirs: string[]) => dirs.flatMap((dir) => ["paseo.cmd", "paseo.exe", "paseo"].map((name) => path.join(dir, name)));
+      const knownCommands = [...candidates([...entries, roamingNpm]), jump];
+      if (knownCommands.some(isFile) || (isFile(path.join(desktop, "Paseo.exe")) &&
+          isFile(path.join(desktop, "resources", "bin", "paseo.cmd")))) return "present";
 
-    phase = "paseo-install";
-    const [major, minor] = nodeVersion.split(".").map(Number);
-    if (!(major === 24 || major >= 26 || (major === 22 && minor >= 16))) throw new Error();
-    const result = invokeNpm(["install", "-g", "@getpaseo/cli"], 180_000);
-    if (result.status !== 0 || !isFile(path.join(prefix, "paseo.cmd")) || !isFile(path.join(packageRoot(prefix), "package.json"))) {
-      throw new Error();
-    }
-    const onPath = entries.some((entry) => path.relative(entry.toLowerCase(), prefix.toLowerCase()) === "");
-    return onPath ? { state: "installed-cli" } : { state: "installed-cli", npmBin: prefix };
+      resolvedNpm ??= entries.map((dir) => path.join(dir, "npm.cmd")).find(isFile);
+      if (!resolvedNpm) throw new Error();
+      const query = invokeNpm(["prefix", "-g"], 30_000);
+      resolvedPrefix = query.stdout.trim();
+      if (query.status !== 0 || !path.isAbsolute(resolvedPrefix) || /[\r\n]/.test(resolvedPrefix)) throw new Error();
+      const npmCommands = candidates([resolvedPrefix, path.dirname(resolvedNpm)]);
+      if (npmCommands.some(isFile)) return "present";
+      const packageRoot = (dir: string) => path.join(dir, "node_modules", "@getpaseo", "cli");
+      const registry = run(path.join(envValue(env, "SystemRoot") || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(registryScript, "utf16le").toString("base64")],
+        { env: childEnv, timeoutMs: 15_000 });
+      if (registry.status !== 0 || !["absent", "installed"].includes(registry.stdout.trim())) throw new Error();
+      if (registry.stdout.trim() === "installed") return "present";
+      // Check traces only after looking for a complete installation. A populated
+      // home is normal for an existing CLI or Desktop; never read its contents.
+      if ([desktop, ...knownCommands, ...npmCommands, ...[resolvedPrefix, path.dirname(resolvedNpm), roamingNpm].map(packageRoot)].some(exists) ||
+          [defaultHome, targetHome].some(hasHomeTraces)) throw new Error();
+      return "absent";
+    };
+    return continueIfAbsent({
+      env, terminal: terminal ?? windowsControlTerminal(), lock, detect,
+      install: () => {
+        phase = "paseo-install";
+        if (!nodeSupportsPaseoCli(nodeVersion)) throw new Error();
+        const result = invokeNpm(["install", "-g", "@getpaseo/cli"], 180_000);
+        const manifest = path.join(resolvedPrefix, "node_modules", "@getpaseo", "cli", "package.json");
+        if (result.status !== 0 || !isFile(path.join(resolvedPrefix, "paseo.cmd")) || !isFile(manifest)) throw new Error();
+        const onPath = entries.some((entry) => path.relative(entry.toLowerCase(), resolvedPrefix.toLowerCase()) === "");
+        return onPath ? {} : { npmBin: resolvedPrefix };
+      },
+    });
   } catch (error) {
-    if (error instanceof Database.SqliteError && error.code === "SQLITE_BUSY") {
-      throw new Error("paseo-detect: Another Folio installer is checking Paseo. Wait for it to finish and retry.", { cause: error });
-    }
-    if (phase === "paseo-install") {
-      throw new Error("paseo-install: Could not install @getpaseo/cli. Use Node.js 22.16+ on 22.x, 24.x, or 26+; check npm network and permissions, then install manually if missing.", { cause: error });
-    }
-    throw new Error("paseo-detect: Could not confirm that Paseo is missing; nothing was installed. Check Paseo Desktop, the npm global prefix, and PASEO_HOME, or retry with FOLIO_SKIP_PASEO_SETUP=1.", { cause: error });
+    if (error instanceof PaseoPromptInterrupted) throw error;
+    throw explainPaseoFailure(phase, error);
   } finally {
     lock?.close();
   }
@@ -94,11 +98,6 @@ function runCommand(command: string, args: string[], options: CommandOptions) {
   const { status, stdout } = spawnSync(command, args, { encoding: "utf8", windowsHide: true,
     windowsVerbatimArguments: options.verbatim, timeout: options.timeoutMs, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
   return { status, stdout: stdout ?? "" };
-}
-
-function envValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  const name = Object.keys(env).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
-  return name ? env[name] : undefined;
 }
 
 function expand(text: string, env: NodeJS.ProcessEnv) {

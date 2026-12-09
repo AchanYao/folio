@@ -63,6 +63,30 @@ function Invoke-FolioInstall {
   irm "$fixtureOrigin/install.ps1" | iex
 }
 
+function Invoke-FolioInstallWithoutConsole([string]$StdinText) {
+  # No console, so CONIN$ cannot open and a piped "y" cannot be treated as consent.
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+  $psi.Arguments = "-NoProfile -NonInteractive -Command `"& { irm '$fixtureOrigin/install.ps1' | iex }`""
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $proc = New-Object System.Diagnostics.Process
+  $proc.StartInfo = $psi
+  [void]$proc.Start()
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
+  if ($StdinText) { $proc.StandardInput.Write($StdinText) }
+  $proc.StandardInput.Close()
+  if (-not $proc.WaitForExit(900000)) {
+    try { $proc.Kill() } catch {}
+    throw 'Headless Folio installer timed out.'
+  }
+  return @{ ExitCode = $proc.ExitCode; Stdout = $stdoutTask.Result; Stderr = $stderrTask.Result }
+}
+
 function Connect-Folio([string]$origin, [string]$passphrase) {
   $body = @{ passphrase = $passphrase } | ConvertTo-Json -Compress
   $response = Invoke-WebRequest -UseBasicParsing -Uri "$origin/api/auth/login" -Method Post -Body $body `
@@ -367,9 +391,15 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
       folio stop | Out-Null
       Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the ambiguous case.'
       Remove-Item -LiteralPath $paseoPidFile, (Join-Path $desktopDir 'resources'), $desktopDir -Force
+      Remove-Item Env:FOLIO_INSTALL_PASEO -ErrorAction SilentlyContinue
+      $headless = Invoke-FolioInstallWithoutConsole -StdinText "y`n"
+      Assert-Folio ($headless.ExitCode -eq 0 -and -not (Test-Path -LiteralPath $cliPackage)) (
+        "Missing Paseo was installed without consent or the headless installer failed.`n$($headless.Stdout)`n$($headless.Stderr)")
+      $env:FOLIO_INSTALL_PASEO = '1'
       Invoke-FolioInstall
-      Assert-Folio ((Test-Path -LiteralPath $cliPackage) -and -not (Get-ChildItem -LiteralPath $env:PASEO_HOME -Force)) 'Clean install did not add only the npm CLI.'
-      Write-Output 'PASS: ambiguous traces block npm without breaking Folio; a clean account installs only the official CLI.'
+      Remove-Item Env:FOLIO_INSTALL_PASEO -ErrorAction SilentlyContinue
+      Assert-Folio ((Test-Path -LiteralPath $cliPackage) -and -not (Get-ChildItem -LiteralPath $env:PASEO_HOME -Force)) 'Confirmed install did not add only the npm CLI.'
+      Write-Output 'PASS: ambiguous traces block npm without breaking Folio; absence without consent does not install; FOLIO_INSTALL_PASEO=1 installs only the official CLI.'
     } elseif ($DesktopBundleDirectory) {
       $bundle = (Resolve-Path -LiteralPath $DesktopBundleDirectory).Path
       Assert-Folio ((Test-Path -LiteralPath (Join-Path $bundle 'Paseo.exe') -PathType Leaf) -and
