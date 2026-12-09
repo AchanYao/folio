@@ -51,6 +51,7 @@ export function presentTask(row: TaskRow): TaskDto {
     title: row.title,
     description: row.description,
     status: row.status,
+    priority: row.priority,
     ownerType: row.owner_type,
     ownerName: row.owner_name,
     ownerAgentKey: row.owner_agent_key,

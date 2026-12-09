@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { display, message, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_STATUSES, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
+import { TASK_PRIORITIES, TASK_STATUSES, compareTaskPriority, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
-import { taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
+import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 
 const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
 const DRAG_THRESHOLD_PX = 5;
@@ -90,6 +91,7 @@ export function Board({
   status,
   onlyWaiting,
   onlyFinished,
+  priority = "",
   inboxCount,
   query,
   mode,
@@ -100,6 +102,7 @@ export function Board({
   onStatus,
   onOnlyWaiting,
   onOnlyFinished,
+  onPriority = () => {},
   onOpenInbox,
   onMode,
   onFinishedHistory,
@@ -115,6 +118,7 @@ export function Board({
   status: string;
   onlyWaiting: boolean;
   onlyFinished: boolean;
+  priority?: string;
   inboxCount: number;
   query: string;
   mode: "board" | "list";
@@ -125,6 +129,7 @@ export function Board({
   onStatus: (status: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
   onOnlyFinished: (finished: boolean) => void;
+  onPriority?: (priority: string) => void;
   onOpenInbox: () => void;
   onMode: (mode: "board" | "list") => void;
   onFinishedHistory: () => void;
@@ -146,12 +151,15 @@ export function Board({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropStatus, setDropStatus] = useState<string | null>(null);
   const [notice, setNotice] = useState<StartNotice | null>(null);
+  const [sort, setSort] = useState<"updated" | "priority">("updated");
   startRef.current = onStartTask;
   const projectName = projects.find((project) => project.id === projectId)?.name;
+  const priorityLabel = TASK_PRIORITIES.find((item) => item === priority);
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
+    priorityLabel ? { id: "priority", label: taskPriorityLabel(priorityLabel, language), clear: () => onPriority("") } : null,
     onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
     onlyFinished ? { id: "finished", label: t("finishedLane"), clear: () => onOnlyFinished(false) } : null,
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
@@ -297,6 +305,14 @@ export function Board({
           <option value="">{t("allStatuses")}</option>
           {TASK_STATUSES.map((item) => <option key={item} value={item}>{taskStatusLabel(item, language)}</option>)}
         </select>
+        <select aria-label={t("taskPriority")} value={priority} onChange={(event) => onPriority(event.target.value)}>
+          <option value="">{t("allPriorities")}</option>
+          {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
+        </select>
+        <div className="seg task-sort" role="group" aria-label={t("taskSort")}>
+          <button type="button" aria-pressed={sort === "updated"} onClick={() => setSort("updated")}>{t("sortByUpdated")}</button>
+          <button type="button" aria-pressed={sort === "priority"} onClick={() => setSort("priority")}>{t("sortByPriority")}</button>
+        </div>
       </div>
       <div className="filter-bar">
         <p className="tiny" role="status">{updating ? t("updating") : phase === "loading" ? t("loadingTasks") : t("taskCount", tasks.length)}</p>
@@ -362,7 +378,7 @@ export function Board({
               </tr>
             </thead>
             <tbody>
-              {tasks.map((task) => (
+              {(sort === "priority" ? [...tasks].sort(compareTaskPriority) : tasks).map((task) => (
                 <tr
                   key={task.id}
                   data-active={task.id === activeId}
@@ -378,7 +394,10 @@ export function Board({
                 >
                   <td><span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span></td>
                   <td>
-                    <div className="row-title">{task.title}</div>
+                    <div className="task-row-title">
+                      <PrioritySlot priority={task.priority ?? "none"} />
+                      <div className="row-title">{task.title}</div>
+                    </div>
                     <TaskMarks task={task} project />
                   </td>
                   <td>{task.nextAction || "—"}</td>
@@ -392,7 +411,8 @@ export function Board({
         <div className="board" aria-busy={phase === "loading"} data-dragging={draggingId ? "true" : undefined}>
           {ACTIVE_BOARD_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
-            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), items, items, false);
+            const ordered = sort === "priority" ? [...items].sort(compareTaskPriority) : items;
+            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), ordered, ordered, false);
           })}
           {finishedColumn()}
         </div>
@@ -439,7 +459,10 @@ export function Board({
               onClick={(event) => onOpen(task.id, event.currentTarget)}
             >
               <div className="task-card-top">
-                <span className="tiny">{task.projectName}</span>
+                <span className="task-card-lead">
+                  <span className="tiny">{task.projectName}</span>
+                  {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
+                </span>
                 {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
               </div>
               <h3>{task.title}</h3>

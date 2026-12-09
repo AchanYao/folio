@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Search, Server, X } from "lucide-react";
-import type { ConnectionDto, InboxItemDto, MetaDto, ProjectDto, SessionDto, TaskDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import { TASK_PRIORITIES, type ConnectionDto, type InboxItemDto, type MetaDto, type ProjectDto, type SessionDto, type TaskDto, type TaskPriority, type TokenDto, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -14,7 +14,7 @@ import { TaskWorktreeFields, taskWorktreePayload, type WorktreeMode } from "@/co
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
-import { errorText } from "@/lib/labels";
+import { errorText, taskPriorityLabel } from "@/lib/labels";
 import { isSharePath, pagePath, parsePagePath, type View } from "@/lib/page-route";
 import { SharePage } from "@/views/share-page";
 import { notifyStageTimeouts } from "@/lib/notifications";
@@ -44,8 +44,8 @@ function readOnboarding(): OnboardingResult | null {
   return null;
 }
 
-function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean): string {
-  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}`;
+function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean, priority: string): string {
+  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}\n${priority}`;
 }
 
 type StartHold = { task: TaskDto; minSeq: number };
@@ -216,6 +216,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
+  const [priority, setPriority] = useState("");
   const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [onlyFinished, setOnlyFinished] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
@@ -304,12 +305,13 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
-      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
+      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority);
       if (announce) setTasksPhase("loading");
       const params = new URLSearchParams();
       if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
       if (projectId) params.set("projectId", projectId);
       if (status) params.set("status", status);
+      if (priority) params.set("priority", priority);
       if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
         if (stop || seq !== taskSeq.current) return;
@@ -343,7 +345,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
       stop = true;
       window.clearInterval(timer);
     };
-  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, onlyWaiting, taskReload, view, taskId]);
+  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, priority, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (startHoldDrops.current.length === 0) return;
@@ -426,7 +428,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
   const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
-  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting);
+  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting, priority);
   const boardTasks = taskListAligned ? tasks : [];
   const visibleTasks = onlyFinished ? boardTasks.filter((item) => item.status === "done" || item.status === "closed") : boardTasks;
   const boardPhase = taskListAligned ? tasksPhase : "loading";
@@ -460,6 +462,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     clearQuery();
     setProjectId("");
     setStatus("");
+    setPriority("");
     setOnlyWaiting(false);
     setOnlyFinished(false);
   }
@@ -467,6 +470,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   function openFilteredStatus(next: string) {
     clearQuery();
     setProjectId("");
+    setPriority("");
     setOnlyWaiting(false);
     setOnlyFinished(false);
     setStatus(next);
@@ -501,6 +505,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   function showSearchOnBoard() {
     setProjectId("");
     setStatus("");
+    setPriority("");
     setOnlyWaiting(false);
     setOnlyFinished(false);
     showOnBoard();
@@ -509,6 +514,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   function openSearchHit(id: string, trigger?: HTMLElement | null) {
     setProjectId("");
     setStatus("");
+    setPriority("");
     setOnlyWaiting(false);
     setOnlyFinished(false);
     openTask(id, trigger);
@@ -558,11 +564,12 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
 
   async function reloadBoardTasks() {
     const seq = ++taskSeq.current;
-    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting);
+    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority);
     const params = new URLSearchParams();
     if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
     if (projectId) params.set("projectId", projectId);
     if (status) params.set("status", status);
+    if (priority) params.set("priority", priority);
     if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
     const taskData = await api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`);
     if (seq !== taskSeq.current) return;
@@ -762,6 +769,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 projects={projects}
                 projectId={projectId}
                 status={status}
+                priority={priority}
                 onlyWaiting={onlyWaiting}
                 onlyFinished={onlyFinished}
                 inboxCount={inboxCount}
@@ -772,6 +780,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
                 error={boardError}
                 onProject={setProjectId}
                 onStatus={(next) => { setStatus(next); setOnlyFinished(false); }}
+                onPriority={setPriority}
                 onOnlyWaiting={setOnlyWaiting}
                 onOnlyFinished={setOnlyFinished}
                 onOpenInbox={() => { navigate("overview", null, inboxHeadingHash); setSearchOpen(false); }}
@@ -870,6 +879,7 @@ function CreateDialog({
   const [error, setError] = useState<DisplayText | null>(null);
   const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
   const [templateId, setTemplateId] = useState("");
+  const [priorityChoice, setPriorityChoice] = useState<TaskPriority>("none");
   const [startNow, setStartNow] = useState(true);
   const startHintId = useId();
   const [createdTask, setCreatedTask] = useState<Pick<TaskDto, "id" | "templateId"> | null>(null);
@@ -921,6 +931,7 @@ function CreateDialog({
     const first = projects[0]?.id ?? "";
     setProjectChoice(first);
     setTemplateId("");
+    setPriorityChoice("none");
     setStartNow(true);
     setCreatedTask(null);
     setError(null);
@@ -986,6 +997,7 @@ function CreateDialog({
           description: form.get("description"),
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
+          priority: priorityChoice,
           ...worktree,
         }),
       });
@@ -1083,6 +1095,14 @@ function CreateDialog({
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
+            <Field label={t("taskPriority")}>
+              <select aria-label={t("taskPriority")} value={priorityChoice} onChange={(event) => {
+                const next = event.target.value;
+                if (TASK_PRIORITIES.some((item) => item === next)) setPriorityChoice(next as TaskPriority);
+              }}>
+                {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
+              </select>
+            </Field>
             <Field label={t("description")}><textarea name="description" /></Field>
             <details className="stage-advanced">
               <summary>{t("advancedSettings")}</summary>

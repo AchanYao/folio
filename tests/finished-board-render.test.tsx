@@ -63,6 +63,7 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "id" | "status">): TaskD
     stageCount: 0,
     linkCount: 0,
     ...partial,
+    priority: partial.priority ?? "none",
   };
 }
 

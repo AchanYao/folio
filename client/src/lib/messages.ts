@@ -927,6 +927,16 @@ const messages = {
   shareNoComments: ["还没有评论。", "No comments yet."],
   shareAutoAdvance: ["完成后自动进入下一步", "Advances automatically"],
   shareManualAdvance: ["需要人确认后才进入下一步", "Waits for a person"],
+  taskPriority: ["优先级", "Priority"],
+  allPriorities: ["全部优先级", "All priorities"],
+  priorityUrgent: ["紧急", "Urgent"],
+  priorityHigh: ["高", "High"],
+  priorityMedium: ["中", "Medium"],
+  priorityLow: ["低", "Low"],
+  priorityNone: ["无", "No priority"],
+  taskSort: ["排序", "Sort"],
+  sortByUpdated: ["按更新时间", "By update"],
+  sortByPriority: ["按优先级", "By priority"],
 } satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string, countIndex?: number]>;
 
 export type MessageKey = keyof typeof messages;

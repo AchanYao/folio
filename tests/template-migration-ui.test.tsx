@@ -94,6 +94,7 @@ function body(): {
     title: "模板迁移",
     description: "",
     status: "in_progress",
+    priority: "none",
     completedAt: null,
     ownerType: "human",
     ownerName: "负责人",

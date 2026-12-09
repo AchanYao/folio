@@ -40,6 +40,7 @@ function payload(snoozed = false): Detail {
     title: "长时任务",
     description: "",
     status: "in_progress",
+    priority: "none",
     completedAt: null,
     ownerType: "human",
     ownerName: "负责人",

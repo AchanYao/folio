@@ -14,6 +14,7 @@ import type {
   StageRunStatus,
   TaskStageStatus,
   TaskStatus,
+  TaskPriority,
   TimeoutEscalationMode,
   WorkflowState,
 } from "@shared/types.js";
@@ -48,6 +49,7 @@ export type TaskRow = {
   title: string;
   description: string;
   status: TaskStatus;
+  priority: TaskPriority;
   owner_type: "human" | "agent";
   owner_name: string;
   owner_agent_key: string | null;
@@ -510,6 +512,7 @@ type TaskInsert = {
   external_namespace?: string | null;
   worktree_enabled?: number | null;
   worktree_base?: string | null;
+  priority?: TaskPriority;
 };
 
 const STAGE_COLUMNS = {
@@ -667,6 +670,7 @@ export class DeskStore {
         title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'none',
         owner_type TEXT NOT NULL,
         owner_name TEXT NOT NULL,
         owner_agent_key TEXT,
@@ -1177,6 +1181,7 @@ export class DeskStore {
     this.ensureColumn("task_stages", "previous_agent_stage_id", "previous_agent_stage_id TEXT");
     this.ensureColumn("tasks", "auto_reject_count", "auto_reject_count INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("tasks", "auto_reject_source_stage_id", "auto_reject_source_stage_id TEXT");
+    this.ensureColumn("tasks", "priority", "priority TEXT NOT NULL DEFAULT 'none'");
     this.ensureColumn("stage_runs", "auto_reject_parked", "auto_reject_parked INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("stage_runs", "paseo_workspace_id", "paseo_workspace_id TEXT");
     this.ensureColumn("stage_runs", "paseo_endpoint_generation", "paseo_endpoint_generation INTEGER");
@@ -1484,6 +1489,7 @@ export class DeskStore {
     status?: string;
     workflowState?: WorkflowState;
     q?: string;
+    priority?: TaskPriority;
   }): TaskRow[] {
     const where: string[] = [];
     const args: unknown[] = [];
@@ -1494,6 +1500,10 @@ export class DeskStore {
     if (filter.status) {
       where.push("t.status = ?");
       args.push(filter.status);
+    }
+    if (filter.priority) {
+      where.push("t.priority = ?");
+      args.push(filter.priority);
     }
     if (filter.workflowState) {
       where.push("t.workflow_state = ?");
@@ -1536,12 +1546,12 @@ export class DeskStore {
     this.db
       .prepare(
         `INSERT INTO tasks(
-          id, project_id, title, description, status, owner_type, owner_name, owner_agent_key,
+          id, project_id, title, description, status, priority, owner_type, owner_name, owner_agent_key,
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
           worktree_enabled, worktree_base
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1549,6 +1559,7 @@ export class DeskStore {
         row.title,
         row.description,
         row.status,
+        row.priority ?? "none",
         row.owner_type,
         row.owner_name,
         row.owner_agent_key,
@@ -1617,7 +1628,7 @@ export class DeskStore {
       : current.current_stage_id === next.current_stage_id ? current.pending_stage_rejection_json : null;
     this.db
       .prepare(
-        `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, owner_type = ?, owner_name = ?,
+        `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, priority = ?, owner_type = ?, owner_name = ?,
          owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, current_stage_id = ?,
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
@@ -1629,6 +1640,7 @@ export class DeskStore {
         next.title,
         next.description,
         next.status,
+        next.priority,
         next.owner_type,
         next.owner_name,
         next.owner_agent_key,

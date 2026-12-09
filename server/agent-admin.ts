@@ -11,6 +11,7 @@ import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./
 import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
 import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
+import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 
 export type AdminOptions = {
   store: DeskStore;
@@ -146,6 +147,7 @@ export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record
     reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
+    priority: priorityForCreate(body.priority),
     acceptance_checklist_revision: 0,
     template_id: null,
     archive_agent_on_stage_deliver: 0,
@@ -209,6 +211,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
     assertWorktreePreferenceEditable(current, store.taskHasStages(current.id), body);
     assertTaskNotClosed(current);
     if (body.status !== undefined) parseStatus(body.status);
+    const priority = priorityForPatch(body.priority);
     previousProjectId = current.project_id;
     if ((body.status === "done" || body.status === "awaiting_review") && store.taskHasStages(current.id)) {
       throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
@@ -224,6 +227,7 @@ export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, 
     store.updateTask(current.id, {
       ...templatePatch,
       ...taskWorktreeColumns(body),
+      ...(priority === undefined ? {} : { priority }),
       ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
@@ -359,9 +363,14 @@ export async function deleteLink(opts: AdminOptions, taskId: string, linkId: str
   if (downstream) await opts.engine.wakeTasks([downstream]);
 }
 
-export function filteredTasks(store: DeskStore, query: { projectId?: string; status?: string; q?: string }): TaskRow[] {
+export function filteredTasks(store: DeskStore, query: { projectId?: string; status?: string; q?: string; priority?: string }): TaskRow[] {
   if (query.status && !isTaskStatus(query.status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-  return store.listTasks(query);
+  return store.listTasks({
+    projectId: query.projectId,
+    status: query.status,
+    q: query.q,
+    priority: parsePriorityFilter(query.priority),
+  });
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {

@@ -238,6 +238,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
         projectId: optional(args.projectId),
         status: optional(args.status),
         q: optional(args.q),
+        priority: optional(args.priority),
       }).map(presentTask),
     };
   }
@@ -476,7 +477,12 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     id: field("string", "模板 id"),
     templateId: field("string", "模板 id，与 id 同义"),
   }),
-  list_tasks: schema("按条件列出任务。仅 admin。", { projectId: field("string", "项目"), status: field("string", "状态"), q: field("string", "搜索") }),
+  list_tasks: schema("按条件列出任务。仅 admin。", {
+    projectId: field("string", "项目"),
+    status: field("string", "状态"),
+    q: field("string", "搜索"),
+    priority: field("string", "任务优先级筛选：urgent、high、medium、low 或 none。省略或空字符串表示全部"),
+  }),
   create_task: schema("创建任务。仅 admin。流程快照在启动时绑定。", {
     projectId: field("string", "项目"),
     title: field("string", "标题"),
@@ -488,6 +494,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
     worktreeEnabled: field(["boolean", "null"], "任务 worktree 开关。省略或 null 跟随项目；true 强制启用；false 强制不启用。启动后锁定"),
     worktreeBase: field(["string", "null"], "任务 worktree 基线。省略或 null 跟随项目当前基线；1 到 200 字符原样保存，不校验 ref"),
+    priority: field("string", "任务优先级：urgent、high、medium、low 或 none。省略为 none"),
   }, ["projectId", "title"]),
   update_task: schema("更新任务。仅 admin。", {
     taskId: field("string", "任务 id"),
@@ -502,6 +509,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     acceptanceCriteria: field("string", "验收标准"),
     worktreeEnabled: field(["boolean", "null"], "仅未绑定且未启动的任务可改。null 跟随项目"),
     worktreeBase: field(["string", "null"], "仅未绑定且未启动的任务可改。空字符串或 null 跟随项目当前基线"),
+    priority: field("string", "任务优先级：urgent、high、medium、low 或 none"),
   }, ["taskId"]),
   start_workflow: schema("绑定并启动任务流程。仅 admin。", {
     taskId: field("string", "任务 id"),

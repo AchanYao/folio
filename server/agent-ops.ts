@@ -117,6 +117,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
       description: task.description, acceptanceCriteria: task.acceptance_criteria,
+      priority: task.priority,
       status: task.status, workflowState: task.workflow_state,
       currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
       maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: task.next_action,
@@ -271,10 +272,10 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
           ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
           : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
       })) : fullStages;
-      const { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } = task;
+      const { id, projectId, projectName, title, description, acceptanceCriteria, priority, status, workflowState, currentStageId, currentRunId } = task;
       return {
         ...context,
-        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, status, workflowState, currentStageId, currentRunId } : task,
+        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, priority, status, workflowState, currentStageId, currentRunId } : task,
         stages, runs, currentRun, commentsMeta, runsMeta, attachmentsMeta,
         external: compact ? { ref: null, url: "", sourceId: null, sourceType: null, sourceName: null } : context.external,
         contextMeta: {

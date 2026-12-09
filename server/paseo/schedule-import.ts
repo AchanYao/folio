@@ -97,6 +97,7 @@ export async function confirmScheduleRunTask(
         external_url: "",
         external_source_id: null,
         external_namespace: null,
+        priority: "none",
       });
       opts.store.insertActivity({
         id: newId("act"),

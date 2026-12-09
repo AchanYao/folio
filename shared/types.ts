@@ -9,6 +9,33 @@ export const TASK_STATUSES = [
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+export const TASK_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
+
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export function isTaskPriority(value: string): value is TaskPriority {
+  return (TASK_PRIORITIES as readonly string[]).includes(value);
+}
+
+/** Higher rank is more important. Ties fall through to updatedAt, then id. */
+export const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
+  urgent: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  none: 0,
+};
+
+export function compareTaskPriority(
+  a: { priority: TaskPriority; updatedAt: string; id: string },
+  b: { priority: TaskPriority; updatedAt: string; id: string },
+): number {
+  const byRank = TASK_PRIORITY_RANK[b.priority] - TASK_PRIORITY_RANK[a.priority];
+  if (byRank !== 0) return byRank;
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? 1 : -1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 export const FOLIO_LANGUAGES = ["zh-CN", "en"] as const;
 
 export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
@@ -187,6 +214,7 @@ export type TaskDto = {
   title: string;
   description: string;
   status: TaskStatus;
+  priority: TaskPriority;
   ownerType: "human" | "agent";
   ownerName: string;
   ownerAgentKey: string | null;

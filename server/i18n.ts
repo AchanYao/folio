@@ -201,6 +201,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "请使用专用关闭操作。": "Use the dedicated close action.",
   "Folio 只接受环回地址或已允许的主机名。": "Folio only accepts loopback addresses or allowed hostnames.",
   "不认识的状态。": "Unknown status.",
+  "不认识的优先级。": "Unknown priority.",
   "客户端令牌只支持 admin 权限。": "Client tokens only support admin access.",
   "客户端令牌必须能够代过纯人工阶段。": "Client tokens must be able to pass human-only stages on your behalf.",
   "任务不存在。": "Task not found.",

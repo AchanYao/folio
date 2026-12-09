@@ -10,6 +10,7 @@ import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { elapsedMs, formatDuration, formatWhen, newIdempotencyKey, quoteTitle } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
+import { PriorityMark } from "@/components/priority-mark";
 import { ActivityPanel } from "./detail/activity";
 import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "./detail/acceptance";
 import { CloseTaskDialog, type ClosePreview } from "./detail/close-task";
@@ -402,6 +403,7 @@ export function TaskDetail({
         <div className="chips task-detail-meta">
           <span className="tiny">{task.projectName}</span>
           <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
+          {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
         </div>
       </header>

@@ -238,7 +238,7 @@ function payload(): {
 } {
   const createdAt = "2026-11-30T00:00:00.000Z";
   const task: TaskDto = {
-    id: "tsk_1", projectId: "prj_1", projectName: "Folio", title: "停下", description: "", status: "in_progress",
+    id: "tsk_1", projectId: "prj_1", projectName: "Folio", title: "停下", description: "", status: "in_progress", priority: "none",
     completedAt: null, ownerType: "human", ownerName: "负责人", ownerAgentKey: null, reviewerName: "", nextAction: "",
     acceptanceCriteria: "", createdAt, updatedAt: createdAt, templateId: "tpl_1", currentStageId: "stg_1", currentRunId: "run_1",
     workflowState: "awaiting_delivery", closedAt: null, closedBy: null, closeReason: null, externalRef: null, externalUrl: "",

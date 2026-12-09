@@ -397,8 +397,17 @@ select { width: auto; max-width: 100%; }
 .done-history { overflow-wrap: anywhere; }
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
 .task-card-top { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.task-card-lead { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
 .task-card-top .tiny { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-top .chip { flex: none; max-width: 100%; }
+.chip[data-priority="urgent"] { background: hsl(var(--destructive-soft)); color: hsl(var(--destructive)); }
+.chip[data-priority="high"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
+.chip[data-priority="medium"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.chip[data-priority="low"] { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); border: 1px solid hsl(var(--border)); }
+.priority-quiet { flex: none; color: hsl(var(--muted-foreground)); }
+.task-row-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.task-row-title .row-title { min-width: 0; overflow-wrap: anywhere; }
+.toolbar .task-sort { max-width: 100%; }
 .task-next {
   margin: 0;
   font-size: 12px;
@@ -1124,6 +1133,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .search-kbd { display: none; }
   .search-clear { width: 44px; height: 44px; }
   .toolbar select { flex: 1 1 100%; width: 100%; }
+  .toolbar .task-sort { display: flex; width: 100%; }
+  .toolbar .task-sort button { flex: 1 1 0; }
   .waiting-filter, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
   .task-detail-tabs { flex-wrap: wrap; }
   .detail-page .tabs button { min-height: 44px; }

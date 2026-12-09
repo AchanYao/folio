@@ -285,11 +285,15 @@ describe("agent edit task content", () => {
       expect(toolError(called).status).toBe(400);
     }
     expect(toolError(await mcp(desk, token, "tools/call", { name: "update_task", arguments: { title: "旧标题", reason: "没变" } })).code).toBe("no_change");
-    for (const key of ["status", "projectId", "ownerType", "ownerName", "ownerAgentKey", "reviewerName", "nextAction", "externalRef", "taskStages"]) {
+    for (const key of ["status", "projectId", "ownerType", "ownerName", "ownerAgentKey", "reviewerName", "nextAction", "externalRef", "taskStages", "priority"]) {
       const called = await mcp(desk, token, "tools/call", { name: "update_task", arguments: { title: "新标题", reason: "越权", [key]: "x" } });
       expect(toolError(called)).toMatchObject({ status: 403, code: "forbidden_field" });
       expect(toolError(called).message).toContain(key);
     }
+    const priorityRest = await agent(desk, token, "PATCH", `/api/agent/v1/tasks/${taskId}`, { priority: "urgent", reason: "越权" });
+    expect(priorityRest.status).toBe(403);
+    expect(((await priorityRest.json()) as { error: { code: string } }).error.code).toBe("forbidden_field");
+    expect(desk.store.getTask(taskId)?.priority).toBe("none");
     expect(toolError(await mcp(desk, token, "tools/call", { name: "update_task", arguments: { taskId: otherId, title: "跨任务", reason: "不行" } })).code).toBe("forbidden");
     const cross = await agent(desk, token, "PATCH", `/api/agent/v1/tasks/${otherId}`, { title: "跨任务", reason: "不行", status: "done" });
     expect(cross.status).toBe(403);

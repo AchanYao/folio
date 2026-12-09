@@ -265,7 +265,7 @@ it.each([
   form.querySelector<HTMLInputElement>('input[name="title"]')!.value = title;
   form.querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = criteria;
   await click(button, form);
-  expect(desk.taskBody()).toEqual({ projectId: "pro_a", title, description: "", nextAction: "", acceptanceCriteria: criteria, templateId, worktreeEnabled: null, worktreeBase: null });
+  expect(desk.taskBody()).toEqual({ projectId: "pro_a", title, description: "", nextAction: "", acceptanceCriteria: criteria, templateId, priority: "none", worktreeEnabled: null, worktreeBase: null });
   expect(desk.writes()).toEqual(start ? ["/api/tasks", "/api/tasks/tsk_new/start"] : ["/api/tasks"]);
   expect(desk.tasks[0]).toMatchObject({ templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Owner", reviewerName: "Owner" });
   expect(location.pathname).toBe("/tasks/tsk_new");
@@ -437,6 +437,7 @@ it("submits advanced values after collapsing them again, and empty strings when 
   expect(desk.taskBody()).toEqual({
     projectId: "pro_a", title, description: "", templateId: null,
     nextAction: "Stamp the second page", acceptanceCriteria: "Both stamps are visible.",
+    priority: "none",
     worktreeEnabled: null, worktreeBase: null,
   });
   expect(desk.taskBody()).not.toHaveProperty("ownerName");
@@ -454,7 +455,7 @@ it("submits advanced values after collapsing them again, and empty strings when 
   await save("title", "Second card");
   expect(desk.writes().filter((url) => url === "/api/tasks")).toHaveLength(2);
   expect(JSON.parse(String(vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/tasks" && init?.method === "POST").at(-1)?.[1]?.body))).toEqual({
-    projectId: "pro_a", title: "Second card", description: "", templateId: null, nextAction: "", acceptanceCriteria: "", worktreeEnabled: null, worktreeBase: null,
+    projectId: "pro_a", title: "Second card", description: "", templateId: null, nextAction: "", acceptanceCriteria: "", priority: "none", worktreeEnabled: null, worktreeBase: null,
   });
 });
 

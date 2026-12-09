@@ -29,6 +29,7 @@ import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
 import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, taskWorktreeColumns } from "./project-fields.js";
+import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
 
@@ -243,6 +244,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       status,
       workflowState,
       q: empty(c.req.query("q")),
+      priority: parsePriorityFilter(c.req.query("priority")),
     });
     return c.json({ tasks: tasks.map((row) => presentListedTask(opts.store, row)) });
   });
@@ -266,6 +268,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
+      priority: priorityForCreate(body.priority),
       acceptance_checklist_revision: 0,
       template_id: null,
       archive_agent_on_stage_deliver: 0,
@@ -330,6 +333,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       assertWorktreePreferenceEditable(current, opts.store.taskHasStages(current.id), body);
       assertTaskNotClosed(current);
       if (body.status !== undefined) parseStatus(body.status, "patch");
+      const priority = priorityForPatch(body.priority);
       previousProject = current.project_id;
       if ((body.status === "done" || body.status === "awaiting_review") && opts.store.taskHasStages(current.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
@@ -345,6 +349,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       opts.store.updateTask(current.id, {
         ...templatePatch,
         ...taskWorktreeColumns(body),
+        ...(priority === undefined ? {} : { priority }),
         ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
         ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
         ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),

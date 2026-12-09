@@ -51,6 +51,7 @@ function task(overrides: Partial<TaskDto>): TaskDto {
     closedBy: null, closeReason: null, externalRef: null, externalUrl: "", externalSourceId: null,
     maxRejects: 3, rejectLimitPrompt: "", autoRejectCount: 0, autoRejectSourceStageId: null, worktreeEnabled: null, worktreeBase: null,
     ...overrides,
+    priority: overrides.priority ?? "none",
   };
 }
 

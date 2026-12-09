@@ -74,6 +74,7 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     stageCount: 3,
     linkCount: 2,
     ...partial,
+    priority: partial.priority ?? "none",
   };
 }
 
@@ -561,7 +562,7 @@ describe("board search and filters", () => {
     noNames(form);
     form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "Edited task title";
     await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(patches).toEqual([{ title: "Edited task title", projectId: currentTask.projectId, description: "", nextAction: currentTask.nextAction, acceptanceCriteria: "" }]);
+    expect(patches).toEqual([{ title: "Edited task title", projectId: currentTask.projectId, description: "", nextAction: currentTask.nextAction, acceptanceCriteria: "", priority: "none" }]);
   });
 
   it("preserves the open task, search text, and comment draft without fetching when opening GitHub", async () => {

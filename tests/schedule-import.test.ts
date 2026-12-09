@@ -51,6 +51,7 @@ describe("schedule run import", () => {
     expect(created.body.task.title).toBe(preview.draft.title);
     expect(created.body.task.status).toBe("backlog");
     expect(created.body.task.workflowState).toBe("idle");
+    expect(created.body.task.priority).toBe("none");
     expect(created.body.task.currentStageId).toBeNull();
     expect(created.body.task.templateId).toBeNull();
     expect(created.body.task.projectId).toBe(projectId);

@@ -1,4 +1,4 @@
-import type { DispatchState, InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/types";
+import type { DispatchState, InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskPriority, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/types";
 import { ApiError } from "@/lib/api";
 import { display, message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 
@@ -18,6 +18,13 @@ const workflow: Record<WorkflowState, MessageKey> = {
 
 const task: Record<TaskStatus, MessageKey> = {
   backlog: "backlog", in_progress: "inProgress", blocked: "blocked", awaiting_review: "awaitingAcceptance", done: "done", closed: "closed",
+};
+const priority: Record<TaskPriority, MessageKey> = {
+  urgent: "priorityUrgent",
+  high: "priorityHigh",
+  medium: "priorityMedium",
+  low: "priorityLow",
+  none: "priorityNone",
 };
 const hints: Record<TaskStatus, MessageKey> = {
   backlog: "backlogHint", in_progress: "inProgressHint", blocked: "blockedHint",
@@ -43,6 +50,7 @@ const inbox: Record<InboxItemDto["reason"], MessageKey> = {
 };
 
 export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);
+export const taskPriorityLabel = (value: TaskPriority, language: Language) => translate(language, priority[value]);
 export const taskStatusHint = (status: TaskStatus, language: Language) => translate(language, hints[status]);
 export const workflowLabel = (state: WorkflowState, language: Language) => translate(language, workflow[state]);
 export const stageKindLabel = (kind: StageKind, language: Language) => translate(language, stageKind[kind]);

@@ -13,7 +13,7 @@ const key = "folio.theme";
 const names = /^(Switch to (dark|light) mode|切换到(深色|明亮)模式)$/;
 const task: TaskDto = {
   id: "tsk_theme", projectId: "prj_theme", projectName: "Project", title: "Theme fixture", description: "",
-  acceptanceCriteria: "", nextAction: "", status: "backlog", ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
+  acceptanceCriteria: "", nextAction: "", status: "backlog", priority: "none", ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
   reviewerName: "", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
   completedAt: null, closedAt: null, closedBy: null, closeReason: null, templateId: null,
   archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,

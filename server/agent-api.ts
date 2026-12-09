@@ -108,6 +108,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
           projectId: queryOf(c.req.query("projectId")),
           status: queryOf(c.req.query("status")),
           q: queryOf(c.req.query("q")),
+          priority: queryOf(c.req.query("priority")),
         })
       : listVisibleTasks(opts.store, actor, {});
     return c.json({ tasks: tasks.map(presentTask) });

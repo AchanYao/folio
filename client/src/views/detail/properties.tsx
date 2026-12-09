@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   TASK_STATUSES,
+  TASK_PRIORITIES,
   type AssociationDto,
   type ConnectionDto,
   type DispatchDto,
@@ -16,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
-import { dispatchLabel, taskStatusLabel, errorText } from "@/lib/labels";
+import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel } from "@/lib/labels";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 
 export function PropertiesPanel({
@@ -78,6 +79,7 @@ export function PropertiesPanel({
       description: form.get("description"),
       nextAction: form.get("nextAction"),
       acceptanceCriteria: form.get("acceptanceCriteria"),
+      priority: form.get("priority"),
     };
     if (!locked && statusEdit && statusEdit !== task.status) body.status = statusEdit;
     if (unboundEditable && templateEdit !== null) body.templateId = templateEdit || null;
@@ -153,6 +155,11 @@ export function PropertiesPanel({
           />
         ) : null}
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
+        <Field label={t("taskPriority")}>
+          <select name="priority" aria-label={t("taskPriority")} defaultValue={task.priority ?? "none"}>
+            {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
+          </select>
+        </Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setTemplateEdit(null); setError(null); }}>{t("cancel")}</Button></div>
@@ -169,6 +176,7 @@ export function PropertiesPanel({
         <dl className="read-values">{[
           [t("project"), task.projectName],
           [t("status"), taskStatusLabel(task.status, language)],
+          [t("taskPriority"), taskPriorityLabel(task.priority ?? "none", language)],
           ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : []),
           [t("worktreeMode"), task.worktreeEnabled === true ? t("worktreeOn") : task.worktreeEnabled === false ? t("worktreeOff") : t("followProjectWorktree", worktreeProject?.worktreeEnabled === false ? t("worktreeOff") : t("worktreeOn"))],
           [t("worktreeBaseBranch"), task.worktreeBase || (worktreeProject?.worktreeBase ? t("followProjectBase", worktreeProject.worktreeBase) : t("followProjectPaseoDefault"))],
