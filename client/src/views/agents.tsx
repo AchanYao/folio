@@ -391,7 +391,7 @@ function ConnectionDetail({
           {live ? <ProjectList projects={catalogProjects(live)} /> : <p className="tiny">{t("hostProjectsSavedHidden")}</p>}
         </>
       ) : catalogError ? null : <p className="tiny">{t("hostCatalogNotFetched")}</p>}
-      <SessionBoard agents={connection.agents} />
+      <SessionBoard connection={connection} />
       <div className="danger-row">
         <p className="tiny">{t("hostDeleteHint")}</p>
         <Button type="button" variant="danger" disabled={busy} onClick={() => onRun(async () => {
@@ -460,8 +460,9 @@ function isActiveSession(agent: AgentViewDto): boolean {
   return agent.status !== "closed" && agent.execution !== "closed";
 }
 
-function SessionBoard({ agents }: { agents: AgentViewDto[] }) {
+function SessionBoard({ connection }: { connection: ConnectionDto }) {
   const t = useTranslator();
+  const agents = connection.agents;
   const activeCount = agents.filter(isActiveSession).length;
   const [scope, setScope] = useState<"active" | "all">(activeCount > 0 ? "active" : "all");
   const [expanded, setExpanded] = useState(false);
@@ -500,6 +501,7 @@ function SessionBoard({ agents }: { agents: AgentViewDto[] }) {
                 <span className="chip" data-kind={agent.snapshot === "live" ? "live" : "stale"}>{label}</span>
               </div>
               <div className="session-meta" title={meta}>{meta}</div>
+              {agent.activeStageBinding ? <p className="tiny">{t("linkedStageChip")} · {agent.activeStageBinding.taskTitle} · {agent.activeStageBinding.stageName}</p> : null}
             </article>
           );
         })}

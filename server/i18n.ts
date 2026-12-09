@@ -132,6 +132,8 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "阶段名": "Stage name",
   "阶段类型": "Stage kind",
   "阶段说明": "Stage description",
+  "阶段": "Stage",
+  "模板阶段": "Template stage",
   "项目": "Project",
   "项目名": "Project name",
   "验收人": "Reviewer",

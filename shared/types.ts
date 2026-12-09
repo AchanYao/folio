@@ -522,6 +522,7 @@ export type StageRunDto = {
   timeoutEscalatedAt: string | null;
   timeoutSnoozedUntil: string | null;
   timeoutEscalationCount: number;
+  externalSession?: boolean;
 };
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;
@@ -756,6 +757,13 @@ export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
   execution: string;
   label: string;
+  activeStageBinding?: {
+    taskId: string;
+    taskTitle: string;
+    stageId: string;
+    stageName: string;
+    runId: string;
+  } | null;
 };
 
 /** Redacted provider metadata from the last successful model fetch. */

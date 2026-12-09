@@ -315,6 +315,7 @@ export type StageRunRow = {
   timeout_escalated_at?: string | null;
   timeout_snoozed_until?: string | null;
   timeout_escalation_count?: number;
+  external_session?: number;
 };
 
 export type StageRejection = {
@@ -617,7 +618,8 @@ const STAGE_COLUMNS = {
         started_at TEXT NOT NULL,
         finished_at TEXT,
         updated_at TEXT NOT NULL,
-        auto_reject_parked INTEGER NOT NULL DEFAULT 0`,
+        auto_reject_parked INTEGER NOT NULL DEFAULT 0,
+        external_session INTEGER NOT NULL DEFAULT 0`,
 } as const;
 
 const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", string[]> = {
@@ -627,6 +629,7 @@ const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", st
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at)",
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)",
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)",
   ],
 };
 
@@ -1020,6 +1023,7 @@ export class DeskStore {
     this.rebuildLegacyStageChecks();
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_workspace ON stage_runs(connection_id, paseo_workspace_id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)");
     this.convergeOpenStageRuns();
   }
 
@@ -1266,6 +1270,7 @@ export class DeskStore {
     this.ensureColumn("stage_runs", "timeout_escalated_at", "timeout_escalated_at TEXT");
     this.ensureColumn("stage_runs", "timeout_snoozed_until", "timeout_snoozed_until TEXT");
     this.ensureColumn("stage_runs", "timeout_escalation_count", "timeout_escalation_count INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("stage_runs", "external_session", "external_session INTEGER NOT NULL DEFAULT 0");
     for (const table of ["workflow_stages", "task_stages"]) {
       this.ensureColumn(table, "timeout_seconds", "timeout_seconds INTEGER");
       this.ensureColumn(table, "timeout_escalation", "timeout_escalation TEXT");
@@ -2592,6 +2597,57 @@ export class DeskStore {
 
   getStageRun(id: string): StageRunRow | null {
     return (this.db.prepare("SELECT * FROM stage_runs WHERE id = ?").get(id) as StageRunRow | undefined) ?? null;
+  }
+
+  markExternalSession(id: string): void {
+    this.db.prepare("UPDATE stage_runs SET external_session = 1 WHERE id = ?").run(id);
+  }
+
+  openStageBindings(connectionId: string, endpointGeneration: number): Array<{
+    agentId: string;
+    taskId: string;
+    taskTitle: string;
+    stageId: string;
+    stageName: string;
+    runId: string;
+  }> {
+    const rows = this.db.prepare(`SELECT r.id AS run_id, r.paseo_agent_id, r.reuse_dispatch_json, r.task_id,
+        t.title AS task_title, r.task_stage_id, s.name AS stage_name
+      FROM stage_runs r
+      JOIN tasks t ON t.id = r.task_id
+      JOIN task_stages s ON s.id = r.task_stage_id
+      WHERE r.connection_id = ? AND COALESCE(r.paseo_endpoint_generation, 0) = ?
+        AND r.status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')`).all(connectionId, endpointGeneration) as Array<{
+      run_id: string;
+      paseo_agent_id: string | null;
+      reuse_dispatch_json: string | null;
+      task_id: string;
+      task_title: string;
+      task_stage_id: string;
+      stage_name: string;
+    }>;
+    const bindings = [];
+    for (const row of rows) {
+      let agentId = row.paseo_agent_id;
+      if (!agentId && row.reuse_dispatch_json) {
+        try {
+          const parsed = JSON.parse(row.reuse_dispatch_json) as { agentId?: unknown };
+          agentId = typeof parsed.agentId === "string" ? parsed.agentId : null;
+        } catch {
+          agentId = null;
+        }
+      }
+      if (!agentId) continue;
+      bindings.push({
+        agentId,
+        taskId: row.task_id,
+        taskTitle: row.task_title,
+        stageId: row.task_stage_id,
+        stageName: row.stage_name,
+        runId: row.run_id,
+      });
+    }
+    return bindings;
   }
 
   insertStageRun(row: Omit<StageRunRow, "workspace_created_by_folio" | "workspace_creation_nonce" | "workspace_creation_cwd" | "create_retry_count">): void {

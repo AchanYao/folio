@@ -96,7 +96,8 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
   }));
   const attachmentsTotal = store.countAttachments(task.id);
-  const inject = !run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0;
+  const external = run?.external_session === 1;
+  const inject = !external && (!run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject;
   const deliveryGuidance = inject
     ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."

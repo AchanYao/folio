@@ -265,6 +265,7 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     timeoutEscalatedAt: row.timeout_escalated_at ?? null,
     timeoutSnoozedUntil: row.timeout_snoozed_until ?? null,
     timeoutEscalationCount: row.timeout_escalation_count ?? 0,
+    ...(row.external_session === 1 ? { externalSession: true } : {}),
   };
 }
 

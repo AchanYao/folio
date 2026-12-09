@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { decideModelSwitch, defaultFaultRules, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
+import { selectPendingStage } from "@shared/pending-stage.js";
 import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
 import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "@shared/types.js";
@@ -24,6 +25,7 @@ import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } f
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "./attach-session.js";
 import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
 
@@ -157,6 +159,7 @@ type ReuseBaseline = {
 };
 
 const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
+export { reuseMessageId };
 
 type StageMaterial = {
   kind: "human" | "agent" | "delay" | "queued";
@@ -463,6 +466,27 @@ export class WorkflowEngine {
       return stage ? this.prepareStageInTx(taskId, stage.id, actor) : null;
     });
     await this.settleStageEntry(taskId, prepared, options?.deferRemote);
+  }
+
+  async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {
+    if (actor.kind !== "human") {
+      throw new HttpError(403, "forbidden", "只有登录的人可以把游离会话关联到阶段。", undefined,
+        "Only a signed-in person can link an unmanaged session to a stage.");
+    }
+    const keys = [`attach-agent:${input.connectionId}:${input.agentId}`, `attach-task:${taskId}`].sort();
+    const run = (index: number): Promise<AttachSessionResult> => index >= keys.length
+      ? performAttachExternalSession(this.attachContext(), taskId, actor, input)
+      : this.exclusive(keys[index]!, () => run(index + 1));
+    return run(0);
+  }
+
+  private attachContext(): AttachContext {
+    return {
+      store: this.store,
+      ready: (connectionId) => this.observations.ready(connectionId),
+      inspect: (connectionId, agentId) => this.observations.inspect(connectionId, agentId),
+      stamp: () => this.stamp(),
+    };
   }
 
   async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; responseFinished?: Promise<boolean> }): Promise<void> {
@@ -1214,11 +1238,7 @@ export class WorkflowEngine {
   }
 
   private pendingStage(task: TaskRow): TaskStageRow | null {
-    if (task.current_stage_id) {
-      const pointed = this.store.getActiveTaskStage(task.current_stage_id);
-      if (pointed && pointed.task_id === task.id && pointed.status === "pending") return pointed;
-    }
-    return this.store.listTaskStages(task.id).find((item) => item.status !== "delivered" && item.status !== "skipped") ?? null;
+    return selectPendingStage(task.current_stage_id, this.store.listTaskStages(task.id));
   }
 
   private async wake(taskId: string): Promise<void> {

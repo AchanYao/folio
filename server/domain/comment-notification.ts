@@ -79,8 +79,8 @@ async function deliverCommentGroup(
   if (agent.pendingPermissions.length > 0) return skipped("permissions");
   if (agent.status === "closed" && agent.resumable === false) return skipped("agent_closed");
   if (agent.status === "unknown") return skipped("agent_unknown");
-  const taskLabel = agent.labels?.["folio.task_id"];
-  if (agent.id !== run.paseo_agent_id || (taskLabel !== undefined && taskLabel !== task.id)) return skipped("agent_mismatch");
+  const taskLabel = agent.labels?.["folio.task_id"]?.trim();
+  if (agent.id !== run.paseo_agent_id || (taskLabel && taskLabel !== task.id)) return skipped("agent_mismatch");
 
   // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
   const currentTask = store.getTask(task.id);

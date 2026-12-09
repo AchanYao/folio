@@ -25,10 +25,14 @@ export function Pipeline({
   currentLabel,
   migrationAction,
   readOnly = false,
+  onAttachStage,
+  attachStageId = null,
 }: {
   currentLabel?: string;
   migrationAction?: ReactNode;
   readOnly?: boolean;
+  onAttachStage?: (stage: TaskStageDto) => void;
+  attachStageId?: string | null;
   stages: TaskStageDto[];
   archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
@@ -93,6 +97,9 @@ export function Pipeline({
             {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
           </div>
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
+          {onAttachStage && attachStageId === open.id ? (
+            <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
+          ) : null}
         </article>
       </div>
       {archivedStages.length > 0 && (

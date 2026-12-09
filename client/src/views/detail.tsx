@@ -4,6 +4,7 @@ import { ResourceError, notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
+import { selectPendingStage } from "@shared/pending-stage";
 import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -23,6 +24,7 @@ import { PropertiesPanel } from "./detail/properties";
 import { detailStatus } from "./detail/status";
 import { ShareLinks } from "./detail/share-links";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
+import { AttachSessionDialog } from "./detail/attach-session";
 
 type DetailPayload = {
   task: TaskDto;
@@ -163,6 +165,7 @@ export function TaskDetail({
   const backRef = useRef<HTMLButtonElement | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [closeDraft, setCloseDraft] = useState<{ task: TaskDto; preview?: ClosePreview } | null>(null);
+  const [attachTarget, setAttachTarget] = useState<TaskStageDto | { templateId: string; worktreeEnabled: boolean | null; worktreeBase: string | null } | null>(null);
   const focusedOnce = useRef(false);
   const outageDescription = useId();
   const diagnosticLabel = useId();
@@ -340,6 +343,11 @@ export function TaskDetail({
   const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
   const stages = data.stages;
   const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
+  const openRuns = data.runs.filter((item) => OPEN_RUN[item.status]);
+  const slotOnly = task.workflowState === "waiting_slot" && openRuns.length === 1
+    && openRuns[0]?.status === "starting" && !openRuns[0].paseoAgentId && !openRuns[0].spawnNonce && !openRuns[0].unreconciled;
+  const unmetBlock = data.links.some((link) => link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false);
+  const canAttach = canClose && !unmetBlock && task.workflowState !== "waiting_dependencies" && (openRuns.length === 0 || Boolean(slotOnly));
   const projectDefaultTemplateId = projects.find((item) => item.id === task.projectId)?.defaultTemplateId ?? null;
   const project = projects.find((item) => item.id === task.projectId);
   const current = stages.find((stage) => stage.id === task.currentStageId) ?? null;
@@ -512,6 +520,7 @@ export function TaskDetail({
                 onTarget={setTargetStageId}
                 onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
                 onAct={act}
+                onIdleAttach={canAttach && unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
               />
             </fieldset>}
             {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
@@ -546,6 +555,16 @@ export function TaskDetail({
       {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
         onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
         onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
+      {attachTarget ? <AttachSessionDialog open connections={connections} onOpenChange={(next) => { if (!next) setAttachTarget(null); }}
+        preset={"templateId" in attachTarget
+          ? { mode: "idle", task, templates, projectDefaultTemplateId, selectedTemplateId: attachTarget.templateId, worktree: { worktreeEnabled: attachTarget.worktreeEnabled, worktreeBase: attachTarget.worktreeBase } }
+          : { mode: "stage", task, stage: attachTarget, stages }}
+        onDone={() => {
+          notify(message("attachDone"));
+          setAttachTarget(null);
+          void refreshDetail(false);
+          onChanged();
+        }} /> : null}
       {task.externalRef || task.externalUrl ? (
         <section className="panel flat">
           <h3>{t("externalSource")}</h3>
@@ -580,6 +599,8 @@ export function TaskDetail({
           await api.request(`/api/tasks/${task.id}/stages/${stageId}`, { method: "PATCH", body: JSON.stringify(body) });
           onChanged();
         }}
+        onAttachStage={canAttach ? setAttachTarget : undefined}
+        attachStageId={linkableAgentStage(task, stages)?.id ?? null}
         currentLabel={action.label}
       />
       <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
@@ -641,6 +662,7 @@ function WorkflowBar({
   onTarget,
   onReason,
   onAct,
+  onIdleAttach,
 }: {
   task: TaskDto;
   stageCount: number;
@@ -670,6 +692,7 @@ function WorkflowBar({
   onTarget: (value: string) => void;
   onReason: (value: string) => void;
   onAct: (path: string, body?: unknown, handoffTarget?: string) => Promise<void>;
+  onIdleAttach?: (templateId: string, worktree: { worktreeEnabled: boolean | null; worktreeBase: string | null }) => void;
 }) {
   const t = useTranslator();
   const [interventionOpen, setInterventionOpen] = useState(false);
@@ -732,6 +755,7 @@ function WorkflowBar({
           <div className="detail-actions">
             <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
               onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId, ...worktreeBody })}>{t("startWorkflow")}</Button>
+            {onIdleAttach && firstTemplateStage(templates, selectedTemplateId)?.kind === "agent" ? <Button type="button" variant="outline" disabled={!templatesReady || !templateIds.has(selectedTemplateId)} onClick={() => onIdleAttach(selectedTemplateId, worktreeBody)}>{t("linkFreeSessionToStage")}</Button> : null}
           </div>
           {worktreeFields}
         </div>
@@ -862,4 +886,14 @@ function WorkflowBar({
       ) : null}
     </section>
   );
+}
+
+function linkableAgentStage(task: TaskDto, stages: TaskStageDto[]): TaskStageDto | null {
+  if (task.workflowState !== "idle" && task.workflowState !== "waiting_slot" && task.workflowState !== "failed") return null;
+  const target = selectPendingStage(task.currentStageId, stages);
+  return target?.kind === "agent" ? target : null;
+}
+
+function firstTemplateStage(templates: WorkflowTemplateDto[], templateId: string) {
+  return templates.find((template) => template.id === templateId)?.stages.slice().sort((left, right) => left.position - right.position)[0];
 }

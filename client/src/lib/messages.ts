@@ -1018,6 +1018,15 @@ const messages = {
   modelSwitchSourceStage: ["阶段候选", "Stage candidate"],
   modelSwitchSourceMapping: ["来源映射", "Source mapping"],
   modelSwitchSourceGlobal: ["全局兜底", "Global fallback"],
+  linkFreeSession: ["关联游离会话", "Link unmanaged session"],
+  linkFreeSessionToStage: ["关联游离会话到阶段", "Link an unmanaged session to a stage"],
+  linkedStageChip: ["已关联任务阶段", "Linked to a stage"],
+  attachSendPromptHint: ["只绑定观察，不发消息", "Only links and observes the session without sending a message"],
+  attachPickStage: ["阶段", "Stage"],
+  attachPickSession: ["游离会话", "Unmanaged session"],
+  attachNoEligibleSession: ["没有可关联的在线游离会话。", "No eligible online unmanaged session."],
+  attachDone: ["已将游离会话关联到阶段", "Linked the unmanaged session to the stage"],
+  attachConfirm: ["确认关联", "Link session"],
 } satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string, countIndex?: number]>;
 
 export type MessageKey = keyof typeof messages;

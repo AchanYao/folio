@@ -3,6 +3,7 @@ import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
+import type { AgentViewDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import { isUnreconciledRun, type DeskStore, type TaskRow, type TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
@@ -29,7 +30,7 @@ import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
-import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, taskWorktreeColumns } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
@@ -507,6 +508,33 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     return c.json({ dispatch: presentDispatch(opts.store.getDispatch(row.id) ?? row) });
   });
 
+  app.post("/api/tasks/:id/attach-session", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const body = await readBody(c);
+    const sendPrompt = booleanOrUndefined(body.sendPrompt, "sendPrompt") ?? false;
+    if (sendPrompt) {
+      throw new HttpError(400, "send_prompt_unsupported", "关联游离会话只绑定观察，不能发送阶段提示词。", undefined,
+        "Linking an unmanaged session only observes it and cannot send the stage prompt.");
+    }
+    const templateId = optionalTemplateId(body.templateId);
+    const stageId = optionalId(body.stageId, "阶段");
+    const templateStageId = optionalId(body.templateStageId, "模板阶段");
+    if (stageId && templateStageId) {
+      throw new HttpError(400, "bad_field", "阶段和模板阶段不能同时填写。", undefined, "Provide either a stage or a template stage, not both.");
+    }
+    const worktree = startWorktreeFromBody(body);
+    const result = await opts.engine.attachExternalSession(c.req.param("id"), { kind: "human", name: actor.name }, {
+      connectionId: text(body.connectionId, "连接", 1, 80),
+      agentId: text(body.agentId, "会话", 1, 200),
+      ...(stageId ? { stageId } : {}),
+      ...(templateId !== undefined ? { templateId } : {}),
+      ...(templateStageId ? { templateStageId } : {}),
+      sendPrompt,
+      worktree,
+    });
+    return c.json(result, 201);
+  });
+
   app.get("/api/tokens", (c) => {
     requireHuman(c, opts.store);
     return c.json({ tokens: opts.store.listTokens().map(presentToken) });
@@ -550,6 +578,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     // hit the host until someone explicitly fetches. Liveness stays on the view.
     const connections = opts.bridge.view().map((connection) => ({
       ...connection,
+      agents: withStageBindings(opts.store, connection.id, connection.agents),
       modelCatalog: opts.store.getModelCatalog(connection.id),
     }));
     const request = c.get("requestLanguage");
@@ -835,7 +864,25 @@ function presentListedTask(store: DeskStore, row: TaskRow) {
 }
 
 function presentConnection(opts: Pick<DeskAppOptions, "bridge" | "store">, id: string) {
-  return { ...opts.bridge.viewOne(id), modelCatalog: opts.store.getModelCatalog(id) };
+  const connection = opts.bridge.viewOne(id);
+  return {
+    ...connection,
+    agents: withStageBindings(opts.store, id, connection.agents),
+    modelCatalog: opts.store.getModelCatalog(id),
+  };
+}
+
+function withStageBindings(store: DeskStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
+  const generation = store.getConnection(connectionId)?.endpoint_generation;
+  const bindings = generation === undefined ? [] : store.openStageBindings(connectionId, generation);
+  const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
+    taskId: binding.taskId,
+    taskTitle: binding.taskTitle,
+    stageId: binding.stageId,
+    stageName: binding.stageName,
+    runId: binding.runId,
+  }]));
+  return agents.map((agent) => ({ ...agent, activeStageBinding: byAgent.get(agent.id) ?? null }));
 }
 
 function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {
@@ -1013,6 +1060,17 @@ function text(value: unknown, label: string, min: number, max: number): string {
   if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
   if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
   return trimmed;
+}
+
+function optionalId(value: unknown, label: string): string | undefined {
+  if (value == null) return undefined;
+  return text(value, label, 1, 80);
+}
+
+function optionalTemplateId(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return text(value, "模板", 1, 80);
 }
 
 function errorCode(error: unknown): string | undefined {
