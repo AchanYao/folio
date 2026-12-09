@@ -426,6 +426,10 @@ const STAGE_ITEM: JsonField = {
   },
 };
 
+const TASK_CARD_FIELD = "面向人类阅读，用简洁人话写清背景、目标、边界与可见验收结果；代码路径、行号、内部 ID、原始日志和测试夹具细节写入 add_comment。";
+const TASK_CARD_TOOL = "任务说明与验收标准面向人类阅读，用简洁人话写清背景、目标、边界与可见验收结果；代码定位、日志证据、技术方案与实现细节写入 add_comment。";
+const COMMENT_DETAIL = "用于记录代码定位、日志证据、技术方案与实现细节。";
+
 const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
   get_task_context: schema("读取任务上下文。省略 mode 返回不超过 48 KiB 的默认视图，含省略与续读信息。mode=stage 精简首读，含阶段指示和本轮交接；mode=full 返回未收缩视图，历史仍为最近 20 条、每段最多 200 UTF-16 单元的预览。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
@@ -450,7 +454,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "当前任务 id"), linkedTaskId: field("string", "关联任务 id"),
     mode: { type: "string", enum: ["full"], description: "full 未收缩的一跳视图" },
   }, ["linkedTaskId"]),
-  add_comment: schema("给任务追加评论。", { taskId: field("string", "任务 id"), body: field("string", "评论正文") }, ["body"]),
+  add_comment: schema(`给任务追加评论。${COMMENT_DETAIL}`, { taskId: field("string", "任务 id"), body: field("string", `评论正文。${COMMENT_DETAIL}`) }, ["body"]),
   add_artifact: schema("给任务加一条外链产物。", { taskId: field("string", "任务 id"), label: field("string", "名称"), href: field("string", "http(s) 链接或本机路径") }, ["label", "href"]),
   add_evidence: schema("追加结构化验收证据。阶段令牌自动绑定自己的运行；此工具不会勾选验收项。", {
     taskId: field("string", "任务 id，阶段令牌可省略"),
@@ -511,30 +515,30 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     q: field("string", "搜索"),
     priority: field("string", "任务优先级筛选：urgent、high、medium、low 或 none。省略或空字符串表示全部"),
   }),
-  create_task: schema("创建任务。仅 admin。流程快照在启动时绑定。", {
+  create_task: schema(`创建任务。仅 admin。流程快照在启动时绑定。${TASK_CARD_TOOL}`, {
     projectId: field("string", "项目"),
     title: field("string", "标题"),
-    description: field("string", "说明，0 到 20000 字"),
+    description: field("string", `说明，0 到 20000 字。${TASK_CARD_FIELD}`),
     ownerName: field("string", "负责人"),
     templateId: field(["string", "null"], "拟用模板 id。省略或留空时，启动时跟随项目默认"),
-    acceptanceCriteria: field("string", "验收标准，0 到 4000 字"),
+    acceptanceCriteria: field("string", `验收标准，0 到 4000 字。${TASK_CARD_FIELD}`),
     nextAction: field("string", "下一步，0 到 500 字"),
     autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
     worktreeEnabled: field(["boolean", "null"], "任务 worktree 开关。省略或 null 跟随项目；true 强制启用；false 强制不启用。启动后锁定"),
     worktreeBase: field(["string", "null"], "任务 worktree 基线。省略或 null 跟随项目当前基线；1 到 200 字符原样保存，不校验 ref"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none。省略为 none"),
   }, ["projectId", "title"]),
-  update_task: schema("更新任务。仅 admin。", {
+  update_task: schema(`更新任务。仅 admin。${TASK_CARD_TOOL}`, {
     taskId: field("string", "任务 id"),
     templateId: field(["string", "null"], "仅未绑定的待启动任务可修改。留空时，启动时跟随项目默认"),
     title: field("string", "标题"),
-    description: field("string", "说明"),
+    description: field("string", `说明，0 到 20000 字。${TASK_CARD_FIELD}`),
     projectId: field("string", "所属项目"),
     status: field("string", "状态"),
     ownerName: field("string", "负责人"),
     reviewerName: field("string", "验收人"),
     nextAction: field("string", "下一步"),
-    acceptanceCriteria: field("string", "验收标准"),
+    acceptanceCriteria: field("string", `验收标准，0 到 4000 字。${TASK_CARD_FIELD}`),
     worktreeEnabled: field(["boolean", "null"], "仅未绑定且未启动的任务可改。null 跟随项目"),
     worktreeBase: field(["string", "null"], "仅未绑定且未启动的任务可改。空字符串或 null 跟随项目当前基线"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none"),
@@ -659,14 +663,14 @@ function toolSchema(name: string, requireTaskId = false, variant: "default" | "r
   if (variant === "run-edit") {
     return {
       name,
-      description: "仅可更新当前任务的需求正文（title、description、acceptanceCriteria）。必须提供 reason，且至少修改其中一个字段。不可改状态或流转字段。taskId 可省略，传入必须等于本任务。",
+      description: `仅可更新当前任务的需求正文（title、description、acceptanceCriteria）。必须提供 reason，且至少修改其中一个字段。不可改状态或流转字段。taskId 可省略，传入必须等于本任务。${TASK_CARD_TOOL}`,
       inputSchema: {
         type: "object" as const,
         properties: {
           taskId: { type: "string" as const, description: "任务 id，可省略，传入则必须是本任务" },
           title: { type: "string" as const, description: "标题，1 到 160 字" },
-          description: { type: "string" as const, description: "说明，0 到 20000 字" },
-          acceptanceCriteria: { type: "string" as const, description: "验收标准，0 到 4000 字" },
+          description: { type: "string" as const, description: `说明，0 到 20000 字。${TASK_CARD_FIELD}` },
+          acceptanceCriteria: { type: "string" as const, description: `验收标准，0 到 4000 字。${TASK_CARD_FIELD}` },
           reason: { type: "string" as const, description: "变更原因，1 到 2000 字" },
         },
         required: ["reason"],
