@@ -1573,7 +1573,7 @@ describe("Paseo workflow transport recovery", () => {
       task: ["in_progress", "running"],
       run: ["starting", null],
       blocker: null,
-      slots: 1,
+      slots: 0,
       tokens: 1,
       originalRevoked: null,
       creates: 1,

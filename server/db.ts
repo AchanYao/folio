@@ -2944,17 +2944,23 @@ export class DeskStore {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM tasks t
+         LEFT JOIN stage_runs r ON r.id = t.current_run_id
          WHERE t.project_id = ?
            AND (
              t.workflow_state = 'running'
              OR (
                t.workflow_state = 'blocked'
-               AND EXISTS (
-                 SELECT 1 FROM stage_runs r
-                 WHERE r.id = t.current_run_id
-                   AND r.status IN ('starting', 'running')
-               )
+               AND r.id IS NOT NULL
+               AND r.status IN ('starting', 'running')
              )
+           )
+           AND NOT (
+             r.id IS NOT NULL
+             AND r.status = 'starting'
+             AND r.paseo_agent_id IS NULL
+             AND r.unreconciled_nonce IS NOT NULL
+             AND r.spawn_nonce IS NOT NULL
+             AND r.unreconciled_nonce = r.spawn_nonce
            )${exceptTaskId ? " AND t.id <> ?" : ""}`,
       )
       .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };

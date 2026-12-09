@@ -2087,6 +2087,7 @@ export class WorkflowEngine {
         ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now }) }),
         paseo_agent_id: agentId,
         paseo_agent_title: title,
+        unreconciled_nonce: null,
         ...binding,
         provider: switchPlan?.targetProvider ?? current.provider,
         agent_token_id: switchPlan?.newTokenId ?? tokens[0]?.id ?? null,
@@ -2181,11 +2182,18 @@ export class WorkflowEngine {
 
   private noteUnreconciledSpawn(run: StageRunRow, body = UNRECONCILED_SPAWN_BODY): void {
     const current = this.store.getStageRun(run.id) ?? run;
-    if (current.status === "starting" && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
+    let releasedSlot = false;
+    if (current.status === "starting" && !current.paseo_agent_id && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
       this.store.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: this.stamp() });
+      releasedSlot = true;
     }
-    if (this.store.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) return;
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
+    if (!this.store.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
+      this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
+    }
+    if (releasedSlot) {
+      const task = this.store.getTask(current.task_id);
+      if (task) void this.drainWaitingSlots(task.project_id);
+    }
   }
 
   // A directory miss is not proof the create never landed. Retry only after the
@@ -4200,10 +4208,11 @@ export class WorkflowEngine {
   }
 
   private occupiesSlot(task: TaskRow): boolean {
+    const current = task.current_run_id ? this.store.getStageRun(task.current_run_id) : null;
+    if (current && isUnreconciledRun(current) && !current.paseo_agent_id) return false;
     if (task.workflow_state === "running") return true;
-    if (task.workflow_state === "blocked" && task.current_run_id) {
-      const blocked = this.store.getStageRun(task.current_run_id);
-      if (blocked?.status === "running" || blocked?.status === "starting") return true;
+    if (task.workflow_state === "blocked" && current) {
+      return current.status === "running" || current.status === "starting";
     }
     return false;
   }
