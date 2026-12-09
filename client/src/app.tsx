@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
-import { TaskWorktreeFields, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
@@ -888,11 +887,11 @@ function CreateDialog({
   const [defaultCwd, setDefaultCwd] = useState("");
   const [worktreeBase, setWorktreeBase] = useState("");
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
-  const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>("follow");
   const [taskWorktreeBase, setTaskWorktreeBase] = useState("");
   const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const opened = useRef<string | null>(null);
+  const creating = useRef(false);
 
   useEffect(() => {
     if (kind !== "project") return;
@@ -923,7 +922,7 @@ function CreateDialog({
 
   useEffect(() => {
     if (kind !== "task") {
-      opened.current = null;
+      if (!creating.current) opened.current = null;
       return;
     }
     if (opened.current === "task") return;
@@ -940,7 +939,6 @@ function CreateDialog({
 
   useEffect(() => {
     if (kind !== "task") return;
-    setWorktreeMode("follow");
     setTaskWorktreeBase("");
   }, [kind, projectChoice]);
 
@@ -949,10 +947,15 @@ function CreateDialog({
   const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
   const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
   const willStartNow = startNow && canStartNow;
+  const projectWorktree = chosen?.worktreeEnabled !== false;
+  const taskTemplateId = templateId || chosen?.defaultTemplateId || "";
+  const taskTemplate = templateList.find((item) => item.id === taskTemplateId);
+  const noStartStage = projectWorktree && Boolean(taskTemplate && taskTemplate.stages.length > 0 && taskTemplate.stages.every((stage) => !stage.isolateWorkspace));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || creating.current) return;
+    creating.current = true;
     const form = new FormData(event.currentTarget);
     setError(null);
     setSubmitting(true);
@@ -976,7 +979,10 @@ function CreateDialog({
         onCreated({ project });
         return;
       }
-      const worktree = taskWorktreePayload(worktreeMode, taskWorktreeBase);
+      const worktree = {
+        worktreeEnabled: null,
+        worktreeBase: chosen?.worktreeEnabled === false || taskWorktreeBase === "" ? null : taskWorktreeBase,
+      };
       const startBody = JSON.stringify({ ...(templateId ? { templateId } : {}), ...worktree });
       if (createdTask) {
         const path = `/api/tasks/${createdTask.id}`;
@@ -1016,12 +1022,13 @@ function CreateDialog({
     } catch (err) {
       setError(errorText(err));
     } finally {
+      creating.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />
@@ -1066,7 +1073,8 @@ function CreateDialog({
         ) : (
           <>
             <Field label={t("project")}>
-              <select aria-label={t("project")} value={projectChoice} disabled={Boolean(createdTask)} onChange={(event) => {
+              <select aria-label={t("project")} value={projectChoice} disabled={submitting || Boolean(createdTask)} onChange={(event) => {
+                if (creating.current || createdTask) return;
                 const next = event.target.value;
                 setProjectChoice(next);
                 setTemplateId("");
@@ -1082,15 +1090,6 @@ function CreateDialog({
                 {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
               </select>
             </Field>
-            <TaskWorktreeFields
-              project={chosen}
-              templates={templateList}
-              templateId={templateId}
-              mode={worktreeMode}
-              base={taskWorktreeBase}
-              onMode={setWorktreeMode}
-              onBase={setTaskWorktreeBase}
-            />
             <label className="tiny"><input type="checkbox" checked={willStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
@@ -1104,6 +1103,19 @@ function CreateDialog({
               </select>
             </Field>
             <Field label={t("description")}><textarea name="description" /></Field>
+            {projectWorktree ? (
+              <>
+                <WorktreeBaseField
+                  connectionId={chosen?.defaultConnectionId ?? ""}
+                  cwd={chosen?.defaultCwd ?? ""}
+                  value={taskWorktreeBase}
+                  emptyLabel={chosen?.worktreeBase ? t("followProjectBase", chosen.worktreeBase) : t("followProjectPaseoDefault")}
+                  onChange={setTaskWorktreeBase}
+                />
+                {!chosen?.defaultConnectionId || !(chosen.defaultCwd ?? "").trim() ? <p className="note">{t("worktreeBaseNeedsProjectDir")}</p> : null}
+                {noStartStage ? <p className="tiny" role="status">{t("worktreeNoStartStage")}</p> : null}
+              </>
+            ) : null}
             <details className="stage-advanced">
               <summary>{t("advancedSettings")}</summary>
               <Field label={t("nextStep")}><input name="nextAction" /></Field>

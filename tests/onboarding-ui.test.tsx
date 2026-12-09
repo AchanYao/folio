@@ -395,6 +395,28 @@ it.each([
   const advanced = advancedControl(form)!;
   expect(advanced.textContent?.trim()).toBe(summary);
   expect(disclosureOpen(advanced)).toBe(false);
+  const baseLabel = language === "en" ? "Worktree base branch" : "worktree 基线分支";
+  const modeLabel = language === "en" ? "Worktree" : "worktree";
+  const projectLabel = language === "en" ? "Project" : "项目";
+  const templateLabel = language === "en" ? "Workflow template" : "流程模板";
+  expect(form.querySelector(`select[aria-label="${modeLabel}"]`)).toBeNull();
+  const projectSelect = form.querySelector(`select[aria-label="${projectLabel}"]`)!;
+  const templateSelect = form.querySelector(`select[aria-label="${templateLabel}"]`)!;
+  const startBox = form.querySelector('input[type="checkbox"]')!;
+  const titleInput = form.querySelector('input[name="title"]')!;
+  const description = form.querySelector('textarea[name="description"]')!;
+  const base = form.querySelector(`select[aria-label="${baseLabel}"]`)!;
+  expect(base.closest("details")).toBeNull();
+  for (const [earlier, later] of [
+    [projectSelect, templateSelect],
+    [templateSelect, startBox],
+    [startBox, titleInput],
+    [titleInput, description],
+    [description, base],
+    [base, advanced],
+  ] as const) {
+    expect(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
   expect(["SUMMARY", "BUTTON"]).toContain(advanced.tagName);
   for (const name of ["nextAction", "acceptanceCriteria"]) {
     const field = form.querySelector<HTMLElement>(`[name="${name}"]`)!;

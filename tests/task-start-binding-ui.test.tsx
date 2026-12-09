@@ -6,7 +6,7 @@ import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { TaskDetail } from "../client/src/views/detail.js";
-import { TASK_STATUSES, type ProjectDto, type TaskDto, type WorkflowTemplateDto } from "../shared/types.js";
+import { TASK_STATUSES, type ProjectDto, type TaskDto, type TaskStageDto, type WorkflowStageDto, type WorkflowTemplateDto } from "../shared/types.js";
 
 let root: Root | null = null;
 
@@ -41,6 +41,28 @@ function template(id: string, name: string): WorkflowTemplateDto {
   };
 }
 
+function workflowStage(templateId: string, isolateWorkspace: boolean): WorkflowStageDto {
+  return {
+    id: "wst_1", templateId, position: 0, name: "写", kind: "agent", promptTemplate: "",
+    connectionId: null, cwd: null, provider: null, modeId: null, thinkingOptionId: null,
+    modelCandidates: [], isolateWorkspace, autoAdvance: true, delaySeconds: null,
+    timeoutSeconds: null, timeoutEscalation: null, waitUntil: null, waitUntilTime: null,
+    waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
+    createdAt, updatedAt: createdAt,
+  };
+}
+
+function boundStage(): TaskStageDto {
+  return {
+    id: "stg_1", taskId: "tsk_1", sourceStageId: null, position: 0, name: "开发",
+    kind: "agent", promptTemplate: "", connectionId: null, cwd: null, provider: null,
+    modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: true,
+    autoAdvance: false, delaySeconds: null, timeoutSeconds: null, timeoutEscalation: null,
+    waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
+    allowAgentEditTask: false, status: "pending", createdAt, updatedAt: createdAt,
+  };
+}
+
 function task(overrides: Partial<TaskDto>): TaskDto {
   return {
     id: "tsk_1", projectId: "pro_a", projectName: "Project A", title: "待启动任务", description: "",
@@ -55,18 +77,18 @@ function task(overrides: Partial<TaskDto>): TaskDto {
   };
 }
 
-function payload(task: TaskDto) {
+function payload(task: TaskDto, stages: TaskStageDto[] = []) {
   return {
     task, acceptanceAction: null, artifacts: [], activity: [], associations: [], dispatches: [],
-    stages: [], archivedStages: [], runs: [], comments: [], attachments: [], links: [],
+    stages, archivedStages: [], runs: [], comments: [], attachments: [], links: [],
     currentWorkspace: null,
   };
 }
 
-function mountDetail(current: TaskDto, calls: Array<{ method: string; path: string; body: unknown }> = []) {
+function mountDetail(current: TaskDto, calls: Array<{ method: string; path: string; body: unknown }> = [], stages: TaskStageDto[] = []) {
   api.request = (async (path: string, init?: RequestInit) => {
     calls.push({ method: init?.method ?? "GET", path, body: init?.body ? JSON.parse(init.body as string) : null });
-    if (path === "/api/tasks/tsk_1") return payload(current);
+    if (path === "/api/tasks/tsk_1") return payload(current, stages);
     return {};
   }) as typeof api.request;
   const host = document.createElement("div");
@@ -97,6 +119,12 @@ async function until(assertion: () => void) {
 
 function button(label: string): HTMLButtonElement | undefined {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === label);
+}
+
+function follows(earlier: Element | null | undefined, later: Element | null | undefined) {
+  expect(earlier).toBeTruthy();
+  expect(later).toBeTruthy();
+  expect(earlier!.compareDocumentPosition(later!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }
 
 async function click(find: () => HTMLElement | null | undefined) {
@@ -189,6 +217,48 @@ describe("binding a workflow on start", () => {
     await until(() => expect(calls).toContainEqual(expect.objectContaining({
       method: "PATCH", path: "/api/tasks/tsk_1", body: expect.objectContaining({ templateId: null }),
     })));
+  });
+
+  it("keeps the start button above worktree controls for unbound and bound idle tasks", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    mountDetail(task({ templateId: "tpl_a" }));
+    await renderDetail();
+    follows(button("启动流程"), document.querySelector('.start-workflow select[aria-label="worktree"]'));
+
+    await act(async () => root?.unmount());
+    root = null;
+    document.body.replaceChildren();
+    mountDetail(task({ workflowState: "idle" }), [], [boundStage()]);
+    await renderDetail();
+    follows(button("启动流程"), document.querySelector('.start-workflow select[aria-label="worktree"]'));
+  });
+
+  it("places the worktree override after the task body when editing properties", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    mountDetail(task({ templateId: "tpl_a" }), calls);
+    await renderDetail();
+    await click(() => button("属性"));
+    expect(document.querySelector(".read-values")?.textContent).toContain("worktree");
+    expect(document.querySelector(".read-values")?.textContent).toContain("worktree 基线分支");
+    await click(() => button("编辑属性"));
+    const form = document.querySelector<HTMLInputElement>('input[name="title"]')!.form!;
+    const mode = form.querySelector<HTMLSelectElement>('select[aria-label="worktree"]');
+    follows(form.querySelector('[name="title"]'), form.querySelector('[name="nextAction"]'));
+    follows(form.querySelector('[name="nextAction"]'), form.querySelector('[name="priority"]'));
+    follows(form.querySelector('[name="priority"]'), form.querySelector('[name="description"]'));
+    follows(form.querySelector('[name="description"]'), form.querySelector('[name="acceptanceCriteria"]'));
+    follows(form.querySelector('[name="acceptanceCriteria"]'), mode);
+    follows(mode, [...form.querySelectorAll("button")].find((item) => item.textContent?.trim() === "保存修改"));
+    await act(async () => {
+      mode!.value = "on";
+      mode!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(() => button("保存修改"));
+    await until(() => expect(calls).toContainEqual(expect.objectContaining({
+      method: "PATCH", path: "/api/tasks/tsk_1", body: expect.objectContaining({ worktreeEnabled: true }),
+    })));
+    expect(calls.find((item) => item.method === "PATCH")?.body).not.toHaveProperty("worktreeBase");
   });
 });
 
@@ -288,6 +358,8 @@ describe("default immediate start when creating a task", () => {
     templates: WorkflowTemplateDto[];
     language?: "zh-CN" | "en";
     failFirstStart?: boolean;
+    branches?: "fail" | string[];
+    holdCreate?: Promise<void>;
   }) {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, options.language ?? "zh-CN");
     const requests: Array<{ url: string; method: string; body: unknown }> = [];
@@ -303,7 +375,12 @@ describe("default immediate start when creating a task", () => {
       if (url === "/api/connections") return Response.json({ connections: [] });
       if (url === "/api/projects") return Response.json({ projects: options.projects });
       if (url === "/api/templates") return Response.json({ templates: options.templates });
+      if (url.includes("/branches")) {
+        if (options.branches === "fail") return Response.json({ error: { message: "分支读取失败" } }, { status: 500 });
+        return Response.json({ branches: options.branches ?? ["origin/release", "origin/dev"] });
+      }
       if (url === "/api/tasks" && method === "POST") {
+        if (options.holdCreate) await options.holdCreate;
         return Response.json({ task: task({
           id: "tsk_new", title: body.title, projectId: body.projectId, templateId: body.templateId,
           description: body.description ?? "", acceptanceCriteria: body.acceptanceCriteria ?? "", nextAction: body.nextAction ?? "",
@@ -385,6 +462,14 @@ describe("default immediate start when creating a task", () => {
   const bare = [project("pro_none", "Bare", null)];
   const both = [project("pro_none", "Bare", null), project("pro_def", "With default", "tpl_b")];
   const templates = [template("tpl_a", "Template A"), template("tpl_b", "Template B")];
+  const worktreeProject = {
+    ...project("pro_wt", "Worktree", "tpl_b"),
+    defaultConnectionId: "con_a", defaultCwd: "/work/a", worktreeBase: "origin/dev", worktreeEnabled: true,
+  };
+  const worktreeOff = {
+    ...project("pro_off", "Off", null),
+    defaultConnectionId: "con_b", defaultCwd: "/work/b", worktreeBase: null, worktreeEnabled: false,
+  };
 
   it.each(["新建任务", "创建第一张任务"])("starts from %s when the project default can start, without touching the checkbox", async (label) => {
     const { requests, posts } = await boot({ projects: withDefault, templates });
@@ -512,117 +597,214 @@ describe("default immediate start when creating a task", () => {
     expect(checkbox().disabled).toBe(true);
     expect(dialog()!.textContent).toContain(deferredHelpEn);
   });
-});
 
-describe("task worktree choices in the create dialog", () => {
-  it("resets a chosen mode and base when the project changes", async () => {
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
-    const projects = [
-      { ...project("pro_a", "甲", null), defaultConnectionId: "con_a", defaultCwd: "/work/a", worktreeBase: "origin/dev", worktreeEnabled: true },
-      { ...project("pro_b", "乙", null), defaultConnectionId: "con_b", defaultCwd: "/work/b", worktreeBase: null, worktreeEnabled: false },
-    ];
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      requests.push({ url, method, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
-      if (url.startsWith("/api/connections/") && url.includes("/branches")) return Response.json({ branches: ["origin/release", "origin/dev"] });
-      if (url === "/api/meta") return Response.json({ demo: false });
-      if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
-      if (url === "/api/inbox") return Response.json({ items: [] });
-      if (url === "/api/connections") return Response.json({ connections: [] });
-      if (url === "/api/projects") return Response.json({ projects });
-      if (url === "/api/templates") return Response.json({ templates: [] });
-      if (url.startsWith("/api/tasks")) return Response.json({ tasks: [] });
-      return Response.json({});
-    }));
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-    await act(async () => root!.render(createElement(App)));
-    await click(() => button("新建任务"));
-    const dialog = () => document.querySelector<HTMLElement>("[role='dialog']")!;
-    await until(() => expect(dialog()).not.toBeNull());
-    const mode = () => dialog().querySelector<HTMLSelectElement>('select[aria-label="worktree"]')!;
-    const base = () => dialog().querySelector<HTMLSelectElement>('select[aria-label="worktree 基线分支"]')!;
-    expect(mode().value).toBe("follow");
-    await until(() => expect([...base().options].some((option) => option.value === "origin/release")).toBe(true));
+  it.each([
+    ["zh-CN", "新建任务", "项目", "流程模板", "worktree", "worktree 基线分支", "高级设置"],
+    ["zh-CN", "创建第一张任务", "项目", "流程模板", "worktree", "worktree 基线分支", "高级设置"],
+    ["en", "New task", "Project", "Workflow template", "Worktree", "Worktree base branch", "Advanced settings"],
+    ["en", "Create your first task", "Project", "Workflow template", "Worktree", "Worktree base branch", "Advanced settings"],
+  ] as const)("places the base under the description and sends the project default from %s %s", async (language, entry, projectLabel, templateLabel, modeLabel, baseLabel, advancedLabel) => {
+    const { requests } = await boot({ projects: [worktreeProject], templates, language });
+    await openTaskDialog(entry);
+    const form = dialog()!.querySelector("form")!;
+    expect(form.querySelector(`select[aria-label="${modeLabel}"]`)).toBeNull();
+    const base = form.querySelector<HTMLSelectElement>(`select[aria-label="${baseLabel}"]`)!;
+    const advanced = [...form.querySelectorAll("summary")].find((item) => item.textContent?.trim() === advancedLabel)!;
+    expect(base.closest("details")).toBeNull();
+    expect((advanced.parentElement as HTMLDetailsElement).open).toBe(false);
+    follows(form.querySelector(`select[aria-label="${projectLabel}"]`), form.querySelector(`select[aria-label="${templateLabel}"]`));
+    follows(form.querySelector(`select[aria-label="${templateLabel}"]`), form.querySelector('input[type="checkbox"]'));
+    follows(form.querySelector('input[type="checkbox"]'), form.querySelector('input[name="title"]'));
+    follows(form.querySelector('input[name="title"]'), form.querySelector('textarea[name="description"]'));
+    follows(form.querySelector('textarea[name="description"]'), base);
+    follows(base, advanced);
+    expect(base.options[0]?.textContent).toContain("origin/dev");
+    await until(() => expect([...base.options].some((option) => option.value === "origin/release")).toBe(true));
     await act(async () => {
-      mode().value = "on";
-      mode().dispatchEvent(new Event("change", { bubbles: true }));
+      base.value = "origin/release";
+      base.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await act(async () => {
-      base().value = "origin/release";
-      base().dispatchEvent(new Event("change", { bubbles: true }));
+    await save("待启动新任务");
+    await until(() => expect(requests.some((item) => item.url === "/api/tasks/tsk_new/start")).toBe(true));
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      worktreeEnabled: null, worktreeBase: "origin/release",
     });
-    expect(mode().value).toBe("on");
-    expect(base().value).toBe("origin/release");
-    const projectSelect = [...dialog().querySelectorAll<HTMLSelectElement>("select")].find((node) => [...node.options].some((option) => option.value === "pro_b"))!;
-    await act(async () => {
-      projectSelect.value = "pro_b";
-      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(requests.find((item) => item.url === "/api/tasks/tsk_new/start")?.body).toEqual({
+      worktreeEnabled: null, worktreeBase: "origin/release",
     });
-    await until(() => expect(mode().value).toBe("follow"));
-    expect(dialog().textContent).toContain("跟随项目默认（当前：不启用）");
-    expect(base().disabled).toBe(true);
-    await act(async () => {
-      projectSelect.value = "pro_a";
-      projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await until(() => expect(base().disabled).toBe(false));
-    expect(mode().value).toBe("follow");
-    expect(base().value).toBe("");
-    expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(0);
   });
 
-  it("sends the edited worktree choice on the retry and does not create a second task", async () => {
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-      requests.push({ url, method, body });
-      if (url === "/api/meta") return Response.json({ demo: false });
-      if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
-      if (url === "/api/inbox") return Response.json({ items: [] });
-      if (url === "/api/connections") return Response.json({ connections: [] });
-      if (url === "/api/projects") return Response.json({ projects: [project("pro_a", "甲", "tpl_a")] });
-      if (url === "/api/templates") return Response.json({ templates: [template("tpl_a", "模板甲")] });
-      if (url === "/api/tasks" && method === "POST") return Response.json({ task: task({ id: "tsk_new", title: body.title, templateId: body.templateId }) }, { status: 201 });
-      if (url === "/api/tasks/tsk_new/start" && method === "POST") {
-        const starts = requests.filter((item) => item.url === url).length;
-        return starts === 1
-          ? Response.json({ error: { code: "bad_template", message: "模板不对" } }, { status: 400 })
-          : Response.json({ task: task({ id: "tsk_new", workflowState: "waiting_human" }) });
-      }
-      if (url === "/api/tasks/tsk_new") return Response.json({ task: task({ id: "tsk_new", title: "待办" }) });
-      return Response.json({ tasks: [] });
-    }));
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-    await act(async () => root!.render(createElement(App)));
-    await click(() => button("新建任务"));
-    const dialog = () => document.querySelector<HTMLElement>("[role='dialog']")!;
-    await until(() => expect(dialog()).not.toBeNull());
+  it("hides the base when worktree is off and clears it after switching back", async () => {
+    const { requests } = await boot({ projects: [worktreeProject, worktreeOff], templates });
+    await openTaskDialog("新建任务");
+    const base = () => dialog()!.querySelector<HTMLSelectElement>('select[aria-label="worktree 基线分支"]');
+    await until(() => expect([...base()!.options].some((option) => option.value === "origin/release")).toBe(true));
     await act(async () => {
-      dialog().querySelector<HTMLInputElement>('input[name="title"]')!.value = "待办";
+      base()!.value = "origin/release";
+      base()!.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await click(() => dialog().querySelector("button[type='submit']"));
+    expect(base()!.value).toBe("origin/release");
+    await choose("pro_off");
+    expect(dialog()!.querySelector('select[aria-label="worktree"]')).toBeNull();
+    expect(base()).toBeNull();
+    expect(dialog()!.textContent).not.toContain("worktree 基线分支");
+    expect(dialog()!.textContent).not.toContain("项目还没有默认连接或目录");
+    expect(dialog()!.textContent).not.toContain("已启用 worktree，但当前流程没有起始阶段");
+    expect(dialog()!.textContent).not.toContain("不启用 worktree 时不使用基线");
+    expect(requests.filter((item) => item.url.includes("/branches") && item.url.includes("con_b"))).toHaveLength(0);
+    await choose("pro_wt");
+    await until(() => expect(base()).not.toBeNull());
+    expect(base()!.value).toBe("");
+  });
+
+  it("saves a worktree-off project without a base or a branch request", async () => {
+    const { requests } = await boot({ projects: [worktreeOff], templates });
+    await openTaskDialog("新建任务");
+    expect(dialog()!.querySelector('select[aria-label="worktree 基线分支"]')).toBeNull();
+    await save("待启动新任务");
+    await expectOpened(false);
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      worktreeEnabled: null, worktreeBase: null,
+    });
+    expect(requests.some((item) => item.url.includes("/branches"))).toBe(false);
+  });
+
+  it.each(["重试启动流程", "打开任务"] as const)("keeps the created task and applies the latest base on %s", async (recovery) => {
+    const { requests } = await boot({ projects: [worktreeProject], templates, failFirstStart: true });
+    await openTaskDialog("新建任务");
+    await save();
     await until(() => expect(button("重试启动流程")).toBeTruthy());
-    const mode = dialog().querySelector<HTMLSelectElement>('select[aria-label="worktree"]')!;
+    const base = dialog()!.querySelector<HTMLSelectElement>('select[aria-label="worktree 基线分支"]')!;
+    await until(() => expect([...base.options].some((option) => option.value === "origin/release")).toBe(true));
     await act(async () => {
-      mode.value = "on";
-      mode.dispatchEvent(new Event("change", { bubbles: true }));
+      base.value = "origin/release";
+      base.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(() => button(recovery));
+    await expectOpened(recovery === "重试启动流程");
+    expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1);
+    const starts = requests.filter((item) => item.url === "/api/tasks/tsk_new/start");
+    expect(starts.map((item) => item.body)).toEqual(recovery === "重试启动流程"
+      ? [{ worktreeEnabled: null, worktreeBase: null }, { worktreeEnabled: null, worktreeBase: "origin/release" }]
+      : [{ worktreeEnabled: null, worktreeBase: null }]);
+  });
+
+  it("still creates a task when the directory is missing and the template has no starting stage", async () => {
+    const quiet = template("tpl_plain", "无隔离");
+    quiet.stages = [workflowStage("tpl_plain", false)];
+    const bareTree = { ...project("pro_bare", "Bare", "tpl_plain"), worktreeEnabled: true };
+    const { requests } = await boot({ projects: [bareTree], templates: [quiet] });
+    await openTaskDialog("新建任务");
+    expect(dialog()!.textContent).toContain("项目还没有默认连接或目录。可以先保存；分支列表暂时拉不到。");
+    expect(dialog()!.textContent).toContain("已启用 worktree，但当前流程没有起始阶段，启动后不会创建 worktree。");
+    expect(requests.some((item) => item.url.includes("/branches"))).toBe(false);
+    await save();
+    await until(() => expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1));
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      worktreeEnabled: null, worktreeBase: null,
+    });
+  });
+
+  it("still creates a task when branch lookup fails", async () => {
+    const { requests } = await boot({ projects: [worktreeProject], templates, branches: "fail" });
+    await openTaskDialog("新建任务");
+    await until(() => expect(dialog()!.textContent).toContain("分支读取失败"));
+    await save();
+    await until(() => expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1));
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      worktreeEnabled: null, worktreeBase: null,
+    });
+  });
+
+  it("keeps the created project's base when the project is changed during create", async () => {
+    const { promise: holdCreate, resolve: releaseCreate } = Promise.withResolvers<void>();
+    const { requests } = await boot({ projects: [worktreeProject, worktreeOff], templates, failFirstStart: true, holdCreate });
+    await openTaskDialog("新建任务");
+    const projectSelect = () => dialog()!.querySelector<HTMLSelectElement>('select[aria-label="项目"]')!;
+    const base = () => dialog()!.querySelector<HTMLSelectElement>('select[aria-label="worktree 基线分支"]');
+    await until(() => expect([...base()!.options].some((option) => option.value === "origin/release")).toBe(true));
+    await act(async () => {
+      base()!.value = "origin/release";
+      base()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await save();
+    await until(() => expect(projectSelect().disabled).toBe(true));
+    await act(async () => {
+      projectSelect().value = "pro_off";
+      projectSelect().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(projectSelect().value).toBe("pro_wt");
+    expect(base()?.value).toBe("origin/release");
+    releaseCreate();
+    await until(() => expect(button("重试启动流程")).toBeTruthy());
+    expect(projectSelect().disabled).toBe(true);
+    expect(projectSelect().value).toBe("pro_wt");
+    expect(base()?.disabled).toBe(false);
+    expect(base()?.value).toBe("origin/release");
+    await act(async () => {
+      base()!.value = "origin/dev";
+      base()!.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await click(() => button("重试启动流程"));
     await until(() => expect(dialog()).toBeNull());
-    const starts = requests.filter((item) => item.url === "/api/tasks/tsk_new/start");
+    const creates = requests.filter((item) => item.method === "POST" && item.url === "/api/tasks");
+    expect(creates).toHaveLength(1);
+    expect(creates[0]?.body).toMatchObject({ projectId: "pro_wt", worktreeEnabled: null, worktreeBase: "origin/release" });
+    expect(requests.filter((item) => item.url === "/api/tasks/tsk_new/start").map((item) => item.body)).toEqual([
+      { worktreeEnabled: null, worktreeBase: "origin/release" },
+      { worktreeEnabled: null, worktreeBase: "origin/dev" },
+    ]);
+  });
+
+  it("keeps the draft when Escape, the overlay, or New task is used during create", async () => {
+    const { promise: holdCreate, resolve: releaseCreate } = Promise.withResolvers<void>();
+    const { requests } = await boot({
+      projects: [worktreeOff, worktreeProject], templates, failFirstStart: true, holdCreate,
+    });
+    await openTaskDialog("新建任务");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await until(() => expect(dialog()).toBeNull());
+    await openTaskDialog("新建任务");
+    await choose("pro_wt");
+    const projectSelect = () => dialog()!.querySelector<HTMLSelectElement>('select[aria-label="项目"]')!;
+    const base = () => dialog()!.querySelector<HTMLSelectElement>('select[aria-label="worktree 基线分支"]');
+    await until(() => expect([...base()!.options].some((option) => option.value === "origin/release")).toBe(true));
+    await act(async () => {
+      base()!.value = "origin/release";
+      base()!.dispatchEvent(new Event("change", { bubbles: true }));
+      dialog()!.querySelector<HTMLInputElement>("input[name='title']")!.value = "旧草稿";
+    });
+    await click(() => dialog()!.querySelector("button[type='submit']"));
+    await until(() => expect(projectSelect().disabled).toBe(true));
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dialog()).not.toBeNull();
+    expect(projectSelect().value).toBe("pro_wt");
+    expect(base()?.value).toBe("origin/release");
+    await act(async () => document.querySelector(".dialog-overlay")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
+    expect(dialog()).not.toBeNull();
+    expect(projectSelect().value).toBe("pro_wt");
+    await click(() => button("新建任务"));
+    expect(projectSelect().value).toBe("pro_wt");
+    expect(dialog()!.querySelector<HTMLInputElement>("input[name='title']")!.value).toBe("旧草稿");
+    releaseCreate();
+    await until(() => expect(button("重试启动流程")).toBeTruthy());
+    expect(projectSelect().disabled).toBe(true);
+    expect(projectSelect().value).toBe("pro_wt");
+    expect(base()?.disabled).toBe(false);
+    expect(base()?.value).toBe("origin/release");
+    await act(async () => {
+      base()!.value = "origin/dev";
+      base()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(() => button("重试启动流程"));
+    await until(() => expect(dialog()).toBeNull());
     expect(requests.filter((item) => item.method === "POST" && item.url === "/api/tasks")).toHaveLength(1);
-    expect(starts.map((item) => item.body)).toEqual([
-      { worktreeEnabled: null, worktreeBase: null },
-      { worktreeEnabled: true, worktreeBase: null },
+    expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      projectId: "pro_wt", title: "旧草稿", worktreeEnabled: null, worktreeBase: "origin/release",
+    });
+    expect(requests.filter((item) => item.url === "/api/tasks/tsk_new/start").map((item) => item.body)).toEqual([
+      { worktreeEnabled: null, worktreeBase: "origin/release" },
+      { worktreeEnabled: null, worktreeBase: "origin/dev" },
     ]);
   });
 });

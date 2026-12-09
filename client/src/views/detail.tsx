@@ -737,8 +737,10 @@ function WorkflowBar({
         </div>
       ) : state === "idle" && stageCount > 0 ? (
         <div className="form-grid start-workflow">
+          <div className="detail-actions bound-start">
+            <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, worktreeBody)}>{t("startWorkflow")}</Button>
+          </div>
           {worktreeFields}
-          <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, worktreeBody)}>{t("startWorkflow")}</Button>
         </div>
       ) : null}
       {paseoUnreachable ? (

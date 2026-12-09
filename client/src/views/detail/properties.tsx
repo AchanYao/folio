@@ -143,6 +143,14 @@ export function PropertiesPanel({
             {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
           </select>
         </Field> : null}
+        <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
+        <Field label={t("taskPriority")}>
+          <select name="priority" aria-label={t("taskPriority")} defaultValue={task.priority ?? "none"}>
+            {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
+          </select>
+        </Field>
+        <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
+        <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         {unboundEditable ? (
           <TaskWorktreeFields
             project={editedProject}
@@ -154,14 +162,6 @@ export function PropertiesPanel({
             onBase={(next) => { worktreeBaseTouched.current = true; setWorktreeBase(next); }}
           />
         ) : null}
-        <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
-        <Field label={t("taskPriority")}>
-          <select name="priority" aria-label={t("taskPriority")} defaultValue={task.priority ?? "none"}>
-            {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
-          </select>
-        </Field>
-        <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
-        <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveChanges")}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={() => { setEditing(false); setTemplateEdit(null); setError(null); }}>{t("cancel")}</Button></div>
       </form> : <div className="section"><div className="pool-head"><h3>{t("taskProperties")}</h3>{!closed && <Button type="button" variant="outline" size="sm" onClick={() => {
         setStatusEdit(null);
