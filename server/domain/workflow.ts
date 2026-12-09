@@ -2078,7 +2078,18 @@ export class WorkflowEngine {
     };
   }
 
-  private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch): Promise<void> {
+  private storedHandoff(run: StageRunRow): ModelRespawnHandoff | null {
+    if (!run.handoff_json) return null;
+    try {
+      const value = JSON.parse(run.handoff_json) as Partial<ModelRespawnHandoff>;
+      if (value?.kind !== "model_switch_respawn" || typeof value.toProvider !== "string") return null;
+      return value as ModelRespawnHandoff;
+    } catch {
+      return null;
+    }
+  }
+
+  private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false): Promise<void> {
     if (this.stopped || this.launching.has(run.id) || !run.connection_id) return;
     const selected: ModelCandidate = {
       provider: pending.targetProvider,
@@ -2114,6 +2125,18 @@ export class WorkflowEngine {
         return;
       }
       const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
+      // Empty newTokenId: the cross-provider switch has not chosen creation yet.
+      // Recovery rechecks the previous stage agent before issuing a token.
+      if (!reuseChecked && pending.newTokenId === "" && task.reuse_stage_agent === 1
+        && (run.provider ?? "").split("/")[0] !== pending.targetProvider.split("/")[0]) {
+        const current = this.store.getStageRun(run.id) ?? run;
+        const handoff = this.storedHandoff(current) ?? this.handoffFromPendingSwitch(current, pending, now);
+        const decision = await this.attemptFallbackReuse(
+          current, task, stage, selected, pending.targetCandidateIndex, placement, connectionId, endpointGeneration,
+          pending.oldAgentId || handoff.previousAgentId || "", handoff,
+        );
+        if (decision === "handled") return;
+      }
       let frozenPrompt = "";
       const armed = this.store.transaction(() => {
         const current = this.store.getStageRun(run.id);
@@ -2160,7 +2183,11 @@ export class WorkflowEngine {
           this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, nonce, connectionId, placement, cwd, frozenPrompt),
           endpointGeneration,
       ));
-      this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome);
+      if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
+        if (pending.oldAgentId && run.connection_id) this.agentNotes.delete(`${run.connection_id}:${pending.oldAgentId}`);
+        this.activity(task.id, { kind: "system", name: "Folio" }, "model_switched",
+          `因配额或限流，从 ${run.provider ?? ""} 自动切到 ${selected.provider}（重建代理）。`);
+      }
     } finally {
       this.launching.delete(run.id);
     }
@@ -2257,11 +2284,14 @@ export class WorkflowEngine {
   private async tryStageAgentReuse(
     task: TaskRow, stage: TaskStageRow, run: StageRunRow, selected: ModelCandidate,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, token: string,
+    fallback?: { sourceAgentId: string },
   ): Promise<{ token: string } | null> {
     const history = this.store.latestStageAgent(run);
     const candidate = history?.candidate;
     const agentId = candidate?.paseo_agent_id;
     if (!candidate || !agentId || !history) return { token };
+    // The session that just failed is not a reuse target, even if an earlier run bound it.
+    if (fallback?.sourceAgentId && agentId === fallback.sourceAgentId) return { token };
     const system = { kind: "system", name: "Folio" } as const;
     const skip = (reason: string) => {
       this.activity(task.id, system, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
@@ -2270,13 +2300,9 @@ export class WorkflowEngine {
     const connection = this.store.getConnection(connectionId);
     const family = selected.provider.split("/")[0];
     const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
-    if (!sameEndpoint(candidate, connection) || connection.endpoint_generation !== endpointGeneration) return skip("宿主机或端点已变更");
-    if (placement.mode === "branch-off" || (candidate.paseo_workspace_id && candidate.paseo_workspace_id !== workspaceId)
-      || (placement.mode === "local" && stage.cwd && stage.cwd !== candidate.cwd)) return skip("工作区或目录已变更");
-    if (candidate.provider?.split("/")[0] !== family) return skip("模型提供方已变更");
-    const taskRuns = this.store.listStageRuns(task.id);
-    if (taskRuns.some((item) => item.paseo_agent_id === agentId && item.connection_id === connectionId
-      && OPEN_RUN_STATUS[item.status] && item.auto_reject_parked !== 1)) return skip("原代理仍绑定到未结束的运行");
+    if (!connection) return skip("宿主机或端点已变更");
+    const staticReason = this.reuseStaticMismatch(task, stage, candidate, selected, placement, connectionId, endpointGeneration);
+    if (staticReason) return skip(staticReason);
 
     const inject = connection.inject_folio_mcp === 1;
     const generation = this.observations.connectionGeneration(connectionId);
@@ -2287,7 +2313,7 @@ export class WorkflowEngine {
         && this.observations.currentConnection(connectionId, generation);
     };
     const defer = (reason: string, unreachable = true) => {
-      this.deferredTokens.set(run.id, token);
+      if (token) this.deferredTokens.set(run.id, token);
       this.holdForRecovery(this.store.getStageRun(run.id) ?? run, reason, unreachable);
       return null;
     };
@@ -2361,6 +2387,7 @@ export class WorkflowEngine {
       if (!configMatches(agent)) return skip("宿主机未应用本轮模型设置");
     }
 
+    const taskRuns = this.store.listStageRuns(task.id);
     const usage = reuseUsageBaseline(taskRuns, { agentId, connectionId, endpointGeneration }, agent);
     const dispatch: ReuseDispatch = { agentId, title: agent.title, workspaceId: agent.workspaceId ?? workspaceId,
       cwd: agent.cwd || candidate.cwd || run.cwd || "",
@@ -2385,8 +2412,11 @@ export class WorkflowEngine {
       // The old turn has the same bearer as its successor. Reserve its token ID,
       // but grant no access until the host acknowledgement or reconciliation.
       this.store.revokeRunTokens(run.id, now);
+      const plan = fallback ? parsePendingSwitch(this.store.getStageRun(run.id)?.pending_switch_json ?? null) : null;
       this.store.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
-        spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId, updated_at: now });
+        spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId,
+        ...(plan ? { pending_switch_json: JSON.stringify({ ...plan, nonce }) } : {}),
+        updated_at: now });
       this.store.setPendingStagePrompt(run.id, decision.record);
       return true;
     });
@@ -2400,6 +2430,11 @@ export class WorkflowEngine {
     const sameEndpointNow = this.runOnCurrentEndpoint(current);
     const online = sameEndpointNow && this.observations.currentConnection(connectionId, generation);
     if (outcome.kind === "accepted") {
+      // A cross-generation receipt does not prove this switch reached the resumed session.
+      if (fallback && !online) {
+        this.holdForRecovery(current, "续跑回执跨连接代，等待查证。");
+        return null;
+      }
       this.confirmReuse(current, dispatch, online);
       return null;
     }
@@ -2411,7 +2446,7 @@ export class WorkflowEngine {
     this.store.transaction(() => {
       const stamp = this.stamp();
       this.store.revokeRunTokens(run.id, stamp);
-      if (!unsent) token = this.issueToken(run, stage, stamp);
+      if (!unsent && !fallback) token = this.issueToken(run, stage, stamp);
       this.store.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null, updated_at: stamp });
       this.store.clearPendingStagePrompt(run.id);
     });
@@ -2421,6 +2456,91 @@ export class WorkflowEngine {
       return null;
     }
     return skip(outcome.reason);
+  }
+
+  private reuseStaticMismatch(
+    task: TaskRow, stage: TaskStageRow, candidate: StageRunRow, selected: ModelCandidate,
+    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
+  ): string | null {
+    const connection = this.store.getConnection(connectionId);
+    const family = selected.provider.split("/")[0];
+    const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
+    if (!connection || !sameEndpoint(candidate, connection) || connection.endpoint_generation !== endpointGeneration) return "宿主机或端点已变更";
+    if (placement.mode === "branch-off" || (candidate.paseo_workspace_id && candidate.paseo_workspace_id !== workspaceId)
+      || (placement.mode === "local" && stage.cwd && stage.cwd !== candidate.cwd)) return "工作区或目录已变更";
+    if (candidate.provider?.split("/")[0] !== family) return "模型提供方已变更";
+    if (this.store.listStageRuns(task.id).some((item) => item.paseo_agent_id === candidate.paseo_agent_id && item.connection_id === connectionId
+      && OPEN_RUN_STATUS[item.status] && item.auto_reject_parked !== 1)) return "原代理仍绑定到未结束的运行";
+    return null;
+  }
+
+  // Persist the switch before any host call so a restart resumes the reuse check instead of creating.
+  private armFallbackReuse(
+    run: StageRunRow, handoff: ModelRespawnHandoff, selected: ModelCandidate, targetIndex: number, sourceAgentId: string,
+    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
+  ): boolean {
+    const now = this.stamp();
+    return this.store.transaction(() => {
+      const current = this.store.getStageRun(run.id);
+      if (!current || current.status !== "running" || current.candidate_index !== run.candidate_index
+        || current.paseo_agent_id !== run.paseo_agent_id || !this.runIsCurrent(current.id, "running", current.candidate_index)) return false;
+      this.captureCachedUsage(current);
+      this.store.revokeRunTokens(current.id, now);
+      const sameConnection = connectionId === current.connection_id;
+      this.store.updateStageRun(current.id, {
+        status: "starting",
+        paseo_agent_id: null,
+        spawn_nonce: null,
+        reuse_dispatch_json: null,
+        ...(sameConnection ? {} : {
+          connection_id: connectionId,
+          paseo_workspace_id: placement.mode === "reuse" ? placement.workspaceId : current.paseo_workspace_id,
+          paseo_endpoint_generation: endpointGeneration,
+          workspace_created_by_folio: 0,
+        }),
+        pending_switch_json: JSON.stringify({
+          nonce: "",
+          targetCandidateIndex: targetIndex,
+          targetProvider: selected.provider,
+          targetModeId: selected.modeId ?? null,
+          targetThinkingOptionId: selected.thinkingOptionId ?? null,
+          newTokenId: "",
+          newTokenHash: "",
+          reason: handoff.reason,
+          lastMessage: handoff.lastMessage,
+          oldAgentId: sameConnection ? sourceAgentId : null,
+        } satisfies PendingSwitch),
+        handoff_json: JSON.stringify(handoff),
+        updated_at: now,
+      });
+      return true;
+    });
+  }
+
+  private async attemptFallbackReuse(
+    run: StageRunRow, task: TaskRow, stage: TaskStageRow, selected: ModelCandidate, targetIndex: number,
+    placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
+    sourceAgentId: string, handoff: ModelRespawnHandoff,
+  ): Promise<"handled" | "create"> {
+    const history = this.store.latestStageAgent(run);
+    const agentId = history?.candidate.paseo_agent_id;
+    if (!history || !agentId || agentId === sourceAgentId) return "create";
+    const current = this.store.getStageRun(run.id) ?? run;
+    const pending = parsePendingSwitch(current.pending_switch_json);
+    const armed = current.status === "starting" && pending?.newTokenId === "";
+    if (!armed) {
+      const reason = this.reuseStaticMismatch(task, stage, history.candidate, selected, placement, connectionId, endpointGeneration);
+      if (reason) {
+        this.activity(task.id, { kind: "system", name: "Folio" }, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
+        return "create";
+      }
+      if (!this.armFallbackReuse(run, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration)) return "handled";
+    }
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    const reused = await this.tryStageAgentReuse(
+      task, stage, fresh, selected, placement, connectionId, endpointGeneration, "", { sourceAgentId },
+    );
+    return reused ? "create" : "handled";
   }
 
   private async reconcileReuse(run: StageRunRow, connectionId: string): Promise<void> {
@@ -2480,13 +2600,32 @@ export class WorkflowEngine {
         && !this.store.rebindRevokedRunToken(run.agent_token_id, run, `${stage?.name ?? run.task_stage_id} #${run.attempt}`)) return false;
       if (online) this.clearUnreachable(run, "原代理已收到本轮任务。");
       else this.markUnreachable(run, "续跑回执跨连接代，等待查证。");
+      const pending = parsePendingSwitch(run.pending_switch_json);
+      const switching = Boolean(pending?.targetProvider);
+      const history = parseHistory(run.fallback_history_json);
+      if (switching && pending) {
+        history.push({
+          fromProvider: run.provider ?? "",
+          toProvider: pending.targetProvider,
+          reason: pending.reason,
+          switchedAt: now,
+          mode: "respawn",
+        });
+      }
       const usageHistory = updateUsageHistory({ ...run, paseo_agent_id: dispatch.agentId }, null,
         { baseline: dispatch.usageBaseline ?? null, updatedAt: dispatch.usageBaselineUpdatedAt });
       this.store.updateStageRun(run.id, { paseo_agent_id: dispatch.agentId, paseo_agent_title: dispatch.title,
         paseo_workspace_id: dispatch.workspaceId, cwd: dispatch.cwd, workspace_created_by_folio: 0,
         reuse_dispatch_json: null, reuse_baseline_json: JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
         ...(usageHistory ? { usage_json: usageHistory } : {}),
-        ...(online ? { status: "running" as const, started_at: now } : {}), updated_at: now });
+        ...(switching && pending ? {
+          provider: pending.targetProvider,
+          candidate_index: pending.targetCandidateIndex,
+          fallback_history_json: JSON.stringify(history),
+          pending_switch_json: null,
+        } : {}),
+        // Fallback reuse continues the same run, so the failed candidate's clock stays.
+        ...(online ? { status: "running" as const, ...(switching ? {} : { started_at: now }) } : {}), updated_at: now });
       if (run.connection_id) {
         this.store.confirmPendingStagePrompt(run.id, now, {
           connectionId: run.connection_id,
@@ -2495,6 +2634,10 @@ export class WorkflowEngine {
         });
       }
       this.activity(run.task_id, { kind: "system", name: "Folio" }, "stage_agent_reused", `沿用原阶段代理 ${dispatch.agentId} 继续「${stage?.name ?? run.task_stage_id}」（第 ${run.attempt} 次）。`);
+      if (switching && pending) {
+        this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switched",
+          `因配额或限流，从 ${run.provider ?? ""} 自动切到 ${pending.targetProvider}（沿用原阶段代理）。`);
+      }
       return true;
     });
     if (!confirmed) {
@@ -2852,7 +2995,6 @@ export class WorkflowEngine {
       }
       const oldAgentId = run.paseo_agent_id;
       const cwd = run.cwd || this.store.getProject(task.project_id)?.default_cwd || "";
-      const nonce = randomBytes(16).toString("base64url");
       const handoff: ModelRespawnHandoff = {
         kind: "model_switch_respawn",
         fromProvider: currentProvider,
@@ -2864,6 +3006,23 @@ export class WorkflowEngine {
         previousAgentId: oldAgentId,
         switchedAt: now,
       };
+      const crossProvider = currentProvider.split("/")[0] !== next.provider.split("/")[0];
+      if (task.reuse_stage_agent === 1 && crossProvider) {
+        this.launching.add(run.id);
+        const decision = await this.attemptFallbackReuse(
+          run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, oldAgentId, handoff,
+        ).finally(() => {
+          this.launching.delete(run.id);
+        });
+        if (decision === "handled") return;
+        const fresh = this.store.getStageRun(run.id) ?? run;
+        const pendingReuse = parsePendingSwitch(fresh.pending_switch_json);
+        if (fresh.status === "starting" && pendingReuse?.newTokenId === "") {
+          await this.continuePendingSwitch(fresh, stage, task, pendingReuse, true);
+          return;
+        }
+      }
+      const nonce = randomBytes(16).toString("base64url");
       let token = "";
       let frozenPrompt = "";
       const armed = this.store.transaction(() => {
