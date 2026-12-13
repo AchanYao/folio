@@ -666,6 +666,7 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     defaultRejectPosition: null,
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
+    allowAgentEditFutureStages: false,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

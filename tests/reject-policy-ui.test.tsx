@@ -181,7 +181,7 @@ describe("reject policy ui", () => {
     expect(resets).toBe(1);
     expect(document.querySelector("form")).toBeNull();
     await act(async () => { button("编辑策略").click(); });
-    expect(document.querySelectorAll("form input")).toHaveLength(1);
+    expect(document.querySelectorAll("form input")).toHaveLength(2);
     expect(document.querySelector("form select")).toBeNull();
     await act(async () => { button("取消").click(); });
     expect(saved).toEqual([]);
@@ -191,7 +191,7 @@ describe("reject policy ui", () => {
     await act(async () => {
       button("保存阶段策略").click();
     });
-    expect(saved).toEqual([{ stageId: "stg_agent", body: { allowAgentEditTask: false } }]);
+    expect(saved).toEqual([{ stageId: "stg_agent", body: { allowAgentEditTask: false, allowAgentEditFutureStages: false } }]);
     expect(saved[0]?.body).not.toHaveProperty("allowAgentReject");
 
     await act(async () => {
@@ -244,6 +244,7 @@ function stage(kind: TaskStageDto["kind"], position: number): TaskStageDto {
     defaultRejectPosition: kind === "agent" ? 0 : null,
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
+    allowAgentEditFutureStages: false,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

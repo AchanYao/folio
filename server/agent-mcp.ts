@@ -10,6 +10,7 @@ import {
   filteredTasks,
   rejectTaskStage,
   startTask,
+  patchTaskForActor,
   saveTaskUpdate,
   updateProject,
   updateTemplate,
@@ -73,6 +74,7 @@ const ADMIN_TOOLS = [
   "update_task",
   "close_task",
   "start_workflow",
+  "patch_task_workflow",
   "approve_stage",
   "reject_stage",
   "reset_reject_count",
@@ -131,6 +133,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const runReject = runRejectListed(opts.store, actor);
         const runEdit = runEditTaskAllowed(opts.store, actor);
         const runSpawn = runSpawnListed(opts.store, actor);
+        const runFuture = runFutureStagesAllowed(opts.store, actor);
         const names = actor.kind === "agent"
           ? [...STAGE_TOOLS, "spawn_child_tasks", ...ADMIN_TOOLS]
           : [
@@ -138,6 +141,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
               ...(runSpawn ? ["spawn_child_tasks" as const] : []),
               ...(runReject ? ["reject_stage" as const] : []),
               ...(runEdit ? ["update_task" as const] : []),
+              ...(runFuture ? ["patch_task_workflow" as const] : []),
             ];
         const requireTaskId = actor.kind !== "run";
         return c.json({
@@ -162,8 +166,9 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         }
         const runRejectCall = name === "reject_stage" && actor.kind === "run";
         const runEditCall = name === "update_task" && actor.kind === "run";
+        const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
         const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || name === "spawn_child_tasks";
-        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && (ADMIN_SET[name] === true || name === "spawn_child_tasks")) || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run");
+        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && (ADMIN_SET[name] === true || name === "spawn_child_tasks")) || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall;
         if (!known) {
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
@@ -224,6 +229,10 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
   if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);
+  if (name === "patch_task_workflow" && actor.kind === "run") {
+    const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
   if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
@@ -300,6 +309,10 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args);
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "patch_task_workflow") {
+    const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
   }
@@ -409,6 +422,17 @@ function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_task === 1);
 }
 
+function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.getTask(actor.taskId);
+  const run = store.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_future_stages === 1);
+}
+
 type ToolSchema = {
   type: "object";
   properties: Record<string, JsonField>;
@@ -454,6 +478,7 @@ const STAGE_ITEM: JsonField = {
     defaultRejectPosition: { type: "number", description: "省略目标时打回的阶段 position，必须更早" },
     allowAgentEditTask: { type: "boolean", description: "是否允许阶段 Agent 编辑任务需求正文，默认 false" },
     allowAgentSpawnTasks: { type: "boolean", description: "是否允许阶段 Agent 创建子任务，仅代理阶段可用，默认 false" },
+    allowAgentEditFutureStages: { type: "boolean", description: "是否允许阶段 Agent 调整后续未开始阶段。仅 agent 阶段可开启，默认 false" },
     delaySeconds: { type: "number", description: "相对等待秒数" },
     waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
     waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
@@ -606,6 +631,14 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     acceptanceCriteria: field("string", `验收标准，0 到 4000 字。${TASK_CARD_FIELD}`),
     nextAction: field("string", "下一步，0 到 500 字"),
     autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
+    stages: field("array", "启动时的自定义阶段。与非空 templateId、stagePatches 互斥。仅 autoStart 为 true 时有效", { items: STAGE_ITEM }),
+    stagePatches: field("array", "启动时按模板阶段 id 打的补丁。与 stages 互斥；空列表等于不传", { items: field("object", "流程补丁") }),
+    reason: field("string", "定制原因，1 到 4000 字，可省略"),
+    maxRejects: field("number", "仅自定义 stages 启动时可带的打回提示阈值"),
+    rejectLimitPrompt: field("string", "仅自定义 stages 启动时可带的超限引导提示词"),
+    archiveAgentOnStageDeliver: field("boolean", "仅自定义 stages 启动时可带"),
+    archiveWorkspaceOnWorkflowComplete: field("boolean", "仅自定义 stages 启动时可带"),
+    reuseStageAgent: field("boolean", "仅自定义 stages 启动时可带"),
     worktreeEnabled: field(["boolean", "null"], "任务 worktree 开关。省略或 null 跟随项目；true 强制启用；false 强制不启用。启动后锁定"),
     worktreeBase: field(["string", "null"], "任务 worktree 基线。省略或 null 跟随项目当前基线；1 到 200 字符原样保存，不校验 ref"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none。省略为 none"),
@@ -625,12 +658,27 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeBase: field(["string", "null"], "仅未绑定且未启动的任务可改。空字符串或 null 跟随项目当前基线"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none"),
   }, ["taskId"]),
-  start_workflow: schema("绑定并启动任务流程。仅 admin。", {
+  start_workflow: schema("绑定并启动任务流程。仅 admin。可传自定义 stages，或 templateId 加 stagePatches。", {
     taskId: field("string", "任务 id"),
     templateId: field("string", "可覆盖未绑定任务的模板偏好与项目默认"),
+    stages: field("array", "自定义阶段。与非空 templateId、stagePatches 互斥", { items: STAGE_ITEM }),
+    stagePatches: field("array", "按模板阶段 id 打补丁。与 stages 互斥；空列表等于不传", { items: field("object", "流程补丁") }),
+    reason: field("string", "定制原因，1 到 4000 字，可省略"),
+    maxRejects: field("number", "仅自定义 stages 可带"),
+    rejectLimitPrompt: field("string", "仅自定义 stages 可带"),
+    archiveAgentOnStageDeliver: field("boolean", "仅自定义 stages 可带"),
+    archiveWorkspaceOnWorkflowComplete: field("boolean", "仅自定义 stages 可带"),
+    reuseStageAgent: field("boolean", "仅自定义 stages 可带"),
     worktreeEnabled: field(["boolean", "null"], "启动时覆盖任务偏好。省略沿用偏好或项目默认；null 清除覆盖并按项目当前开关固化"),
     worktreeBase: field(["string", "null"], "启动时覆盖任务基线。省略保持原值；空字符串或 null 回到跟随项目当前基线"),
   }, ["taskId"]),
+  patch_task_workflow: schema("修改已绑定任务的后续流程或模型。admin 遵守流程补丁硬约束；开启权限的阶段令牌只能改当前阶段之后尚未开始的阶段。成功后脱离模板同步，不触碰正在运行的会话。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+    ops: field("array", "1 到 60 条补丁：update_stage、insert_stage、remove_stage、reorder_stages、update_policy", { items: field("object", "流程补丁") }),
+    reason: field("string", "原因，去首尾空白后 1 到 4000 字"),
+    expectedStageId: field(["string", "null"], "当前阶段 id。没有当前阶段时传 null，不能省略"),
+    expectedRunId: field(["string", "null"], "当前运行 id。没有运行时传 null，不能省略"),
+  }, ["ops", "reason", "expectedStageId", "expectedRunId"]),
   close_task: schema("关闭不再需要做的任务，保留历史而不标记完成。若开启 Workspace 自动归档，关闭后按完成时相同规则异步归档合规的专属 Workspace，可能一并收起 Agent 与终端；结果见任务活动记录。仅 admin。", {
     taskId: field("string", "任务 id"), reason: field("string", "关闭原因，去首尾空白后 1–4000 字符"),
     expectedRunId: field(["string", "null"], "有流程任务必传当前运行 id，无运行时传 null"),

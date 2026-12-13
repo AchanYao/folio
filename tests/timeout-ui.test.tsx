@@ -94,6 +94,7 @@ function payload(snoozed = false): Detail {
     defaultRejectPosition: null,
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
+    allowAgentEditFutureStages: false,
     timeoutSeconds: 7200,
     timeoutEscalation: "inbox_and_notify",
     status: "active",

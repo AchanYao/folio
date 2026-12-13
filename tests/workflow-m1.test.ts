@@ -1024,6 +1024,7 @@ describe("workflow human API", () => {
         auto_advance: 1,
         default_reject_position: null,
         allow_agent_edit_task: 0,
+        allow_agent_edit_future_stages: 0,
       }],
     })).toThrow();
     const after = await (await desk.app.request(`http://localhost/api/templates/${templateId}`, authed(auth))).json();

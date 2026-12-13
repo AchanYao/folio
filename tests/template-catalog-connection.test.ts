@@ -162,6 +162,7 @@ describe("template catalog connection", () => {
       auto_advance: 1,
       default_reject_position: null,
       allow_agent_edit_task: 0,
+      allow_agent_edit_future_stages: 0,
     }]);
 
     const rejected = await json(desk, auth, "PATCH", "/api/templates/tpl_legacy", { name: "只改名字" });

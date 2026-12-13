@@ -245,6 +245,7 @@ export type WorkflowStageRow = {
   default_reject_position: number | null;
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
   created_at: string;
   updated_at: string;
 };
@@ -274,6 +275,7 @@ export type TaskStageRow = {
   default_reject_position: number | null;
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
   status: TaskStageStatus;
   archived_at: string | null;
   carried_workspace_run_id: string | null;
@@ -477,6 +479,7 @@ export type WorkflowStageInput = {
   default_reject_position: number | null;
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks?: number;
+  allow_agent_edit_future_stages: number;
 };
 
 export type StageWaitRow = {
@@ -512,6 +515,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
+  "allow_agent_edit_future_stages",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
 type ProjectInsert = {
@@ -585,6 +589,7 @@ const STAGE_COLUMNS = {
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
+        allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`,
@@ -613,6 +618,7 @@ const STAGE_COLUMNS = {
         default_reject_position INTEGER,
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
+        allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
         archived_at TEXT,
         carried_workspace_run_id TEXT,
@@ -1305,6 +1311,8 @@ export class DeskStore {
       );
     `);
     this.ensureColumn("stage_wait_conditions", "target_title", "target_title TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn("workflow_stages", "allow_agent_edit_future_stages", "allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("task_stages", "allow_agent_edit_future_stages", "allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("workflow_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "carried_workspace_run_id", "carried_workspace_run_id TEXT");
@@ -2692,6 +2700,26 @@ export class DeskStore {
     this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp);
   }
 
+  // Caller holds the IMMEDIATE transaction. Custom stages stay detached from any template.
+  insertCustomTaskStages(taskId: string, stages: WorkflowStageInput[], timestamp: string): void {
+    if (!this.db.inTransaction) throw new Error("insertCustomTaskStages requires an open transaction");
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, NULL, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, NULL, @timestamp, @timestamp)`,
+    );
+    for (const stage of stages) {
+      insert.run({
+        ...stage,
+        timeout_seconds: stage.timeout_seconds ?? null,
+        timeout_escalation: stage.timeout_escalation ?? null,
+        id: newId("tstg"),
+        taskId,
+        timestamp,
+      });
+    }
+  }
+
   requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {
     const template = this.getWorkflowTemplate(id);
     if (!template) {
@@ -3294,11 +3322,21 @@ export class DeskStore {
 
   patchTaskStagePolicy(
     id: string,
-    patch: { allow_agent_edit_task: number; updated_at: string },
+    patch: { allow_agent_edit_task?: number; allow_agent_edit_future_stages?: number; updated_at: string },
   ): void {
-    this.db
-      .prepare("UPDATE task_stages SET allow_agent_edit_task = ?, updated_at = ? WHERE id = ?")
-      .run(patch.allow_agent_edit_task, patch.updated_at, id);
+    const sets: string[] = [];
+    const values: Array<string | number> = [];
+    if (patch.allow_agent_edit_task !== undefined) {
+      sets.push("allow_agent_edit_task = ?");
+      values.push(patch.allow_agent_edit_task);
+    }
+    if (patch.allow_agent_edit_future_stages !== undefined) {
+      sets.push("allow_agent_edit_future_stages = ?");
+      values.push(patch.allow_agent_edit_future_stages);
+    }
+    if (!sets.length) return;
+    this.db.prepare(`UPDATE task_stages SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
+      .run(...values, patch.updated_at, id);
   }
 
   updateStageRun(
@@ -3908,5 +3946,6 @@ function standardStage(
     default_reject_position: defaultRejectPosition,
     allow_agent_edit_task: 0,
     allow_agent_spawn_tasks: 0,
+    allow_agent_edit_future_stages: 0,
   };
 }

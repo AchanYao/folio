@@ -196,6 +196,7 @@ export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     allowAgentSpawnTasks: row.allow_agent_spawn_tasks === 1,
+    allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -227,6 +228,7 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     defaultRejectPosition: row.default_reject_position,
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     allowAgentSpawnTasks: row.allow_agent_spawn_tasks === 1,
+    allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

@@ -55,6 +55,7 @@ const ADMIN_TOOLS = [
   "update_task",
   "close_task",
   "start_workflow",
+  "patch_task_workflow",
   "approve_stage",
   "reject_stage",
   "reset_reject_count",

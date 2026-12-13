@@ -17,6 +17,7 @@ import {
   rejectTaskStage,
   seedTemplates,
   startTask,
+  patchTaskForActor,
   updateLink,
   updateProject,
   saveTaskUpdate,
@@ -474,6 +475,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c, "forbidden");
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
     return c.json({ task: presentTask(await startTask(opts, actor, c.req.param("id"), body)) });
+  });
+
+  app.post("/api/agent/v1/tasks/:id/workflow/patch", async (c) => {
+    const actor = actorOf(c);
+    if (actor.kind !== "run") requireAdmin(c, "forbidden");
+    const result = patchTaskForActor(opts.store, actor, c.req.param("id"), await readJson(c));
+    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {

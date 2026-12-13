@@ -336,6 +336,7 @@ describe("task event stream", () => {
       auto_advance: 1,
       default_reject_position: null,
       allow_agent_edit_task: 0,
+      allow_agent_edit_future_stages: 0,
     }]);
     store.close();
     const raw = new Database(file);

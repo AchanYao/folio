@@ -20,7 +20,7 @@ import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "connection_id", "cwd", "isolate_workspace"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "connection_id", "cwd", "isolate_workspace"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
@@ -43,6 +43,7 @@ export type StageFieldPatch = Partial<{
   timeout_escalation: "inbox" | "inbox_and_notify" | null;
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
   connection_id: string | null;
   cwd: string | null;
   isolate_workspace: number;
@@ -128,6 +129,8 @@ export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: W
   if (locked) return { ok: false, issue: locked };
   const workspace = workspaceIssue(store, task, project, stages, runs, built.stages);
   if (workspace) return { ok: false, issue: workspace };
+  const schedule = built.stages.map((stage) => delayScheduleIssue(stage)).find((item) => item != null);
+  if (schedule) return { ok: false, issue: schedule };
   const summary = summarize(stages, built.stages, built.policy, task);
   const dirty = summary.updatedStages.length > 0 || summary.insertedStages.length > 0 || summary.removedStages.length > 0 || summary.reordered || summary.policies.length > 0
     || built.stages.some((stage) => stage.origin && stage.origin.default_reject_position !== stage.config.default_reject_position);
@@ -139,12 +142,12 @@ export function applyWorkflowPatch(
   taskId: string,
   ops: WorkflowPatchOp[],
   actor: PatchActor,
-  options?: { activityBody?: string },
-): { task: TaskRow; stages: TaskStageRow[] } {
+  options?: { activityBody?: string; activityKind?: string },
+): { task: TaskRow; stages: TaskStageRow[]; changed: boolean } {
   const run = () => {
     const compiled = tryCompileWorkflowPatch(store, taskId, ops);
     if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
-    if (!compiled.dirty) return { task: compiled.task, stages: store.listTaskStages(taskId) };
+    if (!compiled.dirty) return { task: compiled.task, stages: store.listTaskStages(taskId), changed: false };
     const timestamp = new Date().toISOString();
     store.writeWorkflowPatch({
       taskId,
@@ -170,10 +173,10 @@ export function applyWorkflowPatch(
       } : null,
     });
     store.insertActivity({
-      id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: "workflow_migrated", created_at: timestamp,
+      id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: options?.activityKind ?? "workflow_migrated", created_at: timestamp,
       body: options?.activityBody ?? activityText(compiled.summary),
     });
-    return { task: store.getTask(taskId)!, stages: store.listTaskStages(taskId) };
+    return { task: store.getTask(taskId)!, stages: store.listTaskStages(taskId), changed: true };
   };
   if (store.db.inTransaction) return run();
   return store.transaction(run);
@@ -432,7 +435,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       name: "", kind, prompt_template: "", connection_id: null, cwd: null, provider: null, mode_id: null, thinking_option_id: null,
       model_candidates_json: "[]", isolate_workspace: 0, delay_seconds: null, timeout_seconds: null, timeout_escalation: null,
       wait_until: null, wait_until_time: null, wait_timezone: null, auto_advance: kind === "delay" ? 1 : 1, default_reject_position: null,
-      allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0,
+      allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0, allow_agent_edit_future_stages: 0,
     },
   };
 }
@@ -462,7 +465,7 @@ function checkField(key: string, value: unknown): PatchIssue | null {
     if (typeof value !== "string" || !value.trim() || value.length > 80) return issue("bad_field", "阶段名需要是 1 到 80 个字符。", "A stage name must be 1 to 80 characters.");
   } else if (key === "prompt_template") {
     if (typeof value !== "string" || value.length > 20000) return issue("bad_field", "阶段说明太长或不是文字。", "The stage prompt is too long or not text.");
-  } else if (key === "auto_advance" || key === "allow_agent_edit_task" || key === "allow_agent_spawn_tasks" || key === "isolate_workspace") {
+  } else if (key === "auto_advance" || key === "allow_agent_edit_task" || key === "allow_agent_spawn_tasks" || key === "allow_agent_edit_future_stages" || key === "isolate_workspace") {
     if (value !== 0 && value !== 1) return issue("bad_field", `${key} 需要是 0 或 1。`, `${key} must be 0 or 1.`);
   } else if (key === "default_reject_position" || key === "delay_seconds" || key === "timeout_seconds") {
     if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) return issue("bad_field", `${key} 需要是非负整数或空。`, `${key} must be a non-negative integer or empty.`);
@@ -538,4 +541,73 @@ function signature(item: PatchIssue): string {
 
 export function isolationField(name: string): boolean {
   return ISOLATION_FIELDS[name] === true;
+}
+
+const MAX_DELAY_SECONDS = 365 * 86400;
+
+function delayScheduleIssue(stage: MutableStage): PatchIssue | null {
+  if (stage.config.kind !== "delay") return null;
+  const seconds = typeof stage.config.delay_seconds === "number" ? stage.config.delay_seconds : null;
+  const until = textOrNull(stage.config.wait_until);
+  const time = textOrNull(stage.config.wait_until_time);
+  const zone = textOrNull(stage.config.wait_timezone);
+  const name = String(stage.config.name || stage.id);
+  const selected = [seconds != null, until != null, time != null].filter(Boolean).length;
+  if (zone && !time) {
+    return issue("bad_field", `定时阶段「${name}」的时区只能和每日时刻一起使用。`, `Delay stage “${name}” can set a timezone only with a daily time.`, stage.id);
+  }
+  if (selected !== 1) {
+    return issue("bad_field", `定时阶段「${name}」必须且只能设置一种等待方式。`, `Delay stage “${name}” must set exactly one wait rule.`, stage.id);
+  }
+  if (seconds != null && (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_DELAY_SECONDS)) {
+    return issue("bad_field", `定时阶段「${name}」的相对延时必须是 1 到 365 天的整数秒。`, `Delay stage “${name}” needs a relative delay from 1 second through 365 days.`, stage.id);
+  }
+  if (until && !canonicalWaitUntil(until)) {
+    return issue("bad_field", `定时阶段「${name}」的固定时间点必须是带时区的 ISO-8601。`, `Delay stage “${name}” needs a timezone-qualified ISO-8601 instant.`, stage.id);
+  }
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    return issue("bad_field", `定时阶段「${name}」的每日时刻必须是 HH:mm。`, `Delay stage “${name}” needs a daily time as HH:mm.`, stage.id);
+  }
+  if (time && zone) {
+    try {
+      new Intl.DateTimeFormat(undefined, { timeZone: zone });
+    } catch {
+      return issue("bad_field", `定时阶段「${name}」的时区无效。`, `Delay stage “${name}” has an invalid timezone.`, stage.id);
+    }
+  }
+  return null;
+}
+
+function textOrNull(value: string | number | null): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+function canonicalWaitUntil(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-](\d{2}):(\d{2}))$/.exec(value.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fraction = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
+  const zone = match[8] ?? "";
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
+  let offsetMinutes = 0;
+  if (zone !== "Z") {
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const zoneHour = Number(match[9]);
+    const zoneMinute = Number(match[10]);
+    if (zoneHour > 23 || zoneMinute > 59) return false;
+    offsetMinutes = sign * (zoneHour * 60 + zoneMinute);
+  }
+  const utc = Date.UTC(year, month - 1, day, hour, minute, second, fraction) - offsetMinutes * 60_000;
+  const civil = new Date(utc + offsetMinutes * 60_000);
+  return civil.getUTCFullYear() === year
+    && civil.getUTCMonth() === month - 1
+    && civil.getUTCDate() === day
+    && civil.getUTCHours() === hour
+    && civil.getUTCMinutes() === minute
+    && civil.getUTCSeconds() === second;
 }

@@ -100,6 +100,7 @@ describe("hosts account acceptance", () => {
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
       "delete_template",
       "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "approve_stage", "reject_stage", "reset_reject_count",
+      "patch_task_workflow",
       "link_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template",
       "get_model_switch_config", "update_model_switch_config", "test_model_switch", "list_model_switch_events", "list_task_events", "cancel_stage_wait",
     ].sort());

@@ -425,6 +425,7 @@ export type WorkflowStageDto = {
   defaultRejectPosition: number | null;
   allowAgentEditTask: boolean;
   allowAgentSpawnTasks: boolean;
+  allowAgentEditFutureStages: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -469,6 +470,7 @@ export type TaskStageDto = {
   defaultRejectPosition: number | null;
   allowAgentEditTask: boolean;
   allowAgentSpawnTasks: boolean;
+  allowAgentEditFutureStages: boolean;
   status: TaskStageStatus;
   createdAt: string;
   updatedAt: string;

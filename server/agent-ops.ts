@@ -135,6 +135,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
       allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
       allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
+      allowAgentEditFutureStages: stage.allow_agent_edit_future_stages === 1,
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
@@ -152,6 +153,10 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       canEditTask,
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
       editGuidance,
+      canEditFutureStages: Boolean(stage && stage.allow_agent_edit_future_stages === 1 && inject),
+      futureStageGuidance: stage?.allow_agent_edit_future_stages === 1
+        ? "Use patch_task_workflow to change only stages that have not started and come after this one. Do not change this stage, task policy, later human-only stages, or grant the same permission. A reason, expectedStageId, and expectedRunId are required."
+        : null,
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,

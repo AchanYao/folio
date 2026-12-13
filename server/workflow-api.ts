@@ -464,7 +464,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     assertTaskNotClosed(task);
     const stage = opts.store.getActiveTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
-    const patch = parseTaskStagePolicy(body);
+    const patch = parseTaskStagePolicy(body, stage.kind);
     opts.store.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
     const saved = opts.store.getTaskStage(stage.id);
     if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
@@ -617,7 +617,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks"]);
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks"]);
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
         throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
       }
@@ -634,7 +634,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
       }
     } else if (kind === "delay") {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks"]);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks"]);
       if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
         throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
       }
@@ -642,7 +642,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
       }
     } else {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentSpawnTasks"]);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks"]);
     }
     // Validate before normalization so an invalid isolation value cannot be discarded.
     const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
@@ -707,6 +707,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       default_reject_position: defaultRejectPositionOf(record.defaultRejectPosition),
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
       allow_agent_spawn_tasks: allowAgentSpawnTasksOf(kind, record.allowAgentSpawnTasks),
+      allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, record.allowAgentEditFutureStages),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
     };
@@ -1020,6 +1021,13 @@ function allowAgentSpawnTasksOf(kind: string, value: unknown): number {
   return value ? 1 : 0;
 }
 
+function allowAgentEditFutureStagesOf(kind: StageKind, value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 调整后续未开始阶段需要是布尔值。");
+  if (value && kind !== "agent") throw new HttpError(400, "bad_field", "只有 Agent 阶段可以允许调整后续未开始阶段。");
+  return value ? 1 : 0;
+}
+
 export function maxRejectsOf(value: unknown): number {
   if (value === undefined) return 3;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
@@ -1040,14 +1048,20 @@ export function rejectLimitPromptOf(value: unknown): string {
   return text(value ?? "", "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
 }
 
-function parseTaskStagePolicy(body: Record<string, unknown>): { allow_agent_edit_task: number } {
+function parseTaskStagePolicy(body: Record<string, unknown>, kind: StageKind): { allow_agent_edit_task?: number; allow_agent_edit_future_stages?: number } {
   if (["maxRejects", "defaultRejectPosition", "rejectLimitPrompt"].some((key) => Object.hasOwn(body, key))) {
     throw new HttpError(400, "bad_field", "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。");
   }
-  if (typeof body.allowAgentEditTask !== "boolean") {
+  const hasEdit = Object.hasOwn(body, "allowAgentEditTask");
+  const hasFuture = Object.hasOwn(body, "allowAgentEditFutureStages");
+  if (!hasEdit && !hasFuture) throw new HttpError(400, "bad_field", "请指定要修改的阶段策略。");
+  if (hasEdit && typeof body.allowAgentEditTask !== "boolean") {
     throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
   }
-  return { allow_agent_edit_task: allowAgentEditTaskOf(body.allowAgentEditTask) };
+  return {
+    ...(hasEdit ? { allow_agent_edit_task: allowAgentEditTaskOf(body.allowAgentEditTask) } : {}),
+    ...(hasFuture ? { allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, body.allowAgentEditFutureStages) } : {}),
+  };
 }
 
 function flagOf(value: unknown, label: string): number {

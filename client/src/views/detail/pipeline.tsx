@@ -24,12 +24,14 @@ export function Pipeline({
   onSavePolicy,
   currentLabel,
   migrationAction,
+  customWorkflow = false,
   readOnly = false,
   onAttachStage,
   attachStageId = null,
 }: {
   currentLabel?: string;
   migrationAction?: ReactNode;
+  customWorkflow?: boolean;
   readOnly?: boolean;
   onAttachStage?: (stage: TaskStageDto) => void;
   attachStageId?: string | null;
@@ -44,7 +46,7 @@ export function Pipeline({
   maxRejects: number;
   onResetRejectCount: () => Promise<void>;
   resetPending?: boolean;
-  onSavePolicy: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
+  onSavePolicy: (stageId: string, body: { allowAgentEditTask: boolean; allowAgentEditFutureStages: boolean }) => Promise<void>;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -61,7 +63,7 @@ export function Pipeline({
   return (
     <section className="console-frame" aria-label={t("workflowRun")}>
       <header className="console-top pipeline-top">
-        <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span></div>
+        <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span>{customWorkflow ? <span className="tiny">{t("customWorkflow")}</span> : null}</div>
         <div className="chips">
           <span className="tiny" aria-live="polite">
             {t("sendBacksUsed", autoRejectCount, maxRejects, rejectHardLimit(maxRejects))}
@@ -97,6 +99,7 @@ export function Pipeline({
             {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
           </div>
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
+          {open.kind === "agent" && <ConfiguredModels stage={open} />}
           {onAttachStage && attachStageId === open.id ? (
             <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
           ) : null}
@@ -169,13 +172,13 @@ function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: stri
 
 type PolicyProps = {
   stage: TaskStageDto;
-  onSave: (stageId: string, body: { allowAgentEditTask: boolean }) => Promise<void>;
+  onSave: (stageId: string, body: { allowAgentEditTask: boolean; allowAgentEditFutureStages: boolean }) => Promise<void>;
 };
 function PolicySection({target, readOnly, ...props}: PolicyProps & {target?: string; readOnly: boolean}) {
   const t = useTranslator();
   const [editing, setEditing] = useState(false);
   return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!readOnly && !editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
-    {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("createChildTasks")}</dt><dd>{props.stage.allowAgentSpawnTasks ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
+    {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values"><div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("createChildTasks")}</dt><dd>{props.stage.allowAgentSpawnTasks ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("editFutureStages")}</dt><dd>{props.stage.allowAgentEditFutureStages ? t("allowed") : t("notAllowed")}</dd></div><div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div></dl>}
   </section>;
 }
 
@@ -187,6 +190,7 @@ function StagePolicy({
   const language = useLanguage();
   const t = useTranslator();
   const [editTask, setEditTask] = useState(stage.allowAgentEditTask);
+  const [editFuture, setEditFuture] = useState(stage.allowAgentEditFutureStages);
   const [error, setError] = useState<DisplayText | null>(null);
   const op = usePending();
   return (
@@ -194,14 +198,23 @@ function StagePolicy({
       event.preventDefault();
       if (!op.begin()) return;
       setError(null);
-      void onSave(stage.id, { allowAgentEditTask: editTask })
+      void onSave(stage.id, { allowAgentEditTask: editTask, allowAgentEditFutureStages: editFuture })
         .then(() => { notify(message("stagePolicySaved")); onClose(); })
         .catch((err: unknown) => setError(err instanceof ApiError ? errorText(err) : message("couldNotSave")))
         .finally(op.end);
     }}>
       <label className="tiny"><input type="checkbox" checked={editTask} onChange={(event) => setEditTask(event.target.checked)} />{t("allowAgentEditing")}</label>
+      <label className="tiny"><input type="checkbox" checked={editFuture} onChange={(event) => setEditFuture(event.target.checked)} />{t("allowAgentFutureStages")}</label>
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div className="detail-actions"><Button type="submit" size="sm" disabled={op.pending}>{op.pending ? t("saving") : t("saveStagePolicy")}</Button><Button type="button" size="sm" variant="ghost" disabled={op.pending} onClick={onClose}>{t("cancel")}</Button></div>
     </form>
   );
+}
+
+function ConfiguredModels({ stage }: { stage: TaskStageDto }) {
+  const t = useTranslator();
+  const models = stage.modelCandidates;
+  return <section className="console-block"><header><h4>{t("configuredModels")}</h4></header>
+    {models.length === 0 ? <p className="tiny">{t("modelNotConfigured")}</p> : <dl className="read-values">{models.map((model, index) => <div key={`${model.provider}\0${model.modeId ?? ""}\0${model.thinkingOptionId ?? ""}\0${index}`}><dt>{index === 0 ? t("preferredModel") : t("fallbackModel", index)}</dt><dd className="mono break">{[model.provider, model.modeId, model.thinkingOptionId].filter(Boolean).join(" · ")}</dd></div>)}</dl>}
+  </section>;
 }

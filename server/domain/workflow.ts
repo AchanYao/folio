@@ -30,6 +30,8 @@ import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "./attach-session.js";
 import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
+import { applyWorkflowPatch, tryCompileWorkflowPatch } from "./workflow-patch.js";
+import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "./task-workflow.js";
 
 const OPEN_RUN_STATUS: Record<string, true> = {
   starting: true,
@@ -449,7 +451,7 @@ export class WorkflowEngine {
     this.store.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: this.stamp() });
   }
 
-  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree }): Promise<void> {
+  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null }): Promise<void> {
     if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
       throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
     }
@@ -461,6 +463,11 @@ export class WorkflowEngine {
       }
       const hasSnapshot = this.store.taskHasStages(taskId);
       const override = options?.templateId;
+      const custom = options?.custom ?? null;
+      if (custom && hasSnapshot) {
+        throw new HttpError(409, "already_bound", "任务已绑定流程，不能在启动时再定制阶段。", undefined,
+          "This task already has a workflow snapshot and cannot be customized at start.");
+      }
       if (hasSnapshot && override && override !== task.template_id) {
         throw new HttpError(409, "already_bound", "任务已绑定流程，不能通过启动更换模板。", undefined,
           "This task already has a workflow snapshot and cannot switch templates at start.");
@@ -473,11 +480,7 @@ export class WorkflowEngine {
       }
       this.freezeWorktree(task, options?.worktree);
       if (!hasSnapshot) {
-        const templateId = override || task.template_id || this.store.getProject(task.project_id)?.default_template_id;
-        if (!templateId) {
-          throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
-        }
-        this.store.bindTaskTemplate(taskId, templateId, this.stamp());
+        this.bindStartingWorkflow(task, actor, override, custom);
       }
       const unmet = this.unmetBlocks(taskId);
       if (unmet.length > 0) {
@@ -489,6 +492,39 @@ export class WorkflowEngine {
     });
     await this.settleStageEntry(taskId, prepared, options?.deferRemote);
     await this.flushReadyWaits();
+  }
+
+  private bindStartingWorkflow(task: TaskRow, actor: WorkflowActor, override: string | null | undefined, custom: StartCustomization | null): void {
+    const stamp = this.stamp();
+    const actorType = actor.kind === "human" ? "human" : actor.kind === "system" ? "system" : "agent";
+    if (custom?.mode === "stages") {
+      this.store.insertCustomTaskStages(task.id, custom.stages, stamp);
+      this.store.updateTask(task.id, { ...custom.policy, template_id: null, updated_at: stamp });
+      this.store.insertActivity({
+        id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp,
+        body: customStartActivity({ mode: "stages", stageCount: this.store.listTaskStages(task.id).length, reason: custom.reason }),
+      });
+      return;
+    }
+    const templateId = override || task.template_id || this.store.getProject(task.project_id)?.default_template_id;
+    if (!templateId) {
+      throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
+    }
+    this.store.bindTaskTemplate(task.id, templateId, stamp);
+    if (custom?.mode !== "patches") return;
+    const template = this.store.getWorkflowTemplate(templateId);
+    const map = new Map(this.store.listTaskStages(task.id).flatMap((stage) => stage.source_stage_id ? [[stage.source_stage_id, stage.id] as const] : []));
+    const ops = remapTemplatePatchOps(custom.ops, map);
+    const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
+    if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
+    const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
+    const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
+    this.store.updateTask(task.id, { template_id: null, updated_at: stamp });
+    if (!applied.changed) {
+      this.store.insertActivity({
+        id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp, body,
+      });
+    }
   }
 
   async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {
@@ -4278,6 +4314,7 @@ export class WorkflowEngine {
     const earlier = this.store.listTaskStages(task.id).some((item) => item.position < stage.position);
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
+    if (stage.allow_agent_edit_future_stages === 1) tools.push("patch_task_workflow");
     return tools;
   }
 

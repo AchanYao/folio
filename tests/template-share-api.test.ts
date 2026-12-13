@@ -5,7 +5,7 @@ import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
 
 const opened: Array<OpenedDesk & { root: string }> = [];
 const previewPath = "/templates/import/preview";
-const baseStage = { position: 0, name: "人工验收", kind: "human_only", promptTemplate: "检查工作结果", defaultRejectPosition: null, allowAgentEditTask: false };
+const baseStage = { position: 0, name: "人工验收", kind: "human_only", promptTemplate: "检查工作结果", defaultRejectPosition: null, allowAgentEditTask: false, allowAgentEditFutureStages: false };
 const portable = { name: "共享模板", description: "流程说明", maxRejects: 5, rejectLimitPrompt: "检查打回原因", archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true, reuseStageAgent: true };
 const envelope = { format: "folio.workflow-template", schemaVersion: 1, template: { ...portable, stages: [baseStage] } };
 

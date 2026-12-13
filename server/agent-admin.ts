@@ -1,5 +1,5 @@
 import { isTaskStatus, type TaskStatus } from "@shared/types.js";
-import type { DeskAgentActor } from "./actors.js";
+import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
@@ -12,6 +12,8 @@ import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalog
 import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
+import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
+import { patchTaskWorkflow } from "./domain/task-workflow.js";
 
 export type AdminOptions = {
   store: DeskStore;
@@ -183,11 +185,26 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw new HttpError(400, "bad_field", "自动启动需要是布尔值。");
   }
+  const custom = parseStartCustomization(body);
+  if (custom && body.autoStart !== true) {
+    throw new HttpError(400, "bad_field", "自定义流程只能在启动时传入。", undefined, "Custom workflow fields can only be sent when starting.");
+  }
+  if (custom?.mode === "patches" && !optionalTaskTemplateId(body.templateId)) {
+    const project = opts.store.getProject(text(body.projectId, "项目", 1, 80));
+    if (!project?.default_template_id) {
+      throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
+    }
+    opts.store.requireTaskTemplate(project.default_template_id);
+  }
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
   try {
     await startTask(opts, actor, task.id, body);
   } catch (error) {
+    if (custom && error instanceof HttpError && (error.status === 400 || error.status === 409)) {
+      opts.store.deleteTask(task.id);
+      throw error;
+    }
     const latest = opts.store.getTask(task.id) ?? task;
     if (error instanceof HttpError && error.code === "no_template") return { task: latest, started: false };
     return { task: latest, started: false, startError: startFailureText(opts, error) };
@@ -262,11 +279,22 @@ export async function deleteTask(opts: AdminOptions, id: string): Promise<void> 
 
 export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown> = {}): Promise<TaskRow> {
   const task = requireTask(opts.store, taskId);
+  const custom = parseStartCustomization(body);
   await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, {
     templateId: optionalTaskTemplateId(body.templateId),
     worktree: startWorktreeFromBody(body),
+    custom,
   });
   return opts.store.getTask(task.id) ?? task;
+}
+
+export function patchTaskForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+  if (actor.kind === "run" && actor.taskId !== taskId) {
+    throw new HttpError(403, "forbidden", "阶段令牌只能修改自己的任务。");
+  }
+  return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(body), actor.kind === "run"
+    ? { kind: "run", name: actor.name, taskId: actor.taskId, stageRunId: actor.stageRunId, tokenId: actor.tokenId }
+    : { kind: "admin", name: actor.name });
 }
 
 export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor, taskId: string, stageId: string, body: Record<string, unknown>): Promise<TaskRow> {

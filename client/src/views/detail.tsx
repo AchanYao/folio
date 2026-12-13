@@ -603,6 +603,7 @@ export function TaskDetail({
           <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
             onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
         ) : null}
+        customWorkflow={stages.length > 0 && task.templateId == null}
         archivedStages={data.archivedStages}
         runs={data.runs}
         currentStageId={task.currentStageId}
