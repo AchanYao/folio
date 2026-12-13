@@ -1,3 +1,5 @@
+import { SDK_PIN } from "@shared/types.js";
+
 export type ExplainedError = { code: string; message: string; hint: string };
 
 export function scrubSensitive(value: string): string {
@@ -72,7 +74,7 @@ export function explainConnectError(error: unknown): ExplainedError {
     return {
       code: "daemon_capability",
       message: "守护进程缺少当前 SDK 需要的能力。",
-      hint: `本应用按 @getpaseo/client@0.17.1 的公开接口编写。请升级本机 Paseo 后再试。原始信息：${clip(raw)}`,
+      hint: `本应用按 @getpaseo/client@${SDK_PIN} 的公开接口编写。请升级本机 Paseo 后再试。原始信息：${clip(raw)}`,
     };
   }
   if (lower.includes("timeout") || lower.includes("timed out")) {
@@ -174,7 +176,7 @@ export function explainScheduleError(error: unknown): ExplainedError {
     return {
       code: "schedule_unsupported",
       message: "该宿主机版本暂不支持定时任务或返回了不兼容的协议格式。",
-      hint: `本应用按 @getpaseo/client@0.17.1 校验 schedule 响应。守护进程返回了无法通过该协议的报文。原始信息：${clip(raw)}`,
+      hint: `本应用按 @getpaseo/client@${SDK_PIN} 校验 schedule 响应。守护进程返回了无法通过该协议的报文。原始信息：${clip(raw)}`,
     };
   }
   const base = explainConnectError(error);
@@ -183,6 +185,6 @@ export function explainScheduleError(error: unknown): ExplainedError {
   return {
     code: "daemon_capability",
     message: "该宿主机版本暂不支持定时任务或该字段。",
-    hint: `本应用按 @getpaseo/client@0.17.1 调用 schedule RPC。0.15.x 等旧守护进程可能没有这些接口或字段。原始信息：${clip(raw)}`,
+    hint: `本应用按 @getpaseo/client@${SDK_PIN} 调用 schedule RPC。0.15.x 等旧守护进程可能没有这些接口或字段。原始信息：${clip(raw)}`,
   };
 }

@@ -80,7 +80,7 @@ it("applies a custom keyword or regex with and without a provider scope", () => 
     errorText: "special fault",
     current: candidate("omp/a"),
     stageCandidates: [candidate("omp/a"), candidate("codex/b")],
-  })).toMatchObject({ action: "switch", mode: "respawn", source: "stage_candidate" });
+  })).toMatchObject({ action: "switch", mode: "continue", prerequisite: "native_provider_switch", source: "stage_candidate" });
 });
 
 it("prefers an exact mapping over a prefix and keeps the stage cursor for mapping and global targets", () => {
@@ -104,7 +104,7 @@ it("prefers an exact mapping over a prefix and keeps the stage cursor for mappin
     source: "stage_candidate", target: { provider: "omp/stage" }, nextCandidateIndex: 1,
   });
   expect(decide({ config, errorText: balance, current: candidate("other/a"), stageCandidates: [candidate("other/a")] })).toMatchObject({
-    source: "global_fallback", target: { provider: "codex/global" }, nextCandidateIndex: 0, mode: "respawn",
+    source: "global_fallback", target: { provider: "codex/global" }, nextCandidateIndex: 0, mode: "continue", prerequisite: "native_provider_switch",
   });
 });
 

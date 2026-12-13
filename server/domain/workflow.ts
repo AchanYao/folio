@@ -3,7 +3,7 @@ import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { decideModelSwitch, defaultFaultRules, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, PaseoSessionFailure } from "@shared/types.js";
+import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
 import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
@@ -15,7 +15,7 @@ import { emitFolioEvent, publishComment } from "../events/bus.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { commandFailureKind } from "../paseo/explain.js";
-import { IncompleteArchiveDirectory, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type WaitReceipt } from "../paseo/official.js";
+import { IncompleteArchiveDirectory, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type ProviderSwitchCall, type WaitReceipt } from "../paseo/official.js";
 import { WorkflowObservations, type CommandOutcome, type ObservationTarget, type ObservationTicket, type WorkflowObservation } from "../paseo/workflow-observations.js";
 import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
 import { redactSensitiveText } from "../redact.js";
@@ -26,7 +26,7 @@ import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "./child-tasks.js";
 import { buildWaitRows, parseStageWaitBody, waitResumeText } from "./stage-waits.js";
-import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import { openUsageRange, reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "./attach-session.js";
 import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
@@ -2067,19 +2067,19 @@ export class WorkflowEngine {
       && run.connection_id === ticket.connectionId && run.paseo_agent_id === ticket.agentId;
   }
 
-  private captureUsage(run: StageRunRow, usage: AgentUsageDto, updatedAt?: string): void {
+  private captureUsage(run: StageRunRow, usage: AgentUsageDto, updatedAt?: string, usageScopeKey?: string | null): void {
     const current = this.store.getStageRun(run.id);
     if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.connection_id !== run.connection_id
       || current.paseo_endpoint_generation !== run.paseo_endpoint_generation || !this.runOnCurrentEndpoint(current)
       || !OPEN_RUN_STATUS[current.status] || this.store.getTask(run.task_id)?.current_run_id !== current.id) return;
-    const history = updateUsageHistory(current, { usage, updatedAt, observedAt: this.stamp() });
+    const history = updateUsageHistory(current, { usage, updatedAt, observedAt: this.stamp(), usageScopeKey: usageScopeKey ?? null });
     if (history) this.store.updateStageRun(current.id, { usage_json: history, updated_at: current.updated_at });
   }
 
   private captureCachedUsage(run: StageRunRow): void {
     if (!run.connection_id || !run.paseo_agent_id) return;
     const snapshot = this.bridge.cachedAgent(run.connection_id, run.paseo_agent_id);
-    if (snapshot?.lastUsage) this.captureUsage(run, snapshot.lastUsage, snapshot.updatedAt);
+    if (snapshot?.lastUsage) this.captureUsage(run, snapshot.lastUsage, snapshot.updatedAt, snapshot.usageScopeKey ?? null);
   }
 
   private async commitWait({ ticket, serial, answer }: Extract<WorkflowObservation, { kind: "wait" }>): Promise<void> {
@@ -2089,7 +2089,7 @@ export class WorkflowEngine {
     // sequence or to the prompt that happened to end. Execution still needs both.
     if (answer.ok && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
       && this.observations.currentConnection(ticket.connectionId, ticket.generation)) {
-      this.captureUsage(run, answer.value.lastUsage, answer.value.usageUpdatedAt);
+      this.captureUsage(run, answer.value.lastUsage, answer.value.usageUpdatedAt, answer.value.usageScopeKey ?? null);
     }
     if (!this.ownsObservation(run, ticket) || this.watches.get(run.id)?.serial !== serial) {
       // The wait already ended. A generation change used to return here without arming another
@@ -2130,7 +2130,7 @@ export class WorkflowEngine {
       if (!run) return;
       if (answer.ok && answer.value?.id === ticket.agentId && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
         && this.observations.currentConnection(ticket.connectionId, ticket.generation)) {
-        this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt);
+        this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt, answer.value.usageScopeKey ?? null);
       }
       if (!this.ownsObservation(run, ticket)) {
         // A newer check suppresses another read only while that check or its retry is still
@@ -2157,6 +2157,11 @@ export class WorkflowEngine {
       if (stale()) {
         // A current request can still return a snapshot older than one already received.
         this.observations.retry(run.id, this.directoryRetryMs);
+        return;
+      }
+      const pendingContinue = parsePendingSwitch(run.pending_switch_json);
+      if (agent && pendingContinue?.transport === "continue" && pendingContinue.phase !== "intent") {
+        await this.settleObservedProviderContinue(run, agent, pendingContinue);
         return;
       }
       if (agent && this.needsCommentTurnProof(run, agent)) {
@@ -2791,6 +2796,7 @@ export class WorkflowEngine {
   }
 
   private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false, countRetry = false): Promise<void> {
+    if (pending.transport === "continue") return;
     if (this.stopped || this.launching.has(run.id) || !run.connection_id) return;
     const selected: ModelCandidate = {
       provider: pending.targetProvider,
@@ -3510,7 +3516,7 @@ export class WorkflowEngine {
     for (const agent of agents) {
       const run = this.store.currentRunForAgent(connectionId, agent.id);
       if (!run || !sameEndpoint(run, connection)) continue;
-      if (agent.lastUsage && this.observedRun(run.id)) this.captureUsage(run, agent.lastUsage, agent.updatedAt);
+      if (agent.lastUsage && this.observedRun(run.id)) this.captureUsage(run, agent.lastUsage, agent.updatedAt, agent.usageScopeKey ?? null);
       if (agent.archivedAt || agent.status === "closed") continue;
       const target = this.observationTarget(run);
       if (!target) continue;
@@ -3738,7 +3744,7 @@ export class WorkflowEngine {
       this.failRun(run, reason);
       return;
     }
-    let mode: "in_place" | "respawn" = plan.mode;
+    let mode: ModelSwitchMode = plan.mode;
     const allowRespawn = readModelSwitchConfig(this.store).sameProviderMode !== "in_place_only";
     const expectedIndex = run.candidate_index;
     const expectedGeneration = this.turnGenerationOf(run.id);
@@ -3752,6 +3758,13 @@ export class WorkflowEngine {
       return false;
     };
     if (!stillOnEndpoint()) return;
+    if (mode === "continue") {
+      const legacy = await this.switchAcrossProviders(
+        run, sourceConnectionId, sourceAgentId, next, nextIndex, currentProvider, meta, reason, lastMessage, stillOnEndpoint,
+      );
+      if (!legacy) return;
+      mode = "respawn";
+    }
     let continuationMessageId: string | null = null;
     // A cleared reuse fence is not "never reused". Only that run keeps a continuation
     // baseline; a normal in-place switch must not grow one or the next 429 waits forever.
@@ -3955,6 +3968,292 @@ export class WorkflowEngine {
     }, this.stamp(), this.bridge.knownSecrets());
   }
 
+  private async switchAcrossProviders(
+    run: StageRunRow, connectionId: string, agentId: string, next: ModelCandidate, nextIndex: number,
+    fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null, stillOnEndpoint: () => boolean,
+  ): Promise<boolean> {
+    const handoffSecrets = this.bridge.knownSecrets();
+    reason = redactSensitiveText(reason, handoffSecrets, "model_handoff");
+    lastMessage = lastMessage == null ? null : redactSensitiveText(lastMessage, handoffSecrets, "model_handoff");
+    const existing = parsePendingSwitch(this.store.getStageRun(run.id)?.pending_switch_json ?? run.pending_switch_json);
+    if (existing?.transport === "continue") {
+      return this.resumeProviderContinue(run, existing, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
+    }
+    if (!stillOnEndpoint()) return false;
+    if (this.bridge.providerSwitching(connectionId) === false) return true;
+    const pending = this.continueIntent(run, next, nextIndex, agentId, meta, reason, lastMessage, newId("msg"));
+    if (!pending) return false;
+    if (this.bridge.providerSwitching(connectionId) === null) {
+      this.holdForRecovery(this.store.getStageRun(run.id) ?? run, "尚未确认当前 Paseo 是否支持原对话切换。");
+      return false;
+    }
+    return this.dispatchProviderContinue(run, pending, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
+  }
+
+  private continueIntent(
+    run: StageRunRow, next: ModelCandidate, nextIndex: number, agentId: string, meta: SwitchMeta,
+    reason: string, lastMessage: string | null, messageId: string,
+  ): PendingSwitch | null {
+    const pending: PendingSwitch = {
+      nonce: messageId, targetCandidateIndex: nextIndex, targetProvider: next.provider,
+      targetModeId: next.modeId ?? null, targetThinkingOptionId: next.thinkingOptionId ?? null,
+      newTokenId: "", newTokenHash: "", reason, lastMessage, oldAgentId: agentId,
+      transport: "continue", phase: "intent", messageId, resumed: false, ...meta,
+    };
+    const wrote = this.store.transaction(() => {
+      const current = this.store.getStageRun(run.id);
+      const task = current ? this.store.getTask(current.task_id) : null;
+      if (!current || !task || task.current_run_id !== current.id || current.status !== "running") return false;
+      if (current.paseo_agent_id !== agentId || current.candidate_index !== run.candidate_index) return false;
+      this.store.updateStageRun(current.id, { pending_switch_json: JSON.stringify(pending), updated_at: this.stamp() });
+      return true;
+    });
+    return wrote ? pending : null;
+  }
+
+  private async resumeProviderContinue(
+    run: StageRunRow, pending: PendingSwitch, connectionId: string, agentId: string, next: ModelCandidate,
+    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null,
+    stillOnEndpoint: () => boolean,
+  ): Promise<boolean> {
+    if (pending.phase === "intent") {
+      const capability = this.bridge.providerSwitching(connectionId);
+      if (capability === false) {
+        this.clearContinuePending(run.id);
+        return true;
+      }
+      if (capability === null) {
+        this.holdForRecovery(this.store.getStageRun(run.id) ?? run, "尚未确认当前 Paseo 是否支持原对话切换。");
+        return false;
+      }
+      return this.dispatchProviderContinue(run, pending, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
+    }
+    const answer = await this.observations.inspect(connectionId, agentId);
+    if (!answer.ok || !answer.value) {
+      this.parkContinue(this.store.getStageRun(run.id) ?? run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", answer.ok ? "" : answer.reason);
+      return false;
+    }
+    await this.settleObservedProviderContinue(run, answer.value, pending);
+    return false;
+  }
+
+  private async dispatchProviderContinue(
+    run: StageRunRow, pending: PendingSwitch, connectionId: string, agentId: string, next: ModelCandidate,
+    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null,
+    stillOnEndpoint: () => boolean,
+  ): Promise<boolean> {
+    if (!stillOnEndpoint()) return false;
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    const armed: PendingSwitch = { ...pending, phase: "armed", resumed: false };
+    if (!this.store.transaction(() => {
+      const current = this.store.getStageRun(run.id);
+      if (!current || current.status !== "running" || current.paseo_agent_id !== agentId) return false;
+      this.store.updateStageRun(current.id, { pending_switch_json: JSON.stringify(armed), updated_at: this.stamp() });
+      return true;
+    })) return false;
+    const cached = this.bridge.cachedAgent(connectionId, agentId);
+    const sealed = openUsageRange(fresh, cached?.usageScopeKey ?? null);
+    if (sealed) this.store.updateStageRun(fresh.id, { usage_json: sealed, updated_at: fresh.updated_at });
+    const text = continuationText(reason, lastMessage, this.injectsFolioMcp(connectionId) && cached?.labels?.["folio.mcp"] === "1");
+    const endpoint = fresh.paseo_endpoint_generation ?? 0;
+    const generation = this.observations.connectionGeneration(connectionId);
+    const outcome = await this.observations.command(() => this.bridge.switchAgentProvider(connectionId, agentId, {
+      provider: next.provider, modeId: next.modeId ?? null, thinkingOptionId: next.thinkingOptionId ?? null,
+      text, messageId: pending.messageId ?? pending.nonce,
+    }, endpoint));
+    const current = this.store.getStageRun(run.id) ?? run;
+    const pendingNow = parsePendingSwitch(current.pending_switch_json);
+    const sameIntent = pendingNow?.transport === "continue"
+      && (pendingNow.messageId ?? pendingNow.nonce) === (armed.messageId ?? armed.nonce)
+      && pendingNow.phase === "armed";
+    if (current.status !== "running" || current.paseo_agent_id !== agentId || !sameIntent) return false;
+    if (outcome.kind === "not_sent") {
+      if (outcome.reason.includes("不支持在原对话")) {
+        this.clearContinuePending(run.id);
+        return true;
+      }
+      const intent: PendingSwitch = { ...armed, phase: "intent", attempts: (armed.attempts ?? 0) + 1 };
+      this.store.updateStageRun(current.id, { pending_switch_json: JSON.stringify(intent), updated_at: this.stamp() });
+      if ((intent.attempts ?? 0) >= 2) {
+        this.holdForRecovery(current, outcome.reason);
+        return false;
+      }
+      // The call never left. A dead endpoint cannot be retried; a dropped connection
+      // retries once reconcile sees this generation again. Do not leave phase armed,
+      // or the next check treats the unsent switch as an unverified delivery.
+      if (!this.runOnCurrentEndpoint(current)) {
+        this.markUnreachable(current, RETARGETED_RUN);
+        return false;
+      }
+      if (this.observations.currentConnection(connectionId, generation) && this.observations.ready(connectionId)) {
+        return this.dispatchProviderContinue(run, intent, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
+      }
+      this.holdForRecovery(current, outcome.reason);
+      return false;
+    }
+    // A late success, rejection, or unknown receipt must not confirm the switch,
+    // clear the intent, or send the continuation again.
+    if (!this.runOnCurrentEndpoint(current)) {
+      this.markUnreachable(current, RETARGETED_RUN);
+      return false;
+    }
+    if (!this.observations.currentConnection(connectionId, generation)) {
+      this.holdForRecovery(current, "原对话切换回执跨连接代，等待查证。");
+      return false;
+    }
+    if (outcome.kind !== "accepted") {
+      this.holdForRecovery(current, outcome.reason, outcome.kind !== "rejected");
+      return false;
+    }
+    await this.applyProviderSwitchReply(current, armed, outcome.value, connectionId, agentId, nextIndex, fromProvider, meta, reason, text);
+    return false;
+  }
+
+  private async applyProviderSwitchReply(
+    run: StageRunRow, pending: PendingSwitch, reply: ProviderSwitchCall, connectionId: string, agentId: string,
+    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, text: string,
+  ): Promise<void> {
+    const switched = reply.agent ? agentOnTarget(reply.agent, pending.targetProvider) : false;
+    if (!reply.accepted && !switched) {
+      const refusal = /busy|忙碌/i.test(reply.reason) ? "busy" : /permission|权限/i.test(reply.reason) ? "permission" : "rejected";
+      const sentence = refusal === "busy"
+        ? `命中规则「${pending.ruleName ?? ""}」，原对话切换时代理正忙，未另建代理。`
+        : refusal === "permission"
+          ? `命中规则「${pending.ruleName ?? ""}」，原对话切换需要人处理权限，未另建代理。`
+          : `命中规则「${pending.ruleName ?? ""}」，原对话切换被拒绝，未另建代理。`;
+      this.parkContinue(run, pending, sentence, refusal === "busy" ? "provider_switch_busy" : refusal === "permission" ? "provider_switch_permission" : "provider_switch_rejected", reply.reason);
+      if (refusal === "permission") this.parkPermission(run, reply.reason);
+      return;
+    }
+    if (!this.recordProviderContinue(run, pending, nextIndex, fromProvider, meta, reason)) return;
+    const agent = reply.agent;
+    if (reply.accepted && reply.agent?.lastUsage) this.captureUsage(run, reply.agent.lastUsage, reply.agent.updatedAt, reply.agent.usageScopeKey ?? null);
+    await this.finishProviderContinueTurn(this.store.getStageRun(run.id) ?? run, { ...pending, phase: "landed" }, agent, connectionId, agentId, text, reply.accepted ? reply.deliveryStatus : null);
+  }
+
+  private recordProviderContinue(run: StageRunRow, pending: PendingSwitch, nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string): boolean {
+    const now = this.stamp();
+    const applied = this.store.transaction(() => {
+      const current = this.store.getStageRun(run.id);
+      const task = current ? this.store.getTask(current.task_id) : null;
+      if (!current || !task || task.current_run_id !== current.id) return false;
+      if (current.status !== "running" && current.status !== "awaiting_delivery") return false;
+      const history = parseHistory(current.fallback_history_json);
+      const recorded = history.at(-1)?.mode === "continue" && history.at(-1)?.toProvider === pending.targetProvider;
+      if (!recorded) {
+        history.push(faultHistory(
+          { provider: fromProvider, modeId: meta.fromModeId, thinkingOptionId: meta.fromThinkingOptionId },
+          { provider: pending.targetProvider, modeId: pending.toModeId, thinkingOptionId: pending.toThinkingOptionId },
+          reason, now, "continue", meta,
+        ));
+      }
+      this.store.updateStageRun(current.id, {
+        status: current.status === "awaiting_delivery" ? current.status : "running",
+        provider: pending.targetProvider,
+        candidate_index: nextIndex,
+        fallback_history_json: JSON.stringify(history),
+        pending_switch_json: JSON.stringify({ ...pending, phase: "landed" } satisfies PendingSwitch),
+        updated_at: now,
+      });
+      return !recorded;
+    });
+    if (!applied && !this.store.getStageRun(run.id)?.provider) return false;
+    if (applied) {
+      const stageName = this.store.getTaskStage(run.task_stage_id)?.name ?? "";
+      this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switched", `因配额或限流，从 ${fromProvider} 自动切到 ${pending.targetProvider}（原对话续跑）。`);
+      this.noteSwitched(run, stageName, fromProvider, pending.targetProvider, meta, "continue", reason);
+      this.advanceTurnGeneration(run.id);
+      this.missingStartProbes.delete(run.id);
+      this.deferredTokens.delete(run.id);
+    }
+    const saved = this.store.getStageRun(run.id);
+    return saved?.provider === pending.targetProvider;
+  }
+
+  private async finishProviderContinueTurn(
+    run: StageRunRow, pending: PendingSwitch, agent: NormalizedAgent | null, connectionId: string, agentId: string,
+    text: string, deliveryStatus: "queued" | null,
+  ): Promise<void> {
+    if (agent?.pendingPermissions.length) {
+      this.parkPermission(run, agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。");
+      return;
+    }
+    const messageId = pending.messageId ?? pending.nonce;
+    const liveTurn = Boolean(agent && (agent.status === "running" || agent.activeTurn));
+    if (deliveryStatus === "queued") {
+      this.clearUnreachable(run, "原对话切换已在当前代理上继续。");
+      this.clearContinuePending(run.id);
+      this.followCreated(run.id);
+      return;
+    }
+    if (pending.resumed || !agent || !agentOnTarget(agent, pending.targetProvider)) {
+      this.parkContinue(run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
+      return;
+    }
+    const proof = await this.observations.openingPrompt(connectionId, agent, run.paseo_endpoint_generation ?? 0);
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if (fresh.status !== "running" || fresh.paseo_agent_id !== agentId || !this.runOnCurrentEndpoint(fresh)) return;
+    if (!proof.ok) {
+      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", proof.reason);
+      return;
+    }
+    if (proof.value == null) {
+      // No active turn, a timeline gap, or a changed snapshot is not proof the continuation never started.
+      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
+      return;
+    }
+    if (proof.value.messageId === messageId) {
+      this.clearUnreachable(fresh, "原对话切换已在当前代理上继续。");
+      this.clearContinuePending(fresh.id);
+      this.followCreated(fresh.id);
+      return;
+    }
+    if (liveTurn) {
+      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
+      return;
+    }
+    const resumed: PendingSwitch = { ...pending, phase: "landed", resumed: true };
+    this.store.updateStageRun(fresh.id, { pending_switch_json: JSON.stringify(resumed), updated_at: this.stamp() });
+    const send = await this.observations.command(() => this.bridge.send(connectionId, agentId, text, {
+      messageId, activeTurnBehavior: "interrupt",
+    }, fresh.paseo_endpoint_generation ?? 0));
+    if (send.kind === "accepted") {
+      this.clearContinuePending(fresh.id);
+      this.followCreated(fresh.id);
+      return;
+    }
+    this.parkContinue(fresh, resumed, "原对话已切换，首轮尚未启动，未另建代理。", "provider_switch_unverified", send.reason);
+  }
+
+  private async settleObservedProviderContinue(run: StageRunRow, agent: NormalizedAgent, pending: PendingSwitch): Promise<void> {
+    if (pending.phase === "landed" || agentOnTarget(agent, pending.targetProvider)) {
+      this.recordProviderContinue(run, pending, pending.targetCandidateIndex, run.provider ?? "", metaOf(pending), pending.reason);
+      const cached = this.bridge.cachedAgent(run.connection_id ?? "", run.paseo_agent_id ?? "");
+      const text = continuationText(pending.reason, pending.lastMessage, this.injectsFolioMcp(run.connection_id ?? "") && cached?.labels?.["folio.mcp"] === "1");
+      await this.finishProviderContinueTurn(this.store.getStageRun(run.id) ?? run, { ...pending, phase: "landed", resumed: pending.resumed === true }, agent, run.connection_id ?? "", run.paseo_agent_id ?? "", text, null);
+      return;
+    }
+    this.parkContinue(run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", agent.lastError ?? "");
+  }
+
+  private clearContinuePending(runId: string): void {
+    const current = this.store.getStageRun(runId);
+    if (!current?.pending_switch_json) return;
+    if (parsePendingSwitch(current.pending_switch_json)?.transport !== "continue") return;
+    this.store.updateStageRun(runId, { pending_switch_json: null, updated_at: this.stamp() });
+  }
+
+  private parkContinue(run: StageRunRow, pending: PendingSwitch, sentence: string, reasonCode: string, error: string): void {
+    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
+    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
+    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_failed", sentence);
+    rememberModelSwitchEvent(this.store, {
+      outcome: "failed", taskId: run.task_id, stageName: this.store.getTaskStage(run.task_stage_id)?.name ?? "",
+      fromProvider: run.provider ?? "", toProvider: pending.targetProvider, source: pending.source, mode: "continue",
+      ruleId: pending.ruleId, ruleName: pending.ruleName, reasonCode, errorExcerpt: safe,
+    }, this.stamp(), this.bridge.knownSecrets());
+  }
+
   private parkSwitchFailure(run: StageRunRow, plan: Extract<ModelSwitchDecision, { action: "switch" }>, error: string): void {
     const sentence = `命中规则「${plan.match.ruleName}」，同提供方原地切换被拒绝且不允许重建，阶段停靠。`;
     const safe = redactSensitiveText(error, this.bridge.knownSecrets());
@@ -3975,7 +4274,7 @@ export class WorkflowEngine {
     }, this.stamp(), this.bridge.knownSecrets());
   }
 
-  private noteSwitched(run: StageRunRow, stageName: string, fromProvider: string, toProvider: string, meta: SwitchMeta, mode: "in_place" | "respawn", reason: string): void {
+  private noteSwitched(run: StageRunRow, stageName: string, fromProvider: string, toProvider: string, meta: SwitchMeta, mode: ModelSwitchMode, reason: string): void {
     rememberModelSwitchEvent(this.store, {
       outcome: "switched",
       taskId: run.task_id,
@@ -4501,6 +4800,31 @@ export class WorkflowEngine {
       this.markUnreachable(run, RETARGETED_RUN);
       return;
     }
+    const pendingContinue = parsePendingSwitch(run.pending_switch_json);
+    if (pendingContinue?.transport === "continue" && pendingContinue.phase === "intent" && run.paseo_agent_id) {
+      // Hold the run lock across the host call. A directory check from this same
+      // reconnect must not settle the armed switch before that call returns.
+      await this.exclusive(run.id, async () => {
+        const fresh = this.store.getStageRun(run.id);
+        const pending = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
+        if (!fresh || fresh.status !== "running" || !fresh.paseo_agent_id || !fresh.connection_id
+          || pending?.transport !== "continue" || pending.phase !== "intent" || !this.runOnCurrentEndpoint(fresh)) return;
+        await this.resumeProviderContinue(
+          fresh, pending, fresh.connection_id, fresh.paseo_agent_id,
+          { provider: pending.targetProvider, modeId: pending.targetModeId, thinkingOptionId: pending.targetThinkingOptionId },
+          pending.targetCandidateIndex, fresh.provider ?? "", metaOf(pending), pending.reason, pending.lastMessage,
+          () => {
+            const current = this.store.getStageRun(fresh.id) ?? fresh;
+            if (current.status !== "running" || !this.runOnCurrentEndpoint(current)) {
+              if (current.status === "running") this.markUnreachable(current, RETARGETED_RUN);
+              return false;
+            }
+            return Boolean(current.connection_id && this.observations.ready(current.connection_id));
+          },
+        );
+      });
+      return;
+    }
     const target = this.observationTarget(run);
     if (target) await this.requestLiveCheck(target);
     else if (run.status === "starting") await this.recoverStarting(run, connectionId);
@@ -4820,7 +5144,7 @@ function metaOf(pending: PendingSwitch): SwitchMeta {
   };
 }
 
-function faultHistory(from: ModelCandidate, to: ModelCandidate, reason: string, switchedAt: string, mode: "in_place" | "respawn", meta: SwitchMeta): ModelSwitchEvent {
+function faultHistory(from: ModelCandidate, to: ModelCandidate, reason: string, switchedAt: string, mode: ModelSwitchMode, meta: SwitchMeta): ModelSwitchEvent {
   return {
     fromProvider: from.provider,
     toProvider: to.provider,
@@ -4876,6 +5200,11 @@ type PendingSwitch = {
   reason: string;
   lastMessage: string | null;
   oldAgentId: string | null;
+  transport?: "respawn" | "continue";
+  phase?: "intent" | "armed" | "landed";
+  messageId?: string | null;
+  resumed?: boolean;
+  attempts?: number;
 } & SwitchMeta;
 
 function parsePendingSwitch(raw: string | null): PendingSwitch | null {
@@ -4902,6 +5231,11 @@ function parsePendingSwitch(raw: string | null): PendingSwitch | null {
       reason: typeof value.reason === "string" ? value.reason : "",
       lastMessage: typeof value.lastMessage === "string" ? value.lastMessage : null,
       oldAgentId: typeof value.oldAgentId === "string" ? value.oldAgentId : null,
+      transport: value.transport === "continue" ? "continue" : "respawn",
+      phase: value.phase === "armed" || value.phase === "landed" || value.phase === "intent" ? value.phase : "intent",
+      messageId: typeof value.messageId === "string" ? value.messageId : null,
+      resumed: value.resumed === true,
+      attempts: typeof value.attempts === "number" && Number.isFinite(value.attempts) ? value.attempts : 0,
       source: value.source === "mapping" || value.source === "global_fallback" || value.source === "stage_candidate" ? value.source : "stage_candidate",
       ruleId: typeof value.ruleId === "string" ? value.ruleId : null,
       ruleName: typeof value.ruleName === "string" ? value.ruleName : null,
@@ -4917,6 +5251,12 @@ function parsePendingSwitch(raw: string | null): PendingSwitch | null {
 
 function commandLooksUnreachable(error: unknown): boolean {
   return commandFailureKind(error) !== "rejected";
+}
+
+function agentOnTarget(agent: NormalizedAgent, target: string): boolean {
+  if (agent.provider === target) return true;
+  const prefix = target.split("/")[0] ?? "";
+  return prefix.length > 0 && (agent.provider === prefix || target.startsWith(`${agent.provider}/`));
 }
 
 function matchSpawn(agents: NormalizedAgent[], run: StageRunRow, pending: PendingSwitch | null): NormalizedAgent | null {

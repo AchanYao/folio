@@ -7,7 +7,7 @@ import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
 import { completeCatalogProjects, type CreationInspectResult, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, SwitchAgentModelOptions } from "./official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
@@ -538,6 +538,28 @@ export class PaseoBridge {
   async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void> {
     const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     await session.switchAgentModel(agentId, options);
+  }
+
+  providerSwitching(connectionId: string): boolean | null {
+    const live = this.runtimes.get(connectionId);
+    if (!live?.session || live.connection !== "connected") return null;
+    return live.session.providerSwitching();
+  }
+
+  async switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall> {
+    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    const runtime = this.runtimes.get(connectionId);
+    const epoch = runtime?.sessionEpoch;
+    const watchGen = runtime?.watchGen;
+    const result = await session.switchAgentProvider(agentId, options);
+    const still = this.runtimes.get(connectionId);
+    const connection = this.store.getConnection(connectionId);
+    if (!still || still.session !== session || still.sessionEpoch !== epoch || still.watchGen !== watchGen
+      || still.connection !== "connected" || connection?.endpoint_generation !== expectedEndpointGeneration
+      || still.endpointGeneration !== expectedEndpointGeneration) {
+      throw Object.assign(new Error("原对话切换期间连接已变化，结果未知。"), { code: "unknown" });
+    }
+    return result;
   }
 
   async listCatalog(connectionId: string): Promise<PaseoCatalog> {

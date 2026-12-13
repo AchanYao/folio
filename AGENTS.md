@@ -7,7 +7,7 @@ Global engineering rules live in `~/.omp/agent/AGENTS.md`; this file covers repo
 ## Tech Stack & Layout
 
 - **Runtime**: Node.js in the lockfile intersection, not every `>=22` release. ESLint 10 requires `^22.13.0` on the 22 line; Vitest 5 accepts `^22.12.0 || ^24.0.0 || >=26.0.0`, so 23 and 25 are out. Use Node 24, or Node `>=22.13 <23`, or Node `>=26`. ESM `"type": "module"`, TypeScript strict mode, `tsx` for server/CLI execution. `package.json` `engines.node` remains `>=22`.
-- **Backend**: Hono (`@hono/node-server`), SQLite via `better-sqlite3`, Paseo SDK (`@getpaseo/client@0.17.1`, pinned via `SDK_PIN`), streaming uploads via `busboy`, Local / S3 (`@aws-sdk/client-s3`) attachment storage.
+- **Backend**: Hono (`@hono/node-server`), SQLite via `better-sqlite3`, Paseo SDK (`@getpaseo/client@0.20.3`, pinned via `SDK_PIN`), streaming uploads via `busboy`, Local / S3 (`@aws-sdk/client-s3`) attachment storage.
 - **Frontend**: React 19, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), Radix UI primitives, `lucide-react`, Linear-style UI.
 - **Testing**: Vitest 5 (`node` default; UI tests opt into `happy-dom` via file-top `// @vitest-environment happy-dom`).
 
@@ -58,9 +58,9 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
    - Demo data isolation: `DESK_DEMO=1` refuses to start unless `DESK_DATA_DIR` contains a `demo` path segment; never contaminate `data/desk`.
 
 2. **Paseo SDK Boundary**
-   - `@getpaseo/client` is pinned to `0.17.1` (`SDK_PIN`). Keep wire-protocol changes covered by `tests/paseo-sdk-contract.test.ts`.
+   - `@getpaseo/client` is pinned to `0.20.3` (`SDK_PIN`). Keep wire-protocol changes covered by `tests/paseo-sdk-contract.test.ts`.
    - **Never approve Paseo tool permissions** from Folio; permission handling stays with the human inside Paseo.
-   - Only `switchAgentModel` in `server/paseo/official.ts` uses `@getpaseo/client/internal/daemon-client` (`applyAgentConfig` is absent from the public client); do not spread internal SDK imports elsewhere.
+   - Only `server/paseo/official.ts` imports `@getpaseo/client/internal/daemon-client`. `switchAgentModel` needs it because `applyAgentConfig` is absent from the public client, and `switchAgentProvider` is on that same internal client. Do not spread internal SDK imports elsewhere.
    - Do not fabricate live status on disconnect: distinguish transport state, snapshot freshness, and active execution. Unconfirmed dispatches become unknown rather than auto-resent.
    - Timeout is never treated as cancel or completion.
 

@@ -14,6 +14,10 @@ type UsageSegment = {
   latest: AgentUsageDto | null;
   snapshotUpdatedAt: string | null;
   observedAt: string | null;
+  /** Previous range totals. Subtract only while the new counters continue that range. */
+  carry?: Partial<Pick<AgentUsageDto, TotalField>> | null;
+  openedScopeKey?: string | null;
+  usageScopeKey?: string | null;
 };
 
 type UsageHistory = { usage_segments: UsageSegment[] };
@@ -27,9 +31,10 @@ function readUsage(json: string | null | undefined): UsageSegment[] {
 
 export function reuseUsageBaseline(
   runs: Pick<StageRunRow, "usage_json">[], binding: { agentId: string; connectionId: string; endpointGeneration: number },
-  snapshot: { lastUsage?: AgentUsageDto | null; updatedAt: string },
+  snapshot: { lastUsage?: AgentUsageDto | null; updatedAt: string; usageScopeKey?: string | null },
 ): { baseline: AgentUsageDto | null; updatedAt: string } {
   const endpoint = `${binding.connectionId}:${binding.endpointGeneration}`;
+  const scope = snapshot.usageScopeKey || null;
   const live = snapshot.lastUsage;
   const baseline: AgentUsageDto = {
     inputTokens: live?.inputTokens ?? null, cachedInputTokens: live?.cachedInputTokens ?? null,
@@ -43,6 +48,9 @@ export function reuseUsageBaseline(
   for (const run of runs) {
     for (const segment of readUsage(run.usage_json)) {
       if (segment.paseoAgentId !== binding.agentId || segment.endpoint !== endpoint) continue;
+      // A provider switch resets the counters under a new scope. The old range's
+      // higher raw totals are not a floor for the range the host is reporting now.
+      if (scope && segment.usageScopeKey !== scope) continue;
       for (const key of totals) {
         const counter = Math.max(segment.baseline?.[key] ?? -1, segment.latest?.[key] ?? -1);
         if (counter > (baseline[key] ?? -1)) baseline[key] = counter;
@@ -60,7 +68,7 @@ export function reuseUsageBaseline(
 
 export function updateUsageHistory(
   run: StageRunRow,
-  observation: { usage: AgentUsageDto; updatedAt?: string; observedAt: string } | null,
+  observation: { usage: AgentUsageDto; updatedAt?: string; observedAt: string; usageScopeKey?: string | null } | null,
   reuse?: { baseline: AgentUsageDto | null; updatedAt?: string },
 ): string | null {
   const { paseo_agent_id: agentId, connection_id: connectionId } = run;
@@ -76,12 +84,28 @@ export function updateUsageHistory(
     segments.push(segment);
   }
   if (observation && segment) {
+    const active = segment;
+    if (segment.openedScopeKey && segment.usageScopeKey && segment.usageScopeKey !== segment.openedScopeKey
+      && observation.usageScopeKey === segment.openedScopeKey) return null;
     const updatedAt = observation.updatedAt ?? null;
     const time = updatedAt ? Date.parse(updatedAt) : NaN;
     const watermark = segment.snapshotUpdatedAt ? Date.parse(segment.snapshotUpdatedAt) : NaN;
     if (Number.isFinite(watermark) && (!Number.isFinite(time) || time < watermark)) return null;
-    if (!newSegment && updatedAt && segment.snapshotUpdatedAt === updatedAt && segment.latest
-      && (Object.keys(observation.usage) as Array<keyof AgentUsageDto>).every((key) => observation.usage[key] === segment.latest?.[key])) return null;
+    const sameScope = (observation.usageScopeKey ?? null) === (active.usageScopeKey ?? null);
+    if (!newSegment && updatedAt && segment.snapshotUpdatedAt === updatedAt && segment.latest && sameScope
+      && (Object.keys(observation.usage) as Array<keyof AgentUsageDto>).every((key) => observation.usage[key] === active.latest?.[key])) return null;
+    if (!segment.carry && segment.latest && observation.usageScopeKey && segment.usageScopeKey
+      && observation.usageScopeKey !== segment.usageScopeKey) {
+      const carry = carryFrom(segment.latest);
+      const opened = segment.usageScopeKey;
+      segment = {
+        paseoAgentId: segment.paseoAgentId, endpoint: segment.endpoint, segmentSeq: segments.length,
+        baseline: null, baselineIncomplete: false, latest: null, snapshotUpdatedAt: null, observedAt: null,
+        carry, openedScopeKey: opened, usageScopeKey: observation.usageScopeKey,
+      };
+      segments.push(segment);
+    }
+    if (observation.usageScopeKey) segment.usageScopeKey = observation.usageScopeKey;
     segment.latest = observation.usage;
     segment.snapshotUpdatedAt = updatedAt ?? segment.snapshotUpdatedAt;
     segment.observedAt = observation.observedAt;
@@ -89,11 +113,45 @@ export function updateUsageHistory(
   return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
 }
 
+/** Freeze the current counters and open a segment for a provider session that may reset them. */
+export function openUsageRange(run: Pick<StageRunRow, "paseo_agent_id" | "connection_id" | "paseo_endpoint_generation" | "usage_json">, openedScopeKey: string | null): string | null {
+  const agentId = run.paseo_agent_id;
+  const connectionId = run.connection_id;
+  if (!agentId || !connectionId) return null;
+  const segments = readUsage(run.usage_json);
+  const endpoint = `${connectionId}:${run.paseo_endpoint_generation ?? 0}`;
+  const last = segments.at(-1);
+  const same = last && last.paseoAgentId === agentId && last.endpoint === endpoint ? last : null;
+  if (same?.carry && same.latest == null) return null;
+  const carry = same ? carryFrom(same.latest) : null;
+  // The frozen counters belong to the segment that produced them. A directory
+  // snapshot can still name the previous provider session.
+  const frozenScope = same?.usageScopeKey ?? openedScopeKey ?? null;
+  segments.push({
+    paseoAgentId: agentId, endpoint, segmentSeq: segments.length, baseline: null, baselineIncomplete: false,
+    latest: null, snapshotUpdatedAt: null, observedAt: null, carry, openedScopeKey: frozenScope,
+    usageScopeKey: null,
+  });
+  return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
+}
+
+function carryFrom(latest: AgentUsageDto | null | undefined): Partial<Pick<AgentUsageDto, TotalField>> | null {
+  if (!latest) return null;
+  const carry: Partial<Pick<AgentUsageDto, TotalField>> = {};
+  for (const key of totals) if (latest[key] != null) carry[key] = latest[key];
+  return totals.some((key) => carry[key] != null) ? carry : null;
+}
+
 function netUsage(segment: UsageSegment, key: TotalField): number | null {
   const latest = segment.latest?.[key];
   if (latest == null) return null;
   const baseline = segment.baseline?.[key];
-  return baseline == null ? latest : Math.max(0, latest - baseline);
+  if (baseline != null) return Math.max(0, latest - baseline);
+  const carry = segment.carry?.[key];
+  if (carry == null) return latest;
+  const reset = segment.usageScopeKey != null && segment.openedScopeKey != null && segment.usageScopeKey !== segment.openedScopeKey;
+  if (reset || latest < carry) return latest;
+  return Math.max(0, latest - carry);
 }
 
 function sumReported(values: Iterable<number | null>): number | null {

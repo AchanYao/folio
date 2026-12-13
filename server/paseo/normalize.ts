@@ -32,6 +32,7 @@ export type RawAgentSnapshot = {
   labels?: Record<string, string> | null;
   runtimeInfo?: { model?: string | null } | null;
   lastUsage?: Partial<AgentUsageDto> | null;
+  usageScopeKey?: string | null;
 };
 
 function normalizedUsage(raw: RawAgentSnapshot["lastUsage"]): AgentUsageDto | null {
@@ -53,6 +54,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
   const resumable = raw.providerUnavailable === true || raw.persistence === null ? false
     : raw.persistence === undefined ? undefined : Boolean(raw.persistence.sessionId?.trim());
   const lastUsage = normalizedUsage(raw.lastUsage);
+  const usageScopeKey = typeof raw.usageScopeKey === "string" && raw.usageScopeKey.trim() ? raw.usageScopeKey.trim() : null;
   return {
     id: raw.id,
     title: raw.title ?? null,
@@ -82,6 +84,7 @@ export function normalizeAgent(raw: RawAgentSnapshot): NormalizedAgent {
     background: Boolean(raw.background),
     workspaceId: raw.workspaceId ?? null,
     ...(lastUsage ? { lastUsage } : {}),
+    ...(usageScopeKey ? { usageScopeKey } : {}),
     ...(resumable === undefined ? {} : { resumable }),
     ...(raw.labels && typeof raw.labels === "object" ? { labels: { ...raw.labels } } : {}),
   };

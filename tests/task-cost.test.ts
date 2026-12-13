@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { reuseUsageBaseline, summarizeTaskCost } from "../server/domain/task-cost.js";
+import type { StageRunRow } from "../server/db.js";
+import { reuseUsageBaseline, stageRunUsage, summarizeTaskCost, updateUsageHistory } from "../server/domain/task-cost.js";
 
 it("keeps unreported metrics null and separates Agent runtime from human wait", () => {
   const task = { current_run_id: null, closed_at: null, completed_at: "2026-12-01T21:00:00Z", auto_reject_count: 0, max_rejects: 3 };
@@ -29,4 +30,35 @@ it("keeps known counters across reuse without borrowing another Agent or endpoin
     baseline: { inputTokens: 41, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
       contextWindowUsedTokens: null, contextWindowMaxTokens: null },
   });
+});
+
+it("reuses the confirmed usage scope instead of an older higher range", () => {
+  const binding = { agentId: "agt_1", connectionId: "con_1", endpointGeneration: 0 };
+  const endpoint = "con_1:0";
+  const context = { contextWindowUsedTokens: 10, contextWindowMaxTokens: 1000 };
+  const runs = [{ usage_json: JSON.stringify({ usage_segments: [
+    { paseoAgentId: binding.agentId, endpoint, usageScopeKey: "scope-a", snapshotUpdatedAt: "2026-12-13T00:00:00.000Z",
+      latest: { inputTokens: 1000, cachedInputTokens: 8, outputTokens: 10, totalCostUsd: 1, ...context } },
+    { paseoAgentId: binding.agentId, endpoint, usageScopeKey: "scope-b", snapshotUpdatedAt: "2026-12-13T00:00:02.000Z",
+      latest: { inputTokens: 20, cachedInputTokens: null, outputTokens: 2, totalCostUsd: 0.02, ...context } },
+  ] }) }];
+  const baseline = reuseUsageBaseline(runs, binding, {
+    updatedAt: "2026-12-13T00:00:02.000Z", usageScopeKey: "scope-b",
+    lastUsage: { inputTokens: 20, cachedInputTokens: null, outputTokens: 2, totalCostUsd: 0.02, ...context },
+  });
+  expect(baseline.baseline).toEqual({
+    inputTokens: 20, cachedInputTokens: null, outputTokens: 2, totalCostUsd: 0.02,
+    contextWindowUsedTokens: null, contextWindowMaxTokens: null,
+  });
+  const run = {
+    paseo_agent_id: binding.agentId, connection_id: binding.connectionId,
+    paseo_endpoint_generation: binding.endpointGeneration, usage_json: null,
+  } as StageRunRow;
+  const history = updateUsageHistory(run, {
+    usage: { inputTokens: 35, cachedInputTokens: null, outputTokens: 3, totalCostUsd: 0.035, contextWindowUsedTokens: 12, contextWindowMaxTokens: 1000 },
+    updatedAt: "2026-12-13T00:00:04.000Z", observedAt: "2026-12-13T00:00:04.000Z", usageScopeKey: "scope-b",
+  }, { baseline: baseline.baseline, updatedAt: baseline.updatedAt });
+  const reported = stageRunUsage({ ...run, usage_json: history });
+  expect(reported).toMatchObject({ inputTokens: 15, outputTokens: 1, cachedInputTokens: null });
+  expect(reported?.totalCostUsd).toBeCloseTo(0.015);
 });

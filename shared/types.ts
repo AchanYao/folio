@@ -86,7 +86,7 @@ export type ModelCandidate = {
   thinkingOptionId?: string | null;
 };
 
-export type ModelSwitchMode = "in_place" | "respawn";
+export type ModelSwitchMode = "in_place" | "respawn" | "continue";
 
 export type ModelSwitchEvent = {
   fromProvider: string;
@@ -196,6 +196,8 @@ export type NormalizedAgent = {
   resumable?: boolean;
   labels?: Record<string, string>;
   lastUsage?: AgentUsageDto | null;
+  /** Cumulative-counter range. A change means the host reset usage on a new provider session. */
+  usageScopeKey?: string | null;
 };
 
 export type RunStatus = "idle" | "error" | "permission" | "timeout";
@@ -753,7 +755,7 @@ export type ExternalEventDto = {
 };
 
 export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
-export const SDK_PIN = "0.17.1";
+export const SDK_PIN = "0.20.3";
 
 export type ExplainedError = { code: string; message: string; hint: string; translations?: ErrorTranslationsDto };
 

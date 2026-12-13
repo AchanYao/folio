@@ -414,7 +414,7 @@ function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
     const record = item as Record<string, unknown>;
     if (typeof record.fromProvider !== "string" || typeof record.toProvider !== "string") continue;
     if (typeof record.reason !== "string" || typeof record.switchedAt !== "string") continue;
-    if (record.mode !== "in_place" && record.mode !== "respawn") continue;
+    if (record.mode !== "in_place" && record.mode !== "respawn" && record.mode !== "continue") continue;
     const source = record.source === "stage_candidate" || record.source === "mapping" || record.source === "global_fallback" ? record.source : undefined;
     events.push({
       fromProvider: record.fromProvider,

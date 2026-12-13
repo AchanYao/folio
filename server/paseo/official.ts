@@ -1,5 +1,5 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
-import { DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
+import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
 import { HttpError } from "../errors.js";
@@ -24,9 +24,10 @@ import {
 
 /**
  * Official-client adapter. Agent, catalog, and turn calls go through the public
- * `createPaseoApi` client. In-place model changes use `DaemonClient` from
- * `@getpaseo/client/internal/daemon-client` because `applyAgentConfig` is not
- * on the public client. Creation-ledger reads use the same client: the public
+ * `createPaseoApi` client. In-place model changes and cross-provider
+ * continuation use `DaemonClient` from `@getpaseo/client/internal/daemon-client`
+ * because `applyAgentConfig` and `switchAgentProvider` are not on the public
+ * client. Creation-ledger reads use the same client: the public
  * API has no one-shot `creation.subscribe` query. Permission answers stay with
  * the human inside Paseo. This adapter never sends one.
  */
@@ -63,6 +64,9 @@ export type DeskSession = {
    */
   inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult>;
   switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void>;
+  /** `true` when the connected host advertises it, `false` when it does not, `null` before the handshake. */
+  providerSwitching(): boolean | null;
+  switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall>;
   listCatalog(): Promise<PaseoCatalog>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
   compatWarning: string | null;
@@ -98,6 +102,7 @@ export type WaitReceipt = {
   finalActivity?: FinalActivity | null;
   lastUsage?: AgentUsageDto;
   usageUpdatedAt?: string;
+  usageScopeKey?: string | null;
 };
 
 export type CreateAgentOptions = {
@@ -161,6 +166,25 @@ export type SwitchAgentModelOptions = {
   provider: string;
   modeId?: string | null;
   thinkingOptionId?: string | null;
+};
+
+export type SwitchAgentProviderOptions = {
+  provider: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  text: string;
+  messageId: string;
+};
+
+/** Host reply. A thrown error is transport: not sent, or sent with an unknown outcome. */
+export type ProviderSwitchCall = {
+  accepted: true;
+  agent: NormalizedAgent | null;
+  deliveryStatus: "queued" | null;
+} | {
+  accepted: false;
+  reason: string;
+  agent: NormalizedAgent | null;
 };
 
 export type PaseoCatalog = {
@@ -317,7 +341,7 @@ export class OfficialSession implements DeskSession {
   }
 
   getConnectionState(): DeskConnectionState {
-    // SDK 0.17.1 replaces the state object at each transition. A different
+    // The SDK replaces the state object at each transition. A different
     // connected sample still invalidates in-flight reads if polling missed the gap.
     const state = this.client.getConnectionState();
     if (state !== this.connectionSample) {
@@ -443,7 +467,7 @@ export class OfficialSession implements DeskSession {
       || agent.pendingPermissions.some((permission, index) => permission.id !== snapshot.pendingPermissions[index]?.id)) return null;
     // During startup a running snapshot may not carry a turn ID yet. Its tail can still describe the previous turn.
     let turnId = activeTurn;
-    if (!turnId && agent.status === "error") {
+    if (!turnId && (agent.status === "error" || agent.status === "idle")) {
       for (let index = page.entries.length - 1; index >= 0; index--) {
         const entry = page.entries[index]!;
         if (entry.turnId) turnId ??= entry.turnId;
@@ -614,6 +638,49 @@ export class OfficialSession implements DeskSession {
       await daemon.setAgentModel(agentId, modelId);
       if (config.thinkingOptionId) await daemon.setAgentThinkingOption(agentId, config.thinkingOptionId);
       if (config.modeId) await daemon.setAgentMode(agentId, config.modeId);
+    }
+  }
+
+  providerSwitching(): boolean | null {
+    if (this.getConnectionState().status !== "connected" || !this.daemon) return null;
+    const info = this.daemon.getLastServerInfoMessage();
+    if (!info) return null;
+    return info.features?.providerSwitching === true;
+  }
+
+  async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
+    const daemon = this.daemon;
+    if (!daemon || this.getConnectionState().status !== "connected") {
+      throw Object.assign(new Error("这条连接当前不是实时的，原对话切换没有发送。"), { code: "not_live" as const });
+    }
+    if (this.providerSwitching() !== true) {
+      throw Object.assign(new Error("当前 Paseo 不支持在原对话切换提供方，没有发送。"), { code: "not_live" as const });
+    }
+    const model = modelIdOf(options.provider);
+    const provider = options.provider.split("/")[0] || options.provider;
+    try {
+      const result = await daemon.switchAgentProvider(agentId, {
+        provider,
+        ...(model ? { model } : {}),
+        ...(options.modeId ? { modeId: options.modeId } : {}),
+        ...(options.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+        text: options.text,
+        messageId: options.messageId,
+      });
+      return {
+        accepted: true,
+        agent: result.agent ? normalizeAgent(result.agent) : null,
+        deliveryStatus: result.deliveryStatus ?? null,
+      };
+    } catch (error) {
+      if (error instanceof AgentProviderSwitchError) {
+        return {
+          accepted: false,
+          reason: error.message,
+          agent: error.agent ? normalizeAgent(error.agent) : null,
+        };
+      }
+      throw error;
     }
   }
 
@@ -979,5 +1046,6 @@ export function finishFromWait(result: {
     ...(turnId ? { turnId } : {}),
     ...(finalActivity ? { finalActivity } : {}),
     ...(finalAgent?.lastUsage ? { lastUsage: finalAgent.lastUsage, usageUpdatedAt: finalAgent.updatedAt } : {}),
+    ...(finalAgent?.lastUsage && finalAgent.usageScopeKey ? { usageScopeKey: finalAgent.usageScopeKey } : {}),
   };
 }

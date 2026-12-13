@@ -10,6 +10,7 @@ import {
   CreationSubscribeRequestSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
+  AgentProviderSwitchRequestSchema,
   SendAgentMessageRequestSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
@@ -58,6 +59,47 @@ describe("locked Paseo SDK wire contract", () => {
       await session.send("agt_contract", "Comment from Folio", { messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
       const request = SendAgentMessageRequestSchema.parse(message(daemon.inbound, "send_agent_message_request"));
       expect(request).toMatchObject({ agentId: "agt_contract", text: "Comment from Folio", messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("sends one provider switch with the continuation and does not send a second message", async () => {
+    const daemon = await host(true, undefined, undefined, undefined, undefined, true);
+    const session = open(daemon.url);
+    try {
+      expect(session.providerSwitching()).toBeNull();
+      await session.connect();
+      expect(session.providerSwitching()).toBe(true);
+      await session.switchAgentProvider("agt_contract", {
+        provider: "codex/gpt-5",
+        text: "Resume from where you left off and complete this stage.",
+        messageId: "msg_switch_once",
+      });
+      const request = AgentProviderSwitchRequestSchema.parse(message(daemon.inbound, "agent.provider.switch.request"));
+      expect(request).toMatchObject({
+        agentId: "agt_contract", provider: "codex", model: "gpt-5",
+        text: "Resume from where you left off and complete this stage.", messageId: "msg_switch_once",
+      });
+      expect(daemon.inbound.filter((item) => item.type === "agent.provider.switch.request")).toHaveLength(1);
+      expect(daemon.inbound.filter((item) => item.type === "send_agent_message_request")).toEqual([]);
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("treats a connected host without provider switching as unsupported and does not send the request", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      expect(session.providerSwitching()).toBe(false);
+      await expect(session.switchAgentProvider("agt_contract", {
+        provider: "codex/gpt-5", text: "Resume.", messageId: "msg_old_host",
+      })).rejects.toMatchObject({ code: "not_live" });
+      expect(daemon.inbound.some((item) => item.type === "agent.provider.switch.request")).toBe(false);
     } finally {
       await session.close();
       await daemon.close();
@@ -119,6 +161,34 @@ describe("locked Paseo SDK wire contract", () => {
       }
     },
   );
+
+  it("reads the latest opener of a finished idle turn and ignores a gapped tail", async () => {
+    const timestamp = "2026-11-25T00:00:00.000Z";
+    const agent = { ...agentSnapshot(), id: "agt_contract", status: "idle", activeTurn: null, updatedAt: timestamp } as const;
+    const entry = (clientMessageId: string) => ({
+      provider: "omp", timestamp, seqStart: 1, seqEnd: 1, sourceSeqRanges: [{ startSeq: 1, endSeq: 1 }],
+      collapsed: ["identity"], turnId: "finished-turn",
+      item: { type: "user_message", text: "test prompt", clientMessageId },
+    });
+    const visible = await host(true, undefined, undefined, { agent, entries: [entry("msg_finished")] });
+    const first = open(visible.url);
+    try {
+      await first.connect();
+      await expect(first.openingPrompt("agt_contract", normalizeAgent(agent))).resolves.toEqual({ messageId: "msg_finished" });
+    } finally {
+      await first.close();
+      await visible.close();
+    }
+    const gapped = await host(true, undefined, undefined, { agent, entries: [entry("msg_finished")], gap: true });
+    const second = open(gapped.url);
+    try {
+      await second.connect();
+      await expect(second.openingPrompt("agt_contract", normalizeAgent(agent))).resolves.toBeNull();
+    } finally {
+      await second.close();
+      await gapped.close();
+    }
+  });
 
   it.each(["matched", "unrelated", "rejected-start", "changed-turn", "archived"] as const)("correlates a submitted prompt with the live turn (%s)", async (kind) => {
     const messageId = "reuse:run_contract:nonce";
@@ -628,7 +698,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   snapshot?: Record<string, unknown> | null;
   error?: string | null;
   invalid?: boolean;
-}): Promise<Host> {
+}, switching = false): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -646,7 +716,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
               status: "server_info",
               protocolVersion: 1,
               serverId: "srv_folio_contract",
-              features: { agentConfigApply: allowApply, creationLifecycle: ledger?.lifecycle === true, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true },
+              features: { agentConfigApply: allowApply, creationLifecycle: ledger?.lifecycle === true, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true, ...(switching ? { providerSwitching: true } : {}) },
             },
           },
         }));
@@ -684,6 +754,10 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
       }
       if (inner.type === "send_agent_message_request") {
         reply({ type: "session", message: { type: "send_agent_message_response", payload: { requestId, agentId: inner.agentId, messageId: inner.messageId, accepted: true, deliveryStatus: "queued", error: null } } });
+        return;
+      }
+      if (inner.type === "agent.provider.switch.request") {
+        reply({ type: "session", message: { type: "agent.provider.switch.response", payload: { requestId, agentId: inner.agentId, accepted: true, error: null } } });
         return;
       }
       if (inner.type === "fetch_agents_request" && directory) {

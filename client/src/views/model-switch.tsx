@@ -413,7 +413,9 @@ function CandidateFields({ listId, label, candidates, onChange, allowEmpty = fal
 function decisionText(decision: ModelSwitchDecision, t: (key: MessageKey, ...values: unknown[]) => string): string {
   if (decision.action === "ignore") return t("modelSwitchDecisionIgnore");
   if (decision.action === "skip") return t("modelSwitchDecisionSkip", t(SKIP_KEY[decision.reason]));
-  return t("modelSwitchDecisionSwitch", decision.target.provider, t(SOURCE_KEY[decision.source]), t(decision.mode === "in_place" ? "modelSwitchModeInPlace" : "modelSwitchModeRespawn"));
+  const mode = decision.mode === "in_place" ? "modelSwitchModeInPlace" : decision.mode === "continue" ? "modelSwitchModeContinue" : "modelSwitchModeRespawn";
+  const text = t("modelSwitchDecisionSwitch", decision.target.provider, t(SOURCE_KEY[decision.source]), t(mode));
+  return decision.prerequisite === "native_provider_switch" ? `${text} ${t("modelSwitchContinuePrerequisite")}` : text;
 }
 
 function isSwitchConfig(value: ModelSwitchConfig | undefined): value is ModelSwitchConfig {

@@ -94,7 +94,7 @@ The PyPI package `folio-cli` also uses `~/.folio` and `FOLIO_HOME`. Give the two
 
 ## Try the demo first
 
-Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.17.1`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
+Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.20.3`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
 
 The seeded task is stopped on human acceptance. The buttons are 「验收完成」 and 「打回重做」. The red bar means no real daemon is connected.
 
@@ -176,9 +176,9 @@ Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json`
 | Page | Red bar, empty agent catalog | No red bar |
 | Daemon | Not connected, and no invented sessions | Connects to your own Paseo daemon |
 
-The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.17.1`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
+The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.20.3`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
 
-Other devices use Paseo relay. Pairing-link parsing and the relay WebSocket address come from `@getpaseo/protocol@0.17.1`: `parseConnectionOfferFromUrl`, `parseRelayConnectionUri`, and `buildRelayWebSocketUrl`. The client passes `e2ee.daemonPublicKeyB64` to `createPaseoClient`.
+Other devices use Paseo relay. Pairing-link parsing and the relay WebSocket address come from `@getpaseo/protocol@0.20.3`: `parseConnectionOfferFromUrl`, `parseRelayConnectionUri`, and `buildRelayWebSocketUrl`. The client passes `e2ee.daemonPublicKeyB64` to `createPaseoClient`.
 
 Connect your own daemon:
 
@@ -193,7 +193,7 @@ Connect your own daemon:
    - Snapshot: live, or a stale snapshot left from the last observation
    - Execution: `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes 「执行未确认」. That is not a healthy heartbeat
 
-The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.17.1` succeeded. It does not mean your installed Paseo version was checked.
+The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.20.3` succeeded. It does not mean your installed Paseo version was checked.
 
 Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. If the SDK reports a missing capability or asks you to update the host, the page includes an excerpt of the original SDK error with sensitive values redacted.
 
@@ -382,7 +382,7 @@ These tests use a fake Paseo session. They prove the adapter boundary and the st
 - No send while busy or while a permission is pending. A repeated idempotency key does not send twice. A lost connection is recorded as unknown and is not resent
 - After disconnect, running becomes unconfirmed. After reconnect, the catalog is listed again
 - The official client config enables reconnect. Sends include `messageId` and `steer`
-- Adapter source does not approve permissions and does not import an SDK internal path (`switchAgentModel` is the only exception, because the public client has no `applyAgentConfig`)
+- Adapter source does not approve permissions and does not import an SDK internal path except `server/paseo/official.ts` (`applyAgentConfig` and `switchAgentProvider` are not on the public client)
 - The MCP tool list has no complete or accept tool
 
 ## Known gaps

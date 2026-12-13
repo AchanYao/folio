@@ -74,7 +74,9 @@ export type ModelSwitchDecision =
       target: ModelCandidate;
       source: ModelSwitchSource;
       nextCandidateIndex: number;
-      mode: "in_place" | "respawn";
+      mode: "in_place" | "respawn" | "continue";
+      /** Set when the recorded mode still depends on the live host. Diagnosis must not claim it was probed. */
+      prerequisite?: "native_provider_switch";
       skipped: SkippedCandidate[];
     };
 
@@ -174,10 +176,10 @@ export function regexIssue(pattern: string): "syntax" | "redos" | null {
   return nestedRepeatingQuantifier(pattern) ? "redos" : null;
 }
 
-export function switchTransport(currentProvider: string, targetProvider: string, mode: SameProviderMode): "in_place" | "respawn" {
+export function switchTransport(currentProvider: string, targetProvider: string, mode: SameProviderMode): "in_place" | "respawn" | "continue" {
   const current = currentProvider.split("/")[0] ?? "";
   const target = targetProvider.split("/")[0] ?? "";
-  if (!current || current !== target) return "respawn";
+  if (!current || current !== target) return "continue";
   return mode === "respawn_only" ? "respawn" : "in_place";
 }
 
@@ -227,13 +229,15 @@ export function decideModelSwitch(input: DecideInput): ModelSwitchDecision {
       const stageIndex = source === "stage_candidate"
         ? input.stageCandidates.findIndex((candidate, index) => index > input.candidateIndex && candidateKey(candidate) === candidateKey(item))
         : -1;
+      const mode = switchTransport(input.current.provider, item.provider, input.config.sameProviderMode);
       return {
         action: "switch",
         match,
         target: item,
         source,
         nextCandidateIndex: source === "stage_candidate" && stageIndex >= 0 ? stageIndex : input.candidateIndex,
-        mode: switchTransport(input.current.provider, item.provider, input.config.sameProviderMode),
+        mode,
+        ...(mode === "continue" ? { prerequisite: "native_provider_switch" as const } : {}),
         skipped,
       };
     }

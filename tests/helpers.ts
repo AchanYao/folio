@@ -8,7 +8,7 @@ import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import { IncompleteArchiveDirectory, type DeskSession } from "../server/paseo/official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PromptTurn, SwitchAgentModelOptions, WaitReceipt } from "../server/paseo/official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions, WaitReceipt } from "../server/paseo/official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -40,6 +40,20 @@ export class FakeSession implements DeskSession {
   archiveAgentHook?: (id: string) => Promise<void> | void;
   archiveWorkspaceHook?: (id: string) => Promise<string | null> | string | null;
   switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
+  /** `false` is a connected host that does not advertise provider switching. `null` means the handshake is unknown. */
+  providerSwitchSupported: boolean | null = false;
+  providerSwitchScript: Array<"accept" | "accepted-idle" | "accept-detached" | "reject" | "busy" | "permission" | "unknown" | "unknown-landed" | "unknown-finished" | "unknown-idle" | "unknown-human" | "unknown-permission" | "not_sent"> = [];
+  providerSwitches: Array<{ agentId: string; provider: string; text: string; messageId: string }> = [];
+  providerSwitchGate: Promise<void> | null = null;
+  providerSwitchStarted: (() => void) | null = null;
+  onProviderSwitchFinished: (() => void) | null = null;
+  /** Latest opener already on an idle timeline. Null means the tail could not be read. */
+  idleOpener: { messageId: string | null } | null = null;
+  openingPromptUnknown = false;
+  /** Recent chat lines the host would hand to the next provider. Folio must not copy them into the continuation. */
+  transcript: string[] = [];
+  providerHandoff: { agentId: string; included: string[]; text: string } | null = null;
+  nextUsageScope: string | null = null;
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
   catalogCalls = 0;
   /** Shifted once per listCatalog call, before the host result is returned. */
@@ -146,10 +160,14 @@ export class FakeSession implements DeskSession {
   submittedPrompts: Array<{ agentId: string; clientMessageId: string; turnId?: string }> = [];
 
   async openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null> {
+    if (this.openingPromptUnknown) return null;
     const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
-    const turnId = snapshot.activeTurn?.turnId ?? (snapshot.status === "error" ? prompts.at(-1)?.turnId : null);
-    const prompt = turnId && prompts.find((item) => item.turnId === turnId);
-    return prompt ? { messageId: prompt.clientMessageId } : null;
+    const turnId = snapshot.activeTurn?.turnId
+      ?? ((snapshot.status === "error" || snapshot.status === "idle") ? prompts.at(-1)?.turnId ?? null : null);
+    const prompt = turnId ? prompts.find((item) => item.turnId === turnId) : undefined;
+    if (prompt) return { messageId: prompt.clientMessageId };
+    if ((snapshot.status === "idle" || snapshot.status === "error") && this.idleOpener) return this.idleOpener;
+    return null;
   }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
@@ -233,6 +251,77 @@ export class FakeSession implements DeskSession {
     this.switches.push({ agentId, options });
     if (this.switchGate) await this.switchGate;
     if (this.failSwitch) throw new Error("switch failed");
+  }
+
+  providerSwitching(): boolean | null {
+    if (this.state.status !== "connected") return null;
+    return this.providerSwitchSupported;
+  }
+
+  async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
+    try {
+      this.providerSwitchStarted?.();
+      this.providerSwitchStarted = null;
+      if (this.providerSwitchGate) await this.providerSwitchGate;
+      const script = this.providerSwitchScript.shift() ?? "accept";
+      if (script === "not_sent") {
+        throw Object.assign(new Error("Transport not connected"), { code: "not_live" });
+      }
+      this.providerSwitches.push({ agentId, provider: options.provider, text: options.text, messageId: options.messageId });
+      if (script === "accept-detached") {
+        const current = this.agents.find((item) => item.id === agentId) ?? sampleAgent({ id: agentId });
+        return {
+          accepted: true, deliveryStatus: null,
+          agent: {
+            ...current, provider: options.provider, status: "running", lastError: null, pendingPermissions: [],
+            activeTurn: { turnId: `turn_${options.messageId}`, startedAt: new Date().toISOString() },
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      }
+      if (script === "unknown" || script === "unknown-landed" || script === "unknown-finished" || script === "unknown-idle" || script === "unknown-human" || script === "unknown-permission") {
+        if (script === "unknown-landed" || script === "unknown-human" || script === "unknown-permission") this.applyProviderSwitch(agentId, options, "running");
+        if (script === "unknown-finished" || script === "unknown-idle") this.applyProviderSwitch(agentId, options, "idle");
+        if (script === "unknown-finished") this.submittedPrompts.push({ agentId, clientMessageId: options.messageId, turnId: `turn_${options.messageId}` });
+        if (script === "unknown-human") {
+          const admitted = this.submittedPrompts.at(-1);
+          if (admitted?.agentId === agentId) admitted.clientMessageId = "human-turn";
+        }
+        if (script === "unknown-permission") {
+          const live = this.agents.find((item) => item.id === agentId);
+          if (live) live.pendingPermissions = [{ id: "perm_switch", name: "shell", kind: "exec", title: "需要人处理权限", description: null }];
+        }
+        throw Object.assign(new Error("Transport closed"), { outcome: "unknown" });
+      }
+      if (script === "reject" || script === "busy" || script === "permission") {
+        const reason = script === "busy" ? "agent is busy" : script === "permission" ? "permission pending" : "switch rejected";
+        const agent = this.agents.find((item) => item.id === agentId) ?? null;
+        return { accepted: false, reason, agent: agent ? { ...agent } : null };
+      }
+      const agent = this.applyProviderSwitch(agentId, options, script === "accepted-idle" ? "idle" : "running");
+      this.providerHandoff = { agentId, included: [...this.transcript], text: options.text };
+      return { accepted: true, agent, deliveryStatus: null };
+    } finally {
+      this.onProviderSwitchFinished?.();
+      this.onProviderSwitchFinished = null;
+    }
+  }
+
+  private applyProviderSwitch(agentId: string, options: SwitchAgentProviderOptions, status: "running" | "idle"): NormalizedAgent {
+    const current = this.agents.find((item) => item.id === agentId);
+    const next: NormalizedAgent = {
+      ...(current ?? sampleAgent({ id: agentId })),
+      provider: options.provider,
+      status,
+      lastError: null,
+      activeTurn: status === "running" ? { turnId: `turn_${options.messageId}`, startedAt: new Date().toISOString() } : null,
+      updatedAt: new Date().toISOString(),
+      ...(this.nextUsageScope ? { usageScopeKey: this.nextUsageScope } : {}),
+    };
+    if (current) Object.assign(current, next);
+    else this.agents.push(next);
+    if (status === "running") this.submittedPrompts.push({ agentId, clientMessageId: options.messageId, turnId: next.activeTurn?.turnId });
+    return { ...next };
   }
 
   async listCatalog(): Promise<PaseoCatalog> {

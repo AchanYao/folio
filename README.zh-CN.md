@@ -94,7 +94,7 @@ PyPI 的 `folio-cli` 同样使用 `~/.folio` 和 `FOLIO_HOME`。共存时请为�
 
 ## 先跑示例
 
-示例模式不连接真实 Paseo，也不写日常库。当前版本 `0.1.0`，Paseo 适配器固定 `@getpaseo/client@0.17.1`。许可是 [MIT](LICENSE)，版权归 Folio contributors。
+示例模式不连接真实 Paseo，也不写日常库。当前版本 `0.1.0`，Paseo 适配器固定 `@getpaseo/client@0.20.3`。许可是 [MIT](LICENSE)，版权归 Folio contributors。
 
 种子任务停在人工验收，可以点「验收完成」或「打回重做」。顶上的红条表示没有连接真实守护进程。
 
@@ -176,9 +176,9 @@ Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: tr
 | 页面 | 红条，代理目录为空 | 没有红条 |
 | 守护进程 | 不连接，也不会伪造会话 | 连接你自己的 Paseo 守护进程 |
 
-本机直连的文档建议端点是 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，以及 `@getpaseo/client@0.17.1` 的说明）。端口和密码以那台机器为准。官方客户端的启动方式是 `npx @getpaseo/cli`。
+本机直连的文档建议端点是 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，以及 `@getpaseo/client@0.20.3` 的说明）。端口和密码以那台机器为准。官方客户端的启动方式是 `npx @getpaseo/cli`。
 
-其他设备走 Paseo relay。配对链接的解析和中继 WebSocket 地址来自 `@getpaseo/protocol@0.17.1` 的 `parseConnectionOfferFromUrl`、`parseRelayConnectionUri`、`buildRelayWebSocketUrl`。客户端把 `e2ee.daemonPublicKeyB64` 交给 `createPaseoClient`。
+其他设备走 Paseo relay。配对链接的解析和中继 WebSocket 地址来自 `@getpaseo/protocol@0.20.3` 的 `parseConnectionOfferFromUrl`、`parseRelayConnectionUri`、`buildRelayWebSocketUrl`。客户端把 `e2ee.daemonPublicKeyB64` 交给 `createPaseoClient`。
 
 连上你自己的守护进程：
 
@@ -193,7 +193,7 @@ Node 23 和 25 不在 vitest 5 的 engines 里。`package.json` 的 `private: tr
    - 快照：实时，或上次观察留下的过期快照
    - 执行：`running` 且有 `activeTurn` 才是正在执行。断线后原先的 running 变成「执行未确认」，不是心跳正常
 
-公开的 `PaseoClient` 不返回守护进程版本。连上只表示和 `@getpaseo/client@0.17.1` 的握手通过，不表示已经核对过你安装的 Paseo 版本。
+公开的 `PaseoClient` 不返回守护进程版本。连上只表示和 `@getpaseo/client@0.20.3` 的握手通过，不表示已经核对过你安装的 Paseo 版本。
 
 连接失败时，页面会区分地址拒绝连接、认证失败、守护进程缺少当前 SDK 的能力和握手超时。如果 SDK 报告缺少能力或要求更新宿主，页面会显示经过脱敏的 SDK 错误原文片段。
 
@@ -379,7 +379,7 @@ SQLite 文件是 `data/desk/desk.sqlite`（示例模式是 `data/demo/desk.sqlit
 - 忙和权限未决时不发送；重复幂等键不二次发送；连接丢失记为未知且不重发
 - 断开后 running 变成未确认，重连后重新拉目录
 - 官方客户端配置打开了重连，发送时带 `messageId` 和 `steer`
-- 适配器源码不调用权限批准，也不引用 SDK 的 internal 路径（`switchAgentModel` 是唯一例外，公开 client 没有 `applyAgentConfig`）
+- 适配器源码不调用权限批准，也不引用 SDK 的 internal 路径（只有 `server/paseo/official.ts`，因为公开 client 没有 `applyAgentConfig` 和 `switchAgentProvider`）
 - MCP 工具列表里没有完成或验收
 
 ## 已知缺口
