@@ -37,7 +37,7 @@ describe("persistence and human-only acceptance", () => {
     expect(body.projects.map((project) => project.name)).toEqual(["本地笔记"]);
   });
 
-  it("uses the current profile for omitted task names without rewriting earlier tasks", async () => {
+  it("uses User for omitted human task names and does not rewrite an explicit owner", async () => {
     const desk = await boot();
     opened.push(desk);
     let auth = await login(desk.app, desk.passphrase);
@@ -48,14 +48,17 @@ describe("persistence and human-only acceptance", () => {
     const { template } = await json<{ template: { id: string } }>(request("/templates", "POST", {
       name: "Review gate", stages: [{ name: "Review", kind: "human_only", position: 0 }],
     }));
-    expect((await request("/profile", "PATCH", { name: "Earlier Human" })).status).toBe(200);
-    const { task: earlier } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title: "Earlier task" }));
+    expect((await request("/profile", "GET")).status).toBe(404);
+    expect((await request("/profile", "PATCH", { name: "Current Human" })).status).toBe(404);
+    expect(desk.store.getSetting("human_name")).toBeNull();
+    const { task: earlier } = await json<{ task: { id: string } }>(request("/tasks", "POST", {
+      projectId: project.id, title: "Earlier task", ownerName: "Earlier Human", reviewerName: "Earlier Human",
+    }));
     expect(earlier).toMatchObject({ ownerName: "Earlier Human", reviewerName: "Earlier Human" });
-    expect((await request("/profile", "PATCH", { name: "Current Human" })).status).toBe(200);
     expect((await request("/auth/logout", "POST")).status).toBe(200);
     expect((await request("/auth/me", "GET")).status).toBe(401);
     auth = await login(desk.app, desk.passphrase);
-    expect(await json(request("/auth/me", "GET"))).toMatchObject({ humanName: "Current Human" });
+    expect(await json(request("/auth/me", "GET"))).toMatchObject({ humanName: "User" });
 
     for (const [title, templateId, start] of [
       ["No template", null, false], ["Save template", template.id, false], ["Start template", template.id, true],
@@ -63,7 +66,7 @@ describe("persistence and human-only acceptance", () => {
       const { task } = await json<{ task: { id: string } }>(request("/tasks", "POST", { projectId: project.id, title, templateId }));
       if (start) expect((await request(`/tasks/${task.id}/start`, "POST", {})).ok).toBe(true);
       expect(await json(request(`/tasks/${task.id}`, "GET"))).toMatchObject({ task: {
-        title, templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Current Human", reviewerName: "Current Human",
+        title, templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "User", reviewerName: "User",
       } });
     }
     expect(await json(request(`/tasks/${earlier.id}`, "GET"))).toMatchObject({ task: { ownerName: "Earlier Human", reviewerName: "Earlier Human" } });

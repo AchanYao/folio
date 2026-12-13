@@ -25,7 +25,6 @@ describe("workflow template deletion", () => {
     const desk = await boot();
     opened.push(desk);
     const auth = await login(desk.app, desk.passphrase);
-    desk.store.setSetting("human_name", "测试负责人");
     const templateId = await makeTemplate(desk, auth, "将被删除");
     const otherId = await makeTemplate(desk, auth, "另一模板");
     const replacementId = await makeTemplate(desk, auth, "替代模板");
@@ -185,7 +184,7 @@ describe("workflow template deletion", () => {
       subject_id: templateId,
       subject_name: "将被删除",
       actor_type: "human",
-      actor_name: "测试负责人",
+      actor_name: "User",
       actor_token_id: null,
       entry: "human_rest",
     });
@@ -201,7 +200,7 @@ describe("workflow template deletion", () => {
       templateId,
       templateName: "将被删除",
       actorType: "human",
-      actorName: "测试负责人",
+      actorName: "User",
       actorTokenId: null,
       entry: "human_rest",
       affected: body.affected,

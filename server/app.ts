@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import type { AgentViewDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
@@ -125,7 +126,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       return createSession(opts.store);
     });
     setSessionCookie(c, session.id);
-    return c.json({ csrf: session.csrf, humanName: humanName(opts.store) });
+    return c.json({ csrf: session.csrf, humanName: HUMAN_ACTOR_NAME });
   });
 
   app.post("/api/auth/logout", (c) => {
@@ -142,7 +143,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/auth/me", (c) => {
     const authRequired = opts.demo || Boolean(opts.store.getSetting(ownerHashKey));
     const existing = readSession(c, opts.store);
-    if (existing) return c.json({ humanName: humanName(opts.store), csrf: existing.csrf, demo: opts.demo, authRequired });
+    if (existing) return c.json({ humanName: HUMAN_ACTOR_NAME, csrf: existing.csrf, demo: opts.demo, authRequired });
     // Hono routes HEAD through the GET handler. Only an actual GET can bootstrap a session.
     if (authRequired || c.req.method !== "GET") throw sessionRequired();
     const session = opts.store.transaction(() => {
@@ -150,15 +151,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       return createSession(opts.store);
     });
     setSessionCookie(c, session.id);
-    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: false, authRequired: false });
-  });
-
-  app.patch("/api/profile", async (c) => {
-    const actor = requireHuman(c, opts.store);
-    const body = await readBody(c);
-    const name = text(body.name, "名字", 1, 40);
-    opts.store.setSetting("human_name", name);
-    return c.json({ humanName: name, actor: actor.name });
+    return c.json({ humanName: HUMAN_ACTOR_NAME, csrf: session.csrf, demo: false, authRequired: false });
   });
 
   app.get("/api/inbox", (c) => {
@@ -526,7 +519,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       idempotencyKey: text(body.idempotencyKey, "幂等键", 8, 80),
       allowInterrupt: Boolean(body.allowInterrupt),
       apiBase: `${new URL(c.req.url).origin}/api/agent/v1`,
-      actorName: humanName(opts.store),
+      actorName: HUMAN_ACTOR_NAME,
       waitTimeoutMs,
     });
     return c.json({ dispatch: presentDispatch(opts.store.getDispatch(row.id) ?? row) });
@@ -967,10 +960,6 @@ function parseStatus(value: unknown, via: "patch" | "accept"): TaskStatus {
   return status;
 }
 
-function humanName(store: DeskStore): string {
-  return store.getSetting("human_name") ?? "负责人";
-}
-
 function concurrencyOf(value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
@@ -991,7 +980,7 @@ function requireHuman(c: Context, store: DeskStore, forceWriteChecks = false): H
     assertOrigin(c);
     assertCsrf(c, session.csrf);
   }
-  return { kind: "human", name: humanName(store) };
+  return { kind: "human", name: HUMAN_ACTOR_NAME };
 }
 
 function requireSession(c: Context, store: DeskStore) {

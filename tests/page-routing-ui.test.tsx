@@ -128,7 +128,7 @@ it("enters /hosts without a sign-out control until passphrase protection is enab
   expect([...host.querySelectorAll("button")].map((button) => button.textContent)).not.toContain("退出");
   enablePassphrase();
   await act(async () => {
-    await expect(api.request("/api/profile", { method: "PATCH" })).rejects.toMatchObject({ status: 401 });
+    await expect(api.request("/api/projects")).rejects.toMatchObject({ status: 401 });
   });
   expect(host.querySelector(".login-card")).not.toBeNull();
   expect(location.pathname).toBe("/hosts");

@@ -1,3 +1,4 @@
+import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { ExternalEventDto, TaskDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, ExternalEventRow, TaskRow } from "../db.js";
@@ -67,7 +68,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
   }
   const now = new Date().toISOString();
   const taskId = newId("tsk");
-  const owner = store.getSetting("human_name") ?? "负责人";
+  const owner = HUMAN_ACTOR_NAME;
   const href = httpUrl(input.externalUrl);
   const row: TaskRow = {
     id: taskId,

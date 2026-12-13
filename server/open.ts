@@ -52,7 +52,6 @@ export function openDesk(
   if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
   const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
   if (demo) ensureDemoOwner(store, dataDir);
-  if (!store.getSetting("human_name")) store.setSetting("human_name", "负责人");
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
   const bridge = new PaseoBridge(store, secrets, extras?.opener ?? openLiveSession, {

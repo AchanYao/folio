@@ -63,7 +63,7 @@ describe("template batch migration", () => {
     expect(view(fixture, "unbound")).toEqual(before.unbound);
     expect(fixture.desk.store.listTaskStages(fixture.tasks.unbound!)).toEqual([]);
     for (const title of ["unstarted", "paused", "running-prompt", "queued"] as const) {
-      expect(fixture.desk.store.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "负责人")).toBe(true);
+      expect(fixture.desk.store.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "User")).toBe(true);
     }
     expect(report.results.find((item) => item.title === "ambiguous")).toMatchObject({ outcome: "migrated" });
     expect(report.results.find((item) => item.title === "ambiguous")?.skippedItems.map((reason) => reason.code)).toContain("migration_ambiguous_mapping");

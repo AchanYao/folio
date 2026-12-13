@@ -1,3 +1,4 @@
+import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
 
@@ -37,7 +38,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     owner_type: "human",
     owner_name: "记录员",
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "打开代理页，确认没有伪造的实时活动。",
     acceptance_criteria: "未连接时目录为空，并写明这不是实时心跳。人验收后才算完成。",
     created_at: earlier,
@@ -68,9 +69,9 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     description: "代理碰到工具权限时，Folio 只标出需要人处理，不代为同意。",
     status: "blocked",
     owner_type: "human",
-    owner_name: "负责人",
+    owner_name: HUMAN_ACTOR_NAME,
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "到 Paseo 里批准或拒绝。",
     acceptance_criteria: "没有任何自动同意。",
     created_at: earlier,
@@ -94,7 +95,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     owner_type: "human",
     owner_name: "记录员",
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "在宿主机的令牌页查看权限说明，只向完全信任的客户端签发。",
     acceptance_criteria: "令牌明文只显示一次；无流程任务仍只能由人验收。",
     created_at: earlier,
@@ -108,9 +109,9 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     description: "示例任务。Folio 不连接 X，也不发帖。",
     status: "backlog",
     owner_type: "human",
-    owner_name: "负责人",
+    owner_name: HUMAN_ACTOR_NAME,
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "先写验收标准，再决定要不要派给某个本机代理。",
     acceptance_criteria: "只约定格式，不包含发布动作。",
     created_at: earlier,
@@ -123,9 +124,9 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     description: "用来确认示例项目和真实项目可以同时出现在看板上。",
     status: "done",
     owner_type: "human",
-    owner_name: "负责人",
+    owner_name: HUMAN_ACTOR_NAME,
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "",
     acceptance_criteria: "界面上能看出这是示例，而不是写死的业务。",
     created_at: earlier,
@@ -159,9 +160,9 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     description: "示例流程停在最后的人工验收，前面几次运行只为看进度条和模型切换记录。",
     status: "awaiting_review",
     owner_type: "human",
-    owner_name: "负责人",
+    owner_name: HUMAN_ACTOR_NAME,
     owner_agent_key: null,
-    reviewer_name: "负责人",
+    reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "看进度条，通过或打回最后一段。",
     acceptance_criteria: "人点过人工验收之后才算完成。",
     created_at: earlier,
@@ -259,7 +260,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     task_id: flow,
     stage_run_id: null,
     actor_type: "human",
-    actor_name: "负责人",
+    actor_name: HUMAN_ACTOR_NAME,
     body: "验收时看进度条、评论和附件就够了，不必连真实 Paseo。",
     created_at: now,
   });
@@ -269,7 +270,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     target_task_id: weekly,
     relation: "blocks",
     unlock_stage_id: build?.id ?? null,
-    created_by: "负责人",
+    created_by: HUMAN_ACTOR_NAME,
     created_at: now,
   });
   store.insertTaskLink({
@@ -278,7 +279,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     target_task_id: blocked,
     relation: "relates_to",
     unlock_stage_id: null,
-    created_by: "负责人",
+    created_by: HUMAN_ACTOR_NAME,
     created_at: now,
   });
   store.insertExternalEvent({

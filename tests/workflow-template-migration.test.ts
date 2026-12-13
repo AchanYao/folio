@@ -354,7 +354,12 @@ describe("task template migration", () => {
       const migrated = new DeskStore(file);
       try {
         expect(migrated.getTask(f.id)).toMatchObject({ current_run_id: currentRunId, pending_stage_rejection_json: null });
-        expect(migrated.listStageRuns(f.id)).toEqual([{ ...run, rejection_json: null, handoff_json: null }]);
+        expect(migrated.listStageRuns(f.id)).toEqual([{
+          ...run,
+          rejection_json: null,
+          handoff_json: null,
+          ...(status === "delivered" ? { delivered_by: "User" } : {}),
+        }]);
         expect(readTaskContext(migrated, {
           kind: "agent", scope: "admin", name: "迁移验证", tokenId: "fixture", canApproveHumanStages: true,
         }, f.id, { mode: "stage", runId: run.id })).toMatchObject({ currentRun: { id: run.id, status }, currentStage: { name: "旧阶段" }, rejection: null, handoff: null });

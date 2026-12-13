@@ -37,12 +37,12 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
         INSERT INTO task_links (id, source_task_id, target_task_id, relation, created_by, created_at)
           VALUES ('link', 'plain', 'waiting_dependencies', 'blocks', 'Owner', '${created}');
         INSERT INTO comments (id, task_id, actor_type, actor_name, body, created_at)
-          VALUES ('comment', 'plain', 'human', 'Owner', 'Audit context', '${created}');
+          VALUES ('comment', 'plain', 'human', 'User', 'Audit context', '${created}');
         INSERT INTO activity (id, task_id, actor_type, actor_name, kind, body, created_at)
-          VALUES ('act', 'plain', 'human', 'Owner', 'updated', 'History', '${updated}');
+          VALUES ('act', 'plain', 'human', 'User', 'updated', 'History', '${updated}');
         INSERT INTO attachments (id, task_id, filename, mime_type, size_bytes, sha256, storage_backend, storage_key,
           uploaded_by_type, uploaded_by_name, created_at)
-          VALUES ('attachment', 'plain', 'notes.txt', 'text/plain', 4, '${"a".repeat(64)}', 'local', 'file', 'human', 'Owner', '${created}');
+          VALUES ('attachment', 'plain', 'notes.txt', 'text/plain', 4, '${"a".repeat(64)}', 'local', 'file', 'human', 'User', '${created}');
       `);
       for (const id of ["waiting_dependencies", "waiting_slot"]) {
         legacy.exec(`
