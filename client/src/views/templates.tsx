@@ -1,6 +1,7 @@
 import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, MouseEvent } from "react";
+import type { FormEvent, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import { GripVertical } from "lucide-react";
 import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS, type ConnectionDto, type ModelCandidate, type StageKind, type TemplateTaskMigrationPlan, type WorkflowStageDto, type WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
@@ -13,6 +14,7 @@ import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
 import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
+import { dropEdge, reorderList, useListReorder } from "@/lib/reorder";
 import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
 import { message, translate, type Language } from "@/lib/messages";
 import {
@@ -33,7 +35,7 @@ type Catalog = ModelCatalog & {
   source?: "live" | "snapshot";
 };
 
-type CandidateDraft = { provider: string; modeId: string; thinkingOptionId: string };
+type CandidateDraft = { key: string; provider: string; modeId: string; thinkingOptionId: string };
 
 type DelayMode = "relative" | "absolute" | "daily";
 
@@ -543,6 +545,15 @@ function TemplateForm({
       return changed ? next : current;
     });
   }, [connections]);
+  function reorderStages(from: number, to: number) {
+    onChange((current) => {
+      if (!current) return current;
+      const stages = reorderList(current.stages, from, to);
+      if (stages === current.stages) return current;
+      return { ...current, stages: withIsolation(stages) };
+    });
+  }
+  const stageReorder = useListReorder<HTMLElement>(reorderStages);
   function fetchCatalog(id: string) {
     if (!id) return;
     const mine = catalogTicket.current + 1;
@@ -566,19 +577,6 @@ function TemplateForm({
   }
   function patchStage(key: string, patch: Partial<StageDraft>) {
     onChange((current) => current ? { ...current, stages: withIsolation(current.stages.map((stage) => stage.key === key ? { ...stage, ...patch } : stage)) } : current);
-  }
-  function move(index: number, delta: number) {
-    onChange((current) => {
-      if (!current) return current;
-      const next = current.stages.slice();
-      const target = index + delta;
-      const item = next[index];
-      const other = next[target];
-      if (!item || !other || target < 0 || target >= next.length) return current;
-      next[index] = other;
-      next[target] = item;
-      return { ...current, stages: withIsolation(next) };
-    });
   }
   const roles = draftRoles(editor.stages);
   const index = Math.max(0, editor.stages.findIndex((item) => item.key === stageKey));
@@ -620,6 +618,7 @@ function TemplateForm({
     }
     onSave(serialize(editor, connectionIds, stages));
   }
+  const draggedStage = stageReorder.sourceId == null ? -1 : editor.stages.findIndex((entry) => entry.key === stageReorder.sourceId);
   return (
     <form className="form-grid template-editor" noValidate onSubmit={(event: FormEvent) => {
       event.preventDefault();
@@ -700,13 +699,24 @@ function TemplateForm({
       </p>}
       <section className="console-frame" aria-label="模板阶段">
         <div className="console-grid">
-          <nav className="console-index template-stage-index" aria-label="阶段索引">
-            {editor.stages.map((item, position) => (
-              <button key={item.key} type="button" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
-                <span className="stage-index">{position + 1}</span>
-                <span><strong>{item.name.trim() || "未命名阶段"}</strong><small>{invalidKey === item.key ? "需修正" : STAGE_KIND_LABEL[item.kind]}</small></span>
-              </button>
-            ))}
+          <nav className="console-index template-stage-index" aria-label="阶段索引" ref={stageReorder.listRef}>
+            {editor.stages.map((item, position) => {
+              const edge = dropEdge(position, editor.stages.length, draggedStage < 0 ? null : draggedStage, stageReorder.target);
+              const name = item.name.trim() || "未命名阶段";
+              return (
+                <div key={item.key} className={`stage-index-item${edge ? ` is-drop-${edge}` : ""}${draggedStage === position ? " is-reorder-source" : ""}`} data-reorder-id={item.key} data-reorder-index={position} data-drop={edge ?? undefined}>
+                  <button type="button" className="stage-index-select" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
+                    <span className="stage-index">{position + 1}</span>
+                    <span><strong>{name}</strong><small>{invalidKey === item.key ? "需修正" : STAGE_KIND_LABEL[item.kind]}</small></span>
+                  </button>
+                  {editor.stages.length > 1 ? (
+                    <button type="button" className="reorder-handle" tabIndex={-1} aria-label={`拖拽调整阶段顺序：${name}`} onPointerDown={stageReorder.onHandlePointerDown}>
+                      <GripVertical aria-hidden="true" size={16} />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
           </nav>
           {stage && (
         <StageEditor
@@ -723,7 +733,8 @@ function TemplateForm({
           importing={importing}
           canDelete={editor.stages.length > 1}
           onChange={(patch) => patchStage(stage.key, patch)}
-          onMove={(delta) => move(index, delta)}
+          stageCount={editor.stages.length}
+          onMove={(delta) => reorderStages(index, index + (delta > 0 ? delta + 1 : delta))}
           onDelete={() => {
             setStageKey((editor.stages[index + 1] ?? editor.stages[index - 1])?.key);
             if (invalidKey === stage.key) {
@@ -774,6 +785,7 @@ function StageEditor({
   onDelete,
   earlier,
   onFetch,
+  stageCount,
 }: {
   index: number;
   stage: StageDraft;
@@ -791,8 +803,12 @@ function StageEditor({
   onDelete: () => void;
   earlier: StageDraft[];
   onFetch: (connectionId: string) => void;
+  stageCount: number;
 }) {
   const agent = stage.kind === "agent";
+  const candidateReorder = useListReorder<HTMLDivElement>((from, to) => {
+    onChange({ candidates: reorderList(stage.candidates, from, to) });
+  });
   const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
   const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
   const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
@@ -803,13 +819,14 @@ function StageEditor({
       {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || "未命名"}</option>)}
     </select>
   </Field>;
+  const draggedCandidate = candidateReorder.sourceId == null ? -1 : stage.candidates.findIndex((item) => item.key === candidateReorder.sourceId);
   return (
     <fieldset className="stage-box">
       <div className="stage-head">
         <span className="stage-title">阶段 {index + 1}</span>
         <div className="detail-actions">
-          <Button type="button" size="sm" variant="ghost" onClick={() => onMove(-1)}>上移</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => onMove(1)}>下移</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={index === 0} onClick={() => onMove(-1)}>上移</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={index + 1 >= stageCount} onClick={() => onMove(1)}>下移</Button>
           <Button type="button" size="sm" variant="ghost" disabled={!canDelete} onClick={onDelete}>删除</Button>
         </div>
       </div>
@@ -852,22 +869,31 @@ function StageEditor({
                 <span />
               </div>
             ) : null}
-            {stage.candidates.map((candidate, candidateIndex) => (
-              <CandidateRow
-                key={`${stage.key}:${candidateIndex}`}
-                index={candidateIndex}
-                candidate={candidate}
-                catalog={catalog}
-                choices={choices}
-                importing={importing}
-                onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider })) })}
-                onMode={(modeId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, modeId }) })}
-                onThinking={(thinkingOptionId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, thinkingOptionId }) })}
-                onMove={(delta) => onChange({ candidates: moveAt(stage.candidates, candidateIndex, delta) })}
-                onDelete={() => onChange({ candidates: stage.candidates.filter((_, item) => item !== candidateIndex) })}
-              />
-            ))}
-            <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { provider: "", modeId: "", thinkingOptionId: "" }] })}>添加模型</Button>
+            <div className="candidate-list" ref={candidateReorder.listRef}>
+              {stage.candidates.map((candidate, candidateIndex) => {
+                const edge = dropEdge(candidateIndex, stage.candidates.length, draggedCandidate < 0 ? null : draggedCandidate, candidateReorder.target);
+                return (
+                  <CandidateRow
+                    key={candidate.key}
+                    index={candidateIndex}
+                    count={stage.candidates.length}
+                    candidate={candidate}
+                    catalog={catalog}
+                    choices={choices}
+                    importing={importing}
+                    drop={edge}
+                    dragging={draggedCandidate === candidateIndex}
+                    onDragStart={candidateReorder.onHandlePointerDown}
+                    onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider })) })}
+                    onMode={(modeId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, modeId }) })}
+                    onThinking={(thinkingOptionId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, thinkingOptionId }) })}
+                    onMove={(delta) => onChange({ candidates: reorderList(stage.candidates, candidateIndex, candidateIndex + (delta > 0 ? delta + 1 : delta)) })}
+                    onDelete={() => onChange({ candidates: stage.candidates.filter((_, item) => item !== candidateIndex) })}
+                  />
+                );
+              })}
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>添加模型</Button>
           </div>
           <Field label="角色指令">
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
@@ -948,10 +974,14 @@ function StageEditor({
 
 function CandidateRow({
   index,
+  count,
   candidate,
   catalog,
   choices,
   importing,
+  drop,
+  dragging,
+  onDragStart,
   onProvider,
   onMode,
   onThinking,
@@ -959,10 +989,14 @@ function CandidateRow({
   onDelete,
 }: {
   index: number;
+  count: number;
   candidate: CandidateDraft;
   catalog: Catalog | null;
   choices: string[];
   importing: boolean;
+  drop: "before" | "after" | null;
+  dragging: boolean;
+  onDragStart: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onProvider: (provider: string) => void;
   onMode: (modeId: string) => void;
   onThinking: (thinkingOptionId: string) => void;
@@ -975,7 +1009,7 @@ function CandidateRow({
   const thinkingKnown = thinkingOptions.some((option) => option.id === candidate.thinkingOptionId);
   const mismatches = importing ? catalogMismatches(catalog, candidate) : [];
   return (
-    <div className="candidate-row">
+    <div className={`candidate-row${drop ? ` is-drop-${drop}` : ""}${dragging ? " is-reorder-source" : ""}`} data-reorder-id={candidate.key} data-reorder-index={index} data-drop={drop ?? undefined}>
       <Field label={`模型 ${index + 1}`} required>
         {choices.length > 0 ? (
           <select aria-label={`模型 ${index + 1}`} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
@@ -1012,8 +1046,13 @@ function CandidateRow({
         )}
       </Field>
       <div className="candidate-ops">
-        <Button type="button" size="sm" variant="ghost" aria-label="上移模型" onClick={() => onMove(-1)}>↑</Button>
-        <Button type="button" size="sm" variant="ghost" aria-label="下移模型" onClick={() => onMove(1)}>↓</Button>
+        {count > 1 ? (
+          <button type="button" className="reorder-handle" tabIndex={-1} aria-label={`拖拽调整模型 ${index + 1} 的顺序`} onPointerDown={onDragStart}>
+            <GripVertical aria-hidden="true" size={16} />
+          </button>
+        ) : null}
+        <Button type="button" size="sm" variant="ghost" aria-label="上移模型" disabled={index === 0} onClick={() => onMove(-1)}>↑</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label="下移模型" disabled={index + 1 >= count} onClick={() => onMove(1)}>↓</Button>
         <Button type="button" size="sm" variant="ghost" aria-label="删除模型" onClick={onDelete}>×</Button>
       </div>
       {mismatches.length ? <p className="template-import-candidate note" role="status">当前宿主机目录未找到：{mismatches.join("、")}。请核对或替换。</p> : null}
@@ -1149,7 +1188,7 @@ function blankStage(kind: StageKind): StageDraft {
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
     defaultRejectKey: null,
-    candidates: [{ provider: "", modeId: "", thinkingOptionId: "" }],
+    candidates: [{ key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }],
     delayMode: "relative",
     delayAmount: "30",
     delayUnit: "minutes",
@@ -1246,6 +1285,7 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
   draft.allowAgentEditTask = stage.allowAgentEditTask;
   draft.allowAgentSpawnTasks = stage.allowAgentSpawnTasks === true;
   draft.candidates = candidates.map((item) => ({
+    key: nextKey(),
     provider: item.provider,
     modeId: item.modeId ?? "",
     thinkingOptionId: item.thinkingOptionId ?? "",
@@ -1449,15 +1489,4 @@ function formatOffset(date: Date): string {
 
 function replaceAt<T>(items: T[], index: number, next: T): T[] {
   return items.map((item, itemIndex) => itemIndex === index ? next : item);
-}
-
-function moveAt<T>(items: T[], index: number, delta: number): T[] {
-  const next = items.slice();
-  const target = index + delta;
-  const current = next[index];
-  const other = next[target];
-  if (!current || !other) return items;
-  next[index] = other;
-  next[target] = current;
-  return next;
 }
