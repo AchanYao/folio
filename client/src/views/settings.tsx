@@ -4,8 +4,30 @@ import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
+import type { ProjectDto, SchedulingPolicy } from "@shared/types";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { INBOX_PREFERENCE_EVENT, readInboxAfterAction, writeInboxAfterAction, type InboxAfterAction } from "@/lib/inbox-preference";
+
+type SchedulingSettings = {
+  schedulingPolicy: SchedulingPolicy;
+  version: number;
+  updatedAt: string | null;
+};
+
+function isSchedulingSettings(value: unknown): value is SchedulingSettings {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (record.schedulingPolicy === "continue_current" || record.schedulingPolicy === "earlier_first")
+    && typeof record.version === "number"
+    && Number.isInteger(record.version)
+    && record.version >= 0;
+}
+
+function wholeLimit(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return value <= 100 ? value : null;
+}
 
 function displayNameIssue(value: string): MessageKey | null {
   const issue = classifyDisplayName(value);
@@ -15,9 +37,11 @@ function displayNameIssue(value: string): MessageKey | null {
   return null;
 }
 
-export function Settings({ humanName, onSaved, onExpired }: {
+export function Settings({ humanName, projects, onSaved, onProjectsChanged, onExpired }: {
   humanName: string;
+  projects: ProjectDto[];
   onSaved: (name: string) => void;
+  onProjectsChanged: () => void;
   onExpired: () => void;
 }) {
   const t = useTranslator();
@@ -33,6 +57,14 @@ export function Settings({ humanName, onSaved, onExpired }: {
   const [error, setError] = useState<string | null>(null);
   const [afterAction, setAfterAction] = useState<InboxAfterAction>(readInboxAfterAction);
   const op = usePending();
+  const ruleOp = usePending();
+  const schedulingId = useId();
+  const ruleId = useId();
+  const ruleHintId = useId();
+  const ruleErrorId = useId();
+  const [config, setConfig] = useState<SchedulingSettings | null>(null);
+  const [rule, setRule] = useState<SchedulingPolicy>("continue_current");
+  const [ruleError, setRuleError] = useState<string | null>(null);
 
   useEffect(() => {
     const sync = () => setAfterAction(readInboxAfterAction());
@@ -43,6 +75,32 @@ export function Settings({ humanName, onSaved, onExpired }: {
       window.removeEventListener(INBOX_PREFERENCE_EVENT, sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (window.location.hash !== "#settings-scheduling") return;
+    document.getElementById("settings-scheduling")?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    api.request<unknown>("/api/settings/scheduling").then((next) => {
+      if (stop) return;
+      if (!isSchedulingSettings(next)) {
+        setRuleError(t("requestFailed"));
+        return;
+      }
+      setConfig(next);
+      setRule(next.schedulingPolicy);
+    }).catch((err: unknown) => {
+      if (stop) return;
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return;
+      }
+      setRuleError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+    });
+    return () => { stop = true; };
+  }, [language, onExpired, t]);
 
   function chooseAfterAction(value: InboxAfterAction) {
     setAfterAction(value);
@@ -77,7 +135,45 @@ export function Settings({ humanName, onSaved, onExpired }: {
     }
   }
 
+  async function reloadRule() {
+    const next = await api.request<unknown>("/api/settings/scheduling");
+    if (!isSchedulingSettings(next)) return;
+    setConfig(next);
+    setRule(next.schedulingPolicy);
+  }
+
+  async function saveRule(event: FormEvent) {
+    event.preventDefault();
+    if (!config || !ruleOp.begin()) return;
+    setRuleError(null);
+    try {
+      const saved = await api.request<unknown>("/api/settings/scheduling", {
+        method: "PATCH",
+        body: JSON.stringify({ schedulingPolicy: rule, version: config.version }),
+      });
+      if (!isSchedulingSettings(saved)) {
+        setRuleError(t("requestFailed"));
+        return;
+      }
+      setConfig(saved);
+      setRule(saved.schedulingPolicy);
+      notify(message("schedulingSaved"));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return;
+      }
+      setRuleError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      if (err instanceof ApiError && err.status === 409) {
+        try { await reloadRule(); } catch { /* the conflict text already asks for a refresh */ }
+      }
+    } finally {
+      ruleOp.end();
+    }
+  }
+
   const describedBy = error ? `${hintId} ${errorId}` : hintId;
+  const ruleDescribedBy = ruleError ? `${ruleHintId} ${ruleErrorId}` : ruleHintId;
   return (
     <div className="settings-page">
       <header className="page-head">
@@ -127,6 +223,115 @@ export function Settings({ humanName, onSaved, onExpired }: {
           </label>
         </fieldset>
       </section>
+      <section className="settings-section" id="settings-scheduling" aria-labelledby={schedulingId}>
+        <h3 id={schedulingId}>{t("schedulingSection")}</h3>
+        <p className="field-hint">{t("schedulingSectionLead")}</p>
+        <form className="form-grid" onSubmit={(event) => { void saveRule(event); }}>
+          <div className="field">
+            <label className="field-label" htmlFor={ruleId}>{t("schedulingRule")}</label>
+            <select
+              id={ruleId}
+              name="schedulingPolicy"
+              value={rule}
+              disabled={!config || ruleOp.pending}
+              aria-describedby={ruleDescribedBy}
+              onChange={(event) => {
+                setRule(event.target.value === "earlier_first" ? "earlier_first" : "continue_current");
+                if (ruleError) setRuleError(null);
+              }}
+            >
+              <option value="continue_current">{t("schedulingContinueCurrent")}</option>
+              <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
+            </select>
+            <span id={ruleHintId} className="field-hint">{t("schedulingRuleHint")}</span>
+            {ruleError ? <span id={ruleErrorId} className="field-error" role="alert">{ruleError}</span> : null}
+          </div>
+          <div className="form-actions">
+            <Button type="submit" className="settings-save" disabled={!config || ruleOp.pending} aria-busy={ruleOp.pending || undefined}>
+              {ruleOp.pending ? t("saving") : t("save")}
+            </Button>
+          </div>
+        </form>
+        <div className="settings-limits">
+          <p className="field-label">{t("concurrencyLimit")}</p>
+          {projects.length === 0 ? <p className="field-hint">{t("schedulingEmptyProjects")}</p> : projects.map((project) => (
+            <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ProjectLimitEditor({ project, onSaved, onExpired }: {
+  project: ProjectDto;
+  onSaved: () => void;
+  onExpired: () => void;
+}) {
+  const t = useTranslator();
+  const language = useLanguage();
+  const inputId = useId();
+  const errorId = useId();
+  const [value, setValue] = useState(String(project.maxConcurrency));
+  const [error, setError] = useState<string | null>(null);
+  const op = usePending();
+  useEffect(() => {
+    setValue(String(project.maxConcurrency));
+    setError(null);
+  }, [project.id, project.maxConcurrency]);
+
+  async function save() {
+    const limit = wholeLimit(value);
+    if (limit === null) {
+      setError(t("schedulingLimitInvalid"));
+      return;
+    }
+    if (!op.begin()) return;
+    setError(null);
+    try {
+      await api.request(`/api/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ maxConcurrency: limit, expectedMaxConcurrency: project.maxConcurrency }),
+      });
+      notify(message("schedulingLimitSaved"));
+      onSaved();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return;
+      }
+      setError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      if (err instanceof ApiError && err.status === 409) {
+        setValue(String(project.maxConcurrency));
+        onSaved();
+      }
+    } finally {
+      op.end();
+    }
+  }
+
+  return (
+    <div className="settings-limit-row">
+      <label className="settings-limit-name" htmlFor={inputId}>{project.name}</label>
+      <input
+        id={inputId}
+        name={`maxConcurrency-${project.id}`}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={100}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => {
+          setValue(event.target.value);
+          if (error) setError(null);
+        }}
+      />
+      <Button type="button" variant="outline" disabled={op.pending} aria-busy={op.pending || undefined} onClick={() => { void save(); }}>
+        {op.pending ? t("saving") : t("save")}
+      </Button>
+      {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
     </div>
   );
 }

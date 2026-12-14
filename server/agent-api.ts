@@ -26,6 +26,7 @@ import {
 } from "./agent-admin.js";
 import { mountAgentMcp } from "./agent-mcp.js";
 import { mountAgentModelSwitchApi } from "./model-switch-api.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
@@ -393,6 +394,17 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     requireAdmin(c);
     await deleteProject(opts, c.req.param("id"));
     return c.json({ ok: true });
+  });
+
+  app.get("/api/agent/v1/settings/scheduling", (c) => {
+    requireAdmin(c);
+    return c.json(readSchedulingSettings(opts.store));
+  });
+
+  app.patch("/api/agent/v1/settings/scheduling", async (c) => {
+    requireAdmin(c);
+    const body = await readJson(c);
+    return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
   });
 
   app.get("/api/agent/v1/templates", (c) => {

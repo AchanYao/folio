@@ -263,7 +263,7 @@ it.each([
     await act(async () => button!.click());
     expect(dialog()).not.toBeNull();
   }
-  for (const [label, area] of [[newProject, ".topbar"], [edit, "#overview-projects"]]) {
+  for (const [label, area] of [[newProject, ".topbar"]]) {
     await open(label, area);
     expect(dialog().hasAttribute("aria-describedby")).toBe(false);
     expect(dialog().hasAttribute("lang")).toBe(false);
@@ -280,6 +280,11 @@ it.each([
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(dialog()).toBeNull();
   }
+  await open(edit, "#overview-projects");
+  expect(dialog().querySelector('input[name="maxConcurrency"]')).toBeNull();
+  expect(dialog().querySelector('select[name="schedulingPolicy"]')).toBeNull();
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(dialog()).toBeNull();
 
   await open(newTask, ".topbar");
   const start = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;

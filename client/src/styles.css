@@ -1623,3 +1623,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .settings-section h3 { margin: 0; font-size: 13px; font-weight: 650; }
 .settings-page :is(.page-head, .field, input, button) { min-width: 0; max-width: 100%; }
 .settings-page .settings-save { min-height: 44px; }
+.settings-limits { display: grid; gap: 10px; min-width: 0; }
+.settings-limit-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.settings-limit-name { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-limit-row input[type="number"] { width: 5.5rem; max-width: 100%; }
+.settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }

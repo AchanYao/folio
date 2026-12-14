@@ -14,7 +14,6 @@ import type {
   RunStatus,
   StageKind,
   StageRunStatus,
-  SchedulingPolicy,
   TaskStageStatus,
   TaskStatus,
   TaskPriority,
@@ -22,6 +21,7 @@ import type {
   WorkflowState,
 } from "@shared/types.js";
 import { newId } from "./crypto.js";
+import { SCHEDULING_SETTING_KEY } from "./scheduling-settings.js";
 import {
   listTaskEventRows,
   matchStageWaitEvent,
@@ -51,7 +51,6 @@ export type ProjectRow = {
   default_connection_id: string | null;
   default_cwd: string;
   max_concurrency: number;
-  scheduling_policy: SchedulingPolicy;
   worktree_base: string | null;
   worktree_enabled: number;
   created_at: string;
@@ -531,7 +530,6 @@ type ProjectInsert = {
   default_connection_id?: string | null;
   default_cwd?: string;
   max_concurrency?: number;
-  scheduling_policy?: SchedulingPolicy;
   worktree_base?: string | null;
   worktree_enabled?: number;
 };
@@ -722,7 +720,6 @@ export class DeskStore {
         default_connection_id TEXT,
         default_cwd TEXT NOT NULL DEFAULT '',
         max_concurrency INTEGER NOT NULL DEFAULT 0,
-        scheduling_policy TEXT NOT NULL DEFAULT 'continue_current',
         worktree_base TEXT,
         worktree_enabled INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
@@ -1077,6 +1074,7 @@ export class DeskStore {
       this.archiveOpenBlockers();
       this.dropAllowAgentRejectColumn();
       this.migrateRejectBudget();
+      this.migrateSchedulingPolicy();
     });
     apply();
     this.rebuildLegacyStageChecks();
@@ -1191,7 +1189,6 @@ export class DeskStore {
     this.ensureColumn("projects", "default_connection_id", "default_connection_id TEXT");
     this.ensureColumn("projects", "default_cwd", "default_cwd TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("projects", "max_concurrency", "max_concurrency INTEGER NOT NULL DEFAULT 0");
-    this.ensureColumn("projects", "scheduling_policy", "scheduling_policy TEXT NOT NULL DEFAULT 'continue_current'");
     this.ensureColumn("projects", "worktree_base", "worktree_base TEXT");
     this.ensureColumn("projects", "worktree_enabled", "worktree_enabled INTEGER NOT NULL DEFAULT 1");
     this.ensureColumn("tasks", "template_id", "template_id TEXT");
@@ -1494,6 +1491,20 @@ export class DeskStore {
     this.db.exec("UPDATE tasks SET auto_reject_source_stage_id = NULL WHERE auto_reject_source_stage_id IS NOT NULL");
   }
 
+  private migrateSchedulingPolicy(): void {
+    const columns = this.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "scheduling_policy")) return;
+    if (this.getSetting(SCHEDULING_SETTING_KEY) === null) {
+      const earlier = this.db.prepare("SELECT 1 AS ok FROM projects WHERE scheduling_policy = 'earlier_first' LIMIT 1").get();
+      this.setSetting(SCHEDULING_SETTING_KEY, JSON.stringify({
+        schedulingPolicy: earlier ? "earlier_first" : "continue_current",
+        version: 1,
+        updatedAt: new Date().toISOString(),
+      }));
+    }
+    this.db.exec("ALTER TABLE projects DROP COLUMN scheduling_policy");
+  }
+
   private releaseDuplicateExternalTasks(): void {
     const groups = this.db
       .prepare(
@@ -1561,8 +1572,8 @@ export class DeskStore {
     this.db.prepare(
       `INSERT OR IGNORE INTO projects(
         id, name, summary, default_template_id, default_connection_id, default_cwd,
-        max_concurrency, scheduling_policy, worktree_base, worktree_enabled, created_at, updated_at
-      ) VALUES (?, ?, '', NULL, NULL, '', 0, 'continue_current', NULL, 1, ?, ?)`,
+        max_concurrency, worktree_base, worktree_enabled, created_at, updated_at
+      ) VALUES (?, ?, '', NULL, NULL, '', 0, NULL, 1, ?, ?)`,
     ).run(DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, now, now);
     const row = this.getProject(DEFAULT_PROJECT_ID);
     if (!row) throw new Error("default project missing");
@@ -1576,8 +1587,8 @@ export class DeskStore {
   insertProject(row: ProjectInsert): void {
     this.db
      .prepare(
-      `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, scheduling_policy, worktree_base, worktree_enabled, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, worktree_enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
      )
       .run(
         row.id,
@@ -1587,7 +1598,6 @@ export class DeskStore {
         row.default_connection_id ?? null,
         row.default_cwd ?? "",
         row.max_concurrency ?? 0,
-        row.scheduling_policy ?? "continue_current",
         row.worktree_base ?? null,
         row.worktree_enabled ?? 1,
         row.created_at,
@@ -1605,7 +1615,6 @@ export class DeskStore {
       default_connection_id?: string | null;
       default_cwd?: string;
       max_concurrency?: number;
-      scheduling_policy?: SchedulingPolicy;
       worktree_base?: string | null;
       worktree_enabled?: number;
     },
@@ -1614,7 +1623,7 @@ export class DeskStore {
     if (!current) return;
     this.db
      .prepare(
-      `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, scheduling_policy = ?, worktree_base = ?, worktree_enabled = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, updated_at = ? WHERE id = ?`,
      )
       .run(
         patch.name,
@@ -1623,7 +1632,6 @@ export class DeskStore {
         patch.default_connection_id === undefined ? current.default_connection_id : patch.default_connection_id,
         patch.default_cwd === undefined ? current.default_cwd : patch.default_cwd,
         patch.max_concurrency === undefined ? current.max_concurrency : patch.max_concurrency,
-        patch.scheduling_policy === undefined ? current.scheduling_policy : patch.scheduling_policy,
         patch.worktree_base === undefined ? current.worktree_base : patch.worktree_base,
         patch.worktree_enabled === undefined ? current.worktree_enabled : patch.worktree_enabled,
         patch.updated_at,

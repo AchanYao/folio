@@ -18,6 +18,7 @@ import { commandFailureKind } from "../paseo/explain.js";
 import { IncompleteArchiveDirectory, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type ProviderSwitchCall, type WaitReceipt } from "../paseo/official.js";
 import { WorkflowObservations, type CommandOutcome, type ObservationTarget, type ObservationTicket, type WorkflowObservation } from "../paseo/workflow-observations.js";
 import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
+import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
 import type { NormalizedAgent } from "@shared/types.js";
 import { presentTask } from "../present.js";
@@ -1169,7 +1170,7 @@ export class WorkflowEngine {
     const task = this.store.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_dependencies" || this.unmetBlocks(taskId).length > 0) return false;
     const project = this.store.getProject(task.project_id);
-    if (!project || project.scheduling_policy !== "earlier_first" || project.max_concurrency <= 0) return false;
+    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
     return this.agentStageReachedThisTurn(task) !== null;
   }
 
@@ -1274,7 +1275,7 @@ export class WorkflowEngine {
     const task = this.store.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_slot") return;
     const project = this.store.getProject(task.project_id);
-    if (!project || project.scheduling_policy !== "earlier_first" || project.max_concurrency <= 0) return;
+    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return;
     if (this.store.countRunningTasks(project.id) >= project.max_concurrency) return;
     await this.drainWaitingSlots(project.id);
   }
@@ -1870,14 +1871,14 @@ export class WorkflowEngine {
   }
 
   private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, needsSlot: boolean): boolean {
-    if (!needsSlot || project.scheduling_policy !== "earlier_first" || project.max_concurrency <= 0) return false;
+    if (!needsSlot || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
     return this.store.listTasksByWorkflow(project.id, "waiting_slot").some((other) =>
       other.id !== task.id && (other.created_at < task.created_at || (other.created_at === task.created_at && other.id < task.id)));
   }
 
   private olderBatchCompetitorWaiting(task: TaskRow): boolean {
     const project = this.store.getProject(task.project_id);
-    if (!project || project.scheduling_policy !== "earlier_first" || project.max_concurrency <= 0) return false;
+    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
     for (const otherId of this.batchCompetitors) {
       if (otherId === task.id) continue;
       const other = this.store.getTask(otherId);

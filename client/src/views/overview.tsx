@@ -41,6 +41,7 @@ export function Overview({
   onOpenProject,
   onOpenStatus,
   onOpenAgents,
+  onOpenScheduling,
   onProjectDeleted,
   onChanged,
   inboxView = null,
@@ -57,6 +58,7 @@ export function Overview({
   onOpenProject: (id: string) => void;
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
+  onOpenScheduling: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
   inboxView?: InboxListView | null;
@@ -257,6 +259,7 @@ export function Overview({
         onFocusedDelete={() => setRestoreEditor(null)}
         onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged(); }}
+        onOpenScheduling={onOpenScheduling}
         onRequestDelete={(project, trigger) => {
           deleteTriggerRef.current = trigger;
           setRestoreEditor(project);
@@ -343,6 +346,7 @@ function ProjectEditor({
   onFocusedDelete,
   onClose,
   onSaved,
+  onOpenScheduling,
   onRequestDelete,
 }: {
   project: ProjectDto | null;
@@ -354,6 +358,7 @@ function ProjectEditor({
   onFocusedDelete: () => void;
   onClose: () => void;
   onSaved: () => void;
+  onOpenScheduling: () => void;
   onRequestDelete: (project: ProjectDto, trigger: HTMLElement) => void;
 }) {
   const language = useLanguage();
@@ -364,11 +369,10 @@ function ProjectEditor({
   const [defaultCwd, setDefaultCwd] = useState(project?.defaultCwd ?? "");
   const [worktreeBase, setWorktreeBase] = useState(project?.worktreeBase ?? "");
   const [worktreeEnabled, setWorktreeEnabled] = useState(project?.worktreeEnabled !== false);
-  const [schedulingPolicy, setSchedulingPolicy] = useState<SchedulingPolicy>(project?.schedulingPolicy ?? "continue_current");
+  const [globalRule, setGlobalRule] = useState<SchedulingPolicy | "loading" | "unavailable">("loading");
   const op = usePending();
   const worktreeBaseTouched = useRef(false);
   const worktreeEnabledTouched = useRef(false);
-  const schedulingPolicyTouched = useRef(false);
   const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const keepCwd = useRef(true);
@@ -380,12 +384,22 @@ function ProjectEditor({
     setDefaultCwd(project?.defaultCwd ?? "");
     setWorktreeBase(project?.worktreeBase ?? "");
     setWorktreeEnabled(project?.worktreeEnabled !== false);
-    setSchedulingPolicy(project?.schedulingPolicy === "earlier_first" ? "earlier_first" : "continue_current");
     worktreeBaseTouched.current = false;
     worktreeEnabledTouched.current = false;
-    schedulingPolicyTouched.current = false;
     keepCwd.current = true;
-  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled, project?.schedulingPolicy]);
+  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled]);
+  useEffect(() => {
+    if (!project) return;
+    let stop = false;
+    setGlobalRule("loading");
+    api.request<{ schedulingPolicy?: unknown }>("/api/settings/scheduling").then((payload) => {
+      if (stop) return;
+      setGlobalRule(payload.schedulingPolicy === "earlier_first" ? "earlier_first" : payload.schedulingPolicy === "continue_current" ? "continue_current" : "unavailable");
+    }).catch(() => {
+      if (!stop) setGlobalRule("unavailable");
+    });
+    return () => { stop = true; };
+  }, [project?.id]);
   useEffect(() => {
     const requested = connectionId;
     const ticket = catalogSeq.current + 1;
@@ -425,8 +439,6 @@ function ProjectEditor({
           defaultCwd: form.get("defaultCwd"),
           ...worktreeBasePatch(worktreeBaseTouched.current, worktreeBase),
           ...(worktreeEnabledTouched.current ? { worktreeEnabled } : {}),
-          maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
-          ...(schedulingPolicyTouched.current ? { schedulingPolicy } : {}),
         }),
       });
       notify(message("projectSaved"));
@@ -492,16 +504,15 @@ function ProjectEditor({
             worktreeBaseTouched.current = true;
             setWorktreeBase(value);
           }} />
-          <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
-          <Field label={t("schedulingRule")} hint={t("schedulingRuleHint")}>
-            <select name="schedulingPolicy" value={schedulingPolicy} onChange={(event) => {
-              schedulingPolicyTouched.current = true;
-              setSchedulingPolicy(event.target.value === "earlier_first" ? "earlier_first" : "continue_current");
-            }}>
-              <option value="continue_current">{t("schedulingContinueCurrent")}</option>
-              <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
-            </select>
-          </Field>
+          <div className="settings-scheduling-summary">
+            <span className="field-label">{t("schedulingSummary")}</span>
+            <p className="field-hint">{globalRule === "loading"
+              ? t("schedulingSummaryLoading")
+              : globalRule === "unavailable"
+                ? t("schedulingSummaryUnavailable")
+                : t("schedulingSummaryBody", project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency, globalRule === "earlier_first" ? t("schedulingEarlierFirst") : t("schedulingContinueCurrent"))}</p>
+            <Button type="button" variant="outline" onClick={() => { onClose(); onOpenScheduling(); }}>{t("openSchedulingSettings")}</Button>
+          </div>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>

@@ -37,7 +37,6 @@ it("does not insert the default project until the desk opens", () => {
     default_connection_id: null,
     default_cwd: "",
     max_concurrency: 0,
-    scheduling_policy: "continue_current",
     worktree_base: null,
     worktree_enabled: 1,
   });
@@ -62,7 +61,6 @@ it("keeps an existing same-named project and still adds one default", async () =
     default_connection_id: "con_kept",
     default_cwd: "/kept",
     max_concurrency: 3,
-    scheduling_policy: "earlier_first",
     worktree_base: "main",
     worktree_enabled: 0,
     created_at: now,
@@ -78,7 +76,6 @@ it("keeps an existing same-named project and still adds one default", async () =
     default_connection_id: "con_kept",
     default_cwd: "/kept",
     max_concurrency: 3,
-    scheduling_policy: "earlier_first",
     worktree_base: "main",
     worktree_enabled: 0,
     updated_at: now,

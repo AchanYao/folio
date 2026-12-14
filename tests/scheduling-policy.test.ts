@@ -1,11 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
 import { hashToken } from "../server/crypto.js";
-import { DeskStore } from "../server/db.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 
@@ -19,30 +18,7 @@ afterEach(async () => {
 });
 
 describe("scheduling policy storage", () => {
-  it("keeps continue_current when an old database gains the column", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "folio-schedule-policy-"));
-    const file = path.join(root, "desk.sqlite");
-    const raw = new Database(file);
-    raw.exec(`CREATE TABLE projects (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      summary TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`);
-    raw.prepare("INSERT INTO projects(id, name, summary, created_at, updated_at) VALUES ('prj_old', '旧', '', 't0', 't0')").run();
-    raw.close();
-    const store = new DeskStore(file);
-    expect(store.getProject("prj_old")?.scheduling_policy).toBe("continue_current");
-    store.updateProject("prj_old", { name: "旧", summary: "", scheduling_policy: "earlier_first", updated_at: "t1" });
-    store.close();
-    const again = new DeskStore(file);
-    expect(again.getProject("prj_old")?.scheduling_policy).toBe("earlier_first");
-    again.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  it("reads and writes the rule on human, admin, and MCP surfaces, and hides it from a share", async () => {
+  it("rejects a project scheduling rule and hides it from a share", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await open(session);
@@ -50,35 +26,30 @@ describe("scheduling policy storage", () => {
     const created = await json(desk, auth, "POST", "/api/projects", { name: "默认" });
     expect(created.status).toBe(201);
     const project = await projectOf(created);
-    expect(project.schedulingPolicy).toBe("continue_current");
-
-    const chosen = await json(desk, auth, "POST", "/api/projects", { name: "先提交", schedulingPolicy: "earlier_first", maxConcurrency: 1 });
-    expect(chosen.status).toBe(201);
-    const chosenProject = await projectOf(chosen);
-    expect(chosenProject).toMatchObject({ schedulingPolicy: "earlier_first", maxConcurrency: 1 });
-
-    const renamed = await json(desk, auth, "PATCH", `/api/projects/${chosenProject.id}`, { name: "只改名" });
-    expect(renamed.status).toBe(200);
-    expect(await projectOf(renamed)).toMatchObject({ name: "只改名", schedulingPolicy: "earlier_first" });
+    expect(project).not.toHaveProperty("schedulingPolicy");
+    expect(project.maxConcurrency).toBe(0);
 
     for (const value of [null, "", "fifo", 1]) {
       const rejected = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { schedulingPolicy: value });
       expect(rejected.status).toBe(400);
       expect(await errorCode(rejected)).toBe("bad_field");
     }
-    expect((await listed(desk, auth, project.id)).schedulingPolicy).toBe("continue_current");
+    expect(await listed(desk, auth, project.id)).not.toHaveProperty("schedulingPolicy");
+    const renamed = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { name: "只改名", maxConcurrency: 1 });
+    expect(renamed.status).toBe(200);
+    expect(await projectOf(renamed)).toMatchObject({ name: "只改名", maxConcurrency: 1 });
 
     const admin = await issueAdmin(desk, auth);
     const adminCreated = await agentJson(desk, admin, "POST", "/api/agent/v1/projects", { name: "管理省略" });
     expect(adminCreated.status).toBe(201);
-    expect((await adminCreated.json() as { project: { schedulingPolicy: string } }).project.schedulingPolicy).toBe("continue_current");
+    expect((await adminCreated.json() as { project: { maxConcurrency: number } }).project).not.toHaveProperty("schedulingPolicy");
     const adminSet = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { schedulingPolicy: "earlier_first" });
-    expect(adminSet.status).toBe(200);
-    expect((await adminSet.json() as { project: { schedulingPolicy: string } }).project.schedulingPolicy).toBe("earlier_first");
+    expect(adminSet.status).toBe(400);
+    expect(await errorCode(adminSet)).toBe("bad_field");
     const adminKept = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { summary: "不变" });
-    expect((await adminKept.json() as { project: { schedulingPolicy: string; summary: string } }).project).toMatchObject({
-      schedulingPolicy: "earlier_first",
+    expect((await adminKept.json() as { project: { summary: string; maxConcurrency: number } }).project).toMatchObject({
       summary: "不变",
+      maxConcurrency: 1,
     });
     for (const value of [null, "", "fifo", 1]) {
       const rejected = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { schedulingPolicy: value });
@@ -88,16 +59,15 @@ describe("scheduling policy storage", () => {
 
     const tools = await rpc(desk, admin, "tools/list", {});
     for (const name of ["create_project", "update_project"]) {
-      const schema = toolSchema(tools, name);
-      expect(schema).toMatchObject({ type: "string", enum: ["continue_current", "earlier_first"] });
-      expect(JSON.stringify(schema)).not.toMatch(/anyOf|oneOf/);
+      expect(toolSchema(tools, name)).toBeNull();
     }
     const mcpCreated = await rpc(desk, admin, "tools/call", { name: "create_project", arguments: { name: "MCP 省略" } });
-    expect(toolProject(mcpCreated).schedulingPolicy).toBe("continue_current");
+    expect(toolProject(mcpCreated)).not.toHaveProperty("schedulingPolicy");
     const mcpSet = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { projectId: project.id, schedulingPolicy: "continue_current" } });
-    expect(toolProject(mcpSet).schedulingPolicy).toBe("continue_current");
+    expect(toolCode(mcpSet)).toBe("bad_field");
     const mcpKept = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { id: project.id, name: "MCP 不改规则" } });
-    expect(toolProject(mcpKept)).toMatchObject({ name: "MCP 不改规则", schedulingPolicy: "continue_current" });
+    expect(toolProject(mcpKept)).toMatchObject({ name: "MCP 不改规则" });
+    expect(toolProject(mcpKept)).not.toHaveProperty("schedulingPolicy");
     for (const value of [null, "", "fifo", 1]) {
       const rejected = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { id: project.id, schedulingPolicy: value } });
       expect(toolCode(rejected)).toBe("bad_field");
@@ -113,8 +83,12 @@ describe("scheduling policy storage", () => {
       expect((await agentJson(desk, token, "POST", "/api/agent/v1/projects", { name: "越权" })).status).toBe(403);
       expect((await agentJson(desk, token, "PATCH", `/api/agent/v1/projects/${project.id}`, { schedulingPolicy: "earlier_first" })).status).toBe(403);
       expect(toolCode(await rpc(desk, token, "tools/call", { name: "update_project", arguments: { id: project.id, schedulingPolicy: "earlier_first" } }))).toBe("forbidden");
+      expect((await agentJson(desk, token, "GET", "/api/agent/v1/settings/scheduling")).status).toBe(403);
+      expect((await agentJson(desk, token, "PATCH", "/api/agent/v1/settings/scheduling", { schedulingPolicy: "earlier_first", version: 0 })).status).toBe(403);
+      expect(toolCode(await rpc(desk, token, "tools/call", { name: "get_scheduling_settings", arguments: {} }))).toBe("forbidden");
+      expect(toolCode(await rpc(desk, token, "tools/call", { name: "update_scheduling_settings", arguments: { schedulingPolicy: "earlier_first", version: 0 } }))).toBe("forbidden");
     }
-    expect((await listed(desk, auth, project.id)).schedulingPolicy).toBe("continue_current");
+    expect(await listed(desk, auth, project.id)).not.toHaveProperty("schedulingPolicy");
 
     const share = await json(desk, auth, "POST", `/api/tasks/${taskId}/shares`, { preset: "1h" });
     expect(share.status).toBe(201);
@@ -159,23 +133,24 @@ describe("scheduling policy storage", () => {
     raw.close();
     const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
     opened.push({ root, close: () => desk.close() });
-    expect(desk.store.getProject("prj_old")?.scheduling_policy).toBe("continue_current");
+    const columns = desk.store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
+    expect(columns.some((column) => column.name === "scheduling_policy")).toBe(false);
     expect(desk.store.listTokens().every((token) => token.scope === "admin")).toBe(true);
     for (const token of [workerLive, adminLive]) {
-      const patched = await agentJson(desk, token, "PATCH", "/api/agent/v1/projects/prj_old", { schedulingPolicy: "earlier_first" });
+      const patched = await agentJson(desk, token, "PATCH", "/api/agent/v1/projects/prj_old", { name: "改过" });
       expect(patched.status).toBe(200);
-      expect((await patched.json() as { project: { schedulingPolicy: string } }).project.schedulingPolicy).toBe("earlier_first");
-      const viaTool = await rpc(desk, token, "tools/call", { name: "update_project", arguments: { id: "prj_old", schedulingPolicy: "continue_current" } });
-      expect(toolProject(viaTool).schedulingPolicy).toBe("continue_current");
+      expect((await patched.json() as { project: { name: string } }).project.name).toBe("改过");
+      const viaTool = await rpc(desk, token, "tools/call", { name: "update_project", arguments: { id: "prj_old", summary: "仍在" } });
+      expect(toolProject(viaTool)).toMatchObject({ summary: "仍在" });
     }
-    expect((await agentJson(desk, workerRevoked, "PATCH", "/api/agent/v1/projects/prj_old", { schedulingPolicy: "earlier_first" })).status).toBe(401);
+    expect((await agentJson(desk, workerRevoked, "PATCH", "/api/agent/v1/projects/prj_old", { name: "拒绝" })).status).toBe(401);
     const denied = await desk.app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST",
       headers: { authorization: `Bearer ${workerRevoked}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_project", arguments: { id: "prj_old", schedulingPolicy: "earlier_first" } } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_project", arguments: { id: "prj_old", name: "拒绝" } } }),
     });
     expect(denied.status).toBe(401);
-    expect((await agentJson(desk, workerLive, "PATCH", "/api/agent/v1/projects/prj_old", { schedulingPolicy: "earlier_first" })).status).toBe(200);
+    expect((await agentJson(desk, workerLive, "PATCH", "/api/agent/v1/projects/prj_old", { schedulingPolicy: "earlier_first" })).status).toBe(400);
   });
 });
 
@@ -204,7 +179,7 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, older);
     const runId = fx.desk.store.getTask(later)!.current_run_id!;
     const creates = fx.session.creates.length;
-    expect((await json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { schedulingPolicy: "earlier_first" })).status).toBe(200);
+    expect((await setScheduling(fx.desk, fx.auth, "earlier_first")).status).toBe(200);
     expect(fx.desk.store.getStageRun(runId)?.status).not.toBe("canceled");
     expect(fx.desk.store.getTask(later)?.current_run_id).toBe(runId);
     expect(fx.session.creates).toHaveLength(creates);
@@ -219,7 +194,7 @@ describe("earlier submitted tasks get the slot", () => {
     await start(back, waiting);
     const live = back.desk.store.getTask(running)!.current_run_id!;
     const before = back.session.creates.length;
-    expect((await json(back.desk, back.auth, "PATCH", `/api/projects/${back.project}`, { schedulingPolicy: "continue_current" })).status).toBe(200);
+    expect((await setScheduling(back.desk, back.auth, "continue_current")).status).toBe(200);
     expect(back.desk.store.getStageRun(live)?.status).not.toBe("canceled");
     expect(back.session.creates).toHaveLength(before);
     await deliver(back, running);
@@ -269,7 +244,6 @@ describe("earlier submitted tasks get the slot", () => {
     const other = await stageDesk("earlier_first", 1);
     const elsewhere = await json(other.desk, other.auth, "POST", "/api/projects", {
       name: "另一项目",
-      schedulingPolicy: "earlier_first",
       maxConcurrency: 1,
       defaultConnectionId: other.connection,
       defaultCwd: "/work/app",
@@ -454,7 +428,6 @@ describe("earlier submitted tasks get the slot", () => {
     approved.desk.store.updateProject(approved.project, {
       ...projectPatch(approved.desk, approved.project),
       max_concurrency: 1,
-      scheduling_policy: "earlier_first",
     });
     approved.desk.store.updateTask(queued, {
       workflow_state: "waiting_slot",
@@ -693,7 +666,7 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, source);
     await start(fx, younger);
     await start(fx, reserved);
-    fx.desk.store.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2, scheduling_policy: "earlier_first" });
+    fx.desk.store.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2 });
     await deliver(fx, younger);
     expect(fx.desk.store.getTask(younger)?.workflow_state).toBe("waiting_slot");
     expect(fx.desk.store.getStageRun(fx.desk.store.getTask(younger)!.current_run_id!)?.status).toBe("starting");
@@ -735,7 +708,7 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, source);
     await start(fx, younger);
     await start(fx, reserved);
-    fx.desk.store.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2, scheduling_policy: "earlier_first" });
+    fx.desk.store.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2 });
     await deliver(fx, younger);
     await linkBlock(fx, source, later, "实现", "2020-08-01T00:00:00.000Z");
     await linkBlock(fx, source, early, "实现", "2020-08-02T00:00:00.000Z");
@@ -747,7 +720,9 @@ describe("earlier submitted tasks get the slot", () => {
     const delivering = deliver(fx, source);
     await gates[1]!.entered;
     const live = [holder, reserved, early].map((id) => fx.desk.store.getTask(id)!.current_run_id);
-    const patched = await json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, change === "unlimited" ? { maxConcurrency: 0 } : { schedulingPolicy: "continue_current" });
+    const patched = change === "unlimited"
+      ? await json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { maxConcurrency: 0 })
+      : await setScheduling(fx.desk, fx.auth, "continue_current");
     expect(patched.status).toBe(200);
     const fresh = await makeTask(fx.desk, fx.auth, fx.project, "N", fx.single);
     const createdBefore = fx.session.creates.length;
@@ -788,12 +763,12 @@ async function stageDesk(policy: "continue_current" | "earlier_first", maxConcur
   const connection = await connect(desk, auth);
   const created = await json(desk, auth, "POST", "/api/projects", {
     name: `${policy}-${maxConcurrency}`,
-    schedulingPolicy: policy,
     maxConcurrency,
     defaultConnectionId: connection,
     defaultCwd: "/work/app",
   });
   expect(created.status).toBe(201);
+  expect((await setScheduling(desk, auth, policy)).status).toBe(200);
   const project = (await projectOf(created)).id;
   const single = await makeTemplate(desk, auth, [agentStage("实现", 0)]);
   const twoAgents = await makeTemplate(desk, auth, [agentStage("实现", 0), agentStage("第二", 1)]);
@@ -904,6 +879,13 @@ function projectPatch(desk: OpenedDesk, projectId: string) {
   };
 }
 
+async function setScheduling(desk: OpenedDesk, auth: { cookie: string; csrf: string }, policy: "continue_current" | "earlier_first") {
+  const current = await json(desk, auth, "GET", "/api/settings/scheduling", undefined);
+  expect(current.status).toBe(200);
+  const version = (await current.json() as { version: number }).version;
+  return json(desk, auth, "PATCH", "/api/settings/scheduling", { schedulingPolicy: policy, version });
+}
+
 function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
@@ -979,7 +961,7 @@ function toolCode(body: unknown): string | null {
   return parsed.error?.code ?? parsed.code ?? null;
 }
 
-function toolProject(body: unknown): { name?: string; schedulingPolicy?: string } {
-  const parsed = JSON.parse(toolText(body)) as { project?: { name?: string; schedulingPolicy?: string } };
+function toolProject(body: unknown): { name?: string; summary?: string; schedulingPolicy?: string } {
+  const parsed = JSON.parse(toolText(body)) as { project?: { name?: string; summary?: string; schedulingPolicy?: string } };
   return parsed.project ?? {};
 }

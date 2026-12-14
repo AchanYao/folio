@@ -47,7 +47,6 @@ describe("paseo project import", () => {
       defaultConnectionId: host,
       defaultCwd: "  /work/folio  ",
       maxConcurrency: 4,
-      schedulingPolicy: "earlier_first",
       worktreeEnabled: false,
       worktreeBase: "/tmp/not-a-base",
     });
@@ -60,7 +59,6 @@ describe("paseo project import", () => {
       defaultConnectionId: host,
       defaultCwd: "/work/folio",
       maxConcurrency: 0,
-      schedulingPolicy: "continue_current",
       worktreeBase: null,
       worktreeEnabled: true,
     });

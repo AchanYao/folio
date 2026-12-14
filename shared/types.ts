@@ -422,12 +422,17 @@ export type ProjectDto = {
   defaultConnectionId: string | null;
   defaultCwd: string;
   maxConcurrency: number;
-  schedulingPolicy: SchedulingPolicy;
   worktreeBase: string | null;
   worktreeEnabled: boolean;
   createdAt: string;
   updatedAt: string;
   counts: Record<TaskStatus, number>;
+};
+
+export type SchedulingSettingsDto = {
+  schedulingPolicy: SchedulingPolicy;
+  version: number;
+  updatedAt: string | null;
 };
 
 export type WorkflowStageDto = {

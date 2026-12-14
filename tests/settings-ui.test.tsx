@@ -33,6 +33,7 @@ async function mount(language: "zh-CN" | "en" = "zh-CN", profile?: () => Promise
       return Response.json({ csrf: "csrf", humanName: "User", authRequired: true });
     }
     if (url === "/api/profile" && method === "PATCH" && profile) return profile();
+    if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
     if (url === "/api/projects" || url === "/api/inbox" || url === "/api/connections") return Response.json({ [url.slice(5)]: [] });
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
     return Response.json({ [url.slice(5)]: [] });
@@ -69,10 +70,12 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
-  expect(page?.querySelectorAll("section")).toHaveLength(2);
+  expect(page?.querySelectorAll("section")).toHaveLength(3);
   expect(page?.querySelector(".language-select")).toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "个人资料" : "Profile");
   expect(page?.textContent).toContain(language === "zh-CN" ? "收件箱" : "Inbox");
+  expect(page?.textContent).toContain(language === "zh-CN" ? "任务调度" : "Task scheduling");
+  expect(page?.querySelector("#settings-scheduling")).not.toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "停在当前任务" : "Stay on this task");
   expect(page?.textContent).toContain(language === "zh-CN" ? "显示名" : "Display name");
   expect(page?.textContent).toContain("User");

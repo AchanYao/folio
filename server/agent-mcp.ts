@@ -40,6 +40,7 @@ import { presentArtifact, presentComment, presentExternalEvent, presentProject, 
 import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
 import {
   diagnoseModelSwitch,
@@ -65,6 +66,8 @@ const ADMIN_TOOLS = [
   "list_projects",
   "create_project",
   "update_project",
+  "get_scheduling_settings",
+  "update_scheduling_settings",
   "list_templates",
   "create_template",
   "update_template",
@@ -243,6 +246,8 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
     return { project: presentProject(opts.store, await updateProject(opts, text(projectKey, "项目"), args)) };
   }
+  if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
+  if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
   if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
   if (name === "update_template") {
@@ -586,7 +591,12 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["taskId", "expectedRunId"]),
   get_inbox: schema("读取收件箱。仅 admin。", {}),
   list_projects: schema("列出项目。仅 admin。", {}),
-  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "调度规则。continue_current 为当前任务优先续跑，新建省略时使用它；earlier_first 为先提交的任务优先。更新省略则保持原值。" }, maxConcurrency: field("number", "并发上限") }, ["name"]),
+  get_scheduling_settings: schema("读取全站调度规则。仅 admin。", {}),
+  update_scheduling_settings: schema("更新全站调度规则。仅 admin。version 必须等于当前版本，过期返回 409。", {
+    schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current 为当前任务优先续跑；earlier_first 为先提交的任务优先。" },
+    version: field("number", "当前版本，非负整数"),
+  }, ["schedulingPolicy", "version"]),
+  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), maxConcurrency: field("number", "并发上限") }, ["name"]),
   update_project: schema("更新项目。仅 admin。id 与 projectId 至少填一个，运行时校验。", {
     id: field("string", "项目 id"),
     projectId: field("string", "项目 id，与 id 同义"),
@@ -597,8 +607,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultCwd: field("string", "默认工作目录"),
     worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不改；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
     worktreeEnabled: field("boolean", "是否默认启用 worktree。省略表示不改。关闭不清空已保存的基线"),
-    schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "调度规则。continue_current 为当前任务优先续跑；earlier_first 为先提交的任务优先。省略保持原值。" },
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
+    expectedMaxConcurrency: field("number", "上次看到的并发上限。要改并发上限时传入，与当前值不一致则返回 409，避免静默覆盖。"),
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),
   create_template: schema("创建流程模板。仅 admin。", { name: field("string", "模板名"), description: field("string", "说明"), maxRejects: field("number", "任务共享的打回提示阈值，整数 1 到 20，默认 3，硬上限为其两倍"), rejectLimitPrompt: field(["string", "null"], "超限引导提示词，去除首尾空白后不超过 4000 字符，留空或 null 使用内置英文引导"), catalogConnectionId: field("string", "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null"), stages: field("array", "阶段列表", { items: STAGE_ITEM }), archiveAgentOnStageDeliver: field("boolean", "阶段交付后归档 Agent，默认关闭"), archiveWorkspaceOnWorkflowComplete: field("boolean", "流程完成或直接关闭后归档专属 Workspace，默认关闭；两项同开时仅正常完成须先确认末段 Agent 归档"), reuseStageAgent: field("boolean", "优先复用同阶段 Agent，默认关闭") }, ["name", "stages"]),

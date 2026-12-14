@@ -36,7 +36,9 @@ import { resolveListedCurrentAgents } from "./paseo/current-agent.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
-import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseSchedulingPolicy, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
+import { updateProject } from "./agent-admin.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
@@ -171,6 +173,17 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     return c.json({ humanName: name });
   });
 
+  app.get("/api/settings/scheduling", (c) => {
+    requireHuman(c, opts.store);
+    return c.json(readSchedulingSettings(opts.store));
+  });
+
+  app.patch("/api/settings/scheduling", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
+  });
+
   app.get("/api/inbox", (c) => {
     requireHuman(c, opts.store);
     const language = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
@@ -185,6 +198,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/projects", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
+    rejectRetiredSchedulingPolicy(body);
     const now = new Date().toISOString();
     if (body.importPaseo !== undefined && typeof body.importPaseo !== "boolean") {
       throw new HttpError(400, "bad_field", "导入标记需要是布尔值。", undefined, "The import flag must be true or false.");
@@ -218,7 +232,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
           default_connection_id: connectionId,
           default_cwd: cwd,
           max_concurrency: 0,
-          scheduling_policy: "continue_current" as const,
           worktree_base: null,
           worktree_enabled: 1,
           created_at: now,
@@ -237,7 +250,6 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       default_connection_id: projectRef(opts.store, body.defaultConnectionId, "connection"),
       default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
       max_concurrency: concurrencyOf(body.maxConcurrency),
-      scheduling_policy: parseSchedulingPolicy(body.schedulingPolicy) ?? "continue_current",
       worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
       worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
       created_at: now,
@@ -250,33 +262,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.patch("/api/projects/:id", async (c) => {
     requireHuman(c, opts.store);
     const body = await readBody(c);
-    const name = body.name === undefined ? undefined : text(body.name, "项目名", 1, 80);
-    const summary = body.summary === undefined ? undefined : text(body.summary, "简介", 0, 500);
-    const defaultTemplateId = body.defaultTemplateId === undefined ? undefined : projectRef(opts.store, body.defaultTemplateId, "template");
-    const defaultConnectionId = body.defaultConnectionId === undefined ? undefined : projectRef(opts.store, body.defaultConnectionId, "connection");
-    const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
-    const worktreeBase = parseWorktreeBase(body.worktreeBase);
-    const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
-    const current = opts.store.getProject(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "项目不存在。");
-    const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
-    const schedulingPolicy = parseSchedulingPolicy(body.schedulingPolicy);
-    const now = new Date().toISOString();
-    opts.store.updateProject(current.id, {
-      name: name === undefined ? current.name : name,
-      summary: summary === undefined ? current.summary : summary,
-      default_template_id: defaultTemplateId === undefined ? current.default_template_id : defaultTemplateId,
-      default_connection_id: defaultConnectionId === undefined ? current.default_connection_id : defaultConnectionId,
-      default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
-      max_concurrency: maxConcurrency,
-      scheduling_policy: schedulingPolicy,
-      worktree_base: worktreeBase,
-      worktree_enabled: worktreeEnabled,
-      updated_at: now,
-    });
-    const saved = opts.store.getProject(current.id);
-    if (!saved) throw new HttpError(404, "not_found", "项目不存在。");
-    await opts.engine.noteConcurrency(saved.id, current.max_concurrency, saved.max_concurrency);
+    const saved = await updateProject(opts, c.req.param("id"), body);
     return c.json({ project: presentProject(opts.store, saved) });
   });
 

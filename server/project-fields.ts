@@ -1,11 +1,25 @@
 import { HttpError } from "./errors.js";
-import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/types.js";
 
-/** Omitted means keep the stored rule on update, or the create default. Null, blanks, and other values are rejected. */
-export function parseSchedulingPolicy(value: unknown): SchedulingPolicy | undefined {
+/** Project bodies no longer carry a scheduling rule. An explicit value is a mistake, not a default. */
+export function rejectRetiredSchedulingPolicy(body: Record<string, unknown>): void {
+  if (Object.hasOwn(body, "schedulingPolicy") && body.schedulingPolicy !== undefined) {
+    throw new HttpError(
+      400,
+      "bad_field",
+      "调度规则已改为全站设置，请改用全局调度设置。",
+      undefined,
+      "Scheduling is now a site-wide setting. Use the global scheduling settings.",
+    );
+  }
+}
+
+/** Omitted skips the compare. Present values must be the caller's last-seen project limit. */
+export function parseExpectedMaxConcurrency(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (isSchedulingPolicy(value)) return value;
-  throw new HttpError(400, "bad_field", "调度规则只能是 continue_current 或 earlier_first。");
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
+    throw new HttpError(400, "bad_field", "预期并发上限必须是 0 到 100 的整数。", undefined, "Expected concurrency must be an integer from 0 to 100.");
+  }
+  return value;
 }
 
 /** `undefined` means the caller omitted the field. `null` clears it. The ref is stored unchanged. */

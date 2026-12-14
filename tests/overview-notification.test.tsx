@@ -72,6 +72,7 @@ async function renderOverview(items: InboxItemDto[]) {
       projects: [], templates: [], inbox: items, connections: [],
       onOpenTask: () => undefined, onOpenProject: () => undefined, onOpenStatus: () => undefined,
       onOpenAgents: () => undefined, onChanged: () => undefined,
+      onOpenScheduling: () => undefined,
     }));
   });
   return host;

@@ -9,7 +9,7 @@ import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
-import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseSchedulingPolicy, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
@@ -24,6 +24,7 @@ export type AdminOptions = {
 };
 
 export function createProject(store: DeskStore, body: Record<string, unknown>) {
+  rejectRetiredSchedulingPolicy(body);
   const now = new Date().toISOString();
   const row = {
     id: newId("prj"),
@@ -33,7 +34,6 @@ export function createProject(store: DeskStore, body: Record<string, unknown>) {
     default_connection_id: projectRef(store, body.defaultConnectionId, "connection"),
     default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
     max_concurrency: concurrencyOf(body.maxConcurrency),
-    scheduling_policy: parseSchedulingPolicy(body.schedulingPolicy) ?? "continue_current",
     worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
     worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
     created_at: now,
@@ -44,6 +44,7 @@ export function createProject(store: DeskStore, body: Record<string, unknown>) {
 }
 
 export async function updateProject(opts: AdminOptions, id: string, body: Record<string, unknown>) {
+  rejectRetiredSchedulingPolicy(body);
   const store = opts.store;
   const name = body.name === undefined ? undefined : text(body.name, "项目名", 1, 80);
   const summary = body.summary === undefined ? undefined : text(body.summary, "简介", 0, 500);
@@ -52,27 +53,34 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
   const worktreeBase = parseWorktreeBase(body.worktreeBase);
   const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
+  const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
+  const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
   const current = store.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
-  const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
-  const schedulingPolicy = parseSchedulingPolicy(body.schedulingPolicy);
-  const before = current.max_concurrency;
-  store.updateProject(current.id, {
-    name: name === undefined ? current.name : name,
-    summary: summary === undefined ? current.summary : summary,
-    default_template_id: defaultTemplateId === undefined ? current.default_template_id : defaultTemplateId,
-    default_connection_id: defaultConnectionId === undefined ? current.default_connection_id : defaultConnectionId,
-    default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
-    max_concurrency: maxConcurrency,
-    scheduling_policy: schedulingPolicy,
-    worktree_base: worktreeBase,
-    worktree_enabled: worktreeEnabled,
-    updated_at: new Date().toISOString(),
+  const now = new Date().toISOString();
+  const saved = store.transaction(() => {
+    const fresh = store.getProject(current.id);
+    if (!fresh) throw new HttpError(404, "not_found", "项目不存在。");
+    if (expectedMaxConcurrency !== undefined && fresh.max_concurrency !== expectedMaxConcurrency) {
+      throw new HttpError(409, "conflict", "该项目的并发上限已被其他地方修改，请刷新后重试。", undefined, "This project's concurrency limit was changed elsewhere. Refresh and try again.");
+    }
+    store.updateProject(fresh.id, {
+      name: name === undefined ? fresh.name : name,
+      summary: summary === undefined ? fresh.summary : summary,
+      default_template_id: defaultTemplateId === undefined ? fresh.default_template_id : defaultTemplateId,
+      default_connection_id: defaultConnectionId === undefined ? fresh.default_connection_id : defaultConnectionId,
+      default_cwd: defaultCwd === undefined ? fresh.default_cwd : defaultCwd,
+      max_concurrency: requestedMaxConcurrency === undefined ? fresh.max_concurrency : requestedMaxConcurrency,
+      worktree_base: worktreeBase,
+      worktree_enabled: worktreeEnabled,
+      updated_at: now,
+    });
+    const row = store.getProject(fresh.id);
+    if (!row) throw new HttpError(404, "not_found", "项目不存在。");
+    return { before: fresh.max_concurrency, row };
   });
-  const saved = store.getProject(current.id);
-  if (!saved) throw new HttpError(404, "not_found", "项目不存在。");
-  await opts.engine.noteConcurrency(saved.id, before, saved.max_concurrency);
-  return saved;
+  await opts.engine.noteConcurrency(saved.row.id, saved.before, saved.row.max_concurrency);
+  return saved.row;
 }
 
 export async function deleteProject(opts: AdminOptions, id: string): Promise<void> {

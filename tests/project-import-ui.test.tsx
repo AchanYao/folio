@@ -189,7 +189,6 @@ it("keeps the manual form when the catalog name or root cannot be imported", asy
     worktreeBase: null,
     worktreeEnabled: true,
     maxConcurrency: 0,
-    schedulingPolicy: "continue_current",
   }]);
 });
 

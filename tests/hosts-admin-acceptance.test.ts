@@ -99,6 +99,7 @@ describe("hosts account acceptance", () => {
     expect(listed.body.result?.tools?.map((tool) => tool.name).sort()).toEqual([
       "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "add_artifact", "add_evidence", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
+      "get_scheduling_settings", "update_scheduling_settings",
       "delete_template",
       "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "approve_stage", "reject_stage", "reset_reject_count",
       "patch_task_workflow",

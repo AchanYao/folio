@@ -26,7 +26,6 @@ const counts = { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, don
 const project: ProjectDto = {
   id: "prj_follow", name: "跟进项目", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
   maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, createdAt: now, updatedAt: now, counts,
-  schedulingPolicy: "continue_current",
   isDefault: false,
 };
 const schedule: ScheduleDetailDto = {
