@@ -10,6 +10,7 @@ it("keeps localized interface literals in the message dictionary", () => {
     "views/login.tsx", "views/overview.tsx", "views/board.tsx", "views/detail.tsx", "views/agents.tsx",
     "views/model-switch.tsx",
     "views/schedules.tsx",
+    "views/events.tsx",
     "views/settings.tsx",
     "views/template-batch-migration.tsx",
     "views/share-page.tsx",

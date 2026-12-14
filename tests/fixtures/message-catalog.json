@@ -5301,5 +5301,406 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
+  ],
+  "eventSources": [
+    "事件源",
+    "Event sources"
+  ],
+  "eventSourceLabel": [
+    "事件源",
+    "Event source"
+  ],
+  "eventNewSource": [
+    "新建事件源",
+    "New event source"
+  ],
+  "eventNoSources": [
+    "还没有事件源。",
+    "No event sources yet."
+  ],
+  "eventEnabled": [
+    "启用",
+    "Enabled"
+  ],
+  "eventDisabled": [
+    "停用",
+    "Disabled"
+  ],
+  "eventSecretSet": [
+    " · 已设密钥",
+    " · Secret set"
+  ],
+  "eventNoSecret": [
+    " · 无密钥",
+    " · No secret"
+  ],
+  "eventKind": [
+    "类型",
+    "Type"
+  ],
+  "eventCustom": [
+    "自定义",
+    "Custom"
+  ],
+  "eventCustomType": [
+    "自定义类型",
+    "Custom type"
+  ],
+  "eventDefaultProject": [
+    "默认项目",
+    "Default project"
+  ],
+  "eventAutoStartOnMatch": [
+    "命中后自动启动流程",
+    "Start the workflow when a rule matches"
+  ],
+  "eventRoutingRules": [
+    "路由规则",
+    "Routing rules"
+  ],
+  "eventRuleCount": [
+    "{0} 条",
+    "{0} rules",
+    "{0} rule"
+  ],
+  "eventCatchAll": [
+    "无条件兜底匹配（Catch-all）",
+    "Match everything (catch-all)"
+  ],
+  "eventCatchAllHelp": [
+    "匹配所有入站事件，忽略下方条件。",
+    "Matches every inbound event and ignores the conditions below."
+  ],
+  "eventConditionsHelp": [
+    "需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。",
+    "Add at least one condition. Enter multi-value items one at a time; text that contains a comma is not split."
+  ],
+  "eventEventTypes": [
+    "事件类型",
+    "Event types"
+  ],
+  "eventEventType": [
+    "事件类型",
+    "Event type"
+  ],
+  "eventLabelsAny": [
+    "标签任一命中",
+    "Any label matches"
+  ],
+  "eventTitleContains": [
+    "标题包含",
+    "Title contains"
+  ],
+  "eventPriorities": [
+    "优先级",
+    "Priorities"
+  ],
+  "eventAction": [
+    "动作",
+    "Action"
+  ],
+  "eventActionUpsert": [
+    "创建或更新",
+    "Create or update"
+  ],
+  "eventActionComment": [
+    "只记评论",
+    "Comment only"
+  ],
+  "eventActionIgnore": [
+    "忽略",
+    "Ignore"
+  ],
+  "eventTargetProject": [
+    "目标项目",
+    "Target project"
+  ],
+  "eventUseSourceDefault": [
+    "用事件源默认",
+    "Use the event source default"
+  ],
+  "eventTargetTemplate": [
+    "目标模板",
+    "Target template"
+  ],
+  "eventRuleAutoStart": [
+    "这条规则自动启动",
+    "Auto-start for this rule"
+  ],
+  "eventInheritSource": [
+    "继承事件源默认",
+    "Inherit the event source default"
+  ],
+  "eventAutoStartOn": [
+    "开启自动启动",
+    "Turn auto-start on"
+  ],
+  "eventAutoStartOff": [
+    "关闭自动启动",
+    "Turn auto-start off"
+  ],
+  "eventDeleteRule": [
+    "删除规则",
+    "Delete rule"
+  ],
+  "eventAddRule": [
+    "新增规则",
+    "Add rule"
+  ],
+  "eventWorking": [
+    "处理中…",
+    "Working…"
+  ],
+  "eventSaveSource": [
+    "保存事件源",
+    "Save event source"
+  ],
+  "eventCreateSource": [
+    "创建事件源",
+    "Create event source"
+  ],
+  "eventClear": [
+    "清空",
+    "Clear"
+  ],
+  "eventRotateSecret": [
+    "重新生成密钥",
+    "Regenerate secret"
+  ],
+  "eventEditSource": [
+    "编辑事件源",
+    "Edit event source"
+  ],
+  "eventSourceType": [
+    "来源类型",
+    "Source type"
+  ],
+  "eventReceiveState": [
+    "接收状态",
+    "Receiving"
+  ],
+  "eventAutoStart": [
+    "自动启动",
+    "Auto-start"
+  ],
+  "eventOn": [
+    "开启",
+    "On"
+  ],
+  "eventOff": [
+    "关闭",
+    "Off"
+  ],
+  "eventEmptyDetail": [
+    "新建事件源后，可在这里查看投递地址和路由设置。",
+    "Create an event source to see its delivery URL and routing here."
+  ],
+  "eventAuditLog": [
+    "入站审计日志",
+    "Inbound audit log"
+  ],
+  "eventNoEvents": [
+    "还没有入站事件。",
+    "No inbound events yet."
+  ],
+  "eventWhen": [
+    "时间",
+    "Time"
+  ],
+  "eventOrigin": [
+    "来源",
+    "Source"
+  ],
+  "eventExternalKey": [
+    "外部键",
+    "External key"
+  ],
+  "eventOutcome": [
+    "处理",
+    "Outcome"
+  ],
+  "eventStarted": [
+    "启动",
+    "Start"
+  ],
+  "eventError": [
+    "错误",
+    "Error"
+  ],
+  "eventTask": [
+    "任务",
+    "Task"
+  ],
+  "eventSecretOnceTitle": [
+    "Webhook 密钥只显示这一次",
+    "Webhook secret is shown only once"
+  ],
+  "eventSecretOnceBody": [
+    "请现在复制密钥并配置到外部系统。关闭后密钥不再回显，Webhook 地址可随时在事件源详情查看。",
+    "Copy the secret now and configure it on the external system. After you close this, the secret is not shown again. The webhook URL stays on the event source."
+  ],
+  "eventWebhookAddress": [
+    "Webhook 地址：",
+    "Webhook URL: "
+  ],
+  "eventWebhookSecret": [
+    "Webhook 密钥：",
+    "Webhook secret: "
+  ],
+  "eventSecretUnchanged": [
+    "本次未生成新密钥。",
+    "No new secret was generated this time."
+  ],
+  "eventDeleteConfirm": [
+    "确定删除事件源「{0}」吗？删除后该 Webhook 地址将失效，无法撤销。",
+    "Delete event source \"{0}\"? The webhook URL will stop working. This cannot be undone."
+  ],
+  "eventHideIngest": [
+    "收起手动模拟投递",
+    "Hide simulated delivery"
+  ],
+  "eventShowIngest": [
+    "手动模拟投递",
+    "Simulate a delivery"
+  ],
+  "eventNoSourceBinding": [
+    "不绑定事件源",
+    "Don't bind an event source"
+  ],
+  "eventInheritType": [
+    "继承事件源类型",
+    "Inherit the event source type"
+  ],
+  "eventCustomTypeHint": [
+    "自定义类型（仅选自定义时填写）",
+    "Custom type (only when Custom is selected)"
+  ],
+  "eventDeliveryId": [
+    "投递号（选填）",
+    "Delivery ID (optional)"
+  ],
+  "eventDeliveryIdHint": [
+    "用来验证重放去重",
+    "Used to check replay deduplication"
+  ],
+  "eventBody": [
+    "正文",
+    "Body"
+  ],
+  "eventExternalUrl": [
+    "外部链接",
+    "External link"
+  ],
+  "eventLabels": [
+    "标签",
+    "Labels"
+  ],
+  "eventPriorityOptional": [
+    "优先级（选填）",
+    "Priority (optional)"
+  ],
+  "eventExtraPayload": [
+    "附加 payload（JSON 对象，选填）",
+    "Extra payload (JSON object, optional)"
+  ],
+  "eventFromRuleOrSource": [
+    "按规则或事件源",
+    "Use the rule or event source"
+  ],
+  "eventTemplate": [
+    "模板",
+    "Template"
+  ],
+  "eventInheritShort": [
+    "继承源默认",
+    "Inherit the source default"
+  ],
+  "eventDelivering": [
+    "投递中…",
+    "Delivering…"
+  ],
+  "eventDeliver": [
+    "投递",
+    "Deliver"
+  ],
+  "eventInheritNeedsType": [
+    "不绑定事件源时要指定来源类型，不能继承。",
+    "Choose a source type when no event source is bound. Inherit is not allowed."
+  ],
+  "eventCustomTypeEmpty": [
+    "自定义来源类型不能为空。",
+    "Custom source type cannot be empty."
+  ],
+  "eventPayloadBadJson": [
+    "附加 payload 不是合法 JSON。",
+    "Extra payload is not valid JSON."
+  ],
+  "eventPayloadNotObject": [
+    "附加 payload 必须是 JSON 对象。",
+    "Extra payload must be a JSON object."
+  ],
+  "eventNoMatch": [
+    "未填写匹配条件。请至少添加一条条件，或勾选「无条件兜底匹配（Catch-all）」。",
+    "No match conditions. Add at least one, or select Match everything (catch-all)."
+  ],
+  "eventPayloadNeedsKey": [
+    "payload 条件要有键。",
+    "A payload condition needs a key."
+  ],
+  "eventPayloadDuplicate": [
+    "payload 键「{0}」重复。",
+    "Payload key \"{0}\" is duplicated."
+  ],
+  "eventPayloadBadNumber": [
+    "payload「{0}」不是合法数字。",
+    "Payload value \"{0}\" is not a valid number."
+  ],
+  "eventPayloadBadBoolean": [
+    "payload「{0}」要选择 true 或 false。",
+    "Payload value \"{0}\" must be true or false."
+  ],
+  "eventRemoveToken": [
+    "删除{0} {1}",
+    "Remove {1} from {0}"
+  ],
+  "eventNewValue": [
+    "{0}新值",
+    "New value for {0}"
+  ],
+  "eventAdd": [
+    "添加",
+    "Add"
+  ],
+  "eventPayloadEquals": [
+    "payload 相等",
+    "Payload equals"
+  ],
+  "eventPayloadKey": [
+    "payload 键 {0}",
+    "Payload key {0}"
+  ],
+  "eventPayloadType": [
+    "payload 类型 {0}",
+    "Payload type {0}"
+  ],
+  "eventText": [
+    "文本",
+    "Text"
+  ],
+  "eventNumber": [
+    "数字",
+    "Number"
+  ],
+  "eventBoolean": [
+    "布尔",
+    "Boolean"
+  ],
+  "eventPayloadValue": [
+    "payload 值 {0}",
+    "Payload value {0}"
+  ],
+  "eventRemovePayload": [
+    "删除 payload {0}",
+    "Remove payload {0}"
   ]
 }

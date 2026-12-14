@@ -7,9 +7,9 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { explainError } from "@/lib/labels";
-import { message } from "@/lib/messages";
-import { useTranslator } from "@/lib/language";
+import { errorText } from "@/lib/labels";
+import { display, message, type DisplayText } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
 import { projectOptionText } from "@/lib/project-label";
 
 const PRESETS = ["generic", "github", "jira", "chat_digest", "ticket"];
@@ -48,11 +48,12 @@ let ruleSeq = 0;
 
 export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpenTask: (id: string) => void }) {
   const t = useTranslator();
+  const language = useLanguage();
   const [sources, setSources] = useState<EventSourceDto[]>([]);
   const [events, setEvents] = useState<ExternalEventDto[]>([]);
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [draft, setDraft] = useState<SourceDraft>(blankSource());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -72,7 +73,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
   }
 
   useEffect(() => {
-    load().catch((err: unknown) => setError(explainError(err)));
+    load().catch((err: unknown) => setError(errorText(err)));
   }, []);
 
   async function save(event: FormEvent) {
@@ -109,7 +110,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
       if (!saved.webhookSecret) notify(message("eventSourceSaved"));
       await load();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
@@ -128,13 +129,13 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
       setReveal({ url: hookUrl(saved.source.id), secret: saved.webhookSecret ?? webhookSecret });
       await load();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
   async function remove() {
     if (!draft.id) { setDraft(blankSource()); return; }
-    if (!window.confirm(`确定删除事件源「${draft.name}」吗？删除后该 Webhook 地址将失效，无法撤销。`) || !op.begin()) return;
+    if (!window.confirm(t("eventDeleteConfirm", draft.name)) || !op.begin()) return;
     setError(null);
     try {
       await api.request(`/api/event-sources/${draft.id}`, { method: "DELETE" });
@@ -142,7 +143,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
       notify(message("eventSourceDeleted"));
       await load();
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
     } finally { op.end(); }
   }
 
@@ -150,110 +151,115 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
     <div className="stack page-wrap wide">
       <header className="page-head">
         <div>
-          <h2>外部事件</h2>
+          <h2>{t("externalEvents")}</h2>
         </div>
       </header>
-      {error ? <p className="note bad">{error}</p> : null}
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div className="master">
         <section className="panel">
-          <h3>事件源</h3>
-          <Button type="button" size="sm" variant="outline" disabled={op.pending} onClick={() => { setDraft(blankSource()); setEditing(true); setError(null); }}>新建事件源</Button>
-          {sources.length === 0 ? <p className="tiny">还没有事件源。</p> : sources.map((source) => (
+          <h3>{t("eventSources")}</h3>
+          <Button type="button" size="sm" variant="outline" disabled={op.pending} onClick={() => { setDraft(blankSource()); setEditing(true); setError(null); }}>{t("eventNewSource")}</Button>
+          {sources.length === 0 ? <p className="tiny">{t("eventNoSources")}</p> : sources.map((source) => (
             <button key={source.id} type="button" className="row-link" disabled={op.pending} data-active={(editing ? draft.id : selected?.id) === source.id} onClick={() => { setSelectedId(source.id); setEditing(false); setError(null); }}>
               <div className="chips">
                 <strong>{source.name}</strong>
-                <span className="chip" data-kind={source.enabled ? "live" : "stale"}>{source.enabled ? "启用" : "停用"}</span>
+                <span className="chip" data-kind={source.enabled ? "live" : "stale"}>{source.enabled ? t("eventEnabled") : t("eventDisabled")}</span>
               </div>
-              <div className="tiny">{source.sourceType}{source.hasWebhookSecret ? " · 已设密钥" : " · 无密钥"}</div>
+              <div className="tiny">{source.sourceType}{t(source.hasWebhookSecret ? "eventSecretSet" : "eventNoSecret")}</div>
             </button>
           ))}
         </section>
         <section className="panel">
           {editing ? <fieldset disabled={op.pending}><form className="form-grid" onSubmit={save}>
-            <Field label="名称"><input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
-            <Field label="类型">
+            <Field label={t("name")}><input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
+            <Field label={t("eventKind")}>
               <select value={PRESETS.includes(draft.sourceType) ? draft.sourceType : "custom"} onChange={(event) => setDraft({ ...draft, sourceType: event.target.value, customType: event.target.value === "custom" ? draft.customType : "" })}>
                 {PRESETS.map((item) => <option key={item} value={item}>{item}</option>)}
-                <option value="custom">自定义</option>
+                <option value="custom">{t("eventCustom")}</option>
               </select>
             </Field>
             {!PRESETS.includes(draft.sourceType) || draft.sourceType === "custom" ? (
-              <Field label="自定义类型"><input value={draft.customType} onChange={(event) => setDraft({ ...draft, customType: event.target.value, sourceType: "custom" })} /></Field>
+              <Field label={t("eventCustomType")}><input value={draft.customType} onChange={(event) => setDraft({ ...draft, customType: event.target.value, sourceType: "custom" })} /></Field>
             ) : null}
-            <label className="tiny"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> 启用</label>
-            <Field label="默认项目">
+            <label className="tiny"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> {t("eventEnabled")}</label>
+            <Field label={t("eventDefaultProject")}>
               <select value={draft.defaultProjectId} onChange={(event) => setDraft({ ...draft, defaultProjectId: event.target.value })}>
-                <option value="">不设</option>
+                <option value="">{t("none")}</option>
                 {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
               </select>
             </Field>
-            <Field label="默认模板">
+            <Field label={t("defaultTemplate")}>
               <select value={draft.defaultTemplateId} onChange={(event) => setDraft({ ...draft, defaultTemplateId: event.target.value })}>
-                <option value="">不设</option>
+                <option value="">{t("none")}</option>
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
-            <label className="tiny"><input type="checkbox" checked={draft.autoStart} onChange={(event) => setDraft({ ...draft, autoStart: event.target.checked })} /> 命中后自动启动流程</label>
-            <h3>路由规则</h3>
+            <label className="tiny"><input type="checkbox" checked={draft.autoStart} onChange={(event) => setDraft({ ...draft, autoStart: event.target.checked })} /> {t("eventAutoStartOnMatch")}</label>
+            <h3>{t("eventRoutingRules")}</h3>
             {draft.rules.map((rule) => (
               <fieldset key={rule.key} className="stage-box">
                 <legend>{rule.action}</legend>
                 <label className="tiny">
                   <input type="checkbox" checked={rule.catchAll} onChange={(event) => updateRule(setDraft, rule.key, { catchAll: event.target.checked })} />
-                  无条件兜底匹配（Catch-all）
+                  {" "}{t("eventCatchAll")}
                 </label>
-                {rule.catchAll ? <p className="tiny">匹配所有入站事件，忽略下方条件。</p> : <p className="tiny">需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。</p>}
-                <TokenList label="事件类型" values={rule.eventTypes} onChange={(eventTypes) => updateRule(setDraft, rule.key, { eventTypes })} />
-                <TokenList label="标签任一命中" values={rule.labelsAny} onChange={(labelsAny) => updateRule(setDraft, rule.key, { labelsAny })} />
-                <Field label="标题包含"><input value={rule.titleContains} onChange={(event) => updateRule(setDraft, rule.key, { titleContains: event.target.value })} /></Field>
-                <TokenList label="优先级" values={rule.priorities} onChange={(priorities) => updateRule(setDraft, rule.key, { priorities })} />
+                {rule.catchAll ? <p className="tiny">{t("eventCatchAllHelp")}</p> : <p className="tiny">{t("eventConditionsHelp")}</p>}
+                <TokenList label={t("eventEventTypes")} values={rule.eventTypes} onChange={(eventTypes) => updateRule(setDraft, rule.key, { eventTypes })} />
+                <TokenList label={t("eventLabelsAny")} values={rule.labelsAny} onChange={(labelsAny) => updateRule(setDraft, rule.key, { labelsAny })} />
+                <Field label={t("eventTitleContains")}><input value={rule.titleContains} onChange={(event) => updateRule(setDraft, rule.key, { titleContains: event.target.value })} /></Field>
+                <TokenList label={t("eventPriorities")} values={rule.priorities} onChange={(priorities) => updateRule(setDraft, rule.key, { priorities })} />
                 <PayloadEditor rows={rule.payloadRows} onChange={(payloadRows) => updateRule(setDraft, rule.key, { payloadRows })} />
-                <Field label="动作">
+                <Field label={t("eventAction")}>
                   <select value={rule.action} onChange={(event) => updateRule(setDraft, rule.key, { action: event.target.value as RuleDraft["action"] })}>
-                    <option value="create_or_update">创建或更新</option>
-                    <option value="comment_only">只记评论</option>
-                    <option value="ignore">忽略</option>
+                    <option value="create_or_update">{t("eventActionUpsert")}</option>
+                    <option value="comment_only">{t("eventActionComment")}</option>
+                    <option value="ignore">{t("eventActionIgnore")}</option>
                   </select>
                 </Field>
-                <Field label="目标项目">
+                <Field label={t("eventTargetProject")}>
                   <select value={rule.projectId} onChange={(event) => updateRule(setDraft, rule.key, { projectId: event.target.value })}>
-                    <option value="">用事件源默认</option>
+                    <option value="">{t("eventUseSourceDefault")}</option>
                     {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
                   </select>
                 </Field>
-                <Field label="目标模板">
+                <Field label={t("eventTargetTemplate")}>
                   <select value={rule.templateId} onChange={(event) => updateRule(setDraft, rule.key, { templateId: event.target.value })}>
-                    <option value="">用事件源默认</option>
+                    <option value="">{t("eventUseSourceDefault")}</option>
                     {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
                 </Field>
-                <Field label="这条规则自动启动">
+                <Field label={t("eventRuleAutoStart")}>
                   <select value={rule.autoStart} onChange={(event) => updateRule(setDraft, rule.key, { autoStart: event.target.value as RuleDraft["autoStart"] })}>
-                    <option value="">继承事件源默认</option>
-                    <option value="true">开启自动启动</option>
-                    <option value="false">关闭自动启动</option>
+                    <option value="">{t("eventInheritSource")}</option>
+                    <option value="true">{t("eventAutoStartOn")}</option>
+                    <option value="false">{t("eventAutoStartOff")}</option>
                   </select>
                 </Field>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setDraft((current) => ({ ...current, rules: current.rules.filter((item) => item.key !== rule.key) }))}>删除规则</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setDraft((current) => ({ ...current, rules: current.rules.filter((item) => item.key !== rule.key) }))}>{t("eventDeleteRule")}</Button>
               </fieldset>
             ))}
-            <Button type="button" variant="outline" size="sm" onClick={() => setDraft((current) => ({ ...current, rules: [...current.rules, blankRule()] }))}>新增规则</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDraft((current) => ({ ...current, rules: [...current.rules, blankRule()] }))}>{t("eventAddRule")}</Button>
             <div className="detail-actions">
-              <Button type="button" variant="ghost" onClick={() => { setEditing(false); setError(null); }}>取消</Button>
-              <Button type="submit">{op.pending ? "处理中…" : draft.id ? "保存事件源" : "创建事件源"}</Button>
-              <Button type="button" variant="ghost" onClick={() => void remove()}>{draft.id ? "删除" : "清空"}</Button>
+              <Button type="button" variant="ghost" onClick={() => { setEditing(false); setError(null); }}>{t("cancel")}</Button>
+              <Button type="submit">{op.pending ? t("eventWorking") : draft.id ? t("eventSaveSource") : t("eventCreateSource")}</Button>
+              <Button type="button" variant="ghost" onClick={() => void remove()}>{draft.id ? t("delete") : t("eventClear")}</Button>
             </div>
             {draft.id && (
               <div className="flex flex-wrap items-center gap-x-2 border-t border-[hsl(var(--border))] pt-2">
                 <p className="tiny break min-w-0">Webhook {hookUrl(draft.id)}</p>
-                <Button type="button" variant="quiet" size="sm" onClick={() => void regenerate()}>重新生成密钥</Button>
+                <Button type="button" variant="quiet" size="sm" onClick={() => void regenerate()}>{t("eventRotateSecret")}</Button>
               </div>
             )}
           </form></fieldset> : selected ? <div className="section">
-            <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => { setDraft(fromSource(selected)); setEditing(true); }}>编辑事件源</Button></div>
-            <dl className="read-values"><div><dt>来源类型</dt><dd>{selected.sourceType}</dd></div><div><dt>接收状态</dt><dd>{selected.enabled ? "启用" : "停用"}</dd></div><div><dt>路由规则</dt><dd>{selected.routingRules.length} 条</dd></div><div><dt>自动启动</dt><dd>{selected.autoStart ? "开启" : "关闭"}</dd></div></dl>
+            <div className="pool-head"><strong>{selected.name}</strong><Button type="button" size="sm" variant="outline" onClick={() => { setDraft(fromSource(selected)); setEditing(true); }}>{t("eventEditSource")}</Button></div>
+            <dl className="read-values">
+              <div><dt>{t("eventSourceType")}</dt><dd>{selected.sourceType}</dd></div>
+              <div><dt>{t("eventReceiveState")}</dt><dd>{selected.enabled ? t("eventEnabled") : t("eventDisabled")}</dd></div>
+              <div><dt>{t("eventRoutingRules")}</dt><dd>{t("eventRuleCount", selected.routingRules.length)}</dd></div>
+              <div><dt>{t("eventAutoStart")}</dt><dd>{selected.autoStart ? t("eventOn") : t("eventOff")}</dd></div>
+            </dl>
             <p className="tiny break">Webhook {hookUrl(selected.id)}</p>
-          </div> : <p className="muted">新建事件源后，可在这里查看投递地址和路由设置。</p>}
+          </div> : <p className="muted">{t("eventEmptyDetail")}</p>}
         </section>
       </div>
       <IngestForm
@@ -265,33 +271,33 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
         onResult={(status, taskId) => {
           notify(taskId ? message("eventDeliveryResultWithTask", status, taskId) : message("eventDeliveryResult", status));
           setTesting(false);
-          load().catch((err: unknown) => setError(explainError(err)));
+          load().catch((err: unknown) => setError(errorText(err)));
         }}
         onRefreshLog={() => load()}
       />
       <section className="panel">
-        <h3>入站审计日志</h3>
-        {events.length === 0 ? <p className="tiny">还没有入站事件。</p> : (
+        <h3>{t("eventAuditLog")}</h3>
+        {events.length === 0 ? <p className="tiny">{t("eventNoEvents")}</p> : (
           <div className="table-wrap audit-log">
             <table className="list event-log">
               <thead>
                 <tr>
-                  <th>时间</th>
-                  <th>来源</th>
-                  <th>外部键</th>
-                  <th>类型</th>
-                  <th>标题</th>
-                  <th>处理</th>
-                  <th>启动</th>
-                  <th>错误</th>
+                  <th>{t("eventWhen")}</th>
+                  <th>{t("eventOrigin")}</th>
+                  <th>{t("eventExternalKey")}</th>
+                  <th>{t("eventKind")}</th>
+                  <th>{t("title")}</th>
+                  <th>{t("eventOutcome")}</th>
+                  <th>{t("eventStarted")}</th>
+                  <th>{t("eventError")}</th>
                   <th>{t("eventRunSummary")}</th>
-                  <th>任务</th>
+                  <th>{t("eventTask")}</th>
                 </tr>
               </thead>
               <tbody>
                 {events.map((item) => (
                   <tr key={item.id}>
-                    <td>{formatWhen(item.createdAt)}</td>
+                    <td>{formatWhen(item.createdAt, language)}</td>
                     <td>{item.sourceType}</td>
                     <td className="break">{item.externalKey}</td>
                     <td>{item.eventType}</td>
@@ -308,11 +314,11 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
           </div>
         )}
       </section>
-      <Dialog open={reveal !== null} onOpenChange={(open) => { if (!open) setReveal(null); }} title="Webhook 密钥只显示这一次" description="请现在复制密钥并配置到外部系统。关闭后密钥不再回显，Webhook 地址可随时在事件源详情查看。">
+      <Dialog open={reveal !== null} onOpenChange={(open) => { if (!open) setReveal(null); }} title={t("eventSecretOnceTitle")} description={t("eventSecretOnceBody")}>
         {reveal ? (
           <>
-            <p className="break"><strong>Webhook 地址：</strong>{reveal.url}</p>
-            {reveal.secret ? <p className="secret"><strong>Webhook 密钥：</strong>{reveal.secret}</p> : <p className="tiny">本次未生成新密钥。</p>}
+            <p className="break"><strong>{t("eventWebhookAddress")}</strong>{reveal.url}</p>
+            {reveal.secret ? <p className="secret"><strong>{t("eventWebhookSecret")}</strong>{reveal.secret}</p> : <p className="tiny">{t("eventSecretUnchanged")}</p>}
           </>
         ) : null}
       </Dialog>
@@ -338,7 +344,8 @@ function IngestForm({
   onRefreshLog: () => Promise<void>;
 }) {
   const t = useTranslator();
-  const [error, setError] = useState<string | null>(null);
+  const language = useLanguage();
+  const [error, setError] = useState<DisplayText | null>(null);
   const [dryResult, setDryResult] = useState<string | null>(null);
   const op = usePending();
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -351,11 +358,11 @@ function IngestForm({
     const sourceTypeMode = String(form.get("sourceTypeMode") ?? "inherit");
     const customType = String(form.get("customType") ?? "").trim();
     if (sourceTypeMode === "inherit" && !sourceId) {
-      setError("不绑定事件源时要指定来源类型，不能继承。");
+      setError(message("eventInheritNeedsType"));
       return;
     }
     if (sourceTypeMode === "custom" && !customType) {
-      setError("自定义来源类型不能为空。");
+      setError(message("eventCustomTypeEmpty"));
       return;
     }
     const payloadText = String(form.get("payload") ?? "").trim();
@@ -365,11 +372,11 @@ function IngestForm({
       try {
         parsed = JSON.parse(payloadText);
       } catch {
-        setError("附加 payload 不是合法 JSON。");
+        setError(message("eventPayloadBadJson"));
         return;
       }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        setError("附加 payload 必须是 JSON 对象。");
+        setError(message("eventPayloadNotObject"));
         return;
       }
       payload = parsed as Record<string, unknown>;
@@ -407,67 +414,67 @@ function IngestForm({
       });
       onResult(result.status, result.task?.id);
     } catch (err) {
-      setError(explainError(err));
+      setError(errorText(err));
       try {
         await onRefreshLog();
       } catch {
-        // 刷新失败不覆盖已经展示的投递错误。
+        // A failed refresh must not replace the delivery error already shown.
       }
     } finally { op.end(); }
   }
   return (
     <section className="panel">
-      <button type="button" className="disclosure" aria-expanded={open} disabled={op.pending} onClick={() => { setError(null); onToggle(); }}>{open ? "收起手动模拟投递" : "手动模拟投递"}</button>
+      <button type="button" className="disclosure" aria-expanded={open} disabled={op.pending} onClick={() => { setError(null); onToggle(); }}>{open ? t("eventHideIngest") : t("eventShowIngest")}</button>
       {open ? (
         <form className="form-grid form-narrow" onSubmit={submit}>
-          <Field label="事件源">
+          <Field label={t("eventSourceLabel")}>
             <select name="sourceId" defaultValue="">
-              <option value="">不绑定事件源</option>
+              <option value="">{t("eventNoSourceBinding")}</option>
               {sources.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </Field>
-          <Field label="来源类型">
+          <Field label={t("eventSourceType")}>
             <select name="sourceTypeMode" defaultValue="inherit">
-              <option value="inherit">继承事件源类型</option>
+              <option value="inherit">{t("eventInheritType")}</option>
               {PRESETS.map((item) => <option key={item} value={item}>{item}</option>)}
-              <option value="custom">自定义</option>
+              <option value="custom">{t("eventCustom")}</option>
             </select>
           </Field>
-          <Field label="自定义类型（仅选自定义时填写）"><input name="customType" /></Field>
-          <Field label="外部键"><input name="externalKey" required placeholder="jira:PROJ-1" /></Field>
-          <Field label="投递号（选填）"><input name="deliveryId" placeholder="用来验证重放去重" /></Field>
-          <Field label="事件类型"><input name="eventType" required defaultValue="issue" /></Field>
-          <Field label="标题"><input name="title" required /></Field>
-          <Field label="正文"><textarea name="body" /></Field>
-          <Field label="外部链接"><input name="externalUrl" /></Field>
-          <Field label="标签"><input name="labels" placeholder="folio, bug" /></Field>
-          <Field label="优先级（选填）"><input name="priority" /></Field>
-          <Field label="附加 payload（JSON 对象，选填）"><textarea name="payload" placeholder='{"department":"Alpha"}' /></Field>
-          <Field label="项目">
+          <Field label={t("eventCustomTypeHint")}><input name="customType" /></Field>
+          <Field label={t("eventExternalKey")}><input name="externalKey" required placeholder="jira:PROJ-1" /></Field>
+          <Field label={t("eventDeliveryId")}><input name="deliveryId" placeholder={t("eventDeliveryIdHint")} /></Field>
+          <Field label={t("eventEventType")}><input name="eventType" required defaultValue="issue" /></Field>
+          <Field label={t("title")}><input name="title" required /></Field>
+          <Field label={t("eventBody")}><textarea name="body" /></Field>
+          <Field label={t("eventExternalUrl")}><input name="externalUrl" /></Field>
+          <Field label={t("eventLabels")}><input name="labels" placeholder="folio, bug" /></Field>
+          <Field label={t("eventPriorityOptional")}><input name="priority" /></Field>
+          <Field label={t("eventExtraPayload")}><textarea name="payload" placeholder='{"department":"Alpha"}' /></Field>
+          <Field label={t("project")}>
             <select name="projectId" defaultValue="">
-              <option value="">按规则或事件源</option>
+              <option value="">{t("eventFromRuleOrSource")}</option>
               {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
             </select>
           </Field>
-          <Field label="模板">
+          <Field label={t("eventTemplate")}>
             <select name="templateId" defaultValue="">
-              <option value="">按规则或事件源</option>
+              <option value="">{t("eventFromRuleOrSource")}</option>
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </Field>
-          <Field label="自动启动">
+          <Field label={t("eventAutoStart")}>
             <select name="autoStartMode" defaultValue="">
-              <option value="">继承源默认</option>
-              <option value="true">开启</option>
-              <option value="false">关闭</option>
+              <option value="">{t("eventInheritShort")}</option>
+              <option value="true">{t("eventOn")}</option>
+              <option value="false">{t("eventOff")}</option>
             </select>
           </Field>
-          {error ? <p className="note bad">{error}</p> : null}
+          {error ? <p className="note bad">{display(error, language)}</p> : null}
           {dryResult ? <p className="note" role="status">{dryResult} {t("eventDryRunClean")}</p> : null}
           <div className="detail-actions">
-            <Button type="submit" disabled={op.pending}>{op.pending ? "投递中…" : "投递"}</Button>
+            <Button type="submit" disabled={op.pending}>{op.pending ? t("eventDelivering") : t("eventDeliver")}</Button>
             <Button type="submit" data-dry="1" variant="outline" disabled={op.pending}>{op.pending ? t("eventDryRunWorking") : t("eventDryRun")}</Button>
-            <Button type="button" variant="ghost" disabled={op.pending} onClick={onToggle}>取消</Button>
+            <Button type="button" variant="ghost" disabled={op.pending} onClick={onToggle}>{t("cancel")}</Button>
           </div>
         </form>
       ) : null}
@@ -531,7 +538,7 @@ function fromRule(rule: RoutingRule): RuleDraft {
   };
 }
 
-function rulePayload(rule: RuleDraft): { rule: RoutingRule } | { error: string } {
+function rulePayload(rule: RuleDraft): { rule: RoutingRule } | { error: DisplayText } {
   const next: RoutingRule = { action: rule.action };
   if (!rule.catchAll) {
     const match: NonNullable<RoutingRule["match"]> = {};
@@ -539,15 +546,13 @@ function rulePayload(rule: RuleDraft): { rule: RoutingRule } | { error: string }
     const labelsAny = cleanTokens(rule.labelsAny);
     const priorities = cleanTokens(rule.priorities);
     const payload = payloadRecord(rule.payloadRows);
-    if (typeof payload === "string") return { error: payload };
+    if ("error" in payload) return payload;
     if (eventTypes.length) match.eventTypes = eventTypes;
     if (labelsAny.length) match.labelsAny = labelsAny;
     if (rule.titleContains.trim()) match.titleContains = rule.titleContains.trim();
     if (priorities.length) match.priorities = priorities;
-    if (payload) match.payloadEquals = payload;
-    if (Object.keys(match).length === 0) {
-      return { error: "未填写匹配条件。请至少添加一条条件，或勾选「无条件兜底匹配（Catch-all）」。" };
-    }
+    if (payload.value) match.payloadEquals = payload.value;
+    if (Object.keys(match).length === 0) return { error: message("eventNoMatch") };
     next.match = match;
   }
   if (rule.projectId) next.projectId = rule.projectId;
@@ -574,31 +579,32 @@ function payloadRowsFrom(record: Record<string, string | number | boolean> | nul
   }));
 }
 
-function payloadRecord(rows: PayloadRow[]): Record<string, string | number | boolean> | null | string {
+function payloadRecord(rows: PayloadRow[]): { value: Record<string, string | number | boolean> | null } | { error: DisplayText } {
   const filled = rows.filter((row) => row.key.trim() !== "" || row.value.trim() !== "");
-  if (filled.length === 0) return null;
+  if (filled.length === 0) return { value: null };
   const record: Record<string, string | number | boolean> = {};
   const seen = new Set<string>();
   for (const row of filled) {
     const key = row.key.trim();
-    if (!key) return "payload 条件要有键。";
-    if (seen.has(key)) return `payload 键「${key}」重复。`;
+    if (!key) return { error: message("eventPayloadNeedsKey") };
+    if (seen.has(key)) return { error: message("eventPayloadDuplicate", key) };
     seen.add(key);
     if (row.valueType === "number") {
       const trimmed = row.value.trim();
-      if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed))) return `payload「${key}」不是合法数字。`;
+      if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed) || !Number.isFinite(Number(trimmed))) return { error: message("eventPayloadBadNumber", key) };
       record[key] = Number(trimmed);
     } else if (row.valueType === "boolean") {
-      if (row.value !== "true" && row.value !== "false") return `payload「${key}」要选择 true 或 false。`;
+      if (row.value !== "true" && row.value !== "false") return { error: message("eventPayloadBadBoolean", key) };
       record[key] = row.value === "true";
     } else {
       record[key] = row.value;
     }
   }
-  return record;
+  return { value: record };
 }
 
 function TokenList({ label, values, onChange }: { label: string; values: string[]; onChange: (next: string[]) => void }) {
+  const t = useTranslator();
   const [draft, setDraft] = useState("");
   return (
     <Field label={label}>
@@ -608,13 +614,13 @@ function TokenList({ label, values, onChange }: { label: string; values: string[
         {values.map((item, index) => (
           <span key={`${index}:${item}`} className="chip">
             {item}
-            <button type="button" aria-label={`删除${label} ${item}`} onClick={() => onChange(values.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+            <button type="button" aria-label={t("eventRemoveToken", label, item)} onClick={() => onChange(values.filter((_, itemIndex) => itemIndex !== index))}>×</button>
           </span>
         ))}
       </div>
         ) : null}
         <div className="inline-add">
-        <input aria-label={`${label}新值`} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+        <input aria-label={t("eventNewValue", label)} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
           if (event.key !== "Enter") return;
           event.preventDefault();
           const next = draft.trim();
@@ -627,7 +633,7 @@ function TokenList({ label, values, onChange }: { label: string; values: string[
           if (!next) return;
           onChange([...values, next]);
           setDraft("");
-        }}>添加</button>
+        }}>{t("eventAdd")}</button>
       </div>
       </div>
     </Field>
@@ -635,36 +641,37 @@ function TokenList({ label, values, onChange }: { label: string; values: string[
 }
 
 function PayloadEditor({ rows, onChange }: { rows: PayloadRow[]; onChange: (next: PayloadRow[]) => void }) {
+  const t = useTranslator();
   function patch(index: number, next: Partial<PayloadRow>) {
     onChange(rows.map((row, itemIndex) => itemIndex === index ? { ...row, ...next } : row));
   }
   return (
-    <Field label="payload 相等">
+    <Field label={t("eventPayloadEquals")}>
       <div className="stack">
         {rows.map((row, index) => (
           <div key={index} className="payload-row">
-            <input aria-label={`payload 键 ${index + 1}`} value={row.key} onChange={(event) => patch(index, { key: event.target.value })} />
-            <select aria-label={`payload 类型 ${index + 1}`} value={row.valueType} onChange={(event) => {
+            <input aria-label={t("eventPayloadKey", index + 1)} value={row.key} onChange={(event) => patch(index, { key: event.target.value })} />
+            <select aria-label={t("eventPayloadType", index + 1)} value={row.valueType} onChange={(event) => {
               const valueType = event.target.value as PayloadRow["valueType"];
               const value = valueType === "boolean" && row.value !== "true" && row.value !== "false" ? "true" : row.value;
               patch(index, { valueType, value });
             }}>
-              <option value="string">文本</option>
-              <option value="number">数字</option>
-              <option value="boolean">布尔</option>
+              <option value="string">{t("eventText")}</option>
+              <option value="number">{t("eventNumber")}</option>
+              <option value="boolean">{t("eventBoolean")}</option>
             </select>
             {row.valueType === "boolean" ? (
-              <select aria-label={`payload 值 ${index + 1}`} value={row.value === "false" ? "false" : "true"} onChange={(event) => patch(index, { value: event.target.value })}>
+              <select aria-label={t("eventPayloadValue", index + 1)} value={row.value === "false" ? "false" : "true"} onChange={(event) => patch(index, { value: event.target.value })}>
                 <option value="true">true</option>
                 <option value="false">false</option>
               </select>
             ) : (
-              <input aria-label={`payload 值 ${index + 1}`} value={row.value} onChange={(event) => patch(index, { value: event.target.value })} />
+              <input aria-label={t("eventPayloadValue", index + 1)} value={row.value} onChange={(event) => patch(index, { value: event.target.value })} />
             )}
-            <button type="button" aria-label={`删除 payload ${row.key || index + 1}`} onClick={() => onChange(rows.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+            <button type="button" aria-label={t("eventRemovePayload", row.key || index + 1)} onClick={() => onChange(rows.filter((_, itemIndex) => itemIndex !== index))}>×</button>
           </div>
         ))}
-        <button type="button" onClick={() => onChange([...rows, { key: "", valueType: "string", value: "" }])}>添加</button>
+        <button type="button" onClick={() => onChange([...rows, { key: "", valueType: "string", value: "" }])}>{t("eventAdd")}</button>
       </div>
     </Field>
   );

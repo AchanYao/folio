@@ -53,16 +53,6 @@ async function assertToast(host: HTMLElement, en: string, zh: string) {
   }
 }
 
-function chinesePortal(host: HTMLElement, title: string) {
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  expect(dialog).not.toBeNull();
-  expect(host.contains(dialog)).toBe(false);
-  expect(dialog.querySelector(".dialog-title")?.textContent).toBe(title);
-  expect.soft(dialog.getAttribute("lang")).toBe("zh-CN");
-  expect(document.documentElement.lang).toBe("en");
-  return dialog;
-}
-
 function englishPortal(host: HTMLElement, title: string) {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog).not.toBeNull();
@@ -125,6 +115,7 @@ it("keeps template body Chinese and translates every template toast in place", a
 });
 
 it("localizes event toasts, preserves the result, and annotates the secret portal", async () => {
+  chineseBody = false;
   const source: EventSourceDto = {
     id: "src_fixture", name: "事件原文", sourceType: "generic", enabled: true, hasWebhookSecret: true,
     defaultProjectId: null, defaultTemplateId: null, autoStart: false, routingRules: [], createdAt: "", updatedAt: "",
@@ -142,20 +133,36 @@ it("localizes event toasts, preserves the result, and annotates the secret porta
     }
     throw new Error(`Unexpected ${method} ${url}`);
   });
-  await click(host, "编辑事件源");
+  await click(host, "Edit event source");
   await submit(host);
   await assertToast(host, "Event source saved", "事件源已保存");
-  await click(host, "编辑事件源");
-  await click(host, "重新生成密钥");
-  chinesePortal(host, "Webhook 密钥只显示这一次");
+  await click(host, "Edit event source");
+  await click(host, "Regenerate secret");
+  const secret = englishPortal(host, "Webhook secret is shown only once");
+  expect(secret.textContent).toContain("Copy the secret now");
+  expect(secret.textContent).toContain("Webhook URL: ");
+  await act(async () => {
+    const picker = host.querySelector(".language-select") as HTMLSelectElement;
+    picker.value = "zh-CN";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(secret.querySelector(".dialog-title")?.textContent).toBe("Webhook 密钥只显示这一次");
+  expect(secret.textContent).toContain("Webhook 地址：");
+  expect(secret.getAttribute("lang")).toBeNull();
+  await act(async () => {
+    const picker = host.querySelector(".language-select") as HTMLSelectElement;
+    picker.value = "en";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(secret.querySelector(".dialog-title")?.textContent).toBe("Webhook secret is shown only once");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  await click(host, "删除");
+  await click(host, "Delete");
   await assertToast(host, "Event source deleted", "事件源已删除");
-  await click(host, "手动模拟投递");
+  await click(host, "Simulate a delivery");
   host.querySelector<HTMLSelectElement>('select[name="sourceTypeMode"]')!.value = "generic";
   await submit(host);
   await assertToast(host, "Delivery result: original-result 原文 · Task tsk_fixture", "投递结果：original-result 原文 · 任务 tsk_fixture");
-  expect(host.querySelector("h2")?.textContent).toBe("外部事件");
+  expect(host.querySelector("h2")?.textContent).toBe("External events");
 });
 
 it("localizes schedule toasts and annotates the editor and confirmation portals", async () => {
