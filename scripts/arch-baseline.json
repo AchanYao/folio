@@ -57,7 +57,6 @@
     ]
   },
   "over800": {
-    "cli/folioctl.ts": 801,
     "client/src/app.tsx": 1558,
     "client/src/lib/messages.ts": 1209,
     "client/src/views/detail.tsx": 1150,

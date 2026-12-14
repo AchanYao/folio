@@ -8,6 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { attachmentEnvBaseUrl, attachmentEnvToken, hasStageContext, stageInjectedBaseUrl, stageInjectedToken, trimmedEnv } from "../shared/env-contract.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -149,21 +150,20 @@ function parseArgs(argv: string[]): { positionals: string[]; flags: Record<strin
 }
 
 async function loadConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> {
-  const stage = Boolean(nonEmpty(deps.env.FOLIO_TASK_ID) || nonEmpty(deps.env.FOLIO_STAGE_RUN_ID));
-  if (stage) {
-    const token = nonEmpty(deps.env.FOLIO_TOKEN);
+  if (hasStageContext(deps.env)) {
+    const token = stageInjectedToken(deps.env);
     if (token) return injectedStageConfig(token, deps, secrets);
     return stageFallbackConfig(deps, secrets);
   }
-  const envBase = nonEmpty(deps.env.FOLIO_BASE_URL) ?? nonEmpty(deps.env.DESK_URL);
-  const envToken = nonEmpty(deps.env.FOLIO_TOKEN) ?? nonEmpty(deps.env.DESK_TOKEN);
+  const envBase = attachmentEnvBaseUrl(deps.env);
+  const envToken = attachmentEnvToken(deps.env);
   if (envBase && envToken) {
     const baseUrl = normalizeBase(envBase);
     if (!baseUrl) throw new Error("Folio 地址必须是 http:// 或 https://。");
     remember(secrets, envToken);
     return { baseUrl, token: envToken };
   }
-  const configPath = nonEmpty(deps.env.FOLIO_CONFIG_PATH) ?? path.join(deps.homedir, ".config", "folio", "config.json");
+  const configPath = trimmedEnv(deps.env, ["FOLIO_CONFIG_PATH"]) ?? path.join(deps.homedir, ".config", "folio", "config.json");
   const file = await readConfigFile(configPath);
   remember(secrets, file?.token);
   const baseRaw = envBase ?? file?.baseUrl ?? "";
@@ -181,7 +181,7 @@ async function loadConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> 
 }
 
 function injectedStageConfig(token: string, deps: CliDeps, secrets: Set<string>): Config {
-  const baseRaw = nonEmpty(deps.env.FOLIO_BASE_URL);
+  const baseRaw = stageInjectedBaseUrl(deps.env);
   if (!baseRaw) {
     throw new Error("阶段运行已有 FOLIO_TOKEN，但缺少 FOLIO_BASE_URL。不会改用个人配置或 DESK_URL。");
   }
@@ -192,7 +192,7 @@ function injectedStageConfig(token: string, deps: CliDeps, secrets: Set<string>)
 }
 
 async function stageFallbackConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> {
-  const configPath = nonEmpty(deps.env.FOLIO_CONFIG_PATH) ?? path.join(deps.homedir, ".config", "folio", "config.json");
+  const configPath = trimmedEnv(deps.env, ["FOLIO_CONFIG_PATH"]) ?? path.join(deps.homedir, ".config", "folio", "config.json");
   const file = await readConfigFile(configPath);
   remember(secrets, file?.token);
   if (!file) {
@@ -644,6 +644,8 @@ function redactJson(value: unknown, token: string): unknown {
   return value;
 }
 
+// 不引用 server/redact.ts：附件 CLI 必须能脱离服务端运行。
+// 这里只把本次已知令牌换成 ***；服务端脱敏用 [REDACTED]，并覆盖私钥、URL 凭证和密钥前缀。
 function redact(text: string, token: string): string {
   if (!token) return text;
   return text.split(token).join("***");
@@ -733,11 +735,6 @@ async function writeOut(stream: CliSink, chunk: string | Uint8Array): Promise<vo
 function headerValue(value: string, fallback: string): string {
   const cleaned = value.replace(/[\r\n"]/g, "_").trim();
   return cleaned || fallback;
-}
-
-function nonEmpty(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
 }
 
 function errorCode(error: unknown): string | undefined {

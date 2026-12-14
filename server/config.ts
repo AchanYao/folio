@@ -1,8 +1,8 @@
 import path from "node:path";
+import { DEFAULT_PORT, definedEnv, loopbackHttpOrigin } from "@shared/env-contract.js";
 import { allowedRequestHosts, resolveListenHost, resolvePaseoWebBaseUrl, type ListenHostResult } from "./url.js";
 
-/** Default `DESK_PORT`. Frozen contract: do not change this value. */
-export const DEFAULT_PORT = 47321;
+export { DEFAULT_PORT };
 
 /**
  * Frozen server environment contract (AGENTS.md).
@@ -10,7 +10,7 @@ export const DEFAULT_PORT = 47321;
  * A present alias, including an empty string, wins over later aliases and the
  * canonical name. Server variables currently have no legacy aliases.
  * CLI dual names (`FOLIO_BASE_URL` / `DESK_URL`, `FOLIO_TOKEN` / `DESK_TOKEN`)
- * are intentionally absent and stay in `cli/`.
+ * are intentionally absent and live in `shared/env-contract.ts`.
  */
 export const SERVER_ENV_CONTRACT = {
   DESK_BIND: { aliases: [] as readonly string[] },
@@ -84,10 +84,8 @@ export function readProcessEnv(): NodeJS.ProcessEnv {
 }
 
 function serverEnv(env: NodeJS.ProcessEnv, name: ServerEnvName): string | undefined {
-  for (const alias of SERVER_ENV_CONTRACT[name].aliases) {
-    if (env[alias] !== undefined) return env[alias];
-  }
-  return env[name];
+  const aliased = definedEnv(env, SERVER_ENV_CONTRACT[name].aliases);
+  return aliased !== undefined ? aliased : env[name];
 }
 
 /** Listen, port, and dev flags. Does not reject `DESK_PORT=0` callers of `openDesk`, and does not throw on storage or web URL. */
@@ -120,7 +118,7 @@ export function loadOpenConfig(env: NodeJS.ProcessEnv): ServerOpenConfig {
   const dataDir = path.resolve(rawDataDir ?? (demo ? path.join("data", "demo") : path.join("data", "desk")));
   const portText = serverEnv(env, "DESK_PORT") ?? String(DEFAULT_PORT);
   const configuredBase = serverEnv(env, "FOLIO_AGENT_BASE_URL")?.trim();
-  const agentBaseUrl = (configuredBase && configuredBase.length > 0 ? configuredBase : `http://127.0.0.1:${portText}`).replace(/\/$/, "");
+  const agentBaseUrl = (configuredBase && configuredBase.length > 0 ? configuredBase : loopbackHttpOrigin(portText)).replace(/\/$/, "");
   return {
     demo,
     rawDataDir,

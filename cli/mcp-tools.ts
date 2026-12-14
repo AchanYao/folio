@@ -1,3 +1,4 @@
+import { legacyCliBaseUrl, legacyCliToken, type EnvSource } from "../shared/env-contract.js";
 
 export type ToolEnv = { base: string; token: string; fetchImpl?: typeof fetch };
 
@@ -32,10 +33,10 @@ export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string;
   return legacy;
 }
 
-export function toolEnvFromProcess(source: NodeJS.ProcessEnv = process.env): ToolEnv {
+export function toolEnvFromProcess(source: EnvSource = process.env): ToolEnv {
   return {
-    base: (source.FOLIO_BASE_URL || source.DESK_URL || "http://127.0.0.1:47321").replace(/\/$/, ""),
-    token: source.FOLIO_TOKEN || source.DESK_TOKEN || "",
+    base: legacyCliBaseUrl(source),
+    token: legacyCliToken(source),
   };
 }
 

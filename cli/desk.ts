@@ -1,5 +1,7 @@
-const base = (process.env.FOLIO_BASE_URL || process.env.DESK_URL || "http://127.0.0.1:47321").replace(/\/$/, "");
-const token = process.env.FOLIO_TOKEN || process.env.DESK_TOKEN;
+import { legacyCliBaseUrl, legacyCliToken } from "../shared/env-contract.js";
+
+const base = legacyCliBaseUrl(process.env);
+const token = legacyCliToken(process.env);
 
 if (!token) {
   console.error("请设置 FOLIO_TOKEN 或 DESK_TOKEN。令牌由人在 Folio 里签发，只显示一次，不要写进仓库。");

@@ -10,6 +10,7 @@ import { readSitePassphraseStatus } from "../server/site-passphrase.js";
 import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
 import { resolveListenHost } from "../server/url.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
+import { DEFAULT_BASE_URL, DEFAULT_PORT } from "../shared/env-contract.js";
 import { runAttachmentCommand } from "./folioctl.js";
 import { runPassphraseCommand } from "./site-passphrase.js";
 
@@ -23,7 +24,7 @@ const help = `用法：
   folio passphrase set [--data-dir <目录>] [--stdin]
   folio passphrase clear [--data-dir <目录>]
   folio passphrase status [--data-dir <目录>]
-默认后台运行日常站点：http://127.0.0.1:47321
+默认后台运行日常站点：${DEFAULT_BASE_URL}
 默认数据目录：~/.folio/data（可用 FOLIO_HOME 或 DESK_DATA_DIR 覆盖）
 
 附件传输（使用独立的服务地址和令牌，不依赖本机站点）：
@@ -61,7 +62,7 @@ async function main(): Promise<number> {
     if (process.env.DESK_DEMO === "1") throw new Error("folio start 只启动日常站点。请在源码仓运行 npm run demo 启动示例模式。");
     const listen = resolveListenHost({ ...process.env, DESK_BIND: values.host ?? process.env.DESK_BIND });
     if (!listen.ok) throw new Error(listen.message);
-    const portText = values.port ?? process.env.DESK_PORT ?? "47321";
+    const portText = values.port ?? process.env.DESK_PORT ?? String(DEFAULT_PORT);
     const port = Number(portText);
     if (!/^\d+$/.test(portText) || port < 1 || port > 65535) throw new Error("端口必须是 1 到 65535 之间的整数。");
     if (hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
