@@ -1,0 +1,98 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { App } from "../client/src/app.js";
+import { api } from "../client/src/lib/api.js";
+import { INBOX_AFTER_ACTION_KEY } from "../client/src/lib/inbox-preference.js";
+import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
+
+let root: Root | undefined;
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+  api.csrf = null;
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function mount(language: "zh-CN" | "en") {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  window.history.replaceState(null, "", "/settings");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "User", authRequired: true });
+    if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/projects") return Response.json({ projects: [] });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    if (url === "/api/connections") return Response.json({ connections: [] });
+    if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
+    return Response.json({});
+  }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(<App />));
+  const page = host.querySelector(".settings-page");
+  if (!(page instanceof HTMLElement)) throw new Error("missing settings page");
+  return page;
+}
+
+it.each([
+  ["zh-CN", {
+    lead: "显示名、收件箱，以及全站调度规则和各项目并发上限。",
+    profile: "这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。",
+    inbox: "处理完一条待办后，停在当前任务或自动打开下一条。",
+    unlimited: "0 表示不限制",
+    empty: "还没有项目。",
+    stay: "停在当前任务",
+    next: "自动打开下一条",
+  }],
+  ["en", {
+    lead: "Display name, inbox, the site scheduling rule, and each project's concurrency limit.",
+    profile: "Your display name on this Folio. Later human actions use it. Existing records stay unchanged.",
+    inbox: "After you finish an item, stay on it or open the next one.",
+    unlimited: "0 means unlimited",
+    empty: "No projects yet.",
+    stay: "Stay on this task",
+    next: "Open the next item",
+  }],
+] as const)("summarizes the whole settings page in %s and keeps each note in its group", async (language, copy) => {
+  const page = await mount(language);
+  const lead = page.querySelector(".page-head p");
+  const sections = [...page.querySelectorAll("section")];
+  expect(sections).toHaveLength(3);
+  expect(lead?.textContent).toBe(copy.lead);
+  expect(sections[0]?.textContent).toContain(copy.profile);
+  expect(sections[1]?.textContent).toContain(copy.inbox);
+  expect(lead?.textContent).not.toBe(copy.profile);
+  expect(page.querySelector("#settings-scheduling")?.textContent).toContain(copy.unlimited);
+  expect(page.querySelector("#settings-scheduling")?.textContent).toContain(copy.empty);
+  expect(page.querySelector(".language-select")).toBeNull();
+  for (const label of [copy.stay, copy.next]) {
+    const row = [...page.querySelectorAll("label")].find((node) => node.textContent?.includes(label));
+    const radio = row?.querySelector("input[type='radio'][name='inboxAfterAction']");
+    expect(radio, label).toBeInstanceOf(HTMLInputElement);
+  }
+});
+
+it("selects an inbox option from its row and applies it immediately", async () => {
+  const page = await mount("zh-CN");
+  const next = [...page.querySelectorAll("label")].find((node) => node.textContent?.includes("自动打开下一条"));
+  const hint = [...(next?.querySelectorAll("span") ?? [])].find((node) => node.textContent?.includes("服务端确认成功后"));
+  expect(hint).toBeDefined();
+  await act(async () => hint!.click());
+  expect(next?.querySelector<HTMLInputElement>("input[name='inboxAfterAction']")?.checked).toBe(true);
+  expect(localStorage.getItem(INBOX_AFTER_ACTION_KEY)).toBe("auto_next");
+
+  const stay = [...page.querySelectorAll("label")].find((node) => node.textContent?.includes("停在当前任务"));
+  const title = [...(stay?.querySelectorAll("strong") ?? [])].find((node) => node.textContent === "停在当前任务");
+  await act(async () => title!.click());
+  expect(stay?.querySelector<HTMLInputElement>("input[name='inboxAfterAction']")?.checked).toBe(true);
+  expect(localStorage.getItem(INBOX_AFTER_ACTION_KEY)).toBe("stay");
+});

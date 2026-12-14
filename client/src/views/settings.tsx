@@ -183,80 +183,101 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
         </div>
       </header>
       <section className="settings-section" aria-labelledby={profileId}>
-        <h3 id={profileId}>{t("profileSection")}</h3>
-        <form className="form-grid" onSubmit={(event) => { void save(event); }}>
-          <div className="field">
-            <label className="field-label" htmlFor={nameId}>{t("displayName")}</label>
-            <input
-              id={nameId}
-              name="displayName"
-              autoComplete="nickname"
-              value={name}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={describedBy}
-              onChange={(event) => {
-                setName(event.target.value);
-                if (error) setError(null);
-              }}
-            />
-            <span id={hintId} className="field-hint">{t("displayNameHint")}</span>
-            {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
-          </div>
-          <div className="form-actions">
-            <Button type="submit" className="settings-save" disabled={op.pending} aria-busy={op.pending || undefined}>
-              {op.pending ? t("saving") : t("save")}
-            </Button>
+        <header className="settings-section-head">
+          <h3 id={profileId}>{t("profileSection")}</h3>
+          <p>{t("profileSectionLead")}</p>
+        </header>
+        <form className="settings-panel" onSubmit={(event) => { void save(event); }}>
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <label className="field-label" htmlFor={nameId}>{t("displayName")}</label>
+              <span id={hintId} className="field-hint">{t("displayNameHint")}</span>
+            </div>
+            <div className="settings-row-controls">
+              <div className="settings-control">
+                <input
+                  id={nameId}
+                  name="displayName"
+                  autoComplete="nickname"
+                  value={name}
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={describedBy}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (error) setError(null);
+                  }}
+                />
+                <Button type="submit" className="settings-save" disabled={op.pending} aria-busy={op.pending || undefined}>
+                  {op.pending ? t("saving") : t("save")}
+                </Button>
+              </div>
+              {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
+            </div>
           </div>
         </form>
       </section>
       <section className="settings-section" aria-labelledby={inboxId}>
-        <h3 id={inboxId}>{t("inboxSection")}</h3>
-        <fieldset className="stack">
-          <legend className="field-label">{t("inboxAfterAction")}</legend>
-          <label className="choice" htmlFor={stayId}>
+        <header className="settings-section-head">
+          <h3 id={inboxId}>{t("inboxSection")}</h3>
+          <p>{t("inboxSectionLead")}</p>
+        </header>
+        <fieldset className="settings-panel">
+          <legend className="visually-hidden">{t("inboxAfterAction")}</legend>
+          <label className="settings-choice">
             <input id={stayId} type="radio" name="inboxAfterAction" value="stay" checked={afterAction === "stay"} onChange={() => chooseAfterAction("stay")} />
             <span><strong>{t("inboxStay")}</strong><span className="field-hint">{t("inboxStayHint")}</span></span>
           </label>
-          <label className="choice" htmlFor={nextId}>
+          <label className="settings-choice">
             <input id={nextId} type="radio" name="inboxAfterAction" value="auto_next" checked={afterAction === "auto_next"} onChange={() => chooseAfterAction("auto_next")} />
             <span><strong>{t("inboxAutoNext")}</strong><span className="field-hint">{t("inboxAutoNextHint")}</span></span>
           </label>
         </fieldset>
       </section>
       <section className="settings-section" id="settings-scheduling" aria-labelledby={schedulingId}>
-        <h3 id={schedulingId}>{t("schedulingSection")}</h3>
-        <p className="field-hint">{t("schedulingSectionLead")}</p>
-        <form className="form-grid" onSubmit={(event) => { void saveRule(event); }}>
-          <div className="field">
-            <label className="field-label" htmlFor={ruleId}>{t("schedulingRule")}</label>
-            <select
-              id={ruleId}
-              name="schedulingPolicy"
-              value={rule}
-              disabled={!config || ruleOp.pending}
-              aria-describedby={ruleDescribedBy}
-              onChange={(event) => {
-                setRule(event.target.value === "earlier_first" ? "earlier_first" : "continue_current");
-                if (ruleError) setRuleError(null);
-              }}
-            >
-              <option value="continue_current">{t("schedulingContinueCurrent")}</option>
-              <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
-            </select>
-            <span id={ruleHintId} className="field-hint">{t("schedulingRuleHint")}</span>
-            {ruleError ? <span id={ruleErrorId} className="field-error" role="alert">{ruleError}</span> : null}
+        <header className="settings-section-head">
+          <h3 id={schedulingId}>{t("schedulingSection")}</h3>
+          <p>{t("schedulingSectionLead")}</p>
+        </header>
+        <div className="settings-panel">
+          <form onSubmit={(event) => { void saveRule(event); }}>
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <label className="field-label" htmlFor={ruleId}>{t("schedulingRule")}</label>
+                <span id={ruleHintId} className="field-hint">{t("schedulingRuleHint")}</span>
+              </div>
+              <div className="settings-row-controls">
+                <div className="settings-control">
+                  <select
+                    id={ruleId}
+                    name="schedulingPolicy"
+                    value={rule}
+                    disabled={!config || ruleOp.pending}
+                    aria-describedby={ruleDescribedBy}
+                    onChange={(event) => {
+                      setRule(event.target.value === "earlier_first" ? "earlier_first" : "continue_current");
+                      if (ruleError) setRuleError(null);
+                    }}
+                  >
+                    <option value="continue_current">{t("schedulingContinueCurrent")}</option>
+                    <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
+                  </select>
+                  <Button type="submit" className="settings-save" disabled={!config || ruleOp.pending} aria-busy={ruleOp.pending || undefined}>
+                    {ruleOp.pending ? t("saving") : t("save")}
+                  </Button>
+                </div>
+                {ruleError ? <span id={ruleErrorId} className="field-error" role="alert">{ruleError}</span> : null}
+              </div>
+            </div>
+          </form>
+          <div className="settings-limits">
+            <div className="settings-limits-head">
+              <p className="field-label">{t("concurrencyLimit")}</p>
+              <p className="field-hint">{t("concurrencyLimitHint")}</p>
+            </div>
+            {projects.length === 0 ? <p className="settings-empty">{t("schedulingEmptyProjects")}</p> : projects.map((project) => (
+              <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
+            ))}
           </div>
-          <div className="form-actions">
-            <Button type="submit" className="settings-save" disabled={!config || ruleOp.pending} aria-busy={ruleOp.pending || undefined}>
-              {ruleOp.pending ? t("saving") : t("save")}
-            </Button>
-          </div>
-        </form>
-        <div className="settings-limits">
-          <p className="field-label">{t("concurrencyLimit")}</p>
-          {projects.length === 0 ? <p className="field-hint">{t("schedulingEmptyProjects")}</p> : projects.map((project) => (
-            <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
-          ))}
         </div>
       </section>
     </div>
@@ -313,25 +334,29 @@ function ProjectLimitEditor({ project, onSaved, onExpired }: {
   return (
     <div className="settings-limit-row">
       <label className="settings-limit-name" htmlFor={inputId}>{project.name}</label>
-      <input
-        id={inputId}
-        name={`maxConcurrency-${project.id}`}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={100}
-        value={value}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
-        onChange={(event) => {
-          setValue(event.target.value);
-          if (error) setError(null);
-        }}
-      />
-      <Button type="button" variant="outline" disabled={op.pending} aria-busy={op.pending || undefined} onClick={() => { void save(); }}>
-        {op.pending ? t("saving") : t("save")}
-      </Button>
-      {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
+      <div className="settings-row-controls">
+        <div className="settings-control">
+          <input
+            id={inputId}
+            name={`maxConcurrency-${project.id}`}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={100}
+            value={value}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(event) => {
+              setValue(event.target.value);
+              if (error) setError(null);
+            }}
+          />
+          <Button type="button" className="settings-save" disabled={op.pending} aria-busy={op.pending || undefined} onClick={() => { void save(); }}>
+            {op.pending ? t("saving") : t("save")}
+          </Button>
+        </div>
+        {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
+      </div>
     </div>
   );
 }
