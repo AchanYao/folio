@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
+import { buildTaskRow } from "./domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readJsonObject } from "./http-body.js";
 import { optionalText, text } from "./http/validate.js";
@@ -81,7 +82,7 @@ export function mountScheduleApi<E extends { Variables: object }>(
     const actor = human(c);
     requireConnection(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
-    const result = await confirmScheduleRunTask(opts, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId"), body, actor.name);
+    const result = await confirmScheduleRunTask({ ...opts, buildTaskRow }, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId"), body, actor.name);
     return c.json({ created: result.created, deduplicated: result.deduplicated, task: result.task }, result.created ? 201 : 200);
   });
 

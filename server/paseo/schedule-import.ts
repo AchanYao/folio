@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ScheduleRunImportTask } from "../db.js";
+import type { DeskStore, ScheduleRunImportTask, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { presentTask } from "../present.js";
 import type { PaseoBridge } from "./bridge.js";
@@ -15,6 +15,18 @@ import {
 } from "./schedule-task-draft.js";
 
 type ImportOptions = { store: DeskStore; bridge: PaseoBridge };
+
+export type ScheduleTaskRowInput = {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  owner_name: string;
+  reviewer_name: string;
+  created_at: string;
+  updated_at: string;
+  external_ref: string;
+};
 
 const TRUNCATION_NOTE = /\[已截断\] 原脱敏输出 (\d+) 个字符，保留 (\d+) 个字符。$/;
 const previewKey = randomBytes(32);
@@ -48,7 +60,7 @@ export async function previewScheduleRunTask(
 }
 
 export async function confirmScheduleRunTask(
-  opts: ImportOptions,
+  opts: ImportOptions & { buildTaskRow: (input: ScheduleTaskRowInput) => TaskRow },
   connectionId: string,
   scheduleId: string,
   runId: string,
@@ -76,29 +88,17 @@ export async function confirmScheduleRunTask(
       const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
       if (again) return { created: false, taskId: again.task_id };
       if (!opts.store.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
-      opts.store.insertTask({
+      opts.store.insertTask(opts.buildTaskRow({
         id: taskId,
         project_id: projectId,
         title,
         description: loaded.draft.description,
-        status: "backlog",
-        owner_type: "human",
         owner_name: actorName,
-        owner_agent_key: null,
         reviewer_name: actorName,
-        next_action: "",
-        acceptance_criteria: "",
         created_at: now,
         updated_at: now,
-        template_id: null,
-        current_stage_id: null,
-        workflow_state: "idle",
         external_ref: scheduleImportExternalRef(connectionId, scheduleId, runId),
-        external_url: "",
-        external_source_id: null,
-        external_namespace: null,
-        priority: "none",
-      });
+      }));
       opts.store.insertActivity({
         id: newId("act"),
         task_id: taskId,

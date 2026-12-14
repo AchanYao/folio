@@ -8,6 +8,7 @@ import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { presentExternalEvent, presentTask } from "../present.js";
 import { taskTemplatePreference } from "./templates/preference.js";
+import { buildTaskRow } from "./tasks/factory.js";
 import type { WorkflowEngine } from "./workflow.js";
 
 type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
@@ -70,44 +71,20 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
   const taskId = newId("tsk");
   const owner = humanName(store);
   const href = httpUrl(input.externalUrl);
-  const row: TaskRow = {
+  const row = buildTaskRow({
     id: taskId,
     project_id: projectId,
     title: input.title.slice(0, 160),
     description: input.body.slice(0, 20000),
-    status: "backlog",
-    owner_type: "human",
     owner_name: owner,
-    owner_agent_key: null,
     reviewer_name: owner,
-    next_action: "",
-    acceptance_criteria: "",
-    acceptance_checklist_revision: 0,
-    template_id: null,
-    archive_agent_on_stage_deliver: 0,
-    archive_workspace_on_workflow_complete: 0,
-    reuse_stage_agent: 0,
-    current_stage_id: null,
-    workflow_state: "idle",
-    completed_at: null,
-    closed_at: null,
-    closed_by: null,
-    close_reason: null,
     external_ref: externalRef,
     external_url: href ?? "",
     external_source_id: input.sourceId,
     external_namespace: namespace,
-    current_run_id: null,
-    auto_reject_count: 0,
-    max_rejects: 3,
-    reject_limit_prompt: "",
-    auto_reject_source_stage_id: null,
-    worktree_enabled: null,
-    worktree_base: null,
-    priority: "none",
     created_at: now,
     updated_at: now,
-  };
+  });
   let claim: Claim;
   try {
     claim = await writeClaim(store, input, {

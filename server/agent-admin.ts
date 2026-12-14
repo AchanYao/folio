@@ -4,6 +4,7 @@ import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
 import { optionalTaskTemplateId, taskTemplatePreference, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
+import { buildTaskRow } from "./domain/tasks/factory.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { HttpError } from "./errors.js";
 import { parseStatus, requiredRunId, text } from "./http/validate.js";
@@ -149,46 +150,22 @@ export function seedTemplates(store: DeskStore) {
 
 function createTask(store: DeskStore, actor: DeskAgentActor, body: Record<string, unknown>) {
   const project = resolveTaskProject(store, body.projectId);
-  const status = body.status ? parseStatus(body.status) : "backlog";
+  const status = body.status ? parseStatus(body.status) : undefined;
   const now = new Date().toISOString();
-  const row: TaskRow = {
+  const row = buildTaskRow({
     id: newId("tsk"),
     project_id: project.id,
     title: text(body.title, "标题", 1, 160),
     description: text(body.description ?? "", "说明", 0, 20000),
     status,
-    owner_type: "human",
     owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
-    owner_agent_key: null,
     reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-    priority: priorityForCreate(body.priority),
-    acceptance_checklist_revision: 0,
-    template_id: null,
-    archive_agent_on_stage_deliver: 0,
-    archive_workspace_on_workflow_complete: 0,
-    reuse_stage_agent: 0,
-    current_stage_id: null,
-    workflow_state: "idle",
-    completed_at: null,
-    closed_at: null,
-    closed_by: null,
-    close_reason: null,
-    external_ref: null,
-    external_url: "",
-    external_source_id: null,
-    external_namespace: null,
-    current_run_id: null,
-    auto_reject_count: 0,
-    max_rejects: 3,
-    reject_limit_prompt: "",
-    auto_reject_source_stage_id: null,
-    worktree_enabled: null,
-    worktree_base: null,
+    priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
     created_at: now,
     updated_at: now,
-  };
+  });
   store.transaction(() => store.insertTask({ ...row, template_id: taskTemplatePreference(store, body.templateId), ...taskWorktreeColumns(body) }));
   record(store, row.id, actor, "created", "建立了任务。");
   store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });

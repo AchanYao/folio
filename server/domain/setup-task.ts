@@ -9,6 +9,7 @@ import type { CatalogProject } from "../paseo/official.js";
 import { isTempWorktreePath } from "../paseo/official.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { WorkflowActor } from "./workflow.js";
+import { buildTaskRow } from "./tasks/factory.js";
 
 type SetupTaskOutcome = {
   task: TaskRow;
@@ -45,28 +46,20 @@ export async function createOrReuseSetupTask(
     const now = new Date().toISOString();
     const id = newId("tsk");
     const copy = taskCopy(language);
-    store.insertTask({
+    store.insertTask(buildTaskRow({
       id,
       project_id: project.id,
       title: copy.title,
       description: copy.description,
-      status: "backlog",
-      owner_type: "human",
       owner_name: actor.name,
-      owner_agent_key: null,
       reviewer_name: actor.name,
       next_action: copy.nextAction,
       acceptance_criteria: copy.acceptance,
-      template_id: null,
-      archive_agent_on_stage_deliver: 0,
-      archive_workspace_on_workflow_complete: 0,
       reuse_stage_agent: 1,
-      workflow_state: "idle",
-      max_rejects: 3,
       worktree_enabled: 0,
       created_at: now,
       updated_at: now,
-    });
+    }));
     store.insertCustomTaskStages(id, stagesFor(language, resolved), now);
     const task = store.getTask(id);
     if (!task) throw new HttpError(500, "internal", "初始化任务没有写上。");

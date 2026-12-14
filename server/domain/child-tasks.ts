@@ -2,6 +2,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore, TaskRow, TaskStageRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
+import { buildTaskRow } from "./tasks/factory.js";
 
 const MAX_CHILDREN = 20;
 
@@ -47,22 +48,19 @@ export function insertSpawnedChildren(
     }
     store.requireTaskTemplate(templateId);
     const id = newId("tsk");
-    store.insertTask({
+    store.insertTask(buildTaskRow({
       id,
       project_id: parent.project_id,
       title: spec.title,
       description: redactSensitiveText(spec.description, secrets),
-      status: "backlog",
       owner_type: parent.owner_type,
       owner_name: parent.owner_name,
       owner_agent_key: parent.owner_agent_key,
       reviewer_name: parent.reviewer_name,
-      next_action: "",
-      acceptance_criteria: "",
       template_id: templateId,
       created_at: at,
       updated_at: at,
-    });
+    }));
     store.bindTaskTemplate(id, templateId, at);
     store.insertTaskLink({
       id: newId("lnk"),

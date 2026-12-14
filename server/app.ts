@@ -38,6 +38,7 @@ import { resolveListedCurrentAgents } from "./paseo/current-agent.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { taskTemplatePreference, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
+import { buildTaskRow } from "./domain/tasks/factory.js";
 import { mountWorkflowApi, presentHumanTaskLink } from "./workflow-api.js";
 import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
@@ -309,46 +310,22 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
     const project = resolveTaskProject(opts.store, body.projectId);
-    const status = body.status ? parseStatus(body.status, "patch") : "backlog";
+    const status = body.status ? parseStatus(body.status, "patch") : undefined;
     const now = new Date().toISOString();
-    const row: TaskRow = {
+    const row = buildTaskRow({
       id: newId("tsk"),
       project_id: project.id,
       title: text(body.title, "标题", 1, 160),
       description: text(body.description ?? "", "说明", 0, 20000),
       status,
-      owner_type: "human",
       owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
-      owner_agent_key: null,
       reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
       next_action: text(body.nextAction ?? "", "下一步", 0, 500),
       acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-      priority: priorityForCreate(body.priority),
-      acceptance_checklist_revision: 0,
-      template_id: null,
-      archive_agent_on_stage_deliver: 0,
-      archive_workspace_on_workflow_complete: 0,
-      reuse_stage_agent: 0,
-      current_stage_id: null,
-      workflow_state: "idle",
-      completed_at: null,
-      closed_at: null,
-      closed_by: null,
-      close_reason: null,
-      external_ref: null,
-      external_url: "",
-      external_source_id: null,
-      external_namespace: null,
-      current_run_id: null,
-      auto_reject_count: 0,
-      max_rejects: 3,
-      reject_limit_prompt: "",
-      auto_reject_source_stage_id: null,
-      worktree_enabled: null,
-      worktree_base: null,
+      priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
       created_at: now,
       updated_at: now,
-    };
+    });
     opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId), ...taskWorktreeColumns(body) }));
     record(opts.store, row.id, actor, "created", "建立了任务。");
     opts.store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });

@@ -2,6 +2,7 @@ import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
+import { buildTaskRow } from "./domain/tasks/factory.js";
 
 /** Example rows exist only for an explicit demo database. Never call this on the live store. */
 export function seedDemoIfEmpty(store: DeskStore): void {
@@ -31,21 +32,19 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: earlier,
   });
   const review = newId("tsk");
-  store.insertTask({
+  store.insertTask(buildTaskRow({
     id: review,
     project_id: desk,
     title: "核对空状态是否会假装有代理在线",
     description: "断开 Paseo 时，代理目录应该是干净的空状态，不能填示例会话。",
     status: "awaiting_review",
-    owner_type: "human",
     owner_name: "记录员",
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "打开代理页，确认没有伪造的实时活动。",
     acceptance_criteria: "未连接时目录为空，并写明这不是实时心跳。人验收后才算完成。",
     created_at: earlier,
     updated_at: now,
-  });
+  }));
   store.insertArtifact({
     id: newId("art"),
     task_id: review,
@@ -64,21 +63,19 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_at: now,
   });
   const blocked = newId("tsk");
-  store.insertTask({
+  store.insertTask(buildTaskRow({
     id: blocked,
     project_id: desk,
     title: "权限请求留在 Paseo 里处理",
     description: "代理碰到工具权限时，Folio 只标出需要人处理，不代为同意。",
     status: "blocked",
-    owner_type: "human",
     owner_name: HUMAN_ACTOR_NAME,
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "到 Paseo 里批准或拒绝。",
     acceptance_criteria: "没有任何自动同意。",
     created_at: earlier,
     updated_at: now,
-  });
+  }));
   store.insertActivity({
     id: newId("act"),
     task_id: blocked,
@@ -88,53 +85,44 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     body: "示例：真实连接后，Paseo 返回 permission 时任务会标成受阻。Folio 不会代为同意。",
     created_at: now,
   });
-  store.insertTask({
+  store.insertTask(buildTaskRow({
     id: newId("tsk"),
     project_id: desk,
     title: "给受信任的客户端签发管理令牌",
     description: "命名客户端令牌可管理全局并代过纯人工阶段，操作以令牌名署名。",
-    status: "backlog",
-    owner_type: "human",
     owner_name: "记录员",
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "在宿主机的令牌页查看权限说明，只向完全信任的客户端签发。",
     acceptance_criteria: "令牌明文只显示一次；无流程任务仍只能由人验收。",
     created_at: earlier,
     updated_at: earlier,
-  });
+  }));
   const weekly = newId("tsk");
-  store.insertTask({
+  store.insertTask(buildTaskRow({
     id: weekly,
     project_id: samples,
     title: "整理一条 X 时间线周报的格式",
     description: "示例任务。Folio 不连接 X，也不发帖。",
-    status: "backlog",
-    owner_type: "human",
     owner_name: HUMAN_ACTOR_NAME,
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "先写验收标准，再决定要不要派给某个本机代理。",
     acceptance_criteria: "只约定格式，不包含发布动作。",
     created_at: earlier,
     updated_at: earlier,
-  });
-  store.insertTask({
+  }));
+  store.insertTask(buildTaskRow({
     id: newId("tsk"),
     project_id: samples,
     title: "抖音选题表只作为示例",
     description: "用来确认示例项目和真实项目可以同时出现在看板上。",
     status: "done",
-    owner_type: "human",
     owner_name: HUMAN_ACTOR_NAME,
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
-    next_action: "",
     acceptance_criteria: "界面上能看出这是示例，而不是写死的业务。",
     created_at: earlier,
     updated_at: earlier,
     completed_at: earlier,
-  });
+  }));
   const standard = seedStandardWorkflowTemplate(store);
   const sourceId = newId("src");
   store.insertEventSource({
@@ -155,15 +143,13 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: now,
   });
   const flow = newId("tsk");
-  store.insertTaskWithTemplate({
+  store.insertTaskWithTemplate(buildTaskRow({
     id: flow,
     project_id: desk,
     title: "把标准研发流程挂到任务详情上",
     description: "示例流程停在最后的人工验收，前面几次运行只为看进度条和模型切换记录。",
     status: "awaiting_review",
-    owner_type: "human",
     owner_name: HUMAN_ACTOR_NAME,
-    owner_agent_key: null,
     reviewer_name: HUMAN_ACTOR_NAME,
     next_action: "看进度条，通过或打回最后一段。",
     acceptance_criteria: "人点过人工验收之后才算完成。",
@@ -173,7 +159,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     external_url: "https://github.com/example/folio/pull/128",
     external_source_id: sourceId,
     external_namespace: `src:${sourceId}`,
-  }, standard.id);
+  }), standard.id);
   const stages = store.listTaskStages(flow);
   for (const stage of stages) {
     store.updateTaskStage(stage.id, { status: stage.position < 4 ? "delivered" : "active", updated_at: now });
