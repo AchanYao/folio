@@ -207,7 +207,7 @@ export function Overview({
         </button>
         <button type="button" className="metric" onClick={onOpenAgents}>
           <span className="metric-value">{liveHosts}</span>
-          <span className="metric-label">{connections.length > 0 ? t("hostsOnline", connections.length) : t("hostsOnline97")}</span>
+          <span className="metric-label">{connections.length > 0 ? t("hostsOnline", connections.length) : t("hostsOnlineLabel")}</span>
         </button>
       </div>
       <section className="panel" id="overview-projects">
@@ -367,7 +367,7 @@ function InboxRow({ item, now, onOpenTask, handled = false, departed = false, se
           {hidden > 0 ? <> <span className="tiny">{t("inboxBlockMore", hidden)}</span></> : null}
         </span>
       ) : null}
-      <span className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</span>
+      <span className="inbox-next">{t("inboxNextStep", t(inboxNext[item.reason]))}</span>
     </button>
   );
 }

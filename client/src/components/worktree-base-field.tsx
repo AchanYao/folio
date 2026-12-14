@@ -69,6 +69,6 @@ export function WorktreeBaseField({
 
 function branchLabel(ref: string, t: Translator): string {
   const slash = ref.indexOf("/");
-  if (slash < 0) return t("local373", ref);
+  if (slash < 0) return t("localBranch", ref);
   return t("remote", ref.slice(slash + 1));
 }

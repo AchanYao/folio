@@ -55,7 +55,6 @@
   },
   "over800": {
     "client/src/app.tsx": 1558,
-    "client/src/lib/messages.ts": 1209,
     "client/src/views/detail.tsx": 1150,
     "client/src/views/schedules.tsx": 1051,
     "client/src/views/templates.tsx": 1539,

@@ -78,7 +78,7 @@ export function Pipeline({
         <nav className="console-index" aria-label={t("workflowStages")}>
           <p className="console-label">{t("workflowStages")}</p>
           {stages.map((stage) => (
-            <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}${stage.id === currentStageId ? t("currentStage322") : ""}`} onClick={() => setOpenId(stage.id)}>
+            <button key={stage.id} type="button" aria-current={stage.id === currentStageId ? "step" : undefined} aria-pressed={stage.id === open.id} aria-label={`${stage.position + 1}. ${stage.name} · ${(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}${stage.id === currentStageId ? t("currentStageSuffix") : ""}`} onClick={() => setOpenId(stage.id)}>
               <span className="stage-index" aria-hidden="true">{stage.status === "delivered" ? "✓" : number(stage.position + 1)}</span>
               <span><strong>{stage.name}</strong><small>{(stage.id === currentStageId && currentLabel ? currentLabel : stageStatusLabel(stage.status, language))}</small></span>
             </button>

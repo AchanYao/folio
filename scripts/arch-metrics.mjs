@@ -390,7 +390,11 @@ function metrics(root) {
   const { edges, unresolved } = importEdges(texts, sourceFiles);
   const layers = classifyEdges(texts, edges);
   const serverShared = sourceFiles.filter((file) => file.startsWith("server/") || file.startsWith("shared/"));
-  const clientOutsideMessages = sourceFiles.filter((file) => file.startsWith("client/") && file !== "client/src/lib/messages.ts");
+  // Feature catalogs are interface copy, same as the aggregator. Leaving them in
+  // this total would hide the non-catalog Han lines S51 measures.
+  const clientMessageCatalog = (file) => file === "client/src/lib/messages.ts"
+    || /^client\/src\/features\/[^/]+\/messages\.ts$/.test(file);
+  const clientOutsideMessages = sourceFiles.filter((file) => file.startsWith("client/") && !clientMessageCatalog(file));
   const focus = ["client/src/views/schedules.tsx", "client/src/views/templates.tsx", "client/src/views/events.tsx"];
   const clientCjk = hanLineFiles(texts, clientOutsideMessages);
   return {

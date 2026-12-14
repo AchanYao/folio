@@ -546,7 +546,7 @@ export function TaskDetail({
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const stop = data.stageStopReason;
   const permissionPending = stop?.kind === "permission";
-  const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: visiblePrimary ?? (visibleAcceptance ? "accept254" : null),
+  const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: visiblePrimary ?? (visibleAcceptance ? "acceptTask" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected, slotWait: data.slotWait,
     permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(visibleApproval), mcpDisabled } : null });
   const rawOwnedByStop = stop?.kind === "execution_error" && action.rawRunId != null && action.rawRunId === run?.id;
@@ -843,7 +843,7 @@ function InboxContext({ inbox }: { inbox: InboxDetailBridge }) {
     <div className="inbox-context" role="status">
       <p className="console-label">{t("inboxWhyWaiting")}</p>
       <p>{item.detailByLanguage?.[language] ?? item.detail}</p>
-      <p className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</p>
+      <p className="inbox-next">{t("inboxNextStep", t(inboxNext[item.reason]))}</p>
     </div>
   );
 }
@@ -1092,7 +1092,7 @@ function WorkflowBar({
       ) : null}
       {!paseoUnreachable && (acceptance || rejectPlain) ? (
         <div className="detail-actions">
-          {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>{t("accept254")}</Button> : null}
+          {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>{t("acceptTask")}</Button> : null}
           {rejectPlain ? <Button type="button" variant="outline" onClick={() => {
             const note = window.prompt(t("explainWhatIsStillMissing"));
             if (note) void onAct(`/api/tasks/${task.id}/reject`, { note });

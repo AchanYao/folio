@@ -147,7 +147,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   }
   switch (state) {
     case "idle": return action("notStarted", "startTheFirstStageWhen");
-    case "waiting_dependencies": return action("waitingOnDependencies193", finalAgent ? "finalAgentWaitingOnDependencies" : "theWorkflowResumesWhenThe");
+    case "waiting_dependencies": return action("waitingOnDependencies", finalAgent ? "finalAgentWaitingOnDependencies" : "theWorkflowResumesWhenThe");
     case "waiting_slot": {
       const next = finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined;
       if (!slotWait) return action("queued", finalAgent ? "finalAgentQueued" : "itResumesWhenASlot", next);

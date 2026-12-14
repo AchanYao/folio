@@ -944,7 +944,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
                 <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
                   <p className="visually-hidden" aria-live="polite">{searchReady ? t("matches", searchHits.length) : t("searching")}</p>
                   {searchPhase === "error" && searchQuery === debouncedQuery.trim() ? <p className="search-status">{searchError ? display(searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
-                  {!searchReady && !(searchPhase === "error" && searchQuery === debouncedQuery.trim()) ? <p className="search-status">{t("searching20")}</p> : null}
+                  {!searchReady && !(searchPhase === "error" && searchQuery === debouncedQuery.trim()) ? <p className="search-status">{t("searchingStatus")}</p> : null}
                   {searchReady && searchHits.length === 0 ? (
                     <div className="search-status">
                       <p>{t("noMatchingTasks")}</p>

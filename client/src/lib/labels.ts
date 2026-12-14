@@ -4,7 +4,7 @@ import { display, message, translate, type DisplayText, type Language, type Mess
 
 const workflow: Record<WorkflowState, MessageKey> = {
   idle: "notStarted",
-  waiting_dependencies: "waitingOnDependencies193",
+  waiting_dependencies: "waitingOnDependencies",
   waiting_slot: "waitingForASlot",
   waiting_timer: "timedWait",
   running: "running",
