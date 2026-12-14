@@ -1,4 +1,4 @@
-import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
+import { display, message, translate, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -14,7 +14,24 @@ import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText, taskPriorityLabel } from "@/lib/labels";
-import { isSharePath, pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { inboxSelectionFromSearch, inboxSelectionPath, isSharePath, pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { createDetailCache } from "@/lib/detail-cache";
+import { readInboxAfterAction } from "@/lib/inbox-preference";
+import { inboxActionVerb } from "@/lib/inbox-copy";
+import {
+  AUTO_NEXT_ACTION_GUARD_MS,
+  applyLiveInbox,
+  completeInboxItem,
+  freezeInbox,
+  mergeInboxPending,
+  reopenInboxTask,
+  resortInbox,
+  selectInboxTask,
+  sortInbox,
+  type InboxSession,
+  type InboxSort,
+} from "@/lib/inbox-session";
+import type { TaskDetailSnapshot } from "./views/detail";
 import { SharePage } from "@/views/share-page";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
@@ -228,6 +245,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [manageOpen, setManageOpen] = useState(false);
   const manageButton = useRef<HTMLButtonElement>(null);
   const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
+  const [locationSearch, setLocationSearch] = useState(() => window.location.search);
   const { view, taskId } = route;
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -257,7 +275,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
-  const needsTemplates = creating !== null || (view === "board" && Boolean(taskId))
+  const wideInbox = useMinWidth(1180);
+  const [inboxSession, setInboxSession] = useState<InboxSession | null>(null);
+  const [caughtUp, setCaughtUp] = useState(false);
+  const inboxAddress = view === "overview" ? inboxSelectionFromSearch(locationSearch) : { taskId: null, done: false };
+  const inboxDetailOpen = view === "overview" && (inboxSession !== null || caughtUp || inboxAddress.done || inboxAddress.taskId !== null);
+  const needsTemplates = creating !== null || (view === "board" && Boolean(taskId)) || inboxDetailOpen
     || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: inbox } = inboxResource;
@@ -277,6 +300,190 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const searchSeq = useRef(0);
   const composing = useRef(false);
   const signedIn = humanName.length > 0;
+  const detailCache = useRef(createDetailCache<TaskDetailSnapshot>(8));
+  const sessionRef = useRef<InboxSession | null>(null);
+  const lockedTask = useRef<string | null>(null);
+  const guardTimer = useRef<number | null>(null);
+  const leaveGuard = useRef<(action: () => void) => void>((action) => action());
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const listScrollRestore = useRef<number | null>(null);
+  const listScrollHandoff = useRef<number | null>(null);
+  const inboxLive = useRef(inbox);
+  inboxLive.current = inbox;
+  const [decisionsLocked, setDecisionsLocked] = useState(false);
+
+  function commitSession(next: InboxSession | null) {
+    sessionRef.current = next;
+    setInboxSession(next);
+  }
+  function clearDecisionGuard() {
+    lockedTask.current = null;
+    if (guardTimer.current !== null) window.clearTimeout(guardTimer.current);
+    guardTimer.current = null;
+    setDecisionsLocked(false);
+  }
+  function armDecisionGuard(id: string) {
+    if (guardTimer.current !== null) window.clearTimeout(guardTimer.current);
+    guardTimer.current = null;
+    lockedTask.current = id;
+    setDecisionsLocked(true);
+  }
+  function writeInboxUrl(selection: { taskId: string } | { done: true } | null, mode: "push" | "replace") {
+    const url = inboxSelectionPath(selection);
+    const state = selection ? { folio: "inbox" } : null;
+    if (mode === "push") window.history.pushState(state, "", url);
+    else window.history.replaceState(state, "", url);
+    setLocationSearch(window.location.search);
+    setRoute(parsePagePath(window.location.pathname));
+  }
+  function readDetailCache(id: string) {
+    return detailCache.current.get(id);
+  }
+  function writeDetailCache(id: string, payload: TaskDetailSnapshot) {
+    detailCache.current.set(id, payload);
+  }
+  function onFreshDetail(id: string) {
+    if (lockedTask.current !== id || guardTimer.current !== null) return;
+    guardTimer.current = window.setTimeout(() => {
+      if (lockedTask.current !== id) return;
+      lockedTask.current = null;
+      guardTimer.current = null;
+      setDecisionsLocked(false);
+    }, AUTO_NEXT_ACTION_GUARD_MS);
+  }
+  function onFreshFailed(id: string) {
+    if (lockedTask.current !== id) return;
+    clearDecisionGuard();
+  }
+  function captureInboxScroll() {
+    // Narrow screens scroll `.content` under the full-page detail. `.inbox-master` is not a scroller there, so its scrollTop is always 0.
+    if (!wideInbox) {
+      listScrollRestore.current = null;
+      return;
+    }
+    const master = document.querySelector(".inbox-master");
+    listScrollRestore.current = master instanceof HTMLElement ? master.scrollTop : 0;
+  }
+  function openInboxTask(id: string, ordered: InboxItemDto[]) {
+    if (!sessionRef.current) listScrollHandoff.current = contentRef.current?.scrollTop ?? 0;
+    leaveGuard.current(() => {
+      clearDecisionGuard();
+      setCaughtUp(false);
+      const current = sessionRef.current;
+      commitSession(current ? selectInboxTask(current, id) : freezeInbox(ordered, inboxLive.current, id));
+      writeInboxUrl({ taskId: id }, current ? "replace" : "push");
+    });
+  }
+  function stepInbox(delta: number) {
+    const current = sessionRef.current;
+    if (!current?.selectedId) return;
+    const index = current.rows.findIndex((row) => row.item.taskId === current.selectedId);
+    const row = current.rows[index + delta];
+    if (!row) return;
+    openInboxTask(row.item.taskId, []);
+  }
+  function closeInbox() {
+    captureInboxScroll();
+    leaveGuard.current(() => {
+      clearDecisionGuard();
+      setCaughtUp(false);
+      commitSession(null);
+      const state = window.history.state as { folio?: string } | null;
+      if (state?.folio === "inbox") window.history.back();
+      else writeInboxUrl(null, "replace");
+    });
+  }
+  function refreshInboxList() {
+    const current = sessionRef.current;
+    if (!current) return;
+    commitSession(mergeInboxPending(current, inboxLive.current, "priority"));
+  }
+  function onInboxSort(sort: InboxSort) {
+    if (!wideInbox) return;
+    const current = sessionRef.current;
+    if (!current) return;
+    commitSession(resortInbox(current, sort, inboxLive.current));
+  }
+  function onInboxAction(event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean }) {
+    const current = sessionRef.current;
+    if (!current) return;
+    if (!event.ok) {
+      if (!event.leftInbox) return;
+      commitSession({
+        ...current,
+        rows: current.rows.map((row) => row.item.taskId === event.taskId ? { ...row, departed: true } : row),
+      });
+      return;
+    }
+    if (!event.leftInbox) return;
+    const source = current.rows.find((row) => row.item.taskId === event.taskId)?.item;
+    const mode = readInboxAfterAction();
+    const outcome = completeInboxItem(current, event.taskId, mode);
+    commitSession(outcome.session);
+    if (mode !== "auto_next") return;
+    const verbKey = inboxActionVerb[event.action] ?? "inboxHandled";
+    notify({
+      "zh-CN": translate("zh-CN", "inboxSettled", translate("zh-CN", verbKey), event.title),
+      en: translate("en", "inboxSettled", translate("en", verbKey), event.title),
+    }, source ? {
+      label: message("inboxViewHandled"),
+      onClick: () => {
+        clearDecisionGuard();
+        setCaughtUp(false);
+        commitSession(reopenInboxTask(sessionRef.current ?? outcome.session, source));
+        writeInboxUrl({ taskId: source.taskId }, "replace");
+      },
+    } : undefined);
+    if (outcome.nextId) {
+      armDecisionGuard(outcome.nextId);
+      writeInboxUrl({ taskId: outcome.nextId }, "replace");
+    } else {
+      setCaughtUp(true);
+      writeInboxUrl({ done: true }, "replace");
+    }
+  }
+
+  useEffect(() => {
+    if (view !== "overview") return;
+    const selection = inboxSelectionFromSearch(locationSearch);
+    if (selection.done) {
+      setCaughtUp(true);
+      return;
+    }
+    setCaughtUp(false);
+    if (!selection.taskId) {
+      commitSession(null);
+      return;
+    }
+    const current = sessionRef.current;
+    if (current?.selectedId === selection.taskId) return;
+    if (current) {
+      commitSession(selectInboxTask(current, selection.taskId));
+      return;
+    }
+    if (!inboxResource.loaded) return;
+    commitSession(freezeInbox(sortInbox(inboxLive.current, "priority"), inboxLive.current, selection.taskId));
+  }, [view, locationSearch, inboxResource.loaded]);
+
+  useEffect(() => {
+    if (view !== "overview" || !sessionRef.current) return;
+    commitSession(applyLiveInbox(sessionRef.current, inbox).session);
+  }, [inbox, view]);
+
+  useLayoutEffect(() => {
+    if (inboxSession) {
+      if (listScrollHandoff.current === null) return;
+      const top = listScrollHandoff.current;
+      listScrollHandoff.current = null;
+      const master = document.querySelector(".inbox-master");
+      if (master instanceof HTMLElement) master.scrollTop = top;
+      return;
+    }
+    if (caughtUp || listScrollRestore.current === null) return;
+    const top = listScrollRestore.current;
+    listScrollRestore.current = null;
+    if (contentRef.current) contentRef.current.scrollTop = top;
+  }, [inboxSession, caughtUp]);
 
   useEffect(() => {
     // Desk only mounts after authentication; leave the login URL untouched.
@@ -287,6 +494,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         const url = next.pathname === "/" ? "/" : `${next.pathname}${search}${hash}`;
         window.history.replaceState(window.history.state, "", url);
       }
+      setLocationSearch(search);
       setRoute(next);
     }
     syncRoute();
@@ -496,11 +704,24 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   }
 
   function openTask(id: string, trigger?: HTMLElement | null) {
+    leaveGuard.current(() => finishOpenTask(id, trigger));
+  }
+
+  function finishOpenTask(id: string, trigger?: HTMLElement | null) {
+    clearDecisionGuard();
+    setCaughtUp(false);
+    commitSession(null);
     const focusTarget = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (focusTarget) taskTriggerRef.current = focusTarget;
     navigate("board", id);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
+  }
+
+  function expandInbox() {
+    const id = sessionRef.current?.selectedId;
+    if (!id) return;
+    leaveGuard.current(() => finishOpenTask(id));
   }
 
   function closeTask() {
@@ -538,6 +759,17 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   }
 
   function go(next: View) {
+    if (next === "overview" && (sessionRef.current || caughtUp)) {
+      captureInboxScroll();
+      leaveGuard.current(() => {
+        clearDecisionGuard();
+        setCaughtUp(false);
+        commitSession(null);
+        writeInboxUrl(null, "replace");
+        setSearchOpen(false);
+      });
+      return;
+    }
     navigate(next);
     setSearchOpen(false);
     contentRef.current?.scrollTo({ top: 0 });
@@ -636,6 +868,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
   const sidebarAction = t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar");
   const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
+  const inboxPanelOpen = inboxSession !== null || caughtUp;
+  const selectedIndex = inboxSession?.selectedId ? inboxSession.rows.findIndex((row) => row.item.taskId === inboxSession.selectedId) : -1;
+  const selectedRow = selectedIndex >= 0 && inboxSession ? inboxSession.rows[selectedIndex] : null;
 
   return (
     <div className="app-root">
@@ -746,27 +981,94 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
             {view === "overview" && needsTemplates ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
             {view === "agents" ? <ResourceError label={t("tokens")} resource={tokenResource} /> : null}
             {view === "overview" ? (
-              <Overview
-                projects={projects}
-                templates={templates}
-                templatesLoaded={templateResource.loaded}
-                onEditingChange={setEditingProject}
-                inbox={inbox}
-                connections={connections}
-                onboarding={!onboarding && projectResource.loaded ? {
-                  onCreate: (trigger) => {
-                    onboardingTrigger.current = trigger;
-                    setCreating(projects.length === 0 ? "project" : "task");
-                  },
-                  onSkip: () => onFinishOnboarding("skipped"),
-                } : undefined}
-                onOpenTask={openTask}
-                onOpenProject={(id) => { setProjectId(id); showOnBoard(); }}
-                onOpenStatus={openFilteredStatus}
-                onOpenAgents={() => go("agents")}
-                onProjectDeleted={(id) => { if (projectId === id) setProjectId(""); }}
-                onChanged={() => setRevision((value) => value + 1)}
-              />
+              <div className="inbox-workspace" data-open={inboxPanelOpen ? "true" : undefined} data-wide={wideInbox ? "true" : undefined}>
+                <div className="inbox-master">
+                  <Overview
+                    projects={projects}
+                    templates={templates}
+                    templatesLoaded={templateResource.loaded}
+                    onEditingChange={setEditingProject}
+                    inbox={inbox}
+                    connections={connections}
+                    onboarding={!onboarding && projectResource.loaded ? {
+                      onCreate: (trigger) => {
+                        onboardingTrigger.current = trigger;
+                        setCreating(projects.length === 0 ? "project" : "task");
+                      },
+                      onSkip: () => onFinishOnboarding("skipped"),
+                    } : undefined}
+                    onOpenTask={openTask}
+                    onOpenInbox={openInboxTask}
+                    inboxView={inboxPanelOpen ? {
+                      entries: inboxSession?.rows ?? [],
+                      pendingCount: inboxSession?.pending.length ?? 0,
+                      selectedId: inboxSession?.selectedId ?? null,
+                      onSelect: (id) => openInboxTask(id, []),
+                      onSort: onInboxSort,
+                      onRefresh: () => {
+                        if (caughtUp && !inboxSession?.selectedId) {
+                          setCaughtUp(false);
+                          commitSession(null);
+                          writeInboxUrl(null, "replace");
+                          return;
+                        }
+                        refreshInboxList();
+                      },
+                    } : null}
+                    onOpenProject={(id) => { setProjectId(id); showOnBoard(); }}
+                    onOpenStatus={openFilteredStatus}
+                    onOpenAgents={() => go("agents")}
+                    onProjectDeleted={(id) => { if (projectId === id) setProjectId(""); }}
+                    onChanged={() => setRevision((value) => value + 1)}
+                  />
+                </div>
+                {inboxPanelOpen ? (
+                  <div className="inbox-detail" data-inbox-panel ref={panelRef}>
+                    {caughtUp && !inboxSession?.selectedId ? (
+                      <div className="inbox-done">
+                        <h2>{t("inboxDoneTitle")}</h2>
+                        <p>{t("inboxDoneBody")}</p>
+                        {(inboxSession?.pending.length ?? 0) > 0 ? <Button type="button" onClick={() => { setCaughtUp(false); commitSession(null); writeInboxUrl(null, "replace"); }}>{t("inboxRefreshList")}</Button> : null}
+                        <Button type="button" variant="outline" onClick={closeInbox}>{t("inboxClosePanel")}</Button>
+                      </div>
+                    ) : inboxSession?.selectedId ? (
+                      <TaskDetail
+                        taskId={inboxSession.selectedId}
+                        projects={projects}
+                        connections={connections}
+                        templates={templates}
+                        templateResource={templateResource}
+                        revision={revision}
+                        onChanged={() => setRevision((value) => value + 1)}
+                        onClose={closeInbox}
+                        onOpenTask={openTask}
+                        authRequired={authRequired}
+                        inbox={{
+                          wide: wideInbox,
+                          item: selectedRow?.item ?? null,
+                          handled: Boolean(selectedRow?.handled),
+                          departed: Boolean(selectedRow && selectedRow.departed && !selectedRow.handled),
+                          index: selectedIndex >= 0 ? selectedIndex + 1 : null,
+                          total: inboxSession.rows.length,
+                          canPrevious: selectedIndex > 0,
+                          canNext: selectedIndex >= 0 && selectedIndex < inboxSession.rows.length - 1,
+                          decisionsLocked: decisionsLocked && lockedTask.current === inboxSession.selectedId,
+                          onPrevious: () => stepInbox(-1),
+                          onNext: () => stepInbox(1),
+                          onExpand: expandInbox,
+                          onInboxAction,
+                          readCache: readDetailCache,
+                          writeCache: writeDetailCache,
+                          onFresh: onFreshDetail,
+                          onFreshFailed,
+                          onBindLeaveGuard: (guard) => { leaveGuard.current = guard; },
+                          resetScroll: () => { if (panelRef.current) panelRef.current.scrollTop = 0; },
+                        }}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {view === "board" && taskId ? (
               <TaskDetail
@@ -871,6 +1173,16 @@ function NavButton({ current, icon, label, short = label, count, onClick }: { cu
       {count ? <span className="count">{count}</span> : null}
     </button>
   );
+}
+
+function useMinWidth(px: number) {
+  const [matches, setMatches] = useState(() => window.innerWidth >= px);
+  useEffect(() => {
+    const sync = () => setMatches(window.innerWidth >= px);
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, [px]);
+  return matches;
 }
 
 function CreateDialog({

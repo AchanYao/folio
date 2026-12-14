@@ -1,17 +1,20 @@
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { ResourceError, notify, usePending } from "@/components/ui/feedback";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import { selectPendingStage } from "@shared/pending-stage";
-import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, InboxItemDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import type { StageWaitDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { elapsedMs, formatDuration, formatWhen, newIdempotencyKey, quoteTitle } from "@/lib/format";
 import { errorText, taskStatusLabel, workflowLabel } from "@/lib/labels";
+import { inboxNext } from "@/lib/inbox-copy";
+import { INBOX_LEAVING_ACTIONS } from "@/lib/inbox-session";
 import { PriorityMark } from "@/components/priority-mark";
 import { ActivityPanel } from "./detail/activity";
 import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "./detail/acceptance";
@@ -54,6 +57,29 @@ type DetailPayload = {
 };
 
 type Tab = "activity" | "files" | "links" | "props";
+export type TaskDetailSnapshot = DetailPayload;
+
+export type InboxDetailBridge = {
+  wide: boolean;
+  item: InboxItemDto | null;
+  handled: boolean;
+  departed: boolean;
+  index: number | null;
+  total: number;
+  canPrevious: boolean;
+  canNext: boolean;
+  decisionsLocked: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+  onExpand: () => void;
+  onInboxAction: (event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean }) => void;
+  readCache: (taskId: string) => TaskDetailSnapshot | null;
+  writeCache: (taskId: string, payload: TaskDetailSnapshot) => void;
+  onFresh: (taskId: string) => void;
+  onFreshFailed?: (taskId: string) => void;
+  onBindLeaveGuard: (guard: (action: () => void) => void) => void;
+  resetScroll: () => void;
+};
 
 const APPROVE_STATES: Record<string, true> = {
   waiting_human: true,
@@ -139,6 +165,7 @@ export function TaskDetail({
   onClose,
   onOpenTask,
   authRequired = false,
+  inbox = null,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -150,6 +177,7 @@ export function TaskDetail({
   onClose: () => void;
   onOpenTask: (id: string) => void;
   authRequired?: boolean;
+  inbox?: InboxDetailBridge | null;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -164,6 +192,15 @@ export function TaskDetail({
   const [targetStageId, setTargetStageId] = useState("");
   const [key] = useState(newIdempotencyKey);
   const fetchSeq = useRef(0);
+  const refreshAbort = useRef<AbortController | null>(null);
+  const inboxRef = useRef(inbox);
+  inboxRef.current = inbox;
+  const loadedFor = useRef<string | null>(null);
+  const embedRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const draftRef = useRef(rejectDraft);
+  draftRef.current = rejectDraft;
   const suppressWorkspace = useRef(false);
   const [workspaceHold, setWorkspaceHold] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
@@ -175,10 +212,14 @@ export function TaskDetail({
   const diagnosticLabel = useId();
 
   const refreshDetail = useCallback(async (showError: boolean): Promise<boolean> => {
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
     const seq = ++fetchSeq.current;
+    const requestedId = taskId;
     const held = suppressWorkspace.current;
     try {
-      const payload = await api.request<DetailPayload>(`/api/tasks/${encodeURIComponent(taskId)}`);
+      const payload = await api.request<DetailPayload>(`/api/tasks/${encodeURIComponent(requestedId)}`, { signal: controller.signal });
       if (fetchSeq.current !== seq) return false;
       const task = payload.task;
       const run = payload.runs.find((item) => item.id === task.currentRunId);
@@ -201,10 +242,14 @@ export function TaskDetail({
         }
       } else setHandoffStageId((stageId) => stageId === task.currentStageId ? stageId : null);
       setData(payload);
+      inboxRef.current?.writeCache(requestedId, payload);
+      inboxRef.current?.onFresh(requestedId);
       if (!held) setWorkspaceHold(false);
       return true;
     } catch (err: unknown) {
+      if (controller.signal.aborted) return false;
       if (fetchSeq.current === seq) {
+        inboxRef.current?.onFreshFailed?.(requestedId);
         if (pendingHandoff.current) setError(message("stateReloadFailed"));
         else if (showError) setError(errorText(err));
       }
@@ -212,10 +257,68 @@ export function TaskDetail({
     }
   }, [taskId]);
 
+  useLayoutEffect(() => {
+    const root = embedRef.current;
+    const dock = dockRef.current;
+    const bridge = inboxRef.current;
+    if (!root || !dock || !bridge || bridge.wide) {
+      root?.style.removeProperty("--inbox-dock-height");
+      return;
+    }
+    const apply = () => {
+      const height = Math.ceil(dock.getBoundingClientRect().height);
+      root.style.setProperty("--inbox-dock-height", `${height}px`);
+    };
+    apply();
+    window.addEventListener("resize", apply);
+    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", apply);
+    const observer = new ResizeObserver(apply);
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", apply);
+    };
+  }, [inbox?.wide, data, rejectDraft, closeDraft]);
+
   useEffect(() => {
     void refreshDetail(true);
-    return () => { fetchSeq.current += 1; };
+    return () => {
+      refreshAbort.current?.abort();
+      fetchSeq.current += 1;
+    };
   }, [refreshDetail, revision]);
+
+  useLayoutEffect(() => {
+    if (loadedFor.current === taskId) return;
+    const switching = loadedFor.current !== null;
+    loadedFor.current = taskId;
+    if (switching) {
+      setError(null);
+      setTab("activity");
+      setSummary("");
+      setHandoffStageId(null);
+      pendingHandoff.current = null;
+      setRejectDraft(null);
+      setTargetStageId("");
+      setCloseDraft(null);
+      setAttachTarget(null);
+      setPosting(false);
+      inboxRef.current?.resetScroll();
+    }
+    const cached = inboxRef.current?.readCache(taskId) ?? null;
+    if (cached?.task.id === taskId) setData(cached);
+    else if (switching) setData(null);
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!inbox) return;
+    inbox.onBindLeaveGuard((action) => {
+      const draft = draftRef.current;
+      if (draft && draft !== "stale" && draft.reason.trim()) setPendingLeave(() => action);
+      else action();
+    });
+    return () => inbox.onBindLeaveGuard((action) => action());
+  }, [rejectDraft, inbox]);
 
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
   const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
@@ -277,13 +380,17 @@ export function TaskDetail({
       notify(message("taskClosedNotice"));
       await refreshDetail(false);
       onChanged();
+      await settleInboxAction("close", true, result.task.id, result.task.title);
     } catch (err) {
+      const closed = closeDraft.task;
       setCloseDraft(null);
       const previous = errorText(err);
+      const conflict = err instanceof ApiError && err.status === 409;
       if (err instanceof ApiError && err.status === 409) {
         const next = message(await refreshDetail(false) ? "stateReloaded" : "stateReloadFailed");
         setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
       } else setError(previous);
+      if (conflict) await settleInboxAction("close", false, closed.id, closed.title);
     } finally { closeOperation.end(); }
   }
   async function resetRejectCount() {
@@ -333,13 +440,53 @@ export function TaskDetail({
     }
     workflow.end();
     if (!conflict) onChanged();
+    const actedId = data?.task.id;
+    const actedTitle = data?.task.title ?? "";
+    if (actedId) await settleInboxAction(action, !conflict, actedId, actedTitle);
   }
 
-  if (!data) return <div className="detail detail-page page-wrap">
-    <div className="chips">
-      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
-    </div>
+  async function settleInboxAction(action: string, ok: boolean, actedId: string, actedTitle: string) {
+    const bridge = inboxRef.current;
+    if (!bridge || !INBOX_LEAVING_ACTIONS[action]) return;
+    let leftInbox: boolean;
+    try {
+      const body = await api.request<{ items: InboxItemDto[] }>("/api/inbox");
+      leftInbox = !body.items.some((item) => item.taskId === actedId);
+    } catch {
+      leftInbox = false;
+    }
+    bridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox });
+  }
+
+  const decisionsLocked = Boolean(inbox?.decisionsLocked);
+  const narrowInbox = Boolean(inbox && !inbox.wide);
+  const detailClass = inbox ? "detail detail-page inbox-embed" : "detail detail-page page-wrap";
+  const leaveDialog = (
+    <Dialog
+      open={pendingLeave !== null}
+      onOpenChange={(open) => { if (!open) setPendingLeave(null); }}
+      title={t("inboxDiscardDraftTitle")}
+      description={t("inboxDiscardDraftBody")}
+    >
+      <div className="detail-actions">
+        <Button type="button" variant="outline" onClick={() => setPendingLeave(null)}>{t("inboxDiscardDraftStay")}</Button>
+        <Button type="button" onClick={() => {
+          const action = pendingLeave;
+          setPendingLeave(null);
+          action?.();
+        }}>{t("inboxDiscardDraftConfirm")}</Button>
+      </div>
+    </Dialog>
+  );
+  if (!data) return <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={taskId}>
+    {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : (
+      <div className="chips">
+        <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+      </div>
+    )}
+    {inbox ? <InboxContext inbox={inbox} /> : null}
     <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
+    {leaveDialog}
   </div>;
   const task = data.task;
   const closed = task.status === "closed" || task.workflowState === "closed";
@@ -410,10 +557,12 @@ export function TaskDetail({
     setRejectDraft({ taskId: task.id, stageId: current.id, expectedRunId: task.currentRunId, expectedUnreconciled: Boolean(run?.unreconciled), reason: "" });
   }
   return (
-    <div className="detail detail-page page-wrap">
+    <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
+      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : null}
+      {inbox ? <InboxContext inbox={inbox} /> : null}
       <header className="task-detail-heading">
         <div className="chips">
-          <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+          {inbox ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
           {authRequired ? <ShareLinks taskId={task.id} /> : null}
         </div>
         <h2 className="break">{task.title}</h2>
@@ -440,7 +589,7 @@ export function TaskDetail({
                   : action.detail)}
             </p>}
             {blockedWaitDetail && <div className="detail-actions">
-              <Button type="button" size="sm" disabled={workflow.pending || posting}
+              <Button type="button" size="sm" disabled={workflow.pending || posting || decisionsLocked}
                 onClick={() => act(`/api/tasks/${task.id}/stage-wait/cancel`, { expectedRunId: task.currentRunId })}>
                 {t("cancelStageWait")}
               </Button>
@@ -458,13 +607,13 @@ export function TaskDetail({
                   {" · "}{t("runTimeoutCount", run.timeoutEscalationCount)}
                 </p>
                 <div className="detail-actions">
-                  <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflow.pending || posting}
+                  <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflow.pending || posting || decisionsLocked}
                     onClick={() => void act(`/api/tasks/${task.id}/stages/${current.id}/timeout/snooze`, { expectedRunId: run.id })}>
                     {t("stageTimeoutSnooze")}
                   </Button>
                   {showReject ? (
                     <Button type="button" size="sm" variant="outline" aria-expanded={Boolean(rejectDraft)}
-                      disabled={workflow.pending || closeOperation.pending}
+                      disabled={workflow.pending || closeOperation.pending || decisionsLocked}
                       onClick={() => rejectDraft && targetStageId === current.id ? setRejectDraft(null) : openRejectDraft(true)}>
                       {t("stageTimeoutReroute")}
                     </Button>
@@ -506,7 +655,9 @@ export function TaskDetail({
             {error && <p className="note bad" role="alert">{display(error, language)}</p>}
             {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
             {evidenceWarningVisible && data.evidencePack && <EvidenceWarning pack={data.evidencePack} items={items} />}
-            {!closed && <fieldset disabled={workflow.pending || closeOperation.pending} aria-busy={workflow.pending} className="workflow-controls">
+            <div ref={dockRef} className={inbox ? "inbox-decision-dock" : undefined}>
+            {decisionsLocked ? <p className="tiny" role="status">{t("inboxDecisionHold")}</p> : null}
+            {!closed && <fieldset disabled={workflow.pending || closeOperation.pending || decisionsLocked} aria-busy={workflow.pending || decisionsLocked} className="workflow-controls">
               <WorkflowBar
                 key={autoClosing ? `${task.currentStageId}:${task.currentRunId}:${paseoUnreachable}` : "standard"}
                 task={task}
@@ -540,8 +691,9 @@ export function TaskDetail({
                 onIdleAttach={canAttach && unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
               />
             </fieldset>}
-            {canClose && <div className="detail-actions"><Button ref={closeRef} type="button" variant="outline" size="sm"
-              disabled={workflow.pending || closeOperation.pending} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
+            {canClose && <div className="detail-actions inbox-close-row"><Button ref={closeRef} type="button" variant="outline" size="sm"
+              disabled={workflow.pending || closeOperation.pending || decisionsLocked} onClick={() => setCloseDraft({ task, preview: data.closePreview })}>{t("closeTask")}</Button></div>}
+            </div>
             {action.raw && !rawOwnedByStop && <div className="raw-diagnostic">
               <span id={diagnosticLabel}>{t("detailRawError")}</span>
               <pre className="break" tabIndex={0} role="region" aria-labelledby={diagnosticLabel}>{action.raw}</pre>
@@ -647,6 +799,35 @@ export function TaskDetail({
           />
         ) : null}
       </div>
+      {leaveDialog}
+    </div>
+  );
+}
+
+function InboxChrome({ inbox, onClose, backRef }: { inbox: InboxDetailBridge; onClose: () => void; backRef: { current: HTMLButtonElement | null } }) {
+  const t = useTranslator();
+  return (
+    <div className="inbox-chrome">
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t(inbox.wide ? "inboxClosePanel" : "inboxBackToList")}</Button>
+      {inbox.index ? <span className="inbox-position">{t("inboxPosition", inbox.index, inbox.total)}</span> : null}
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canPrevious} onClick={inbox.onPrevious}>{t("inboxPrevious")}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canNext} onClick={inbox.onNext}>{t("inboxNextItem")}</Button>
+      {inbox.wide ? <Button type="button" size="sm" variant="outline" onClick={inbox.onExpand}>{t("inboxExpand")}</Button> : null}
+    </div>
+  );
+}
+
+function InboxContext({ inbox }: { inbox: InboxDetailBridge }) {
+  const t = useTranslator();
+  const language = useLanguage();
+  const item = inbox.item;
+  if (inbox.handled) return <p className="inbox-context" role="status">{t("inboxHandled")}{item ? ` · ${item.title}` : ""}</p>;
+  if (inbox.departed || !item) return <p className="inbox-context" role="status">{t("inboxNoLongerPending")}</p>;
+  return (
+    <div className="inbox-context" role="status">
+      <p className="console-label">{t("inboxWhyWaiting")}</p>
+      <p>{item.detailByLanguage?.[language] ?? item.detail}</p>
+      <p className="inbox-next">{t("nextStep92", t(inboxNext[item.reason]))}</p>
     </div>
   );
 }

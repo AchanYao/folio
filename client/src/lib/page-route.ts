@@ -38,3 +38,17 @@ export function isSharePath(input: string): boolean {
   const pathname = input.length > 1 && input.endsWith("/") ? input.slice(0, -1) : input;
   return pathname === "/share";
 }
+
+export function inboxSelectionFromSearch(search: string): { taskId: string | null; done: boolean } {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  if (params.get("inboxDone") === "1") return { taskId: null, done: true };
+  const taskId = params.get("inbox");
+  if (!taskId) return { taskId: null, done: false };
+  return { taskId, done: false };
+}
+
+export function inboxSelectionPath(selection: { taskId: string } | { done: true } | null): string {
+  if (!selection) return "/";
+  if ("done" in selection) return "/?inboxDone=1";
+  return `/?inbox=${encodeURIComponent(selection.taskId)}`;
+}

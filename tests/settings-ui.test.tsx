@@ -69,9 +69,11 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
-  expect(page?.querySelectorAll("section")).toHaveLength(1);
+  expect(page?.querySelectorAll("section")).toHaveLength(2);
   expect(page?.querySelector(".language-select")).toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "个人资料" : "Profile");
+  expect(page?.textContent).toContain(language === "zh-CN" ? "收件箱" : "Inbox");
+  expect(page?.textContent).toContain(language === "zh-CN" ? "停在当前任务" : "Stay on this task");
   expect(page?.textContent).toContain(language === "zh-CN" ? "显示名" : "Display name");
   expect(page?.textContent).toContain("User");
   expect(input().value).toBe("User");

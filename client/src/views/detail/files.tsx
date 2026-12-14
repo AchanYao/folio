@@ -204,9 +204,27 @@ function AttachmentThumb({ href, alt, onDownload, onFailure }: { href: string; a
   const [src, setSrc] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decodeError, setDecodeError] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(() => typeof IntersectionObserver === "undefined");
   const report = useRef(onFailure);
   report.current = onFailure;
   useEffect(() => {
+    if (active) return;
+    const node = host.current;
+    const box = node?.getBoundingClientRect();
+    const laidOut = Boolean(box && (box.width > 0 || box.height > 0));
+    if (!node || typeof IntersectionObserver === "undefined" || !laidOut) {
+      setActive(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setActive(true);
+    }, { rootMargin: "200px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active, href]);
+  useEffect(() => {
+    if (!active) return;
     let stop = false;
     let objectUrl = "";
     setDecodeError(false);
@@ -228,10 +246,10 @@ function AttachmentThumb({ href, alt, onDownload, onFailure }: { href: string; a
       stop = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [href, attempt]);
+  }, [href, attempt, active]);
   if (decodeError) {
     return (
-      <div>
+      <div ref={host} className="thumb-slot">
         <p className="note bad">{t("theImageCouldNotBe")}</p>
         <div className="detail-actions">
           <Button type="button" size="sm" variant="outline" onClick={onDownload}>{t("downloadOriginalFile")}</Button>
@@ -240,8 +258,7 @@ function AttachmentThumb({ href, alt, onDownload, onFailure }: { href: string; a
       </div>
     );
   }
-  if (!src) return null;
-  return <img className="thumb" src={src} alt={alt} onError={() => { setDecodeError(true); setSrc(null); }} />;
+  return <div ref={host} className="thumb-slot">{src ? <img className="thumb" src={src} alt={alt} loading="lazy" decoding="async" onError={() => { setDecodeError(true); setSrc(null); }} /> : null}</div>;
 }
 
 async function attachmentFailure(response: Response): Promise<AttachmentFailure | null> {

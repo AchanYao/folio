@@ -1,4 +1,4 @@
-import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
+import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
@@ -15,23 +15,19 @@ import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
 import { enableNotifications, notificationPermission, notificationsEnabled, type NotificationPermissionState } from "@/lib/notifications";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
-
-const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
-  permission: "checkPermissionsOrTheTurn",
-  blocked: "openTheTaskToSee",
-  needs_check: "openTheTaskToVerify",
-  awaiting_review: "reviewTheDeliveryAndDecide",
-  awaiting_delivery: "deliverApproveOrSendBack",
-  workflow_failed: "checkFailureThenSendBack",
-  execution_error: "continueInPaseoOrApprove",
-  paseo_unreachable: "waitForAutomaticVerificationBefore",
-  upstream_closed: "resolveClosedDependency",
-  stage_wait_blocked: "cancelStageWait",
-  stage_timeout: "stageTimeoutNext",
-};
+import { inboxNext } from "@/lib/inbox-copy";
+import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
-type InboxSort = keyof typeof inboxSorts;
+export type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
+export type InboxListView = {
+  entries: InboxListEntry[];
+  pendingCount: number;
+  selectedId: string | null;
+  onSelect: (taskId: string) => void;
+  onSort: (sort: InboxSort) => void;
+  onRefresh: () => void;
+};
 
 export function Overview({
   projects,
@@ -47,6 +43,8 @@ export function Overview({
   onOpenAgents,
   onProjectDeleted,
   onChanged,
+  inboxView = null,
+  onOpenInbox,
 }: {
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
@@ -61,6 +59,8 @@ export function Overview({
   onOpenAgents: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
+  inboxView?: InboxListView | null;
+  onOpenInbox?: (taskId: string, ordered: InboxItemDto[]) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -84,11 +84,9 @@ export function Overview({
   const awaiting = projects.reduce((sum, project) => sum + project.counts.awaiting_review, 0);
   const liveHosts = connections.filter((item) => item.freshness === "live").length;
   // Stable sort keeps server priority for ties; never mutate the shared inbox.
-  const sortedInbox = sort === "waiting" ? [...inbox].sort((a, b) => {
-    const first = Date.parse(a.waitingSince || a.updatedAt);
-    const second = Date.parse(b.waitingSince || b.updatedAt);
-    return (Number.isNaN(first) ? Infinity : first) - (Number.isNaN(second) ? Infinity : second) || 0;
-  }) : sort === "impact" ? [...inbox].sort((a, b) => b.blockedDependentsCount - a.blockedDependentsCount) : inbox;
+  const sortedInbox = sortInbox(inbox, sort);
+  const entries: InboxListEntry[] = inboxView?.entries ?? sortedInbox.map((item) => ({ item, handled: false, departed: false }));
+  const visibleCount = inboxView ? inboxView.entries.length : inbox.length;
   const now = Date.now();
   const notifyOffered = inbox.some((item) => item.reason === "stage_timeout" && item.timeout?.mode === "inbox_and_notify");
   async function askForNotifications() {
@@ -119,12 +117,12 @@ export function Overview({
         <header className="inbox-head">
           <div>
             <p className="console-label">{t("workOverview")}</p>
-            <div className="chips"><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2><span className="chip">{t("items", inbox.length)}</span></div>
+            <div className="chips"><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2><span className="chip">{t("items", visibleCount)}</span></div>
           </div>
-          {inbox.length > 0 ? (
+          {(inboxView ? inboxView.entries.length > 0 : inbox.length > 0) ? (
             <div className="seg" role="group" aria-label={t("inboxSort")}>
               {(Object.keys(inboxSorts) as InboxSort[]).map((value) => (
-                <button key={value} type="button" aria-pressed={sort === value} onClick={() => setSort(value)}>{t(inboxSorts[value])}</button>
+                <button key={value} type="button" aria-pressed={sort === value} onClick={() => { setSort(value); inboxView?.onSort(value); }}>{t(inboxSorts[value])}</button>
               ))}
             </div>
           ) : null}
@@ -135,12 +133,30 @@ export function Overview({
             </Button>
           ) : null}
         </header>
-        {inbox.length === 0 ? (
+        {inboxView && inboxView.pendingCount > 0 ? (
+          <div className="inbox-pending" role="status">
+            <span>{t("inboxPendingNew", inboxView.pendingCount)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={inboxView.onRefresh}>{t("inboxRefreshList")}</Button>
+          </div>
+        ) : null}
+        {entries.length === 0 ? (
           <div className="empty">
             <h2>{t("nothingNeedsYourDecisionRight")}</h2>
           </div>
         ) : (
-          sortedInbox.map((item) => <InboxRow key={item.taskId} item={item} now={now} onOpenTask={onOpenTask} />)
+          <div className="inbox-list">
+            {entries.map((entry) => (
+              <InboxRow
+                key={entry.item.taskId}
+                item={entry.item}
+                now={now}
+                handled={entry.handled}
+                departed={entry.departed}
+                selected={inboxView?.selectedId === entry.item.taskId}
+                onOpenTask={inboxView ? inboxView.onSelect : (id) => (onOpenInbox ? onOpenInbox(id, sortedInbox) : onOpenTask(id))}
+              />
+            ))}
+          </div>
         )}
       </section>
       <div className="metric-row" role="group" aria-label={t("workSummary")}>
@@ -265,7 +281,14 @@ export function Overview({
   );
 }
 
-function InboxRow({ item, now, onOpenTask }: { item: InboxItemDto; now: number; onOpenTask: (id: string) => void }) {
+function InboxRow({ item, now, onOpenTask, handled = false, departed = false, selected = false }: {
+  item: InboxItemDto;
+  now: number;
+  onOpenTask: (id: string) => void;
+  handled?: boolean;
+  departed?: boolean;
+  selected?: boolean;
+}) {
   const language = useLanguage();
   const t = useTranslator();
   const since = item.waitingSince || item.updatedAt;
@@ -284,10 +307,12 @@ function InboxRow({ item, now, onOpenTask }: { item: InboxItemDto; now: number; 
   const previews = item.blockedDependents?.map(({ title }) => title) ?? [];
   const hidden = item.blockedDependentsCount - previews.length;
   return (
-    <button type="button" className="row-link" onClick={() => onOpenTask(item.taskId)}>
+    <button type="button" className="row-link" data-task-id={item.taskId} data-active={selected ? "true" : undefined} data-handled={handled ? "true" : undefined} onClick={() => onOpenTask(item.taskId)}>
       <span className="row-title">{item.title}</span>
       <span className="chips">
         <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
+        {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
+        {!handled && departed ? <span className="chip">{t("inboxNoLongerPending")}</span> : null}
         {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
         {item.projectName ? <span className="tiny">{item.projectName}</span> : null}
         {stageActor ? <span className="tiny">{stageActor}</span> : null}

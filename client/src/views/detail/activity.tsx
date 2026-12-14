@@ -67,11 +67,19 @@ export function ActivityPanel({
   const filters = useRef<HTMLDivElement>(null);
   const feed = useRef<HTMLDivElement>(null);
   const revealCommentId = useRef<string | undefined>(undefined);
+  const scrollReason = useRef<"mount" | "filter" | "post" | null>("mount");
+  const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
   const [hoveredAction, setHoveredAction] = useState<HTMLButtonElement | null>(null);
   const [focusedAction, setFocusedAction] = useState<HTMLButtonElement | null>(null);
   const rows = useMemo(() => timeline(comments, activity)
     .filter((row) => filter === "all" || (filter === "comments" ? row.kind === "comment" : row.kind === "flow")), [comments, activity, filter]);
-  const groups = useMemo(() => groupTimeline(rows), [rows]);
+  const [windowSize, setWindowSize] = useState(20);
+  const hiddenCount = Math.max(0, rows.length - windowSize);
+  const visibleRows = useMemo(
+    () => (hiddenCount > 0 ? rows.slice(rows.length - windowSize) : rows),
+    [rows, hiddenCount, windowSize],
+  );
+  const groups = useMemo(() => groupTimeline(visibleRows), [visibleRows]);
   const hintEvents: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"> = {
     onPointerEnter(event) {
       if (event.pointerType !== "touch" && window.matchMedia("(hover: hover)").matches) setHoveredAction(event.currentTarget);
@@ -87,8 +95,23 @@ export function ActivityPanel({
   }
 
   useLayoutEffect(() => {
-    scrollToLatest();
-  }, [taskId, filter, rows.length]);
+    const box = feed.current;
+    if (!box) return;
+    const anchor = earlierAnchor.current;
+    if (anchor) {
+      earlierAnchor.current = null;
+      box.scrollTop = anchor.top + (box.scrollHeight - anchor.height);
+      return;
+    }
+    const reason = scrollReason.current;
+    scrollReason.current = null;
+    if (reason) {
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+  }, [taskId, filter, rows, windowSize]);
 
   useLayoutEffect(() => {
     const id = revealCommentId.current;
@@ -108,7 +131,14 @@ export function ActivityPanel({
   function changeFilter(next: Filter) {
     clearActionHint();
     revealCommentId.current = undefined;
+    scrollReason.current = "filter";
     setFilter(next);
+  }
+
+  function loadEarlier() {
+    const box = feed.current;
+    if (box) earlierAnchor.current = { height: box.scrollHeight, top: box.scrollTop };
+    setWindowSize((size) => size + 20);
   }
 
   async function send(event: FormEvent) {
@@ -140,6 +170,7 @@ export function ActivityPanel({
         revealCommentId.current = result.comment?.id;
         setFilter("all");
       }
+      scrollReason.current = "post";
       scrollToLatest();
       const receipts = result.comment?.notifications ?? [];
       notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
@@ -185,6 +216,7 @@ export function ActivityPanel({
       </div>
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions" tabIndex={0}>
+        {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
         {groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
           group.kind === "flow" ? (
             <article key={group.key} className="activity-flow" data-align="center">

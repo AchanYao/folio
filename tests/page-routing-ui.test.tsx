@@ -145,7 +145,7 @@ it("opens settings from the address, the rail, and the manage menu, including a 
   expect(footer?.getAttribute("aria-current")).toBe("page");
   expect(host.querySelector(".settings-page")?.textContent).toContain("个人资料");
   expect(host.querySelector(".settings-page .language-select")).toBeNull();
-  expect(host.querySelectorAll(".settings-page section")).toHaveLength(1);
+  expect(host.querySelectorAll(".settings-page section")).toHaveLength(2);
   await click("任务");
   expect(location.pathname).toBe("/tasks");
   await act(async () => history.back());

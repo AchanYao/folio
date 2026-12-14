@@ -934,7 +934,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
 
   await mount(); // A fresh app at the same detail URL, not the form's local state.
   await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(title));
-  expect(window.location.pathname).toBe(`/tasks/${plain.id}`);
+  expect(`${window.location.pathname}${window.location.search}`).toBe(`/?inbox=${encodeURIComponent(plain.id)}`);
   expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成");
   await click(() => button("属性"));
   expect(document.querySelector(".read-values")?.textContent).toContain("状态已完成");

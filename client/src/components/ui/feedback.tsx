@@ -2,8 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message as localized, type DisplayText } from "@/lib/messages";
 
-export function notify(message: DisplayText) {
-  window.dispatchEvent(new CustomEvent("folio:feedback", { detail: message }));
+export type FeedbackAction = { label: DisplayText; onClick: () => void };
+type FeedbackDetail = DisplayText | { text: DisplayText; action?: FeedbackAction };
+
+function isFeedbackNotice(value: FeedbackDetail): value is { text: DisplayText; action?: FeedbackAction } {
+  return typeof value === "object" && "text" in value;
+}
+
+export function notify(message: DisplayText, action?: FeedbackAction) {
+  const detail: FeedbackDetail = action ? { text: message, action } : message;
+  window.dispatchEvent(new CustomEvent("folio:feedback", { detail }));
 }
 
 export async function copyText(value: string) {
@@ -17,20 +25,24 @@ export async function copyText(value: string) {
 
 export function Feedback() {
   const language = useLanguage();
-  const [message, setMessage] = useState<DisplayText>("");
+  const [message, setMessage] = useState<FeedbackDetail | "">("");
   const [serial, setSerial] = useState(0);
   useEffect(() => {
     let timer: number;
     const receive = (event: Event) => {
       window.clearTimeout(timer);
-      setMessage((event as CustomEvent<DisplayText>).detail);
+      setMessage((event as CustomEvent<FeedbackDetail>).detail);
       setSerial((n) => n + 1);
       timer = window.setTimeout(() => setMessage(""), 4500);
     };
     window.addEventListener("folio:feedback", receive);
     return () => { window.clearTimeout(timer); window.removeEventListener("folio:feedback", receive); };
   }, []);
-  return <div className="feedback" role="status" aria-live="polite" aria-atomic="true">{message && <span key={serial}>{display(message, language)}</span>}</div>;
+  if (message !== "" && isFeedbackNotice(message)) {
+    const notice = message;
+    return <div className="feedback" role="status" aria-live="polite" aria-atomic="true"><span key={serial}>{display(notice.text, language)}{notice.action ? <button type="button" className="feedback-action" onClick={() => { notice.action?.onClick(); setMessage(""); }}>{display(notice.action.label, language)}</button> : null}</span></div>;
+  }
+  return <div className="feedback" role="status" aria-live="polite" aria-atomic="true">{message ? <span key={serial}>{display(message, language)}</span> : null}</div>;
 }
 
 export function usePending() {

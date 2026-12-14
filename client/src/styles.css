@@ -734,10 +734,12 @@ a.task-agent-link:hover { color: hsl(var(--foreground)); }
 }
 .dropzone.active { border-color: hsl(var(--primary)); background: hsl(var(--accent)); }
 .thumb { max-width: 160px; max-height: 120px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); }
+.thumb-slot { min-width: 1px; min-height: 1px; }
 .fallback { margin: 0; padding-left: 18px; }
 .linkish { background: none; border: 0; padding: 0; color: hsl(var(--primary)); font-weight: 650; text-align: left; }
 .row-link[data-active="true"] { background: hsl(var(--accent)); box-shadow: inset 2px 0 0 hsl(var(--primary)); }
 .detail.detail-page { position: static; top: auto; max-height: none; overflow: visible; border: 0; padding: 0; background: transparent; }
+.detail { container: task-detail / inline-size; }
 .task-detail-heading { display: grid; gap: 6px; min-width: 0; }
 .detail .task-detail-heading h2 { font-size: clamp(20px, 2.4vw, 26px); font-weight: 680; line-height: 1.25; }
 .task-detail-meta { overflow-wrap: anywhere; }
@@ -758,7 +760,7 @@ a.task-agent-link:hover { color: hsl(var(--foreground)); }
 .task-detail-body > div + div { border-top: 1px solid hsl(var(--border)); padding-top: 12px; }
 .task-detail-body h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
 .task-detail-body p { font-size: 14px; line-height: 1.65; }
-@media (min-width: 1080px) {
+@container task-detail (min-width: 900px) {
   .task-detail-overview:has(.task-detail-body) {
     grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 400px);
     grid-template-areas: "body actions";
@@ -766,6 +768,88 @@ a.task-agent-link:hover { color: hsl(var(--foreground)); }
   }
   .task-detail-overview:has(.task-detail-body) > .task-detail-actions { grid-area: actions; }
   .task-detail-body { grid-area: body; }
+}
+.inbox-workspace[data-open="true"][data-wide="true"] {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(320px, 34%, 420px) minmax(0, 1fr);
+  gap: 16px;
+}
+.content:has(.inbox-workspace[data-open="true"][data-wide="true"]) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.inbox-workspace[data-open="true"][data-wide="true"] { flex: 1; }
+.inbox-workspace[data-open="true"][data-wide="true"] :is(.inbox-master, .inbox-detail) {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.inbox-workspace[data-open="true"][data-wide="true"] .page-wrap { max-width: none; }
+.inbox-workspace[data-open="true"]:not([data-wide="true"]) .inbox-detail {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  background: hsl(var(--background));
+  overflow: auto;
+}
+.inbox-chrome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: hsl(var(--background));
+  padding-bottom: 8px;
+}
+.inbox-chrome .inbox-position { font-variant-numeric: tabular-nums; }
+.inbox-context {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted) / .45);
+}
+.inbox-context p { margin: 0; }
+.inbox-pending { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.inbox-done { display: grid; gap: 8px; align-content: start; }
+.inbox-embed[data-inbox-narrow="true"] { padding-bottom: calc(var(--inbox-dock-height, 0px) + env(safe-area-inset-bottom)); }
+.inbox-embed[data-inbox-narrow="true"] .inbox-chrome {
+  position: sticky;
+  top: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.inbox-embed[data-inbox-narrow="true"] .inbox-decision-dock {
+  position: fixed;
+  z-index: 51;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: min(70dvh, 480px);
+  overflow: auto;
+  background: hsl(var(--background));
+  border-top: 1px solid hsl(var(--border));
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+}
+.inbox-embed[data-inbox-narrow="true"] .inbox-chrome :is(button) { min-height: 44px; }
+.settings-page .choice { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.settings-page .choice span { display: grid; gap: 2px; min-width: 0; }
+.feedback-action {
+  pointer-events: auto;
+  margin-left: 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  font-weight: 650;
+  min-height: 44px;
 }
 .acceptance-checklist, .evidence-pack { min-width: 0; overflow-wrap: anywhere; }
 .acceptance-checklist { max-width: 44rem; }

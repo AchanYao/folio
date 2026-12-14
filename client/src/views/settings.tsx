@@ -4,7 +4,8 @@ import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
+import { INBOX_PREFERENCE_EVENT, readInboxAfterAction, writeInboxAfterAction, type InboxAfterAction } from "@/lib/inbox-preference";
 
 function displayNameIssue(value: string): MessageKey | null {
   const issue = classifyDisplayName(value);
@@ -25,9 +26,28 @@ export function Settings({ humanName, onSaved, onExpired }: {
   const nameId = useId();
   const hintId = useId();
   const errorId = useId();
+  const inboxId = useId();
+  const stayId = useId();
+  const nextId = useId();
   const [name, setName] = useState(humanName);
   const [error, setError] = useState<string | null>(null);
+  const [afterAction, setAfterAction] = useState<InboxAfterAction>(readInboxAfterAction);
   const op = usePending();
+
+  useEffect(() => {
+    const sync = () => setAfterAction(readInboxAfterAction());
+    window.addEventListener("storage", sync);
+    window.addEventListener(INBOX_PREFERENCE_EVENT, sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener(INBOX_PREFERENCE_EVENT, sync);
+    };
+  }, []);
+
+  function chooseAfterAction(value: InboxAfterAction) {
+    setAfterAction(value);
+    writeInboxAfterAction(value);
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -92,6 +112,20 @@ export function Settings({ humanName, onSaved, onExpired }: {
             </Button>
           </div>
         </form>
+      </section>
+      <section className="settings-section" aria-labelledby={inboxId}>
+        <h3 id={inboxId}>{t("inboxSection")}</h3>
+        <fieldset className="stack">
+          <legend className="field-label">{t("inboxAfterAction")}</legend>
+          <label className="choice" htmlFor={stayId}>
+            <input id={stayId} type="radio" name="inboxAfterAction" value="stay" checked={afterAction === "stay"} onChange={() => chooseAfterAction("stay")} />
+            <span><strong>{t("inboxStay")}</strong><span className="field-hint">{t("inboxStayHint")}</span></span>
+          </label>
+          <label className="choice" htmlFor={nextId}>
+            <input id={nextId} type="radio" name="inboxAfterAction" value="auto_next" checked={afterAction === "auto_next"} onChange={() => chooseAfterAction("auto_next")} />
+            <span><strong>{t("inboxAutoNext")}</strong><span className="field-hint">{t("inboxAutoNextHint")}</span></span>
+          </label>
+        </fieldset>
       </section>
     </div>
   );
