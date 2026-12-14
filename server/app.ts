@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { displayNameIssue } from "@shared/human-identity.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
-import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL } from "@shared/types.js";
 import type { AgentViewDto, TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import { isUnreconciledRun, type DeskStore, type TaskRow, type TokenRow } from "./db.js";
@@ -20,7 +20,7 @@ import { presentStageWait } from "./domain/stage-waits.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "./task-event-http.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
-import { requiredRunId, text } from "./http/validate.js";
+import { optionalId, parseStatus, requiredRunId, text } from "./http/validate.js";
 import { humanName } from "./human-name.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
@@ -1026,16 +1026,6 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   return task;
 }
 
-function parseStatus(value: unknown, via: "patch" | "accept"): TaskStatus {
-  const status = text(value, "状态", 1, 40);
-  if (!isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-  if (status === "closed") throw new HttpError(400, "bad_status", "请使用专用关闭操作。");
-  if (status === "done" && via !== "accept") {
-    throw new HttpError(403, "human_accept_required", "完成只能由人在待验收时点验收通过。");
-  }
-  return status;
-}
-
 function concurrencyOf(value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
@@ -1159,11 +1149,6 @@ function profileName(value: unknown): string {
   }
   const name = value.trim();
   return name;
-}
-
-function optionalId(value: unknown, label: string): string | undefined {
-  if (value == null) return undefined;
-  return text(value, label, 1, 80);
 }
 
 function optionalTemplateId(value: unknown): string | null | undefined {

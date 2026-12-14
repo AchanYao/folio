@@ -132,7 +132,7 @@ function stageOf(value: unknown): StageFieldPatch & { name: string; kind: StageK
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_field", "新阶段格式不对。", undefined, "The inserted stage is malformed.");
   const record = value as Record<string, unknown>;
   const kind = kindOf(record.kind);
-  const name = text(record.name, "阶段名", 1, 80);
+  const name = patchText(record.name, "阶段名", 1, 80);
   return { name, kind, ...fieldsOf(record, true) };
 }
 
@@ -148,8 +148,8 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   }
   const fields: StageFieldPatch = {};
   if (Object.hasOwn(record, "kind") && !skipIdentity) (fields as StageFieldPatch & { kind?: unknown }).kind = record.kind;
-  if (Object.hasOwn(record, "name") && !skipIdentity) fields.name = text(record.name, "阶段名", 1, 80);
-  if (Object.hasOwn(record, "promptTemplate")) fields.prompt_template = text(record.promptTemplate, "阶段说明", 0, 20000);
+  if (Object.hasOwn(record, "name") && !skipIdentity) fields.name = patchText(record.name, "阶段名", 1, 80);
+  if (Object.hasOwn(record, "promptTemplate")) fields.prompt_template = patchText(record.promptTemplate, "阶段说明", 0, 20000);
   if (Object.hasOwn(record, "autoAdvance")) fields.auto_advance = flag(record.autoAdvance, "自动推进");
   if (Object.hasOwn(record, "defaultRejectPosition")) fields.default_reject_position = positionOrNull(record.defaultRejectPosition);
   if (Object.hasOwn(record, "allowAgentEditTask")) fields.allow_agent_edit_task = flag(record.allowAgentEditTask, "允许编辑任务正文");
@@ -210,7 +210,7 @@ function candidates(value: unknown): ModelCandidate[] {
   return value.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_models", "候选模型格式不对。", undefined, "A model candidate is malformed.");
     const record = item as Record<string, unknown>;
-    const candidate = { provider: text(record.provider, "候选模型", 1, 200), modeId: blank(record.modeId, 2000), thinkingOptionId: blank(record.thinkingOptionId, 2000) };
+    const candidate = { provider: patchText(record.provider, "候选模型", 1, 200), modeId: blank(record.modeId, 2000), thinkingOptionId: blank(record.thinkingOptionId, 2000) };
     assertProviderModel(candidate.provider);
     const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
     if (seen[key]) throw new HttpError(400, "bad_models", "候选模型不能重复。", undefined, "Model candidates must be unique.");
@@ -244,7 +244,7 @@ function expectedId(value: unknown, label: string): string | null {
 }
 
 function idOf(value: unknown, label: string): string {
-  return text(value, label, 1, 80);
+  return patchText(value, label, 1, 80);
 }
 
 function kindOf(value: unknown): StageKind {
@@ -288,10 +288,10 @@ function escalation(value: unknown): "inbox" | "inbox_and_notify" | null {
 
 function blank(value: unknown, max: number): string | null {
   if (value == null || value === "") return null;
-  return text(value, "字段", 1, max);
+  return patchText(value, "字段", 1, max);
 }
 
-function text(value: unknown, label: string, min: number, max: number): string {
+function patchText(value: unknown, label: string, min: number, max: number): string {
   if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`, undefined, `${label} must be text.`);
   const trimmed = min === 0 ? value : value.trim();
   if (trimmed.length < min || value.length > max) throw new HttpError(400, "bad_field", `${label}长度不符合要求。`, undefined, `${label} has an invalid length.`);

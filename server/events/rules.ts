@@ -93,10 +93,10 @@ function parseMatch(value: unknown, strict: boolean): NonNullable<RoutingRule["m
     if (MATCH_KEYS[key] !== true) fail(strict, `路由匹配有未知字段 ${key}。`);
   }
   const match: NonNullable<RoutingRule["match"]> = {};
-  if (record.eventTypes !== undefined) match.eventTypes = stringList(record.eventTypes, "事件类型", strict);
-  if (record.labelsAny !== undefined) match.labelsAny = stringList(record.labelsAny, "标签", strict);
+  if (record.eventTypes !== undefined) match.eventTypes = ruleStringList(record.eventTypes, "事件类型", strict);
+  if (record.labelsAny !== undefined) match.labelsAny = ruleStringList(record.labelsAny, "标签", strict);
   if (record.titleContains !== undefined) match.titleContains = boundedText(record.titleContains, "标题包含", 1, 200, strict);
-  if (record.priorities !== undefined) match.priorities = stringList(record.priorities, "优先级", strict);
+  if (record.priorities !== undefined) match.priorities = ruleStringList(record.priorities, "优先级", strict);
   if (record.payloadEquals !== undefined) match.payloadEquals = payloadEquals(record.payloadEquals, strict);
   return match;
 }
@@ -106,7 +106,7 @@ function actionOf(value: unknown, strict: boolean): NonNullable<RoutingRule["act
   fail(strict, "路由动作只能是 create_or_update、comment_only 或 ignore。");
 }
 
-function stringList(value: unknown, label: string, strict: boolean): string[] {
+function ruleStringList(value: unknown, label: string, strict: boolean): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail(strict, `${label}需要是字符串列表。`);
   if (value.length > 20) fail(strict, `${label}太多。`);
   const items = value.map((item) => {

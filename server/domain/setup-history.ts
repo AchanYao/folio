@@ -1,6 +1,7 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
 import type { ConnectionRow, DeskStore, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
+import { requiredText } from "../http/validate.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
 import type { HistoryAgentRecord } from "../paseo/official.js";
 import { redactSensitiveText } from "../redact.js";
@@ -69,8 +70,8 @@ export async function readSetupHistorySession(
     throw new HttpError(403, "setup_history_body_disabled", "任务正文没有允许读取会话正文。", undefined,
       "Session bodies are not enabled in the task description.");
   }
-  const connectionId = text(body.connectionId, "宿主机");
-  const agentId = text(body.agentId, "会话");
+  const connectionId = requiredText(body.connectionId, "宿主机", { english: true });
+  const agentId = requiredText(body.agentId, "会话", { english: true });
   const connection = store.getConnection(connectionId);
   if (!connection) throw new HttpError(404, "not_found", "连接不存在。", undefined, "The connection does not exist.");
   if (!hostAllowed(scope, connection)) {
@@ -289,9 +290,3 @@ function secretList(bridge: PaseoBridge, extra: readonly string[]): string[] {
   return [...extra, ...bridge.knownSecrets()];
 }
 
-function text(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new HttpError(400, "bad_field", `${label}不能为空。`, undefined, `${label} is required.`);
-  }
-  return value.trim();
-}

@@ -44,16 +44,16 @@ const genericAdapter: EventAdapter = {
     const deliveryHeader = headers.get("x-folio-delivery") ?? headers.get("x-github-delivery");
     return {
       externalKey,
-      deliveryId: optionalText(record.deliveryId) ?? optionalText(deliveryHeader),
+      deliveryId: trimmedOrNull(record.deliveryId) ?? trimmedOrNull(deliveryHeader),
       eventType,
       title,
-      body: optionalText(record.body) ?? "",
-      externalUrl: optionalText(record.externalUrl) ?? "",
-      author: optionalText(record.author) ?? "",
-      labels: stringList(record.labels),
-      priority: optionalText(record.priority) ?? undefined,
-      projectId: optionalText(record.projectId) ?? undefined,
-      templateId: optionalText(record.templateId) ?? undefined,
+      body: trimmedOrNull(record.body) ?? "",
+      externalUrl: trimmedOrNull(record.externalUrl) ?? "",
+      author: trimmedOrNull(record.author) ?? "",
+      labels: labelNames(record.labels),
+      priority: trimmedOrNull(record.priority) ?? undefined,
+      projectId: trimmedOrNull(record.projectId) ?? undefined,
+      templateId: trimmedOrNull(record.templateId) ?? undefined,
       autoStart: typeof record.autoStart === "boolean" ? record.autoStart : undefined,
       payload: record.payload ?? record,
     };
@@ -118,10 +118,10 @@ const jiraAdapter: EventAdapter = {
   normalize(headers, _rawBody, parsedJson) {
     const record = asRecord(parsedJson);
     if (!record) throw new HttpError(400, "bad_event", "Jira 事件需要是 JSON 对象。");
-    const deliveryId = optionalText(headers.get("x-atlassian-webhook-identifier"))
-      ?? optionalText(headers.get("x-jira-delivery"))
-      ?? optionalText(headers.get("x-folio-delivery"))
-      ?? optionalText(record.deliveryId);
+    const deliveryId = trimmedOrNull(headers.get("x-atlassian-webhook-identifier"))
+      ?? trimmedOrNull(headers.get("x-jira-delivery"))
+      ?? trimmedOrNull(headers.get("x-folio-delivery"))
+      ?? trimmedOrNull(record.deliveryId);
     const webhookEvent = textOr(record.webhookEvent, "");
     const known = webhookEvent === "jira:issue_created" || webhookEvent === "jira:issue_updated" || webhookEvent === "comment_created";
     if (!known) return { ignored: true, reason: webhookEvent ? `未处理的 Jira 事件 ${webhookEvent}` : "缺少 webhookEvent", deliveryId };
@@ -146,8 +146,8 @@ const jiraAdapter: EventAdapter = {
       body: webhookEvent === "comment_created" ? textOr(comment?.body, "") : typeof description === "string" ? description : "",
       externalUrl: textOr(issue?.self, ""),
       author: textOr(authorRecord?.displayName, ""),
-      labels: stringList(fields?.labels),
-      priority: optionalText(priorityField?.name) ?? optionalText(fields?.priority) ?? undefined,
+      labels: labelNames(fields?.labels),
+      priority: trimmedOrNull(priorityField?.name) ?? trimmedOrNull(fields?.priority) ?? undefined,
       payload: record,
     };
   },
@@ -166,19 +166,19 @@ function textOr(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
-function optionalText(value: unknown): string | null {
+function trimmedOrNull(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
 }
 
 function requiredText(value: unknown, label: string): string {
-  const text = optionalText(value);
+  const text = trimmedOrNull(value);
   if (!text) throw new HttpError(400, "bad_event", `${label}不能为空。`);
   return text;
 }
 
-function stringList(value: unknown): string[] {
+function labelNames(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const labels: string[] = [];
   for (const item of value) {
@@ -188,10 +188,6 @@ function stringList(value: unknown): string[] {
     }
   }
   return labels;
-}
-
-function labelNames(value: unknown): string[] {
-  return stringList(value);
 }
 
 function issueNumber(value: unknown): number | null {

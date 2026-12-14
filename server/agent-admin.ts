@@ -1,11 +1,11 @@
-import { isTaskStatus, type TaskStatus } from "@shared/types.js";
+import { isTaskStatus } from "@shared/types.js";
 import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { HttpError } from "./errors.js";
-import { requiredRunId, text } from "./http/validate.js";
+import { parseStatus, requiredRunId, text } from "./http/validate.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
@@ -430,14 +430,6 @@ function record(store: DeskStore, taskId: string, actor: DeskAgentActor, kind: s
     body,
     created_at: new Date().toISOString(),
   });
-}
-
-function parseStatus(value: unknown): TaskStatus {
-  const status = text(value, "状态", 1, 40);
-  if (!isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-  if (status === "closed") throw new HttpError(400, "bad_status", "请使用专用关闭操作。");
-  if (status === "done") throw new HttpError(403, "human_accept_required", "完成只能由人在待验收时点验收通过。");
-  return status;
 }
 
 function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {

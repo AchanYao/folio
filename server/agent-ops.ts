@@ -8,7 +8,7 @@ import { setupProposalSummary } from "./domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
-import { text } from "./http/validate.js";
+import { optionalRequiredText, text } from "./http/validate.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
 import { publishComment } from "./events/bus.js";
@@ -380,14 +380,14 @@ export function readTaskComments(
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-  const commentId = optionalId(query.commentId);
+  const commentId = optionalRequiredText(query.commentId, "id ");
   if (commentId) {
     const row = store.getComment(commentId);
     if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
     return { comment: commentView(store, row, true) };
   }
   const rows = store.listComments(task.id);
-  const page = pageAscending(rows, optionalId(query.beforeId), historyLimit(query.limit));
+  const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw new HttpError(404, "not_found", "评论不存在。");
   const full = historyFull(query.full);
   return {
@@ -406,14 +406,14 @@ export function readStageRuns(
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-  const runId = optionalId(query.runId);
+  const runId = optionalRequiredText(query.runId, "id ");
   if (runId) {
     const row = store.getStageRun(runId);
     if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
     return { run: namedRun(store, row, true) };
   }
   const rows = store.listStageRuns(task.id);
-  const page = pageAscending(rows, optionalId(query.beforeId), historyLimit(query.limit));
+  const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw new HttpError(404, "not_found", "阶段运行不存在。");
   const full = historyFull(query.full);
   return {
@@ -600,8 +600,3 @@ function historyFull(value: unknown): boolean {
   throw new HttpError(400, "bad_field", "full 必须是布尔值。");
 }
 
-function optionalId(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.trim().length === 0) throw new HttpError(400, "bad_field", "id 不能为空。");
-  return value.trim();
-}

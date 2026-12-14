@@ -13,6 +13,7 @@ import type {
 import { newId } from "../crypto.js";
 import type { DeskStore, SetupProposalRow, WorkflowStageInput, WorkflowTemplateRow } from "../db.js";
 import { HttpError } from "../errors.js";
+import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
 import { humanAcceptanceAction, type WorkflowActor } from "./workflow.js";
@@ -195,7 +196,7 @@ export function submitSetupProposal(
     throw fail(409, "already_done", "任务已完成，不能再提交初始化方案。", "The task is already done, so a setup proposal cannot be submitted.");
   }
   const payload = normalizePayload(store, body, knownSecrets);
-  const summary = redact(text(body.summary ?? "", "方案说明", 0, 2000), knownSecrets);
+  const summary = redact(text(body.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets);
   const now = new Date().toISOString();
   return store.transaction(() => {
     const fresh = store.getTask(taskId);
@@ -545,7 +546,7 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
   if (run && run.kind === "agent" && OPEN_AGENT[run.status]) {
     throw fail(409, "stage_running", "当前代理阶段还在运行，确认创建需要等它停下。", "The agent stage is still running. Wait until it stops before creating the selection.");
   }
-  const proposalId = text(body.proposalId, "方案", 1, 80);
+  const proposalId = text(body.proposalId, "方案", 1, 80, { english: true });
   const revision = revisionOf(body.revision);
   const row = store.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
@@ -612,9 +613,9 @@ function normalizeTemplate(store: DeskStore, value: unknown, knownSecrets: reado
   }
   return {
     key,
-    name: text(record.name, "流程名", 1, 80),
-    description: redact(text(record.description ?? "", "流程说明", 0, 2000), knownSecrets),
-    rationale: redact(text(record.rationale ?? "", "流程理由", 0, 500), knownSecrets),
+    name: text(record.name, "流程名", 1, 80, { english: true }),
+    description: redact(text(record.description ?? "", "流程说明", 0, 2000, { english: true }), knownSecrets),
+    rationale: redact(text(record.rationale ?? "", "流程理由", 0, 500, { english: true }), knownSecrets),
     catalogConnectionId: catalog,
     maxRejects: maxRejectsOf(record.maxRejects),
     rejectLimitPrompt: redact(rejectLimitPromptOf(record.rejectLimitPrompt), knownSecrets),
@@ -628,11 +629,11 @@ function normalizeTemplate(store: DeskStore, value: unknown, knownSecrets: reado
 function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<string>, knownSecrets: readonly string[]): StoredSetupProject {
   const record = objectOf(value, "项目项");
   const templateKey = record.templateKey == null || record.templateKey === "" ? null : keyOf(record.templateKey, "默认流程");
-  const existingTemplateId = record.existingTemplateId == null || record.existingTemplateId === "" ? null : text(record.existingTemplateId, "已有流程", 1, 80);
+  const existingTemplateId = record.existingTemplateId == null || record.existingTemplateId === "" ? null : text(record.existingTemplateId, "已有流程", 1, 80, { english: true });
   if (templateKey && existingTemplateId) {
     throw fail(400, "bad_field", "项目不能同时指定新建流程和已有流程。", "A project cannot name both a new workflow and an existing workflow.");
   }
-  const connectionId = text(record.connectionId, "宿主机", 1, 80);
+  const connectionId = text(record.connectionId, "宿主机", 1, 80, { english: true });
   if (!store.getConnection(connectionId)) {
     throw fail(400, "bad_field", "项目宿主机不存在。", "The project host does not exist.");
   }
@@ -645,10 +646,10 @@ function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<st
   return {
     key: keyOf(record.key, "项目键"),
     connectionId,
-    name: text(record.name, "项目名", 1, 80),
-    defaultCwd: text(record.defaultCwd, "根目录", 1, 2000),
-    summary: redact(text(record.summary ?? "", "项目简介", 0, 500), knownSecrets),
-    rationale: redact(text(record.rationale ?? "", "项目理由", 0, 500), knownSecrets),
+    name: text(record.name, "项目名", 1, 80, { english: true }),
+    defaultCwd: text(record.defaultCwd, "根目录", 1, 2000, { english: true }),
+    summary: redact(text(record.summary ?? "", "项目简介", 0, 500, { english: true }), knownSecrets),
+    rationale: redact(text(record.rationale ?? "", "项目理由", 0, 500, { english: true }), knownSecrets),
     templateKey,
     existingTemplateId,
   };
@@ -659,7 +660,7 @@ function cloneStage(value: unknown, knownSecrets: readonly string[]): StoredSetu
     throw fail(400, "bad_stages", "阶段格式不对。", "A stage is malformed.");
   }
   const stage = { ...(value as Record<string, unknown>) };
-  if (stage.promptTemplate !== undefined) stage.promptTemplate = redact(text(stage.promptTemplate, "阶段说明", 0, 20000), knownSecrets);
+  if (stage.promptTemplate !== undefined) stage.promptTemplate = redact(text(stage.promptTemplate, "阶段说明", 0, 20000, { english: true }), knownSecrets);
   return stage;
 }
 
@@ -873,7 +874,7 @@ function keyList(value: unknown, label: string, allowed: Set<string>): string[] 
 }
 
 function keyOf(value: unknown, label: string): string {
-  const key = text(value, label, 1, 80);
+  const key = text(value, label, 1, 80, { english: true });
   if (!KEY_PATTERN.test(key)) throw fail(400, "bad_field", `${label}只能包含字母、数字、点、下划线和短横线，且要以字母或数字开头。`, `${label} must start with a letter or number and contain only letters, numbers, dots, underscores, and hyphens.`);
   return key;
 }
@@ -890,7 +891,7 @@ function expectedRunOf(value: unknown): string | null {
     throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。", undefined, "Pass expectedRunId for the current run.");
   }
   if (value === null || value === "") return null;
-  return text(value, "运行", 1, 80);
+  return text(value, "运行", 1, 80, { english: true });
 }
 
 function objectOf(value: unknown, label: string): Record<string, unknown> {
@@ -898,14 +899,6 @@ function objectOf(value: unknown, label: string): Record<string, unknown> {
     throw fail(400, "bad_field", `${label}格式不对。`, `${label} is malformed.`);
   }
   return value as Record<string, unknown>;
-}
-
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw fail(400, "bad_field", `${label}需要是文字。`, `${label} must be text.`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw fail(400, "bad_field", `${label}不能为空。`, `${label} cannot be empty.`);
-  if (trimmed.length > max) throw fail(400, "bad_field", `${label}太长。`, `${label} is too long.`);
-  return trimmed;
 }
 
 function redact(value: string, knownSecrets: readonly string[]): string {

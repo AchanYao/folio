@@ -3,6 +3,7 @@ import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readJsonObject } from "./http-body.js";
+import { optionalText, text } from "./http/validate.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { attachImportedTasks, confirmScheduleRunTask, previewScheduleRunTask } from "./paseo/schedule-import.js";
 import type { ScheduleCreateInput, ScheduleUpdateInput } from "./paseo/schedule-session.js";
@@ -324,19 +325,6 @@ function requiredPositive(value: unknown): number {
   const parsed = positive(value);
   if (!parsed) throw new HttpError(400, "bad_field", "最大运行次数需要是正整数。");
   return parsed;
-}
-
-function optionalText(value: unknown, label: string, max: number): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  return text(value, label, 1, max);
-}
-
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", min === 0 ? `${label}不能为空。` : `${label}不能为空。`);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  return trimmed;
 }
 
 function empty(value: string | undefined): string | undefined {

@@ -38,6 +38,7 @@ import { presentSetupProposal, setupContext, submitSetupProposal } from "./domai
 import { listSetupHistory, readSetupHistorySession } from "./domain/setup-history.js";
 import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { HttpError } from "./errors.js";
+import { requiredText } from "./http/validate.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readBoundedBody } from "./http-body.js";
@@ -190,7 +191,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     });
   }
   if (name === "get_linked_task") {
-    const linkedTaskId = text(args.linkedTaskId, "关联任务");
+    const linkedTaskId = requiredText(args.linkedTaskId, "关联任务");
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
   if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) };
@@ -237,7 +238,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
-    return { project: presentProject(opts.store, await updateProject(opts, text(projectKey, "项目"), args)) };
+    return { project: presentProject(opts.store, await updateProject(opts, requiredText(projectKey, "项目"), args)) };
   }
   if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
   if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
@@ -254,7 +255,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
       throw new HttpError(400, "bad_field", "migrateTasks 须为布尔值。", undefined, "migrateTasks must be a boolean.");
     }
-    const template = presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args));
+    const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args));
     if (args.migrateTasks === false) return { template };
     const migration = migrateTemplateTasks(opts.store, template.id, actor);
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
@@ -323,10 +324,10 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (name === "approve_stage") {
-    return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
+    return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };
   }
   if (name === "reject_stage") {
-    return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), text(args.stageId, "阶段"), args)) };
+    return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };
   }
   if (name === "reset_reject_count") {
     return { task: presentTask(opts.engine.resetRejectCount(taskIdOf(actor, args), { kind: "agent", name: actor.name }, args.reason)) };
@@ -360,7 +361,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "cancel_stage_wait") {
     const expected = args.expectedRunId;
-    return opts.engine.cancelStageWait(text(args.taskId, "任务"), workflowActor(actor), typeof expected === "string" || expected === null ? expected : undefined);
+    return opts.engine.cancelStageWait(requiredText(args.taskId, "任务"), workflowActor(actor), typeof expected === "string" || expected === null ? expected : undefined);
   }
   throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
 }
@@ -385,7 +386,7 @@ function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: 
     const row = {
       id: newId("art"),
       task_id: task.id,
-      label: text(body.label, "产物名称"),
+      label: requiredText(body.label, "产物名称"),
       href: hrefOf(body.href),
       created_by: actor.name,
       created_at: new Date().toISOString(),
@@ -404,7 +405,7 @@ function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
     }
     return actor.taskId;
   }
-  return text(requested, "任务");
+  return requiredText(requested, "任务");
 }
 
 function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
@@ -929,11 +930,6 @@ function toolError(status: number, code: string, message: string) {
   return { content: [{ type: "text", text: JSON.stringify({ status, code, message }) }], isError: true };
 }
 
-function text(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim()) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  return value.trim();
-}
-
 function templateDeleteId(args: Record<string, unknown>): string {
   if (args.id !== undefined && args.id !== null && typeof args.id !== "string") {
     throw new HttpError(400, "bad_field", "id类型不对。");
@@ -963,7 +959,7 @@ function optional(value: unknown): string | undefined {
 }
 
 function hrefOf(value: unknown): string {
-  const href = text(value, "链接");
+  const href = requiredText(value, "链接");
   if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
   return href;
