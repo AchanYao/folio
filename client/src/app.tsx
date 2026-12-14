@@ -4,7 +4,7 @@ import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
-import { Clock, Settings2, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Search, Server, X } from "lucide-react";
+import { Clock, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Search, Server, Settings as SettingsIcon, Settings2, X } from "lucide-react";
 import { TASK_PRIORITIES, type ConnectionDto, type InboxItemDto, type MetaDto, type ProjectDto, type SessionDto, type TaskDto, type TaskPriority, type TokenDto, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -27,6 +27,7 @@ import { Login } from "./views/login";
 import { Overview } from "./views/overview";
 import { ModelSwitch } from "./views/model-switch";
 import { Schedules } from "./views/schedules";
+import { Settings } from "./views/settings";
 import { Templates } from "./views/templates";
 
 const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["modelSwitch", "autoModelSwitch", Repeat], ["agents", "hosts", Server]] as const;
@@ -110,6 +111,8 @@ function SessionGate() {
     catch { return false; }
   });
   const generation = useRef(0);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
 
   function toggleSidebar() {
     const next = !sidebarCollapsed;
@@ -147,6 +150,10 @@ function SessionGate() {
     setCheckingSession(false);
   }, []);
 
+  const updateHumanName = useCallback((name: string) => {
+    setSession((current) => current && current.name !== name ? { ...current, name } : current);
+  }, []);
+
   const recheckSession = useCallback(() => {
     generation.current += 1;
     api.csrf = null;
@@ -156,8 +163,9 @@ function SessionGate() {
   }, []);
 
   const expire = useCallback(() => {
-    if (session && generation.current === session.id) recheckSession();
-  }, [session, recheckSession]);
+    const current = sessionRef.current;
+    if (current && generation.current === current.id) recheckSession();
+  }, [recheckSession]);
 
   useLayoutEffect(() => {
     api.onSessionExpired = session ? expire : null;
@@ -193,13 +201,14 @@ function SessionGate() {
 
   if (!meta || checkingSession || bootError) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
   if (!session) return <Login meta={meta} onIn={signIn} onPassphraseCleared={recheckSession} />;
-  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
+  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onHumanName={updateHumanName} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
 }
 
-function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
+function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: {
   meta: MetaDto;
   authRequired: boolean;
   humanName: string;
+  onHumanName: (name: string) => void;
   onExpired: () => void;
   onboarding: OnboardingResult | null;
   onFinishOnboarding: (result: OnboardingResult) => void;
@@ -260,6 +269,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   const tasksKeyRef = useRef("");
   const searchSeq = useRef(0);
   const composing = useRef(false);
+  const signedIn = humanName.length > 0;
 
   useEffect(() => {
     // Desk only mounts after authentication; leave the login URL untouched.
@@ -301,7 +311,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   }, [debouncedQuery]);
 
   useEffect(() => {
-    if (!humanName || view !== "board" || taskId) return;
+    if (!signedIn || view !== "board" || taskId) return;
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
@@ -345,7 +355,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
       stop = true;
       window.clearInterval(timer);
     };
-  }, [humanName, onExpired, revision, debouncedQuery, projectId, status, priority, onlyWaiting, taskReload, view, taskId]);
+  }, [signedIn, onExpired, revision, debouncedQuery, projectId, status, priority, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (startHoldDrops.current.length === 0) return;
@@ -353,7 +363,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
   }, [tasks]);
 
   useEffect(() => {
-    if (!humanName) return;
+    if (!signedIn) return;
     const q = debouncedQuery.trim();
     const globalSearch = view !== "board" || taskId !== null;
     if (!q || !globalSearch) {
@@ -388,10 +398,10 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     return () => {
       stop = true;
     };
-  }, [humanName, onExpired, debouncedQuery, view, taskId, searchReload]);
+  }, [signedIn, onExpired, debouncedQuery, view, taskId, searchReload]);
 
   useEffect(() => {
-    if (!humanName) return;
+    if (!signedIn) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
@@ -404,7 +414,7 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [humanName]);
+  }, [signedIn]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -639,8 +649,11 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
             <NavButton current={view === "overview"} icon={<Inbox size={16} aria-hidden="true" />} label={t("overview")} count={inboxCount || undefined} onClick={() => go("overview")} />
             <NavButton current={view === "board"} icon={<ListTodo size={16} aria-hidden="true" />} label={t("tasks")} onClick={showOnBoard} />
             <div className="manage-links"><p className="rail-heading">{t("manage")}</p>{managementLinks}</div>
-            <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>{t("manage")}</span></button>
+            <button type="button" className="nav-btn manage-toggle" ref={manageButton} aria-haspopup="dialog" aria-expanded={manageOpen} aria-current={view === "settings" || management.some(([id]) => id === view) ? "page" : undefined} onClick={() => setManageOpen(true)}><span className="nav-label"><Settings2 size={16} aria-hidden="true"/>{t("manage")}</span></button>
           </nav>
+          <div className="rail-footer">
+            <NavButton current={view === "settings"} icon={<SettingsIcon size={16} aria-hidden="true" />} label={t("settings")} onClick={() => go("settings")} />
+          </div>
         </aside>
         <section className="main">
           <header className="topbar">
@@ -803,11 +816,12 @@ function Desk({ meta, authRequired, humanName, onExpired, onboarding, onFinishOn
               {view === "events" ? <Events projects={projects} onOpenTask={openTask} /> : null}
               {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={openTask} /> : null}
             </ChineseManagementBody> : null}
+            {view === "settings" ? <Settings humanName={humanName} onSaved={onHumanName} onExpired={onExpired} /> : null}
           </div>
         </section>
       </div>
       <Dialog open={manageOpen} onOpenChange={setManageOpen} title={t("manage")} description={t("chooseAManagementPage")} onCloseAutoFocus={(event) => { event.preventDefault(); manageButton.current?.focus(); }}>
-        <nav className="manage-menu" aria-label={t("managementPages")}>{managementLinks}</nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>{t("cancel")}</Button>
+        <nav className="manage-menu" aria-label={t("managementPages")}>{managementLinks}<NavButton current={view === "settings"} label={t("settings")} icon={<SettingsIcon size={16} aria-hidden="true" />} onClick={() => { setManageOpen(false); go("settings"); }} /></nav><Button type="button" variant="ghost" onClick={() => setManageOpen(false)}>{t("cancel")}</Button>
       </Dialog>
       <Feedback />
       <CreateDialog

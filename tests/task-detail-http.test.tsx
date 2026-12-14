@@ -1132,8 +1132,8 @@ it("renders every seeded workflow state in the selected language", async () => {
 });
 
 it.each([
-  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "自动切模型", "宿主机"], "宿主机与令牌", "自动切模型"],
-  ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Model switch", "Hosts"], "Hosts and tokens", "Model switch"],
+  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
+  ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
 ] as const)("keeps the mobile Manage dialog for navigation only (%s)", async (language, manage, description, cancel, labels, hostsHeading, switchHeading) => {
   localStorage.setItem("folio.interface-language", language);
   window.history.replaceState(null, "", "/tasks");

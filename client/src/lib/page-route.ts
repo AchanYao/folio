@@ -6,6 +6,7 @@ const paths = {
   schedules: "/schedules",
   modelSwitch: "/model-switch",
   agents: "/hosts",
+  settings: "/settings",
 } as const;
 
 export type View = keyof typeof paths;

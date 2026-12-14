@@ -211,7 +211,7 @@ async function tick(ms = 0) {
 }
 
 describe("dashboard resources", () => {
-  it("keeps the signed-in name out of the shared sidebar without leaving a footer", async () => {
+  it("keeps the signed-in name out of the shared sidebar", async () => {
     vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
     mount(createElement(App));
     await tick();
@@ -219,9 +219,11 @@ describe("dashboard resources", () => {
     const rail = document.querySelector("aside.rail");
     expect(rail).not.toBeNull();
     expect(rail?.textContent).not.toContain("阿婵");
-    expect(rail?.children).toHaveLength(2);
+    expect(rail?.children).toHaveLength(3);
     expect(rail?.firstElementChild?.matches(".brand")).toBe(true);
-    expect(rail?.lastElementChild?.matches("nav.nav")).toBe(true);
+    expect(rail?.children[1]?.matches("nav.nav")).toBe(true);
+    expect(rail?.lastElementChild?.matches(".rail-footer")).toBe(true);
+    expect(rail?.querySelector(".rail-footer button")?.getAttribute("aria-label")).toBe("设置");
   });
 
   it("keeps every destination named, hinted and selectable when the sidebar is collapsed", async () => {

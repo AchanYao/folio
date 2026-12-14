@@ -57,6 +57,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   window.history.replaceState(null, "", "/");
   api.csrf = null;
+  localStorage.removeItem("folio.sidebar-collapsed");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -119,6 +120,46 @@ it.each(["/tasks/tsk_nonexistent", "/hosts"])("preserves %s across login and log
     expect(location.pathname).toBe(pathname);
     expect(host.querySelector(".login-card")).not.toBeNull();
   }
+});
+
+it("preserves /settings across login and logout", async () => {
+  const { host } = await mount("/settings", false);
+  expect(host.querySelector(".login-card")).not.toBeNull();
+  expect(location.pathname).toBe("/settings");
+  await click("进入 Folio");
+  expect(location.pathname).toBe("/settings");
+  expect(host.querySelector(".settings-page")).not.toBeNull();
+  expect(host.querySelector('.rail-footer .nav-btn[aria-current="page"]')?.getAttribute("aria-label")).toBe("设置");
+  await click("退出");
+  expect(location.pathname).toBe("/settings");
+  expect(host.querySelector(".login-card")).not.toBeNull();
+});
+
+it("opens settings from the address, the rail, and the manage menu, including a collapsed rail", async () => {
+  localStorage.setItem("folio.sidebar-collapsed", "1");
+  const { host } = await mount("/settings");
+  expect(location.pathname).toBe("/settings");
+  expect(host.querySelector(".shell")?.getAttribute("data-sidebar-collapsed")).toBe("true");
+  const footer = host.querySelector(".rail-footer .nav-btn");
+  expect(footer?.getAttribute("aria-label")).toBe("设置");
+  expect(footer?.getAttribute("aria-current")).toBe("page");
+  expect(host.querySelector(".settings-page")?.textContent).toContain("个人资料");
+  expect(host.querySelector(".settings-page .language-select")).toBeNull();
+  expect(host.querySelectorAll(".settings-page section")).toHaveLength(1);
+  await click("任务");
+  expect(location.pathname).toBe("/tasks");
+  await act(async () => history.back());
+  expect(location.pathname).toBe("/settings");
+  expect(host.querySelector(".settings-page")).not.toBeNull();
+  await click("展开侧栏");
+  expect(host.querySelector(".shell")?.getAttribute("data-sidebar-collapsed")).toBe("false");
+  await click("总览");
+  await click("管理");
+  const menuItem = [...document.querySelectorAll("button")].find((node) => node.closest(".manage-menu") && node.getAttribute("aria-label") === "设置");
+  expect(menuItem).toBeDefined();
+  await act(async () => menuItem!.click());
+  expect(location.pathname).toBe("/settings");
+  expect(host.querySelector(".manage-menu")).toBeNull();
 });
 
 it("enters /hosts without a sign-out control until passphrase protection is enabled", async () => {

@@ -111,7 +111,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: hsl(var(--muted-foreground));
 }
 .sidebar-toggle:hover { background: hsl(var(--background)); color: hsl(var(--foreground)); }
-.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; }
+.rail-footer {
+  margin-top: auto;
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 8px;
+}
 .rail-heading { margin: 12px 8px 4px; color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 600; }
 .nav .manage-toggle { display: none; }
 .manage-menu { display: grid; gap: 4px; }
@@ -1059,6 +1064,7 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .nav { flex-direction: row; width: 100%; flex-wrap: nowrap; overflow: hidden; }
   .nav .rail-heading, .nav .manage-links { display: none; }
   .nav .manage-toggle { display: flex; }
+  .rail-footer { display: none; }
   .manage-menu .nav-btn { width: 100%; justify-content: space-between; padding: 6px 12px; font-size: 14px; }
   .manage-menu .nav-label { flex-direction: row; gap: 8px; font-size: inherit; }
   .manage-menu .count { position: static; }
@@ -1447,3 +1453,10 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .share-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .share-form input[type="datetime-local"] { width: 100%; min-width: 0; }
 .share-links { list-style: none; margin: 0; padding: 0; }
+
+.settings-page { width: min(40rem, 100%); min-width: 0; }
+.settings-section { display: grid; gap: 12px; min-width: 0; }
+.settings-section + .settings-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.settings-section h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.settings-page :is(.page-head, .field, input, button) { min-width: 0; max-width: 100%; }
+.settings-page .settings-save { min-height: 44px; }

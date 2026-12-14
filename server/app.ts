@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
+import { displayNameIssue } from "@shared/human-identity.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import type { AgentViewDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
@@ -18,6 +18,7 @@ import { presentStageWait } from "./domain/stage-waits.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "./task-event-http.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
+import { humanName } from "./human-name.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
 import { mountAgentApi } from "./agent-api.js";
@@ -126,7 +127,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       return createSession(opts.store);
     });
     setSessionCookie(c, session.id);
-    return c.json({ csrf: session.csrf, humanName: HUMAN_ACTOR_NAME });
+    return c.json({ csrf: session.csrf, humanName: humanName(opts.store) });
   });
 
   app.post("/api/auth/logout", (c) => {
@@ -143,7 +144,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/auth/me", (c) => {
     const authRequired = opts.demo || Boolean(opts.store.getSetting(ownerHashKey));
     const existing = readSession(c, opts.store);
-    if (existing) return c.json({ humanName: HUMAN_ACTOR_NAME, csrf: existing.csrf, demo: opts.demo, authRequired });
+    if (existing) return c.json({ humanName: humanName(opts.store), csrf: existing.csrf, demo: opts.demo, authRequired });
     // Hono routes HEAD through the GET handler. Only an actual GET can bootstrap a session.
     if (authRequired || c.req.method !== "GET") throw sessionRequired();
     const session = opts.store.transaction(() => {
@@ -151,7 +152,20 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       return createSession(opts.store);
     });
     setSessionCookie(c, session.id);
-    return c.json({ humanName: HUMAN_ACTOR_NAME, csrf: session.csrf, demo: false, authRequired: false });
+    return c.json({ humanName: humanName(opts.store), csrf: session.csrf, demo: false, authRequired: false });
+  });
+
+  app.get("/api/profile", (c) => {
+    requireHuman(c, opts.store);
+    return c.json({ humanName: humanName(opts.store) });
+  });
+
+  app.patch("/api/profile", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    const name = profileName(body.name);
+    opts.store.setSetting("human_name", name);
+    return c.json({ humanName: name });
   });
 
   app.get("/api/inbox", (c) => {
@@ -503,7 +517,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   });
 
   app.post("/api/tasks/:id/dispatch", async (c) => {
-    requireHuman(c, opts.store);
+    const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     if (opts.store.taskHasStages(task.id)) {
@@ -519,7 +533,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       idempotencyKey: text(body.idempotencyKey, "幂等键", 8, 80),
       allowInterrupt: Boolean(body.allowInterrupt),
       apiBase: `${new URL(c.req.url).origin}/api/agent/v1`,
-      actorName: HUMAN_ACTOR_NAME,
+      actorName: actor.name,
       waitTimeoutMs,
     });
     return c.json({ dispatch: presentDispatch(opts.store.getDispatch(row.id) ?? row) });
@@ -980,7 +994,7 @@ function requireHuman(c: Context, store: DeskStore, forceWriteChecks = false): H
     assertOrigin(c);
     assertCsrf(c, session.csrf);
   }
-  return { kind: "human", name: HUMAN_ACTOR_NAME };
+  return { kind: "human", name: humanName(store) };
 }
 
 function requireSession(c: Context, store: DeskStore) {
@@ -1077,6 +1091,20 @@ function text(value: unknown, label: string, min: number, max: number): string {
   if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
   if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
   return trimmed;
+}
+
+function profileName(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new HttpError(400, "bad_field", "显示名需要是文字。", undefined, "Display name must be text.");
+  }
+  const issue = displayNameIssue(value);
+  if (issue === "empty") throw new HttpError(400, "bad_field", "显示名不能为空。", undefined, "Display name cannot be empty.");
+  if (issue === "long") throw new HttpError(400, "bad_field", "显示名太长。", undefined, "Display name is too long.");
+  if (issue === "control") {
+    throw new HttpError(400, "bad_field", "显示名不能包含换行或控制字符。", undefined, "Display name cannot contain line breaks or control characters.");
+  }
+  const name = value.trim();
+  return name;
 }
 
 function optionalId(value: unknown, label: string): string | undefined {

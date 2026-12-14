@@ -358,7 +358,6 @@ describe("task template migration", () => {
           ...run,
           rejection_json: null,
           handoff_json: null,
-          ...(status === "delivered" ? { delivered_by: "User" } : {}),
         }]);
         expect(readTaskContext(migrated, {
           kind: "agent", scope: "admin", name: "迁移验证", tokenId: "fixture", canApproveHumanStages: true,

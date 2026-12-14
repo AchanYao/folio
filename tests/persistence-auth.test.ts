@@ -48,8 +48,8 @@ describe("persistence and human-only acceptance", () => {
     const { template } = await json<{ template: { id: string } }>(request("/templates", "POST", {
       name: "Review gate", stages: [{ name: "Review", kind: "human_only", position: 0 }],
     }));
-    expect((await request("/profile", "GET")).status).toBe(404);
-    expect((await request("/profile", "PATCH", { name: "Current Human" })).status).toBe(404);
+    expect(await json(request("/profile", "GET"))).toEqual({ humanName: "User" });
+    expect((await request("/profile", "PATCH", { name: "   " })).status).toBe(400);
     expect(desk.store.getSetting("human_name")).toBeNull();
     const { task: earlier } = await json<{ task: { id: string } }>(request("/tasks", "POST", {
       projectId: project.id, title: "Earlier task", ownerName: "Earlier Human", reviewerName: "Earlier Human",

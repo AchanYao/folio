@@ -1053,6 +1053,15 @@ const messages = {
   attachNoEligibleSession: ["没有可关联的在线游离会话。", "No eligible online unmanaged session."],
   attachDone: ["已将游离会话关联到阶段", "Linked the unmanaged session to the stage"],
   attachConfirm: ["确认关联", "Link session"],
+  settings: ["设置", "Settings"],
+  settingsLead: ["这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。", "Your display name on this Folio. Later human actions use it. Existing records stay unchanged."],
+  profileSection: ["个人资料", "Profile"],
+  displayName: ["显示名", "Display name"],
+  displayNameHint: ["1 到 40 个字，不能有换行。未设置时显示 User。", "1–40 characters, with no line breaks. Until you set one, Folio uses User."],
+  displayNameEmpty: ["显示名不能为空。", "Display name cannot be empty."],
+  displayNameTooLong: ["显示名太长。", "Display name is too long."],
+  displayNameControl: ["显示名不能包含换行或控制字符。", "Display name cannot contain line breaks or control characters."],
+  displayNameSaved: ["已保存显示名", "Display name saved"],
 } satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string, countIndex?: number]>;
 
 export type MessageKey = keyof typeof messages;

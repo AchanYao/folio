@@ -100,7 +100,7 @@ it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out
   };
   expectLink("在 GitHub 上给 Folio 点星");
   const rail = host.querySelector("aside.rail")!;
-  expect([...rail.children].map((child) => child.className)).toEqual(["brand", "nav"]);
+  expect([...rail.children].map((child) => child.className)).toEqual(["brand", "nav", "rail-footer"]);
   await choose(host, "en");
   expectLink("Star Folio on GitHub");
 

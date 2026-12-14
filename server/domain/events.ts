@@ -1,10 +1,10 @@
-import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { ExternalEventDto, TaskDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, ExternalEventRow, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
+import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { presentExternalEvent, presentTask } from "../present.js";
 import { taskTemplatePreference } from "../workflow-api.js";
@@ -68,7 +68,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
   }
   const now = new Date().toISOString();
   const taskId = newId("tsk");
-  const owner = HUMAN_ACTOR_NAME;
+  const owner = humanName(store);
   const href = httpUrl(input.externalUrl);
   const row: TaskRow = {
     id: taskId,
