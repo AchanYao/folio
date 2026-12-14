@@ -12,13 +12,13 @@ import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
 
-export type AgentView = NormalizedAgent & {
+type AgentView = NormalizedAgent & {
   snapshot: SnapshotFreshness;
   execution: ExecutionKind;
   label: string;
 };
 
-export type ConnectionRuntimeView = {
+type ConnectionRuntimeView = {
   id: string;
   name: string;
   url: string;
@@ -106,7 +106,7 @@ function liveReadError(code: "not_live" | "unknown", message: string): Error & {
   return Object.assign(new Error(message), { code });
 }
 
-export type PaseoBridgeOptions = {
+type PaseoBridgeOptions = {
   retryBaseMs?: number;
   retryMaxMs?: number;
   scheduleListTimeoutMs?: number;

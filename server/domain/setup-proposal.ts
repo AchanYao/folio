@@ -35,9 +35,9 @@ const OPEN_RUN: Record<string, true> = {
   awaiting_delivery: true,
 };
 
-export type StoredSetupStage = Record<string, unknown>;
+type StoredSetupStage = Record<string, unknown>;
 
-export type StoredSetupTemplate = {
+type StoredSetupTemplate = {
   key: string;
   name: string;
   description: string;
@@ -51,7 +51,7 @@ export type StoredSetupTemplate = {
   stages: StoredSetupStage[];
 };
 
-export type StoredSetupProject = {
+type StoredSetupProject = {
   key: string;
   connectionId: string;
   name: string;
@@ -62,19 +62,19 @@ export type StoredSetupProject = {
   existingTemplateId: string | null;
 };
 
-export type StoredSetupPayload = {
+type StoredSetupPayload = {
   templates: StoredSetupTemplate[];
   projects: StoredSetupProject[];
 };
 
-export type StoredBindingResult = {
+type StoredBindingResult = {
   status: SetupProposalBindingStatus;
   templateId?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
 };
 
-export type StoredItemResult = {
+type StoredItemResult = {
   key: string;
   status: SetupProposalItemStatus;
   templateId?: string | null;
@@ -85,12 +85,12 @@ export type StoredItemResult = {
   binding?: StoredBindingResult;
 };
 
-export type StoredSetupResults = {
+type StoredSetupResults = {
   templates: StoredItemResult[];
   projects: StoredItemResult[];
 };
 
-export type SetupSelection = {
+type SetupSelection = {
   templateKeys: string[];
   projectKeys: string[];
 };
@@ -835,7 +835,7 @@ function resultFor(items: StoredItemResult[] | undefined, key: string): StoredIt
   return items?.find((item) => item.key === key) ?? null;
 }
 
-export function readPayload(row: SetupProposalRow): StoredSetupPayload {
+function readPayload(row: SetupProposalRow): StoredSetupPayload {
   const parsed = JSON.parse(row.payload_json) as StoredSetupPayload;
   return { templates: parsed.templates ?? [], projects: parsed.projects ?? [] };
 }

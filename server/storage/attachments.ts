@@ -36,23 +36,23 @@ export class AttachmentStorageError extends Error {
   }
 }
 
-export class AttachmentStorageConfigError extends Error {
+class AttachmentStorageConfigError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AttachmentStorageConfigError";
   }
 }
 
-export class AttachmentBackendError extends Error {
+class AttachmentBackendError extends Error {
   constructor(message = "无法保存附件。") {
     super(message);
     this.name = "AttachmentBackendError";
   }
 }
 
-export type StoredObject = { sha256: string; size: number };
+type StoredObject = { sha256: string; size: number };
 
-export type AttachmentBody = { stream: Readable; size?: number };
+type AttachmentBody = { stream: Readable; size?: number };
 
 export type AttachmentStorage = {
   readonly backend: "local" | "s3";
@@ -62,7 +62,7 @@ export type AttachmentStorage = {
   delete(key: string): Promise<void>;
 };
 
-export type S3AttachmentOptions = {
+type S3AttachmentOptions = {
   bucket: string;
   region: string;
   endpoint?: string;
@@ -379,7 +379,7 @@ function contentDisposition(kind: "inline" | "attachment", filename: string): st
   return header;
 }
 
-export type PendingAttachmentDelete = {
+type PendingAttachmentDelete = {
   id: string;
   storage_backend: string;
   storage_key: string;

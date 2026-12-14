@@ -117,7 +117,7 @@ export type ActivityRow = {
   created_at: string;
 };
 
-export type SetupProposalStatus = "pending_confirmation" | "applying" | "partial_failed" | "applied" | "superseded";
+type SetupProposalStatus = "pending_confirmation" | "applying" | "partial_failed" | "applied" | "superseded";
 
 export type SetupProposalRow = {
   id: string;
@@ -186,7 +186,7 @@ const CLIENT_TOKEN_COLUMNS = `
   revoked_at TEXT
 `;
 
-export type SessionRow = {
+type SessionRow = {
   id: string;
   csrf: string;
   created_at: string;
@@ -220,7 +220,7 @@ export type DispatchRow = {
   updated_at: string;
 };
 
-export type ObservationRow = {
+type ObservationRow = {
   connection_id: string;
   agent_id: string;
   payload_json: string;
@@ -390,7 +390,7 @@ export function isUnreconciledRun(run: StageRunRow | null): boolean {
   return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
 }
 
-export type RunTokenRow = {
+type RunTokenRow = {
   id: string;
   stage_run_id: string;
   task_id: string;
@@ -461,7 +461,7 @@ export type EventSourceRow = {
   updated_at: string;
 };
 
-export type ExternalEventStatus = "processed" | "deduplicated" | "ignored" | "error";
+type ExternalEventStatus = "processed" | "deduplicated" | "ignored" | "error";
 
 export type ExternalEventRow = {
   id: string;

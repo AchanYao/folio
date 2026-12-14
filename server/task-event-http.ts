@@ -26,7 +26,7 @@ export function listEvents(store: DeskStore, filter: TaskEventFilter) {
   return store.listTaskEvents(filter);
 }
 
-export function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
+function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;

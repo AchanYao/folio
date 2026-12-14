@@ -1,9 +1,9 @@
 import { pathToFileURL } from "node:url";
 import { discoverTools, callTool, toolEnvFromProcess, type ToolEnv } from "./mcp-tools.js";
 
-export type StdioMode = "unknown" | "frames" | "lines";
+type StdioMode = "unknown" | "frames" | "lines";
 
-export type StdioBuffer = { buffer: Buffer; mode: StdioMode; replyMode: "frames" | "lines" };
+type StdioBuffer = { buffer: Buffer; mode: StdioMode; replyMode: "frames" | "lines" };
 
 export function createStdioBuffer(): StdioBuffer {
   return { buffer: Buffer.alloc(0), mode: "unknown", replyMode: "lines" };

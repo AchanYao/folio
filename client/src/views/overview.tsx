@@ -20,8 +20,8 @@ import { inboxNext } from "@/lib/inbox-copy";
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
-export type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
-export type InboxListView = {
+type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
+type InboxListView = {
   entries: InboxListEntry[];
   pendingCount: number;
   selectedId: string | null;

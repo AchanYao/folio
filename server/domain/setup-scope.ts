@@ -16,7 +16,7 @@ const HOST_KEYS = ["宿主机", "hosts"];
 const TIME_KEYS = ["时间范围", "time range"];
 const EXCLUDE_KEYS = ["排除项目或目录", "exclude projects or paths"];
 
-export function defaultSetupScope(): SetupHistoryScope {
+function defaultSetupScope(): SetupHistoryScope {
   return { allowHistory: true, allowBodies: false, hosts: "all", days: 30, excludes: [] };
 }
 

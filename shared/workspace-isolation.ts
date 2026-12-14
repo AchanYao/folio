@@ -1,8 +1,8 @@
 import type { StageKind } from "./types.js";
 
-export type IsolationRole = { role: "owner" | "follower"; ownerPosition: number };
+type IsolationRole = { role: "owner" | "follower"; ownerPosition: number };
 
-export type IsolationStage = {
+type IsolationStage = {
   position: number;
   kind: StageKind;
   isolateWorkspace: boolean;

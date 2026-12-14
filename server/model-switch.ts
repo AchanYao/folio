@@ -14,7 +14,7 @@ import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
 import { redactSensitiveText } from "./redact.js";
 
-export type ModelSwitchCooldown = {
+type ModelSwitchCooldown = {
   provider: string;
   failedAt: string;
   expiresAt: string;
@@ -22,7 +22,7 @@ export type ModelSwitchCooldown = {
   reason: string;
 };
 
-export type ModelSwitchAudit = {
+type ModelSwitchAudit = {
   id: string;
   createdAt: string;
   outcome: "switched" | "skipped" | "failed";
@@ -38,7 +38,7 @@ export type ModelSwitchAudit = {
   errorExcerpt: string;
 };
 
-export type StoredModelSwitchEvent = {
+type StoredModelSwitchEvent = {
   outcome: ModelSwitchAudit["outcome"];
   taskId: string | null;
   stageName: string;

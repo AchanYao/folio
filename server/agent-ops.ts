@@ -509,7 +509,7 @@ export async function deliverForActor(
   return store.getTask(task.id) ?? task;
 }
 
-export function activeRun(store: DeskStore, taskId: string, stageId?: string) {
+function activeRun(store: DeskStore, taskId: string, stageId?: string) {
   return store.listStageRuns(taskId).filter((run) => (!stageId || run.task_stage_id === stageId) && OPEN_RUN[run.status] === true).at(-1) ?? null;
 }
 

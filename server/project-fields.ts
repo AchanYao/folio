@@ -40,7 +40,7 @@ export function parseProjectWorktreeEnabled(value: unknown): 0 | 1 | undefined {
 }
 
 /** Task preference: omit, `null` (follow the project), or a boolean override. */
-export function parseTaskWorktreeEnabled(value: unknown): 0 | 1 | null | undefined {
+function parseTaskWorktreeEnabled(value: unknown): 0 | 1 | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
   if (value === true) return 1;

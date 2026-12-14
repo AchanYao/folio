@@ -18,7 +18,7 @@ export function isTaskPriority(value: string): value is TaskPriority {
 }
 
 /** Higher rank is more important. Ties fall through to updatedAt, then id. */
-export const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
+const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
   urgent: 4,
   high: 3,
   medium: 2,
@@ -36,7 +36,7 @@ export function compareTaskPriority(
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-export const FOLIO_LANGUAGES = ["zh-CN", "en"] as const;
+const FOLIO_LANGUAGES = ["zh-CN", "en"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 
 export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
 
@@ -49,7 +49,7 @@ export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
 
-export const WORKFLOW_STATES = [
+const WORKFLOW_STATES = [
   "idle", "waiting_dependencies", "waiting_slot", "waiting_timer", "running", "waiting_human",
   "awaiting_delivery", "blocked", "completed", "closed", "failed",
 ] as const;
@@ -61,7 +61,7 @@ export function isWorkflowState(value: string): value is WorkflowState {
 }
 
 export type StageKind = "agent" | "human_only" | "delay";
-export const SCHEDULING_POLICIES = ["continue_current", "earlier_first"] as const;
+const SCHEDULING_POLICIES = ["continue_current", "earlier_first"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 export type SchedulingPolicy = (typeof SCHEDULING_POLICIES)[number];
 
 export function isSchedulingPolicy(value: unknown): value is SchedulingPolicy {
@@ -153,9 +153,9 @@ export const AGENT_LIFECYCLES = [
   "closed",
 ] as const;
 
-export type AgentLifecycle = (typeof AGENT_LIFECYCLES)[number];
+type AgentLifecycle = (typeof AGENT_LIFECYCLES)[number];
 
-export type AttentionReason = "finished" | "error" | "permission";
+type AttentionReason = "finished" | "error" | "permission";
 
 export type AgentUsageDto = {
   inputTokens: number | null;
@@ -429,12 +429,6 @@ export type ProjectDto = {
   counts: Record<TaskStatus, number>;
 };
 
-export type SchedulingSettingsDto = {
-  schedulingPolicy: SchedulingPolicy;
-  version: number;
-  updatedAt: string | null;
-};
-
 export type WorkflowStageDto = {
   id: string;
   templateId: string;
@@ -520,8 +514,8 @@ export type TaskStageDto = {
   updatedAt: string;
 };
 
-export const SETUP_PROPOSAL_STATUSES = ["pending_confirmation", "applying", "partial_failed", "applied", "superseded"] as const;
-export type SetupProposalStatus = (typeof SETUP_PROPOSAL_STATUSES)[number];
+const SETUP_PROPOSAL_STATUSES = ["pending_confirmation", "applying", "partial_failed", "applied", "superseded"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
+type SetupProposalStatus = (typeof SETUP_PROPOSAL_STATUSES)[number];
 export type SetupProposalItemStatus = "pending" | "unselected" | "created" | "already_exists" | "failed";
 export type SetupProposalBindingStatus =
   | "pending"
@@ -607,8 +601,8 @@ export type SlotWaitDto = {
 
 export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
 
-export const STAGE_STOP_KINDS = ["permission", "execution_error", "runtime_collected", "turn_finished", "unrecorded"] as const;
-export type StageStopKind = (typeof STAGE_STOP_KINDS)[number];
+const STAGE_STOP_KINDS = ["permission", "execution_error", "runtime_collected", "turn_finished", "unrecorded"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
+type StageStopKind = (typeof STAGE_STOP_KINDS)[number];
 
 /** Why the current agent stage stopped before delivery. Null when it is not in a stop state. */
 export type StageStopReasonDto = {
@@ -716,7 +710,7 @@ export type TemplateTaskMigrationReason = {
   messageByLanguage?: Record<FolioLanguage, string>;
 };
 
-export type TemplateTaskMigrationCounts = {
+type TemplateTaskMigrationCounts = {
   candidates: number;
   migrated: number;
   partial: number;
@@ -766,7 +760,7 @@ export type CommentNotificationResult =
       | "agent_missing" | "archived" | "permissions" | "agent_closed" | "agent_unknown" | "agent_mismatch"
       | "task_closed" | "target_changed" };
 
-export type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
+type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
 export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
 
 /** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
@@ -798,7 +792,7 @@ export type AttachmentDto = {
   createdAt: string;
 };
 
-export type TaskLinkPeerDto = {
+type TaskLinkPeerDto = {
   id: string;
   title: string;
   projectId: string;
@@ -942,7 +936,7 @@ export type ConnectionDto = {
   modelCatalog: ModelCatalogSnapshot | null;
 };
 
-export type ScheduleCadenceDto =
+type ScheduleCadenceDto =
   | { type: "cron"; expression: string; timezone?: string }
   | { type: "every"; everyMs: number };
 
@@ -1047,7 +1041,7 @@ export type HostSchedulesDto = {
   schedules: ScheduleSummaryDto[];
 };
 
-export type InboxBlockedDependentDto = {
+type InboxBlockedDependentDto = {
   taskId: string;
   title: string;
   unlockStageName: string | null;
@@ -1087,7 +1081,7 @@ export type InboxItemDto = {
   waitingActor: InboxWaitingActorDto;
 };
 
-export type StageWaitConditionDto = {
+type StageWaitConditionDto = {
   targetTaskId: string;
   targetTitle: string;
   targetStageId: string | null;

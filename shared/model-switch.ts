@@ -3,17 +3,17 @@ import type { ModelCandidate } from "./types.js";
 export const MODEL_SWITCH_SETTING_KEY = "model_switch.config.v1";
 export const MODEL_SWITCH_EVENT_LIMIT = 500;
 
-export const FAULT_CATEGORIES = ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "custom"] as const;
+const FAULT_CATEGORIES = ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "custom"] as const;
 export type FaultCategory = (typeof FAULT_CATEGORIES)[number];
-export const MATCH_TYPES = ["keyword", "regex"] as const;
+const MATCH_TYPES = ["keyword", "regex"] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
-export const TARGET_ORDERS = ["mapping_first", "stage_first"] as const;
+const TARGET_ORDERS = ["mapping_first", "stage_first"] as const;
 export type TargetResolutionOrder = (typeof TARGET_ORDERS)[number];
-export const SAME_PROVIDER_MODES = ["in_place_then_respawn", "in_place_only", "respawn_only"] as const;
+const SAME_PROVIDER_MODES = ["in_place_then_respawn", "in_place_only", "respawn_only"] as const;
 export type SameProviderMode = (typeof SAME_PROVIDER_MODES)[number];
-export const SWITCH_SOURCES = ["stage_candidate", "mapping", "global_fallback"] as const;
+const SWITCH_SOURCES = ["stage_candidate", "mapping", "global_fallback"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 export type ModelSwitchSource = (typeof SWITCH_SOURCES)[number];
-export const SKIP_REASONS = ["disabled", "no_target", "max_switches_reached", "all_targets_in_cooldown"] as const;
+const SKIP_REASONS = ["disabled", "no_target", "max_switches_reached", "all_targets_in_cooldown"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 export type ModelSwitchSkipReason = (typeof SKIP_REASONS)[number];
 
 export type FaultRule = {
@@ -47,14 +47,14 @@ export type ModelSwitchConfig = {
   globalFallbackChain: ModelCandidate[];
 };
 
-export type RuleMatch = {
+type RuleMatch = {
   ruleId: string;
   ruleName: string;
   category: FaultCategory;
   excerpt: string;
 };
 
-export type SkippedCandidate = {
+type SkippedCandidate = {
   provider: string;
   source: ModelSwitchSource;
   reason: "attempted" | "cooldown";
@@ -80,7 +80,7 @@ export type ModelSwitchDecision =
       skipped: SkippedCandidate[];
     };
 
-export type ConfigIssue = { field: string; message: string; english: string };
+type ConfigIssue = { field: string; message: string; english: string };
 
 const BUILTIN_RULES: readonly FaultRule[] = [
   {
@@ -144,11 +144,11 @@ export function defaultModelSwitchConfig(): ModelSwitchConfig {
   };
 }
 
-export function candidateKey(candidate: ModelCandidate): string {
+function candidateKey(candidate: ModelCandidate): string {
   return `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
 }
 
-export function providerScopeMatches(scope: string | null, provider: string | null): boolean {
+function providerScopeMatches(scope: string | null, provider: string | null): boolean {
   if (!scope) return true;
   if (!provider) return false;
   return provider === scope || provider.startsWith(`${scope}/`);
@@ -176,7 +176,7 @@ export function regexIssue(pattern: string): "syntax" | "redos" | null {
   return nestedRepeatingQuantifier(pattern) ? "redos" : null;
 }
 
-export function switchTransport(currentProvider: string, targetProvider: string, mode: SameProviderMode): "in_place" | "respawn" | "continue" {
+function switchTransport(currentProvider: string, targetProvider: string, mode: SameProviderMode): "in_place" | "respawn" | "continue" {
   const current = currentProvider.split("/")[0] ?? "";
   const target = targetProvider.split("/")[0] ?? "";
   if (!current || current !== target) return "continue";

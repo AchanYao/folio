@@ -15,7 +15,7 @@ function forbiddenPath(part: string): boolean {
   return part === "__proto__" || part === "constructor" || part === "prototype";
 }
 
-export type RuleEvent = {
+type RuleEvent = {
   eventType: string;
   title: string;
   labels: string[];

@@ -1,11 +1,11 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, type ExplainedError } from "./explain.js";
 
-export type ScheduleCadenceRaw =
+type ScheduleCadenceRaw =
   | { type: "cron"; expression: string; timezone?: string }
   | { type: "every"; everyMs: number };
 
-export type ScheduleNewAgentConfig = {
+type ScheduleNewAgentConfig = {
   provider: string;
   model?: string | null;
   cwd: string;
@@ -95,7 +95,7 @@ export function splitProviderModel(provider: string, model?: string | null): { p
   return { provider: raw };
 }
 
-export function assertNoScheduleMcp(config: { mcpServers?: unknown } | null | undefined): void {
+function assertNoScheduleMcp(config: { mcpServers?: unknown } | null | undefined): void {
   if (config && Object.prototype.hasOwnProperty.call(config, "mcpServers")) {
     throw Object.assign(new Error("定时任务不接受 mcpServers。"), { code: "mcp_injection_disabled" });
   }

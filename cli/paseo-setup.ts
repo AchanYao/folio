@@ -1,7 +1,7 @@
 import { closeSync, readSync, writeSync, openSync } from "node:fs";
 import { isatty } from "node:tty";
 
-export type TerminalAnswer =
+type TerminalAnswer =
   | { kind: "line"; text: string }
   | { kind: "eof" }
   | { kind: "interrupt" }
@@ -9,7 +9,7 @@ export type TerminalAnswer =
 
 export type PaseoTerminal = { ask(prompt: string): TerminalAnswer };
 
-export type PaseoLock = { inTransaction: boolean; exec(source: string): unknown };
+type PaseoLock = { inTransaction: boolean; exec(source: string): unknown };
 
 export type PaseoSetupState =
   | { state: "skipped" }
@@ -18,7 +18,7 @@ export type PaseoSetupState =
   | { state: "no-terminal" }
   | { state: "installed-cli"; npmBin?: string };
 
-export const INSTALL_PROMPT = "[folio] Paseo was not found. Install the official CLI with `npm install -g @getpaseo/cli`? [y/N] ";
+const INSTALL_PROMPT = "[folio] Paseo was not found. Install the official CLI with `npm install -g @getpaseo/cli`? [y/N] ";
 
 export class PaseoPromptInterrupted extends Error {
   constructor() {
@@ -48,7 +48,7 @@ export function nodeSupportsPaseoCli(version: string): boolean {
   return major === 24 || major >= 26 || (major === 22 && minor >= 16);
 }
 
-export function isYes(text: string): boolean {
+function isYes(text: string): boolean {
   const value = text.trim().toLowerCase();
   return value === "y" || value === "yes";
 }

@@ -49,7 +49,7 @@ export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken:
   });
 }
 
-export function rejectMigrationScope(value: unknown): void {
+function rejectMigrationScope(value: unknown): void {
   if (value === undefined) return;
   throw new HttpError(400, "bad_field", "迁移已改为统一 Patch，不再接受 scope（full、prompts_only、tail 均已移除）。请省略 scope 后重新预览。", undefined,
     "Template migration now uses one patch plan. full, prompts_only, and tail were removed. Omit scope and preview again.");

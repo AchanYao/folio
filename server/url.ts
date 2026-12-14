@@ -44,11 +44,6 @@ export function validateDaemonUrl(
   return { ok: true, url: url.toString() };
 }
 
-export function isLoopbackHost(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return false;
-  return LOOPBACK.has(requestHostname(hostHeader));
-}
-
 export function requestHostname(hostHeader: string | undefined): string {
   if (!hostHeader) return "";
   return hostHeader.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
@@ -88,7 +83,7 @@ export function resolveListenHost(env: { DESK_BIND?: string; DESK_CONTAINER?: st
   };
 }
 
-export const DEFAULT_PASEO_WEB_URL = "https://app.paseo.sh";
+const DEFAULT_PASEO_WEB_URL = "https://app.paseo.sh";
 
 export function resolvePaseoWebBaseUrl(env: { FOLIO_PASEO_WEB_URL?: string }): string {
   const raw = env.FOLIO_PASEO_WEB_URL;

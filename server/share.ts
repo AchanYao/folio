@@ -82,7 +82,7 @@ export function booleanFlag(value: unknown, label: string, english: string): boo
   return value;
 }
 
-export function shareLinkStatus(row: TaskShareLinkRow, now: number): ShareLinkStatus {
+function shareLinkStatus(row: TaskShareLinkRow, now: number): ShareLinkStatus {
   if (row.revoked_at) return "revoked";
   if (Date.parse(row.expires_at) <= now) return "expired";
   return "active";

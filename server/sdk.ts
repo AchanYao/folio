@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { SDK_PIN } from "@shared/types.js";
 
 export function readInstalledSdkVersion(): string {
   try {
@@ -14,9 +13,4 @@ export function readInstalledSdkVersion(): string {
   } catch {
     return "unknown";
   }
-}
-
-export function sdkMeta(): { sdkVersion: string; sdkPin: string; sdkOk: boolean } {
-  const sdkVersion = readInstalledSdkVersion();
-  return { sdkVersion, sdkPin: SDK_PIN, sdkOk: sdkVersion === SDK_PIN };
 }

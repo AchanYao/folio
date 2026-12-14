@@ -25,13 +25,13 @@ export function clearRejectedCatalog<T extends { catalogConnectionId: string }>(
   return { ...editor, catalogConnectionId: "" };
 }
 
-export type TemplateSaveRequest = {
+type TemplateSaveRequest = {
   session: number;
   draft: number;
   templateId: string | null;
 };
 
-export type TemplateSaveDecision = "reset" | "adopt-created-id" | "list-only";
+type TemplateSaveDecision = "reset" | "adopt-created-id" | "list-only";
 
 // A create that returns after the draft moved must keep the new id, or the next
 // submit posts a second template. Later edits stay; another session is left alone.

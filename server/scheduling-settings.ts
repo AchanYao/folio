@@ -4,7 +4,7 @@ import { HttpError } from "./errors.js";
 
 export const SCHEDULING_SETTING_KEY = "scheduling.config.v1";
 
-export type SchedulingSettings = {
+type SchedulingSettings = {
   schedulingPolicy: SchedulingPolicy;
   version: number;
   updatedAt: string | null;
@@ -12,7 +12,7 @@ export type SchedulingSettings = {
 
 type SettingsReader = { getSetting(key: string): string | null };
 
-export function defaultSchedulingSettings(): SchedulingSettings {
+function defaultSchedulingSettings(): SchedulingSettings {
   return { schedulingPolicy: "continue_current", version: 0, updatedAt: null };
 }
 

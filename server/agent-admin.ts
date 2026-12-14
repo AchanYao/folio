@@ -146,7 +146,7 @@ export function seedTemplates(store: DeskStore) {
   return { row, created: seeded.created };
 }
 
-export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record<string, unknown>) {
+function createTask(store: DeskStore, actor: DeskAgentActor, body: Record<string, unknown>) {
   const project = resolveTaskProject(store, body.projectId);
   const status = body.status ? parseStatus(body.status) : "backlog";
   const now = new Date().toISOString();
@@ -229,7 +229,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   return { task: latest, started: true };
 }
 
-export function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, body: Record<string, unknown>) {
+function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, body: Record<string, unknown>) {
   if (body.projectId !== undefined && !store.getProject(text(body.projectId, "项目", 1, 80))) {
     throw new HttpError(400, "bad_project", "项目不存在。");
   }

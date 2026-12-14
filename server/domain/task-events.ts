@@ -1,18 +1,6 @@
 import Database from "better-sqlite3";
 import { redactSensitiveText } from "../redact.js";
 
-export const TASK_EVENT_TYPES = [
-  "task.status_changed",
-  "workflow.state_changed",
-  "stage.entered",
-  "stage.delivered",
-  "stage.rejected",
-  "workflow.completed",
-  "task.closed",
-] as const;
-
-export type TaskEventType = (typeof TASK_EVENT_TYPES)[number];
-
 export const STAGE_WAIT_EVENT_TYPES = [
   "stage.delivered",
   "stage.entered",

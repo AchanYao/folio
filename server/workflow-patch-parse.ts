@@ -60,7 +60,7 @@ export function parseWorkflowPatchBody(body: Record<string, unknown>): {
   };
 }
 
-export function parseWorkflowPatchOps(value: unknown): WorkflowPatchOp[] {
+function parseWorkflowPatchOps(value: unknown): WorkflowPatchOp[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 60) {
     throw new HttpError(400, "bad_field", "ops 需要是 1 到 60 条流程补丁。", undefined, "ops must be 1 to 60 workflow patch operations.");
   }

@@ -1,8 +1,8 @@
 /** Stage-level admission. Project-wide slots stay in the workflow engine. */
 
-export const STAGE_CONCURRENCY_MIN = 1;
-export const STAGE_CONCURRENCY_MAX = 100;
-export const CONCURRENCY_KEY_MAX = 80;
+const STAGE_CONCURRENCY_MIN = 1;
+const STAGE_CONCURRENCY_MAX = 100;
+const CONCURRENCY_KEY_MAX = 80;
 
 const CONTROL = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]`);
 
@@ -14,13 +14,13 @@ export type StageConcurrencyFields = {
   concurrencyKey: string | null;
 };
 
-export type StageBucket = {
+type StageBucket = {
   bucket: string;
   limit: number;
   concurrencyKey: string | null;
 };
 
-export type StageAdmission = {
+type StageAdmission = {
   ok: boolean;
   activeCount: number;
   minActiveLimit: number;

@@ -1,8 +1,8 @@
 import { HttpError } from "./errors.js";
 
-export type TemplateRef = { id: string; name: string };
+type TemplateRef = { id: string; name: string };
 
-export type TemplateRuleRef = TemplateRef & { matchedRulesCount: number };
+type TemplateRuleRef = TemplateRef & { matchedRulesCount: number };
 
 export type TemplateReferences = {
   projectDefaults: TemplateRef[];
@@ -19,7 +19,7 @@ export type TemplateDeleteAudit = {
   entry: "human_rest" | "admin_rest" | "mcp";
 };
 
-export type TemplateDeleteAffected = {
+type TemplateDeleteAffected = {
   clearedProjects: TemplateRef[];
   clearedEventSourceDefaults: TemplateRef[];
   clearedEventSourceRoutingRules: Array<TemplateRef & { clearedRulesCount: number }>;

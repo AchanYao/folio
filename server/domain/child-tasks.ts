@@ -5,7 +5,7 @@ import { redactSensitiveText } from "../redact.js";
 
 const MAX_CHILDREN = 20;
 
-export type ChildTaskSpec = {
+type ChildTaskSpec = {
   title: string;
   description: string;
   templateId: string | null;

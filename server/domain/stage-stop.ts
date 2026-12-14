@@ -56,7 +56,7 @@ export function readStageStopReason(store: DeskStore, task: TaskRow, stage: Task
   };
 }
 
-export function deriveStageStopReason(input: {
+function deriveStageStopReason(input: {
   taskStatus: string;
   workflowState: string;
   stageKind: string | null;

@@ -10,7 +10,7 @@ import { isTempWorktreePath } from "../paseo/official.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { WorkflowActor } from "./workflow.js";
 
-export type SetupTaskOutcome = {
+type SetupTaskOutcome = {
   task: TaskRow;
   created: boolean;
   started: boolean;

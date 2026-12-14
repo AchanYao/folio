@@ -68,7 +68,7 @@ export function deriveLiveness(input: {
   return { snapshot: "live", execution: raw, label: executionLabel(raw) };
 }
 
-export function executionLabel(kind: ExecutionKind): string {
+function executionLabel(kind: ExecutionKind): string {
   switch (kind) {
     case "none":
       return "没有快照";
@@ -90,22 +90,5 @@ export function executionLabel(kind: ExecutionKind): string {
       return "执行未确认";
     case "unknown":
       return "状态无法识别";
-  }
-}
-
-export function connectionLabel(phase: ConnectionPhase): string {
-  switch (phase) {
-    case "idle":
-      return "未连接";
-    case "connecting":
-      return "正在连接";
-    case "connected":
-      return "已连接";
-    case "disconnected":
-      return "已断开";
-    case "disposed":
-      return "已关闭";
-    case "error":
-      return "连接失败";
   }
 }

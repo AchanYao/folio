@@ -67,10 +67,10 @@
     "server/app.ts": 1224,
     "server/db.ts": 4076,
     "server/domain/setup-proposal.ts": 914,
-    "server/domain/workflow.ts": 5844,
+    "server/domain/workflow.ts": 5839,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
     "server/workflow-api.ts": 1281,
-    "shared/types.ts": 1119
+    "shared/types.ts": 1113
   }
 }

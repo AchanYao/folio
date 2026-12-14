@@ -1,4 +1,4 @@
-export type AcceptanceItem = { itemKey: string; index: number; text: string };
+type AcceptanceItem = { itemKey: string; index: number; text: string };
 
 const LIST_PREFIX = /^(?:(?:[-*+•]|\d+[.)])(?:\s+|$)|\d+、\s*)(?:\[[ xX]\](?:\s+|$))?/u;
 

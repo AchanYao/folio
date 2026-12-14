@@ -1,6 +1,6 @@
 export type CatalogProject = { id: string; name: string; rootPath: string; kind?: string };
 
-export type CatalogWorkspace = { id?: string; cwd: string; title?: string | null };
+type CatalogWorkspace = { id?: string; cwd: string; title?: string | null };
 
 export function catalogProjects(payload: { projects?: CatalogProject[]; workspaces?: CatalogWorkspace[] }): CatalogProject[] {
   if (payload.projects && payload.projects.length > 0) return payload.projects;

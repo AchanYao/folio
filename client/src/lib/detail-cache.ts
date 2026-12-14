@@ -1,4 +1,4 @@
-export type DetailCache<T> = {
+type DetailCache<T> = {
   get(id: string): T | null;
   set(id: string, value: T): void;
   clear(): void;

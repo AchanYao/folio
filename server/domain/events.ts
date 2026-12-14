@@ -10,7 +10,7 @@ import { presentExternalEvent, presentTask } from "../present.js";
 import { taskTemplatePreference } from "../workflow-api.js";
 import type { WorkflowEngine } from "./workflow.js";
 
-export type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
+type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
 
 export type InboundEventInput = {
   sourceId: string | null;
@@ -30,7 +30,7 @@ export type InboundEventInput = {
   payload: unknown;
 };
 
-export type IngestResult = {
+type IngestResult = {
   status: "processed" | "deduplicated" | "ignored" | "error";
   event: ExternalEventDto;
   task: TaskDto | null;

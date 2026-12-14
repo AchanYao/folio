@@ -30,7 +30,7 @@ export class MultipartReadError extends Error {
   }
 }
 
-export type ParsedUpload = {
+type ParsedUpload = {
   dir: string;
   filePath: string;
   filename: string;

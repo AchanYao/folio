@@ -7,9 +7,9 @@ import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 
-export type AttachResult = { taskId: string };
+type AttachResult = { taskId: string };
 
-export function eligibleFreeSession(agent: AgentViewDto): boolean {
+function eligibleFreeSession(agent: AgentViewDto): boolean {
   if (agent.archivedAt || agent.activeStageBinding) return false;
   if (agent.pendingPermissions.length > 0) return false;
   if (agent.labels?.["folio.task_id"]?.trim()) return false;

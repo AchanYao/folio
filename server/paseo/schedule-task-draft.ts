@@ -4,7 +4,7 @@ export const SCHEDULE_IMPORT_DESCRIPTION_MAX = 20_000;
 export const SCHEDULE_IMPORT_TITLE_MAX = 160;
 const FIELD_MAX = 500;
 
-export type ScheduleImportSource = {
+type ScheduleImportSource = {
   connectionId: string;
   connectionName: string;
   scheduleId: string;
@@ -26,7 +26,7 @@ export type ScheduleImportTruncation = {
   maxDescriptionLength: number;
 };
 
-export type ScheduleImportDraft = {
+type ScheduleImportDraft = {
   title: string;
   description: string;
   truncation: ScheduleImportTruncation;

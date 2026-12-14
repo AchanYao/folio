@@ -15,7 +15,7 @@ const HIDDEN_WORKFLOW: Record<string, true> = {
 const OPEN_AGENT_RUN: Record<string, true> = { starting: true, running: true, awaiting_delivery: true };
 const STOPPED_EXECUTION: Record<string, true> = { idle: true, finished_turn: true, error: true, closed: true };
 
-export type BoundAgentObservation = {
+type BoundAgentObservation = {
   connection: ConnectionPhase;
   subscription: SubscriptionPhase;
   snapshotReady: boolean;

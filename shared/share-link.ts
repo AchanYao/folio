@@ -22,7 +22,7 @@ export type ShareLinkMeta = {
   status: ShareLinkStatus;
 };
 
-export type ShareRunView = {
+type ShareRunView = {
   attempt: number;
   status: StageRunStatus;
   startedAt: string;

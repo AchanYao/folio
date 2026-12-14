@@ -6,9 +6,9 @@ export const INBOX_LEAVING_ACTIONS: Record<string, true> = {
 };
 
 export type InboxSort = "priority" | "waiting" | "impact";
-export type InboxAfterAction = "stay" | "auto_next";
+type InboxAfterAction = "stay" | "auto_next";
 
-export type InboxSessionRow = {
+type InboxSessionRow = {
   item: InboxItemDto;
   handled: boolean;
   departed: boolean;

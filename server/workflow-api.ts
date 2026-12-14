@@ -819,7 +819,7 @@ function blankToNull(value: unknown): string | null {
   return text(value, "字段", 1, 2000);
 }
 
-export function downloadName(name: string): string {
+function downloadName(name: string): string {
   const base = name.split(/[/\\]/).pop() ?? "";
   let cleaned = "";
   for (const char of base) {
@@ -831,7 +831,7 @@ export function downloadName(name: string): string {
   return points.slice(0, 180).join("");
 }
 
-export function normalizeMime(value: string): string {
+function normalizeMime(value: string): string {
   const mime = value.split(";")[0]?.trim().toLowerCase() ?? "";
   return mime || "application/octet-stream";
 }

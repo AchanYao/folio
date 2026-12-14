@@ -91,7 +91,7 @@ export class IncompleteArchiveDirectory extends Error {
   }
 }
 
-export type HistoryProject = { projectName: string | null; rootPath: string | null };
+type HistoryProject = { projectName: string | null; rootPath: string | null };
 
 export type HistoryAgentRecord = { agent: NormalizedAgent; project: HistoryProject | null };
 
@@ -102,7 +102,7 @@ export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage
 export type { TimelineExcerptLimits, TimelineMessage };
 
 /** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
-export type FinalActivity = {
+type FinalActivity = {
   status: string;
   turnId: string | null;
   permissions: number;
@@ -136,7 +136,7 @@ export type CreateAgentOptions = {
   workspaceId?: string;
 };
 
-export type BranchDetail = {
+type BranchDetail = {
   name: string;
   committerDate: number;
   hasLocal?: boolean;
@@ -159,7 +159,7 @@ export type CreatedAgent = {
   cwd: string | null;
 };
 
-export type CreationPhase = "accepted" | "workspace_ready" | "agent_ready" | "prompt_started" | "completed" | "failed";
+type CreationPhase = "accepted" | "workspace_ready" | "agent_ready" | "prompt_started" | "completed" | "failed";
 
 export type CreationLedgerSnapshot = {
   kind: "agent";
@@ -237,7 +237,7 @@ export type OpenConfig = {
   };
 };
 
-export function redactingLogger(): PaseoLogger {
+function redactingLogger(): PaseoLogger {
   const write = (level: "info" | "warn" | "error", msg?: string) => {
     if (!msg) return;
     const safe = msg
@@ -974,7 +974,7 @@ type WorkspaceCatalogEntry = {
 };
 
 /** projects.list wins. An empty or unsupported call falls back to workspace roots, never chat titles or worktree paths. */
-export function workspacesFromProjects(projects: CatalogProject[]): PaseoCatalog["workspaces"] {
+function workspacesFromProjects(projects: CatalogProject[]): PaseoCatalog["workspaces"] {
   return projects.map((project) => ({ id: project.id, cwd: project.rootPath, title: project.name }));
 }
 
@@ -1032,7 +1032,7 @@ export function projectsFromWorkspaceEntries(entries: WorkspaceCatalogEntry[]): 
   return dedupeCatalogProjects(projects);
 }
 
-export function projectsFromLegacyWorkspaces(workspaces: PaseoCatalog["workspaces"]): CatalogProject[] {
+function projectsFromLegacyWorkspaces(workspaces: PaseoCatalog["workspaces"]): CatalogProject[] {
   const projects: RankedProject[] = [];
   for (const workspace of workspaces) {
     const rootPath = workspace.cwd.trim();

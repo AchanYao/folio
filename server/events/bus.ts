@@ -1,4 +1,4 @@
-export type FolioEvent = {
+type FolioEvent = {
   type: string;
   taskId?: string;
   stageRunId?: string;

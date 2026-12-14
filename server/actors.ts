@@ -6,7 +6,7 @@ export type DeskAgentActor = {
   canApproveHumanStages: true;
 };
 
-export type RunActor = {
+type RunActor = {
   kind: "run";
   taskId: string;
   stageRunId: string;

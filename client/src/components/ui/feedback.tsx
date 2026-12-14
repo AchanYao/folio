@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message as localized, type DisplayText } from "@/lib/messages";
 
-export type FeedbackAction = { label: DisplayText; onClick: () => void };
+type FeedbackAction = { label: DisplayText; onClick: () => void };
 type FeedbackDetail = DisplayText | { text: DisplayText; action?: FeedbackAction };
 
 function isFeedbackNotice(value: FeedbackDetail): value is { text: DisplayText; action?: FeedbackAction } {

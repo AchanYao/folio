@@ -66,7 +66,7 @@ export type WorkflowPatchOp =
   | { op: "update_policy"; max_rejects?: number; reject_limit_prompt?: string; archive_agent_on_stage_deliver?: number; archive_workspace_on_workflow_complete?: number; reuse_stage_agent?: number };
 
 export type PatchActor = { kind: "human" | "agent" | "system"; name: string };
-export type PatchIssue = { code: string; zh: string; en: string; stageId?: string };
+type PatchIssue = { code: string; zh: string; en: string; stageId?: string };
 
 type Zone = "delivered" | "current" | "future";
 type MutableStage = {

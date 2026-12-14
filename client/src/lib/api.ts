@@ -29,7 +29,7 @@ export class ApiError extends Error {
   }
 }
 
-export class DeskApi {
+class DeskApi {
   csrf: string | null = null;
   language: Language = "zh-CN";
   onSessionExpired: (() => void) | null = null;

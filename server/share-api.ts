@@ -24,7 +24,7 @@ type ShareApiOptions = {
   beforeShareWrite?: () => void | Promise<void>;
 };
 
-export function shareLinksEnabled(store: DeskStore, demo: boolean): boolean {
+function shareLinksEnabled(store: DeskStore, demo: boolean): boolean {
   return demo || Boolean(store.getSetting(ownerHashKey));
 }
 

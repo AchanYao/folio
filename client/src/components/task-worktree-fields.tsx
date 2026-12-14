@@ -18,7 +18,7 @@ export function taskWorktreePayload(mode: WorktreeMode, base: string): { worktre
   };
 }
 
-export function effectiveTaskWorktree(mode: WorktreeMode, project: Pick<ProjectDto, "worktreeEnabled"> | undefined): boolean {
+function effectiveTaskWorktree(mode: WorktreeMode, project: Pick<ProjectDto, "worktreeEnabled"> | undefined): boolean {
   if (mode === "on") return true;
   if (mode === "off") return false;
   return project?.worktreeEnabled !== false;

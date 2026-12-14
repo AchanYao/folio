@@ -23,14 +23,14 @@ export type StartCustomization =
   | { mode: "stages"; stages: WorkflowStageInput[]; policy: StartPolicy; reason: string | null }
   | { mode: "patches"; ops: WorkflowPatchOp[]; reason: string | null };
 
-export type ParsedWorkflowPatch = {
+type ParsedWorkflowPatch = {
   ops: WorkflowPatchOp[];
   reason: string;
   expectedStageId: string | null;
   expectedRunId: string | null;
 };
 
-export type PatchCaller =
+type PatchCaller =
   | { kind: "admin"; name: string }
   | { kind: "run"; name: string; taskId: string; stageRunId: string; tokenId: string };
 

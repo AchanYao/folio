@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
-import { decideModelSwitch, defaultFaultRules, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
+import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
@@ -192,7 +192,6 @@ type ReuseBaseline = {
 };
 
 const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
-export { reuseMessageId };
 
 type StageMaterial = {
   kind: "human" | "agent" | "delay" | "queued";
@@ -307,11 +306,7 @@ export function observedPermissions(store: DeskStore, run: StageRunRow): string[
   return titles;
 }
 
-export function isQuotaOrRateLimitError(message: string | null | undefined): boolean {
-  return matchFaultRule(message, null, defaultFaultRules()) !== null;
-}
-
-export type StageWakeInput = {
+type StageWakeInput = {
   delay_seconds: number | null;
   wait_until: string | null;
   wait_until_time: string | null;

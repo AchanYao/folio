@@ -2,10 +2,6 @@ import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { DeskStore, ProjectRow } from "./db.js";
 import { HttpError } from "./errors.js";
 
-export function isDefaultProject(id: string): boolean {
-  return id === DEFAULT_PROJECT_ID;
-}
-
 /** Omitted, null, or blank project ids land on the default project. Anything else must already exist. */
 export function resolveTaskProject(store: DeskStore, projectId: unknown): ProjectRow {
   if (projectId === undefined || projectId === null || (typeof projectId === "string" && projectId.trim() === "")) {

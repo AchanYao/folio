@@ -75,7 +75,7 @@ import { AttachmentStorageError } from "./storage/attachments.js";
 import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment } from "./workflow-api.js";
 
-export type AgentApiOptions = AdminOptions & EventApiOptions & {
+type AgentApiOptions = AdminOptions & EventApiOptions & {
   secrets: ConnectionSecrets;
 };
 

@@ -9,13 +9,13 @@ import { STAGE_WAIT_EVENT_TYPES, type StageWaitEventType } from "./task-events.j
 const MAX_CONDITIONS = 20;
 const MAX_REASON = 2000;
 
-export type WaitConditionInput = {
+type WaitConditionInput = {
   targetTaskId: string;
   eventType: StageWaitEventType;
   targetStageId: string | null;
 };
 
-export type ParsedStageWait = {
+type ParsedStageWait = {
   reason: string;
   conditions: WaitConditionInput[];
 };
@@ -30,7 +30,7 @@ export function parseStageWaitBody(body: Record<string, unknown>, secrets: reado
   return { reason: redactSensitiveText(reason, secrets), conditions };
 }
 
-export function dependencyWouldCycle(
+function dependencyWouldCycle(
   store: DeskStore,
   edges: Array<{ upstreamId: string; downstreamId: string }>,
 ): boolean {
@@ -64,13 +64,13 @@ export function dependencyWouldCycle(
   return false;
 }
 
-export type RegisteredCondition = {
+type RegisteredCondition = {
   row: StageWaitConditionRow;
   already: boolean;
   trigger: StageWaitDto["conditions"][number] | null;
 };
 
-export function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
+function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
   const target = store.getTask(condition.targetTaskId);
   if (!target) throw new HttpError(404, "not_found", "要等待的任务不存在。", undefined, "The task to wait for does not exist.");
   const stage = condition.targetStageId ? store.getActiveTaskStage(condition.targetStageId) : null;

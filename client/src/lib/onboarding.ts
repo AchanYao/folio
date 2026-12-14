@@ -15,25 +15,25 @@ type GuideInput = {
   goOverview: () => void;
 };
 
-export type FirstRunOverview = {
+type FirstRunOverview = {
   connected: boolean;
   onConnect: () => void;
   onOpen: (taskId: string) => void;
   onSkip: () => void;
 };
 
-export type FirstRunHost = {
+type FirstRunHost = {
   connected: boolean;
   onBack: () => void;
 };
 
-export function hasConnectedHost(connections: ReadonlyArray<{ freshness?: string; connection?: string }>): boolean {
+function hasConnectedHost(connections: ReadonlyArray<{ freshness?: string; connection?: string }>): boolean {
   return connections.some((item) => item.freshness === "live" || item.connection === "connected");
 }
 
 // A missing or false isDefault is a project the user created. Only an explicit
 // default project, or an empty list, keeps the first-run guide.
-export function showFirstRunGuide(input: Pick<GuideInput, "finished" | "projectsLoaded" | "connectionsLoaded" | "projects">): boolean {
+function showFirstRunGuide(input: Pick<GuideInput, "finished" | "projectsLoaded" | "connectionsLoaded" | "projects">): boolean {
   if (input.finished) return false;
   if (!input.projectsLoaded || !input.connectionsLoaded) return false;
   return !input.projects.some((project) => !project.isDefault);

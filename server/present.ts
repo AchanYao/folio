@@ -173,7 +173,7 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
   };
 }
 
-export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
+function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
   return {
     id: row.id,
     templateId: row.template_id,

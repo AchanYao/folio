@@ -2,7 +2,7 @@ import { SDK_PIN } from "@shared/types.js";
 
 export type ExplainedError = { code: string; message: string; hint: string };
 
-export function scrubSensitive(value: string): string {
+function scrubSensitive(value: string): string {
   return value
     .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
     .replace(/folio_run_[A-Za-z0-9_-]+/g, "[redacted]")

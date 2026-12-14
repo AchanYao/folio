@@ -1,6 +1,6 @@
 import { HttpError } from "../errors.js";
 
-export type NormalizedInboundEvent = {
+type NormalizedInboundEvent = {
   externalKey: string;
   deliveryId: string | null;
   eventType: string;
@@ -16,16 +16,16 @@ export type NormalizedInboundEvent = {
   payload: unknown;
 };
 
-export type AdapterResult = NormalizedInboundEvent | { ignored: true; reason: string; deliveryId: string | null };
+type AdapterResult = NormalizedInboundEvent | { ignored: true; reason: string; deliveryId: string | null };
 
-export type EventAdapter = {
+type EventAdapter = {
   type: string;
   normalize(headers: Headers, rawBody: string, parsedJson: unknown): AdapterResult;
 };
 
 const adapters = new Map<string, EventAdapter>();
 
-export function registerEventAdapter(adapter: EventAdapter): void {
+function registerEventAdapter(adapter: EventAdapter): void {
   adapters.set(adapter.type, adapter);
 }
 

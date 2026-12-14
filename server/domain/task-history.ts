@@ -1,9 +1,9 @@
-export const PROMPT_PREVIEW_UNITS = 200;
+const PROMPT_PREVIEW_UNITS = 200;
 export const PROMPT_HISTORY_LIMIT = 20;
 
-export type TextPreview = { text: string; truncated: boolean; length: number };
+type TextPreview = { text: string; truncated: boolean; length: number };
 
-export type HistoryPage<T> = {
+type HistoryPage<T> = {
   page: T[];
   total: number;
   hasMore: boolean;
