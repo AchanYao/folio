@@ -1,3 +1,4 @@
+import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
 import { HttpError } from "./errors.js";
 
 type TemplateRef = { id: string; name: string };
@@ -13,10 +14,10 @@ export type TemplateReferences = {
 };
 
 export type TemplateDeleteAudit = {
-  actorType: "human" | "agent";
+  actorType: HumanAgentActorType;
   actorName: string;
   actorTokenId: string | null;
-  entry: "human_rest" | "admin_rest" | "mcp";
+  entry: AdminAuditEntry;
 };
 
 type TemplateDeleteAffected = {

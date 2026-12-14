@@ -11,10 +11,9 @@ import {
   type CommentMention,
   type LinkStageDto,
   type ModelCandidate,
-  type StageKind,
   type TaskLinkDto,
-  type TimeoutEscalationMode,
 } from "@shared/types.js";
+import { isLinkRelation, isOpenStageRunStatus, isStageKind, isTimeoutEscalationMode, type HumanAgentActorType, type LinkRelation, type StageKind, type TimeoutEscalationMode } from "@shared/vocab.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
@@ -848,7 +847,7 @@ function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>
 }
 
 function stageKindOf(value: string): StageKind {
-  if (value === "agent" || value === "human_only" || value === "delay") return value;
+  if (isStageKind(value)) return value;
   throw new HttpError(400, "bad_kind", "阶段类型只能是 agent、human_only 或 delay。");
 }
 
@@ -948,7 +947,7 @@ function timeoutPolicyOf(kind: StageKind, record: Record<string, unknown>): {
     throw new HttpError(400, "bad_field", "超时秒数必须是 60 到 30 天的整数。");
   }
   const mode = rawMode ?? "inbox";
-  if (mode !== "inbox" && mode !== "inbox_and_notify") {
+  if (typeof mode !== "string" || !isTimeoutEscalationMode(mode)) {
     throw new HttpError(400, "bad_field", "超时升级提醒方式只能是 inbox 或 inbox_and_notify。");
   }
   return { timeout_seconds: seconds, timeout_escalation: mode };
@@ -1028,8 +1027,8 @@ function canonicalWaitUntil(value: unknown, label = "固定时间点"): string {
   return new Date(utc).toISOString();
 }
 
-export function relationOf(value: string): "relates_to" | "blocks" | "parent_of" {
-  if (value === "relates_to" || value === "blocks" || value === "parent_of") return value;
+export function relationOf(value: string): LinkRelation {
+  if (isLinkRelation(value)) return value;
   throw new HttpError(400, "bad_relation", "关联类型只能是 relates_to、blocks 或 parent_of。");
 }
 
@@ -1119,7 +1118,7 @@ function flagOf(value: unknown, label: string): number {
   return value ? 1 : 0;
 }
 
-export function unlockOf(store: DeskStore, relation: "relates_to" | "blocks" | "parent_of", sourceTaskId: string, value: unknown): string | null {
+export function unlockOf(store: DeskStore, relation: LinkRelation, sourceTaskId: string, value: unknown): string | null {
   if (value == null || value === "") {
     if (relation !== "blocks") return null;
     return null;
@@ -1182,7 +1181,7 @@ export async function persistTaskAttachment(
   input: {
     taskId: string;
     stageRunId: string | null;
-    uploadedByType: "human" | "agent";
+    uploadedByType: HumanAgentActorType;
     uploadedByName: string;
     filename: string;
     mime: string;
@@ -1241,7 +1240,7 @@ export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRun
   const token = tokenId ? store.getRunToken(tokenId) : null;
   const task = store.getTask(taskId);
   const run = store.getStageRun(stageRunId);
-  const open = run != null && (run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery");
+  const open = run != null && isOpenStageRunStatus(run.status);
   if (
     !token ||
     token.revoked_at !== null ||

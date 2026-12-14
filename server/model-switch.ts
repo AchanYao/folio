@@ -9,6 +9,7 @@ import {
   type ModelSwitchConfig,
   type ModelSwitchDecision,
 } from "@shared/model-switch.js";
+import { isModelSwitchOutcome, type AdminAuditEntry, type HumanAgentActorType, type ModelSwitchOutcome } from "@shared/vocab.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
@@ -25,7 +26,7 @@ type ModelSwitchCooldown = {
 type ModelSwitchAudit = {
   id: string;
   createdAt: string;
-  outcome: "switched" | "skipped" | "failed";
+  outcome: ModelSwitchOutcome;
   taskId: string | null;
   stageName: string;
   fromProvider: string;
@@ -53,10 +54,10 @@ type StoredModelSwitchEvent = {
 };
 
 type AuditActor = {
-  actorType: "human" | "agent";
+  actorType: HumanAgentActorType;
   actorName: string;
   actorTokenId: string | null;
-  entry: "human_rest" | "admin_rest" | "mcp";
+  entry: AdminAuditEntry;
 };
 
 export function readModelSwitchConfig(store: DeskStore): ModelSwitchConfig {
@@ -172,7 +173,7 @@ export function listModelSwitchEvents(store: DeskStore, filter: { outcome?: stri
     throw new HttpError(400, "bad_field", "条数必须是 1 到 100 的整数。", undefined, "Limit must be an integer from 1 to 100.");
   }
   const outcome = filter.outcome ?? "";
-  if (outcome && outcome !== "switched" && outcome !== "skipped" && outcome !== "failed") {
+  if (outcome && !isModelSwitchOutcome(outcome)) {
     throw new HttpError(400, "bad_field", "结局筛选无效。", undefined, "The outcome filter is invalid.");
   }
   const rows = store.db.prepare(

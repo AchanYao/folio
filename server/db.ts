@@ -20,6 +20,7 @@ import type {
   TimeoutEscalationMode,
   WorkflowState,
 } from "@shared/types.js";
+import * as vocab from "@shared/vocab.js";
 import { newId } from "./crypto.js";
 import { SCHEDULING_SETTING_KEY } from "./scheduling-settings.js";
 import {
@@ -64,7 +65,7 @@ export type TaskRow = {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
-  owner_type: "human" | "agent";
+  owner_type: vocab.HumanAgentActorType;
   owner_name: string;
   owner_agent_key: string | null;
   reviewer_name: string;
@@ -110,21 +111,19 @@ export type ArtifactRow = {
 export type ActivityRow = {
   id: string;
   task_id: string;
-  actor_type: "human" | "agent" | "system";
+  actor_type: vocab.ActorType;
   actor_name: string;
   kind: string;
   body: string;
   created_at: string;
 };
 
-type SetupProposalStatus = "pending_confirmation" | "applying" | "partial_failed" | "applied" | "superseded";
-
 export type SetupProposalRow = {
   id: string;
   task_id: string;
   revision: number;
   stage_run_id: string | null;
-  status: SetupProposalStatus;
+  status: vocab.SetupProposalStatus;
   summary: string;
   payload_json: string;
   selection_json: string | null;
@@ -367,7 +366,7 @@ export type StageRejection = {
   sourceRunId: string | null;
   sourceStageId: string;
   sourceStageName: string;
-  actorType: "human" | "agent";
+  actorType: vocab.HumanAgentActorType;
   actorName: string;
   reason: string;
   at: string;
@@ -404,7 +403,7 @@ export type CommentRow = {
   id: string;
   task_id: string;
   stage_run_id: string | null;
-  actor_type: "human" | "agent" | "system";
+  actor_type: vocab.ActorType;
   actor_name: string;
   body: string;
   created_at: string;
@@ -431,9 +430,9 @@ export type AttachmentRow = {
   mime_type: string;
   size_bytes: number;
   sha256: string;
-  storage_backend: "local" | "s3";
+  storage_backend: vocab.AttachmentStorageBackend;
   storage_key: string;
-  uploaded_by_type: "human" | "agent";
+  uploaded_by_type: vocab.HumanAgentActorType;
   uploaded_by_name: string;
   created_at: string;
 };
@@ -461,8 +460,6 @@ export type EventSourceRow = {
   updated_at: string;
 };
 
-type ExternalEventStatus = "processed" | "deduplicated" | "ignored" | "error";
-
 export type ExternalEventRow = {
   id: string;
   source_id: string | null;
@@ -478,7 +475,7 @@ export type ExternalEventRow = {
   labels_json: string;
   payload_json: string;
   task_id: string | null;
-  status: ExternalEventStatus;
+  status: vocab.ExternalEventStatus;
   start_status: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
   error: string | null;
   created_at: string;
@@ -519,7 +516,7 @@ export type StageWaitRow = {
   task_stage_id: string;
   stage_run_id: string;
   reason: string;
-  status: "active" | "satisfied" | "canceled";
+  status: vocab.StageWaitStatus;
   created_after_seq: number;
   resumed_run_id: string | null;
   created_at: string;
@@ -569,7 +566,7 @@ type TaskInsert = {
   title: string;
   description: string;
   status: TaskStatus;
-  owner_type: "human" | "agent";
+  owner_type: vocab.HumanAgentActorType;
   owner_name: string;
   owner_agent_key: string | null;
   reviewer_name: string;
@@ -595,13 +592,15 @@ type TaskInsert = {
   priority?: TaskPriority;
 };
 
+function sqlInList(values: readonly string[]): string { return values.map((value) => `'${value}'`).join(", "); }
+
 const STAGE_COLUMNS = {
   workflow_stages: `
         id TEXT PRIMARY KEY,
         template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE,
         position INTEGER NOT NULL,
         name TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
         prompt_template TEXT NOT NULL DEFAULT '',
         connection_id TEXT,
         cwd TEXT,
@@ -633,7 +632,7 @@ const STAGE_COLUMNS = {
         source_stage_id TEXT,
         position INTEGER NOT NULL,
         name TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
         prompt_template TEXT NOT NULL DEFAULT '',
         connection_id TEXT,
         cwd TEXT,
@@ -656,7 +655,7 @@ const STAGE_COLUMNS = {
         allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
-        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (${sqlInList(vocab.TASK_STAGE_STATUSES)})),
         archived_at TEXT,
         carried_workspace_run_id TEXT,
         previous_agent_stage_id TEXT,
@@ -667,8 +666,8 @@ const STAGE_COLUMNS = {
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         task_stage_id TEXT NOT NULL REFERENCES task_stages(id) ON DELETE CASCADE,
         attempt INTEGER NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay')),
-        status TEXT NOT NULL CHECK(status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery', 'delivered', 'rejected', 'error', 'canceled')),
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.STAGE_RUN_STATUSES)})),
         connection_id TEXT,
         paseo_agent_id TEXT,
         paseo_agent_title TEXT,
@@ -820,10 +819,10 @@ export class DeskStore {
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         task_stage_id TEXT,
         stage_run_id TEXT,
-        kind TEXT NOT NULL CHECK(kind IN ('diff', 'check', 'review', 'note')),
-        status TEXT NOT NULL CHECK(status IN ('pass', 'fail', 'warn', 'skipped', 'info')),
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.EVIDENCE_KINDS)})),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.EVIDENCE_STATUSES)})),
         payload_json TEXT NOT NULL,
-        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')),
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.ACTOR_TYPES)})),
         actor_name TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
@@ -945,7 +944,7 @@ export class DeskStore {
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
-        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')),
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.ACTOR_TYPES)})),
         actor_name TEXT NOT NULL,
         body TEXT NOT NULL,
         created_at TEXT NOT NULL
@@ -978,9 +977,9 @@ export class DeskStore {
         mime_type TEXT NOT NULL,
         size_bytes INTEGER NOT NULL,
         sha256 TEXT NOT NULL,
-        storage_backend TEXT NOT NULL CHECK(storage_backend IN ('local', 's3')),
+        storage_backend TEXT NOT NULL CHECK(storage_backend IN (${sqlInList(vocab.ATTACHMENT_STORAGE_BACKENDS)})),
         storage_key TEXT NOT NULL,
-        uploaded_by_type TEXT NOT NULL CHECK(uploaded_by_type IN ('human', 'agent')),
+        uploaded_by_type TEXT NOT NULL CHECK(uploaded_by_type IN (${sqlInList(vocab.HUMAN_AGENT_ACTOR_TYPES)})),
         uploaded_by_name TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
@@ -989,7 +988,7 @@ export class DeskStore {
         id TEXT PRIMARY KEY,
         source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         target_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-        relation TEXT NOT NULL CHECK(relation IN ('relates_to', 'blocks', 'parent_of')),
+        relation TEXT NOT NULL CHECK(relation IN (${sqlInList(vocab.LINK_RELATIONS)})),
         unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -1025,10 +1024,10 @@ export class DeskStore {
         action TEXT NOT NULL,
         subject_id TEXT NOT NULL,
         subject_name TEXT NOT NULL,
-        actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent')),
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.HUMAN_AGENT_ACTOR_TYPES)})),
         actor_name TEXT NOT NULL,
         actor_token_id TEXT,
-        entry TEXT NOT NULL CHECK(entry IN ('human_rest', 'admin_rest', 'mcp')),
+        entry TEXT NOT NULL CHECK(entry IN (${sqlInList(vocab.ADMIN_AUDIT_ENTRIES)})),
         affected_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
@@ -1046,7 +1045,7 @@ export class DeskStore {
         labels_json TEXT NOT NULL DEFAULT '[]',
         payload_json TEXT NOT NULL DEFAULT '{}',
         task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
-        status TEXT NOT NULL CHECK(status IN ('processed', 'deduplicated', 'ignored', 'error')),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.EXTERNAL_EVENT_STATUSES)})),
         error TEXT,
         created_at TEXT NOT NULL
       );
@@ -1063,7 +1062,7 @@ export class DeskStore {
       CREATE TABLE IF NOT EXISTS model_switch_events (
         id TEXT PRIMARY KEY,
         created_at TEXT NOT NULL,
-        outcome TEXT NOT NULL CHECK(outcome IN ('switched', 'skipped', 'failed')),
+        outcome TEXT NOT NULL CHECK(outcome IN (${sqlInList(vocab.MODEL_SWITCH_OUTCOMES)})),
         task_id TEXT,
         stage_name TEXT NOT NULL DEFAULT '',
         from_provider TEXT NOT NULL DEFAULT '',
@@ -1322,7 +1321,7 @@ export class DeskStore {
         task_stage_id TEXT NOT NULL,
         stage_run_id TEXT NOT NULL,
         reason TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL CHECK(status IN ('active', 'satisfied', 'canceled')),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.STAGE_WAIT_STATUSES)})),
         created_after_seq INTEGER NOT NULL,
         resumed_run_id TEXT,
         created_at TEXT NOT NULL,
@@ -1362,7 +1361,7 @@ export class DeskStore {
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
         revision INTEGER NOT NULL,
         stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
-        status TEXT NOT NULL CHECK(status IN ('pending_confirmation', 'applying', 'partial_failed', 'applied', 'superseded')),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.SETUP_PROPOSAL_STATUSES)})),
         summary TEXT NOT NULL DEFAULT '',
         payload_json TEXT NOT NULL,
         selection_json TEXT,
@@ -2068,8 +2067,8 @@ export class DeskStore {
     id: string;
     taskId: string;
     revision: number;
-    fromStatus: SetupProposalStatus;
-    status: SetupProposalStatus;
+    fromStatus: vocab.SetupProposalStatus;
+    status: vocab.SetupProposalStatus;
     selectionJson?: string;
     resultsJson: string;
     updatedAt: string;
@@ -3598,7 +3597,7 @@ export class DeskStore {
     );
   }
 
-  enqueuePendingAttachmentDeletes(rows: Array<{ storage_backend: "local" | "s3"; storage_key: string }>): void {
+  enqueuePendingAttachmentDeletes(rows: Array<{ storage_backend: vocab.AttachmentStorageBackend; storage_key: string }>): void {
     const now = new Date().toISOString();
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO pending_attachment_deletes(
@@ -3611,11 +3610,11 @@ export class DeskStore {
     }
   }
 
-  enqueuePendingAttachmentDelete(storageBackend: "local" | "s3", storageKey: string): void {
+  enqueuePendingAttachmentDelete(storageBackend: vocab.AttachmentStorageBackend, storageKey: string): void {
     this.enqueuePendingAttachmentDeletes([{ storage_backend: storageBackend, storage_key: storageKey }]);
   }
 
-  listPendingAttachmentDeletes(backend: "local" | "s3", limit: number): Array<{ id: string; storage_backend: string; storage_key: string }> {
+  listPendingAttachmentDeletes(backend: vocab.AttachmentStorageBackend, limit: number): Array<{ id: string; storage_backend: string; storage_key: string }> {
     return this.db
       .prepare(
         "SELECT id, storage_backend, storage_key FROM pending_attachment_deletes WHERE storage_backend = ? ORDER BY attempts ASC, updated_at ASC, id ASC LIMIT ?",
@@ -3623,7 +3622,7 @@ export class DeskStore {
       .all(backend, limit) as Array<{ id: string; storage_backend: string; storage_key: string }>;
   }
 
-  countPendingAttachmentDeletes(backend: "local" | "s3"): number {
+  countPendingAttachmentDeletes(backend: vocab.AttachmentStorageBackend): number {
     const row = this.db.prepare("SELECT COUNT(*) AS n FROM pending_attachment_deletes WHERE storage_backend = ?").get(backend) as { n: number };
     return row.n;
   }

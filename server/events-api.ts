@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
+import { isExternalEventStatus } from "@shared/vocab.js";
 import type { FolioVariables, DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, EventSourceRow } from "./db.js";
@@ -156,7 +157,7 @@ function mountEventRoutes<E extends { Variables: object }>(
     gate(c);
     const sourceId = c.req.query("sourceId")?.trim() || undefined;
     const status = c.req.query("status")?.trim() || undefined;
-    if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
+    if (status && !isExternalEventStatus(status)) {
       throw new HttpError(400, "bad_status", "不认识的事件状态。");
     }
     const limit = limitOf(c.req.query("limit"));

@@ -65,12 +65,12 @@
     "client/src/views/templates.tsx": 1539,
     "server/agent-mcp.ts": 978,
     "server/app.ts": 1224,
-    "server/db.ts": 4076,
+    "server/db.ts": 4075,
     "server/domain/setup-proposal.ts": 914,
     "server/domain/workflow.ts": 5828,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
-    "server/workflow-api.ts": 1281,
-    "shared/types.ts": 1113
+    "server/workflow-api.ts": 1280,
+    "shared/types.ts": 1102
   }
 }

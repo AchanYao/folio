@@ -1,21 +1,55 @@
-export const TASK_STATUSES = [
-  "backlog",
-  "in_progress",
-  "blocked",
-  "awaiting_review",
-  "done",
-  "closed",
-] as const;
+import {
+  COVERAGE_STATUSES,
+  EVIDENCE_KINDS,
+  EVIDENCE_STATUSES,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  isSchedulingPolicy,
+  isTaskPriority,
+  isTaskStatus,
+  isWorkflowState,
+  type ActorType,
+  type AttachmentStorageBackend,
+  type CoverageStatus,
+  type EvidenceKind,
+  type EvidenceStatus,
+  type ExternalEventStatus,
+  type HumanAgentActorType,
+  type LinkRelation,
+  type SchedulingPolicy,
+  type SetupProposalStatus,
+  type StageKind,
+  type StageRunStatus,
+  type TaskPriority,
+  type TaskStageStatus,
+  type TaskStatus,
+  type TimeoutEscalationMode,
+  type WorkflowState,
+} from "./vocab.js";
 
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+export {
+  COVERAGE_STATUSES,
+  EVIDENCE_KINDS,
+  EVIDENCE_STATUSES,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  isSchedulingPolicy,
+  isTaskPriority,
+  isTaskStatus,
+  isWorkflowState,
+};
 
-export const TASK_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
-
-export type TaskPriority = (typeof TASK_PRIORITIES)[number];
-
-export function isTaskPriority(value: string): value is TaskPriority {
-  return (TASK_PRIORITIES as readonly string[]).includes(value);
-}
+export type {
+  LinkRelation,
+  SchedulingPolicy,
+  StageKind,
+  StageRunStatus,
+  TaskPriority,
+  TaskStageStatus,
+  TaskStatus,
+  TimeoutEscalationMode,
+  WorkflowState,
+};
 
 /** Higher rank is more important. Ties fall through to updatedAt, then id. */
 const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
@@ -49,43 +83,8 @@ export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
 
-const WORKFLOW_STATES = [
-  "idle", "waiting_dependencies", "waiting_slot", "waiting_timer", "running", "waiting_human",
-  "awaiting_delivery", "blocked", "completed", "closed", "failed",
-] as const;
-
-export type WorkflowState = (typeof WORKFLOW_STATES)[number];
-
-export function isWorkflowState(value: string): value is WorkflowState {
-  return (WORKFLOW_STATES as readonly string[]).includes(value);
-}
-
-export type StageKind = "agent" | "human_only" | "delay";
-const SCHEDULING_POLICIES = ["continue_current", "earlier_first"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
-export type SchedulingPolicy = (typeof SCHEDULING_POLICIES)[number];
-
-export function isSchedulingPolicy(value: unknown): value is SchedulingPolicy {
-  return value === "continue_current" || value === "earlier_first";
-}
-
-export type TimeoutEscalationMode = "inbox" | "inbox_and_notify";
 export const STAGE_TIMEOUT_MIN_SECONDS = 60;
 export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
-
-export type TaskStageStatus = "pending" | "active" | "delivered" | "rejected" | "skipped";
-
-export type StageRunStatus =
-  | "starting"
-  | "running"
-  | "waiting_human"
-  | "waiting_timer"
-  | "awaiting_delivery"
-  | "delivered"
-  | "rejected"
-  | "error"
-  | "canceled";
-
-export type LinkRelation = "relates_to" | "blocks" | "parent_of";
 
 export type ModelCandidate = {
   provider: string;
@@ -139,10 +138,6 @@ export function normalizeStageModels(input: {
     thinkingOptionId: input.thinkingOptionId ?? null,
   };
   return { provider: single.provider, modeId: single.modeId ?? null, thinkingOptionId: single.thinkingOptionId ?? null, modelCandidates: [single] };
-}
-
-export function isTaskStatus(value: string): value is TaskStatus {
-  return (TASK_STATUSES as readonly string[]).includes(value);
 }
 
 export const AGENT_LIFECYCLES = [
@@ -231,7 +226,7 @@ export type TaskDto = {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
-  ownerType: "human" | "agent";
+  ownerType: HumanAgentActorType;
   ownerName: string;
   ownerAgentKey: string | null;
   reviewerName: string;
@@ -315,16 +310,12 @@ export type AcceptanceAction =
   | { kind: "accept_task"; stageId: string | null; expectedRunId: string | null }
   | { kind: "approve_final_stage"; stageId: string; expectedRunId: string };
 
-export const EVIDENCE_KINDS = ["diff", "check", "review", "note"] as const;
-export const EVIDENCE_STATUSES = ["pass", "fail", "warn", "skipped", "info"] as const;
-export const COVERAGE_STATUSES = ["met", "partial", "unmet", "na"] as const;
-
 export type EvidenceCriteriaRefDto = {
   /** Key and index at submission time, preserved even when the criteria change. */
   itemKey: string;
   index: number;
   currentItemKey: string | null;
-  status: (typeof COVERAGE_STATUSES)[number];
+  status: CoverageStatus;
   note: string;
 };
 
@@ -345,9 +336,9 @@ export type TaskEvidenceDto = {
   stageName: string | null;
   stageRunId: string | null;
   runAttempt: number | null;
-  kind: (typeof EVIDENCE_KINDS)[number];
+  kind: EvidenceKind;
   title: string;
-  status: (typeof EVIDENCE_STATUSES)[number];
+  status: EvidenceStatus;
   summary: string;
   command: string | null;
   commitSha: string | null;
@@ -355,7 +346,7 @@ export type TaskEvidenceDto = {
   criteriaRefs: EvidenceCriteriaRefDto[];
   artifactIds: string[];
   attachmentIds: string[];
-  actorType: "human" | "agent" | "system";
+  actorType: ActorType;
   actorName: string;
   createdAt: string;
   currentCycle: boolean;
@@ -381,7 +372,7 @@ export type ArtifactDto = {
 export type ActivityDto = {
   id: string;
   taskId: string;
-  actorType: "human" | "agent" | "system";
+  actorType: ActorType;
   actorName: string;
   kind: string;
   body: string;
@@ -514,8 +505,6 @@ export type TaskStageDto = {
   updatedAt: string;
 };
 
-const SETUP_PROPOSAL_STATUSES = ["pending_confirmation", "applying", "partial_failed", "applied", "superseded"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
-type SetupProposalStatus = (typeof SETUP_PROPOSAL_STATUSES)[number];
 export type SetupProposalItemStatus = "pending" | "unselected" | "created" | "already_exists" | "failed";
 export type SetupProposalBindingStatus =
   | "pending"
@@ -770,7 +759,7 @@ export type CommentDto = {
   id: string;
   taskId: string;
   stageRunId: string | null;
-  actorType: "human" | "agent" | "system";
+  actorType: ActorType;
   actorName: string;
   body: string;
   createdAt: string;
@@ -786,8 +775,8 @@ export type AttachmentDto = {
   mimeType: string;
   sizeBytes: number;
   sha256: string;
-  storageBackend: "local" | "s3";
-  uploadedByType: "human" | "agent";
+  storageBackend: AttachmentStorageBackend;
+  uploadedByType: HumanAgentActorType;
   uploadedByName: string;
   createdAt: string;
 };
@@ -869,7 +858,7 @@ export type ExternalEventDto = {
   author: string;
   labels: string[];
   taskId: string | null;
-  status: "processed" | "deduplicated" | "ignored" | "error";
+  status: ExternalEventStatus;
   startStatus: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
   error: string | null;
   createdAt: string;

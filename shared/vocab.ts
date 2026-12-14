@@ -1,0 +1,151 @@
+/**
+ * Core status vocabularies.
+ * Array order is copied into SQLite CHECK text by server/db.ts.
+ */
+export const TASK_STATUSES = [
+  "backlog",
+  "in_progress",
+  "blocked",
+  "awaiting_review",
+  "done",
+  "closed",
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export const WORKFLOW_STATES = [
+  "idle",
+  "waiting_dependencies",
+  "waiting_slot",
+  "waiting_timer",
+  "running",
+  "waiting_human",
+  "awaiting_delivery",
+  "blocked",
+  "completed",
+  "closed",
+  "failed",
+] as const;
+export type WorkflowState = (typeof WORKFLOW_STATES)[number];
+
+export const SCHEDULING_POLICIES = ["continue_current", "earlier_first"] as const;
+export type SchedulingPolicy = (typeof SCHEDULING_POLICIES)[number];
+
+export const TIMEOUT_ESCALATION_MODES = ["inbox", "inbox_and_notify"] as const;
+export type TimeoutEscalationMode = (typeof TIMEOUT_ESCALATION_MODES)[number];
+
+export const STAGE_KINDS = ["agent", "human_only", "delay"] as const;
+export type StageKind = (typeof STAGE_KINDS)[number];
+
+export const TASK_STAGE_STATUSES = ["pending", "active", "delivered", "rejected", "skipped"] as const;
+export type TaskStageStatus = (typeof TASK_STAGE_STATUSES)[number];
+
+export const STAGE_RUN_STATUSES = [
+  "starting",
+  "running",
+  "waiting_human",
+  "waiting_timer",
+  "awaiting_delivery",
+  "delivered",
+  "rejected",
+  "error",
+  "canceled",
+] as const;
+export type StageRunStatus = (typeof STAGE_RUN_STATUSES)[number];
+
+export const OPEN_STAGE_RUN_STATUSES = [
+  "starting",
+  "running",
+  "waiting_human",
+  "waiting_timer",
+  "awaiting_delivery",
+] as const;
+export type OpenStageRunStatus = (typeof OPEN_STAGE_RUN_STATUSES)[number];
+
+export const LINK_RELATIONS = ["relates_to", "blocks", "parent_of"] as const;
+export type LinkRelation = (typeof LINK_RELATIONS)[number];
+
+export const ACTOR_TYPES = ["human", "agent", "system"] as const;
+export type ActorType = (typeof ACTOR_TYPES)[number];
+
+export const HUMAN_AGENT_ACTOR_TYPES = ["human", "agent"] as const;
+export type HumanAgentActorType = (typeof HUMAN_AGENT_ACTOR_TYPES)[number];
+
+export const EVIDENCE_KINDS = ["diff", "check", "review", "note"] as const;
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
+
+export const EVIDENCE_STATUSES = ["pass", "fail", "warn", "skipped", "info"] as const;
+export type EvidenceStatus = (typeof EVIDENCE_STATUSES)[number];
+
+export const COVERAGE_STATUSES = ["met", "partial", "unmet", "na"] as const;
+export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
+
+export const ATTACHMENT_STORAGE_BACKENDS = ["local", "s3"] as const;
+export type AttachmentStorageBackend = (typeof ATTACHMENT_STORAGE_BACKENDS)[number];
+
+export const ADMIN_AUDIT_ENTRIES = ["human_rest", "admin_rest", "mcp"] as const;
+export type AdminAuditEntry = (typeof ADMIN_AUDIT_ENTRIES)[number];
+
+export const EXTERNAL_EVENT_STATUSES = ["processed", "deduplicated", "ignored", "error"] as const;
+export type ExternalEventStatus = (typeof EXTERNAL_EVENT_STATUSES)[number];
+
+export const MODEL_SWITCH_OUTCOMES = ["switched", "skipped", "failed"] as const;
+export type ModelSwitchOutcome = (typeof MODEL_SWITCH_OUTCOMES)[number];
+
+export const STAGE_WAIT_STATUSES = ["active", "satisfied", "canceled"] as const;
+export type StageWaitStatus = (typeof STAGE_WAIT_STATUSES)[number];
+
+export const SETUP_PROPOSAL_STATUSES = [
+  "pending_confirmation",
+  "applying",
+  "partial_failed",
+  "applied",
+  "superseded",
+] as const;
+export type SetupProposalStatus = (typeof SETUP_PROPOSAL_STATUSES)[number];
+
+function isListed<T extends string>(values: readonly T[], value: string): value is T {
+  return (values as readonly string[]).includes(value);
+}
+
+export function isTaskStatus(value: string): value is TaskStatus {
+  return isListed(TASK_STATUSES, value);
+}
+
+export function isTaskPriority(value: string): value is TaskPriority {
+  return isListed(TASK_PRIORITIES, value);
+}
+
+export function isWorkflowState(value: string): value is WorkflowState {
+  return isListed(WORKFLOW_STATES, value);
+}
+
+export function isSchedulingPolicy(value: unknown): value is SchedulingPolicy {
+  return typeof value === "string" && isListed(SCHEDULING_POLICIES, value);
+}
+
+export function isTimeoutEscalationMode(value: string): value is TimeoutEscalationMode {
+  return isListed(TIMEOUT_ESCALATION_MODES, value);
+}
+
+export function isStageKind(value: string): value is StageKind {
+  return isListed(STAGE_KINDS, value);
+}
+
+export function isLinkRelation(value: string): value is LinkRelation {
+  return isListed(LINK_RELATIONS, value);
+}
+
+export function isOpenStageRunStatus(value: string): value is OpenStageRunStatus {
+  return isListed(OPEN_STAGE_RUN_STATUSES, value);
+}
+
+export function isExternalEventStatus(value: string): value is ExternalEventStatus {
+  return isListed(EXTERNAL_EVENT_STATUSES, value);
+}
+
+export function isModelSwitchOutcome(value: string): value is ModelSwitchOutcome {
+  return isListed(MODEL_SWITCH_OUTCOMES, value);
+}
