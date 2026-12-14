@@ -173,7 +173,7 @@ it("keeps the guide absent until the first successful project list, including on
   expect(guide()).toBeNull();
   expect(localStorage.getItem(storageKey)).toBeNull();
   await click("重试");
-  expect(guide()?.textContent).toContain("先创建项目");
+  expect(guide()?.textContent).toContain("当前没有项目");
   expect(desk.writes()).toEqual([]);
 });
 
@@ -182,7 +182,7 @@ it.each(["guide", "topbar"])("continues after the first project from the %s, and
   const desk = workspace({ reloadAfterCreate: reload.promise });
   await mount();
   expect(document.querySelector(".page-wrap")?.firstElementChild).toBe(guide());
-  expect(guide()?.textContent).toContain("先创建项目");
+  expect(guide()?.textContent).toContain("当前没有项目");
   await click(trigger === "guide" ? projectAction : "新建项目", trigger === "guide" ? guide() : document.querySelector(".topbar"));
   await save("name", "My first project");
   expect(location.pathname).toBe("/");

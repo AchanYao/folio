@@ -32,6 +32,7 @@ import { truncateUtf16 } from "./task-history.js";
 import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
 import { applyWorkflowPatch, tryCompileWorkflowPatch } from "./workflow-patch.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "./task-workflow.js";
+import { stageEnvMissingText, type StageEnvGap } from "../stage-env.js";
 
 const OPEN_RUN_STATUS: Record<string, true> = {
   starting: true,
@@ -496,6 +497,16 @@ export class WorkflowEngine {
         return null;
       }
       const stage = this.pendingStage(task);
+      if (stage?.kind === "agent" && !this.reusesExistingWorkspace(task, stage)) {
+        const project = this.store.getProject(task.project_id);
+        if (project) {
+          const gaps = this.stageEnvGaps(stage, project);
+          if (gaps.length > 0) {
+            const copy = stageEnvMissingText(gaps);
+            throw new HttpError(400, "stage_env_missing", copy.zh, undefined, copy.en);
+          }
+        }
+      }
       return stage ? this.prepareStageInTx(taskId, stage.id, actor) : null;
     });
     await this.settleStageEntry(taskId, prepared, options?.deferRemote);
@@ -3104,7 +3115,16 @@ export class WorkflowEngine {
     const candidates = this.candidates(stage);
     const selected = candidates[expectedIndex];
     if (!selected?.provider) {
-      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, "阶段缺少 Paseo 连接、工作目录或模型。");
+      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) {
+        const project = this.store.getProject(task.project_id);
+        const gaps: StageEnvGap[] = ["model"];
+        if (project && !this.reusesExistingWorkspace(task, stage)) {
+          for (const gap of this.stageEnvGaps(stage, project)) {
+            if (gap !== "model") gaps.push(gap);
+          }
+        }
+        this.failRun(fresh, stageEnvMissingText(gaps).zh);
+      }
       return;
     }
     const placement = await this.resolveSharedWorkspace(task, stage, fresh);
@@ -3123,12 +3143,17 @@ export class WorkflowEngine {
     const cwd = fresh.cwd ?? "";
     // Paseo selects an existing workspace by ID; only launches by path require a cwd.
     if (!connectionId || (placement.mode !== "reuse" && !cwd)) {
-      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, "阶段缺少 Paseo 连接、工作目录或模型。");
+      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) {
+        const gaps: StageEnvGap[] = [];
+        if (!connectionId) gaps.push("connection");
+        if (placement.mode !== "reuse" && !cwd) gaps.push("cwd");
+        this.failRun(fresh, stageEnvMissingText(gaps).zh);
+      }
       return;
     }
     const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : this.store.getConnection(connectionId)?.endpoint_generation;
     if (endpointGeneration === undefined) {
-      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, "阶段缺少 Paseo 连接。");
+      if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, stageEnvMissingText(["connection"]).zh);
       return;
     }
     if (!this.observations.ready(connectionId)) {
@@ -4633,7 +4658,7 @@ export class WorkflowEngine {
       return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：同项目阶段『${owner.name}』还没有建过代理` };
     }
     const connectionId = source.connection_id;
-    if (!connectionId) return { mode: "fail", error: "阶段缺少 Paseo 连接、工作目录或模型。" };
+    if (!connectionId) return { mode: "fail", error: stageEnvMissingText(["connection"]).zh };
     const connection = this.store.getConnection(connectionId);
     const retargeted = { mode: "fail", workspaceInvalid: true, error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
     if (!sameEndpoint(source, connection)) return retargeted;
@@ -5014,6 +5039,34 @@ export class WorkflowEngine {
     if (unique.length > 0) return unique;
     if (!stage.provider) return [];
     return [{ provider: stage.provider, modeId: stage.mode_id, thinkingOptionId: stage.thinking_option_id }];
+  }
+
+  private stageEnvGaps(stage: TaskStageRow, project: ProjectRow): StageEnvGap[] {
+    const gaps: StageEnvGap[] = [];
+    if (!(stage.connection_id ?? project.default_connection_id ?? "").trim()) gaps.push("connection");
+    if (!(stage.cwd || project.default_cwd || "").trim()) gaps.push("cwd");
+    if (this.candidates(stage).length === 0) gaps.push("model");
+    return gaps;
+  }
+
+  /** A follower that already has an owner workspace is not blocked at start; spawn resolves the reuse. */
+  private reusesExistingWorkspace(task: TaskRow, stage: TaskStageRow): boolean {
+    const project = this.store.getProject(task.project_id);
+    if (!project || !effectiveWorktreeEnabled(task, project)) return false;
+    const stages = this.store.listTaskStages(task.id);
+    const roles = isolationRoles(stages.map((item) => ({
+      position: item.position,
+      kind: item.kind,
+      isolateWorkspace: item.isolate_workspace === 1,
+      groupKey: isolationGroupKey(item.connection_id ?? project.default_connection_id ?? null, item.cwd || project.default_cwd || null),
+    })));
+    const role = roles.get(stage.position);
+    if (role?.role !== "follower") return false;
+    const owner = stages.find((item) => item.position === role.ownerPosition);
+    if (!owner) return false;
+    const carried = owner.carried_workspace_run_id ? this.store.getStageRun(owner.carried_workspace_run_id) : null;
+    if (carried?.task_id === task.id && carried.paseo_workspace_id) return true;
+    return this.store.listStageRuns(task.id).some((run) => run.task_stage_id === owner.id && Boolean(run.paseo_agent_id || run.paseo_workspace_id));
   }
 
   private activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at = this.stamp(), id = newId("act")): string {

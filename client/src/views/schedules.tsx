@@ -11,6 +11,8 @@ import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalo
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
 import { message, type LocalizedText } from "@/lib/messages";
+import { useTranslator } from "@/lib/language";
+import { projectOptionText } from "@/lib/project-label";
 
 type Catalog = ModelCatalog & {
   projects?: CatalogProject[];
@@ -550,6 +552,7 @@ function ImportPreview({
   onOpen: () => void;
 }) {
   const preview = importing.preview;
+  const t = useTranslator();
   if (!preview) return null;
   const existing = preview.existingTask;
   return (
@@ -563,7 +566,7 @@ function ImportPreview({
             <span className="field-label">项目</span>
             <select aria-label="选择项目" value={importing.projectId} onChange={(event) => onProject(event.target.value)}>
               <option value="">请选择项目</option>
-              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
             </select>
           </label>
           {projects.length === 0 ? <p className="note">还没有项目，无法创建待办。</p> : null}

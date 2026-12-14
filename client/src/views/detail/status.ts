@@ -17,6 +17,7 @@ function errorReason(raw: string): MessageKey | null {
   const firstLine = line.trimEnd();
   // These are stored diagnostics emitted by the engine, not UI copy.
   if (/^(?:阶段缺少 Paseo 连接(?:、工作目录或模型)?|切换目标缺少模型)。?$/.test(firstLine)) return "detailMissingConfig";
+  if (/^(?:缺宿主机连接|缺工作目录|缺模型)：/.test(firstLine)) return "detailMissingConfig";
   if (/^阶段已经不在，无法对账这次运行。?$/.test(firstLine)) return "detailMissingStage";
   if (/^找不到前序 worktree：/.test(firstLine)) return "detailMissingPriorWorkspace";
   if (/^(?:Paseo )?连接端点已变更(?:[。，]|$)/.test(firstLine)) return "detailEndpointChanged";

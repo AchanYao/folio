@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "vitest";
 import { hashSecret } from "../server/crypto.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import { authed, login } from "./helpers.js";
+import { DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
 const origin = "http://localhost";
 const fixture = "isolated site fixture";
@@ -101,7 +102,9 @@ test("legacy hash survives a missing file; CLI clear and set invalidate sessions
   expect(store.getSetting("owner_hash")).toBeNull();
   expect(existsSync(legacyFile)).toBe(false);
   const anonymous = await anonymousSession(app);
-  expect(await (await app.request(`${origin}/api/projects`, authed(anonymous))).json()).toMatchObject({ projects: [{ name: "Keep me" }] });
+  expect(await (await app.request(`${origin}/api/projects`, authed(anonymous))).json()).toMatchObject({
+    projects: [{ name: "Keep me" }, { name: DEFAULT_PROJECT_NAME, isDefault: true }],
+  });
   for (const invalid of [" \n", `${"x".repeat(201)}\n`]) {
     expect(cli(["set", "--stdin"], invalid).status).toBe(1);
     expect(store.getSetting("owner_hash")).toBeNull();

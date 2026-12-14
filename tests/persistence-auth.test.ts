@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -34,7 +35,7 @@ describe("persistence and human-only acceptance", () => {
     const again = await login(second.app, first.passphrase);
     const listed = await second.app.request("http://localhost/api/projects", authed(again));
     const body = (await listed.json()) as { projects: Array<{ name: string }> };
-    expect(body.projects.map((project) => project.name)).toEqual(["本地笔记"]);
+    expect(body.projects.map((project) => project.name)).toEqual(["本地笔记", DEFAULT_PROJECT_NAME]);
   });
 
   it("uses User for omitted human task names and does not rewrite an explicit owner", async () => {

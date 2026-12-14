@@ -8,6 +8,7 @@ import { tools } from "../cli/mcp-tools.js";
 import { openDesk } from "../server/open.js";
 import { OfficialSession, officialClientConfig, openLiveSession } from "../server/paseo/official.js";
 import { boot, cleanup, login, authed } from "./helpers.js";
+import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
 const roots: string[] = [];
 
@@ -24,10 +25,12 @@ describe("demo isolation", () => {
     roots.push(root);
     const live = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
     const demo = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
-    expect(live.store.listProjects()).toEqual([]);
+    expect(live.store.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
+    expect(live.store.listTasks({})).toEqual([]);
     expect(demo.store.listProjects().map((project) => project.name)).toContain("示例 · 对外账号");
+    expect(demo.store.getProject(DEFAULT_PROJECT_ID)?.name).toBe(DEFAULT_PROJECT_NAME);
     expect(demo.store.listTasks({ q: "给受信任的客户端签发管理令牌" })).toMatchObject([{ status: "backlog" }]);
-    expect(live.store.listProjects()).toEqual([]);
+    expect(live.store.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
     expect(demo.demo).toBe(true);
     const auth = await login(demo.app, "demo-owner");
     const runtime = await demo.app.request("http://localhost/api/connections", authed(auth));

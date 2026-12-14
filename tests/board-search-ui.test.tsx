@@ -88,6 +88,7 @@ function project(): ProjectDto {
     defaultCwd: "",
     maxConcurrency: 0,
     schedulingPolicy: "continue_current",
+    isDefault: false,
     worktreeBase: null,
     worktreeEnabled: true,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -476,7 +477,7 @@ it("updates the overview empty states when the interface language changes", asyn
   expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("当前没有待处理事项");
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("不表示某个代理的心跳");
-  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("请先点击顶部「新建项目」创建项目，再在项目下创建任务。");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("当前没有项目。刷新后再查看；如果仍然是空的，再用顶部「新建项目」。");
   act(() => {
     const select = document.querySelector<HTMLSelectElement>(".language-select")!;
     select.value = "en";
@@ -485,7 +486,7 @@ it("updates the overview empty states when the interface language changes", asyn
   expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("Nothing needs your attention right now");
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("not an Agent heartbeat");
-  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("Create a project from the top bar first, then add tasks to it.");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("No project is loaded. Refresh and look again. Use New project in the top bar only if the list is still empty.");
 });
 
 it("distinguishes board failures, empty boards and no filter matches in both languages", () => {

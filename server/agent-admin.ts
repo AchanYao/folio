@@ -14,6 +14,7 @@ import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteRe
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
 import { patchTaskWorkflow } from "./domain/task-workflow.js";
+import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
 
 export type AdminOptions = {
   store: DeskStore;
@@ -77,6 +78,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
 export async function deleteProject(opts: AdminOptions, id: string): Promise<void> {
   const current = opts.store.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
+  assertProjectDeletable(current.id);
   const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
   opts.store.deleteProject(current.id);
   schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
@@ -136,8 +138,7 @@ export function seedTemplates(store: DeskStore) {
 }
 
 export function createTask(store: DeskStore, actor: DeskAgentActor, body: Record<string, unknown>) {
-  const project = store.getProject(text(body.projectId, "项目", 1, 80));
-  if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
+  const project = resolveTaskProject(store, body.projectId);
   const status = body.status ? parseStatus(body.status) : "backlog";
   const now = new Date().toISOString();
   const row: TaskRow = {
@@ -193,7 +194,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     throw new HttpError(400, "bad_field", "自定义流程只能在启动时传入。", undefined, "Custom workflow fields can only be sent when starting.");
   }
   if (custom?.mode === "patches" && !optionalTaskTemplateId(body.templateId)) {
-    const project = opts.store.getProject(text(body.projectId, "项目", 1, 80));
+    const project = resolveTaskProject(opts.store, body.projectId);
     if (!project?.default_template_id) {
       throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
     }

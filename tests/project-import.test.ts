@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { dedupeCatalogProjects } from "../server/paseo/official.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
+import { DEFAULT_PROJECT_ID } from "../shared/default-project.js";
 import type { OpenedDesk } from "../server/open.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -73,7 +74,7 @@ describe("paseo project import", () => {
     expect(desk.store.listTasks({ projectId: created.project.id })).toHaveLength(1);
 
     const listed = await readProjectList(await get(desk, auth, "/api/projects"));
-    expect(listed.projects.map((item) => item.id)).toEqual([created.project.id]);
+    expect(listed.projects.map((item) => item.id)).toEqual([created.project.id, DEFAULT_PROJECT_ID]);
   });
 
   it("rejects a second import of the same host and root, including renames, slash forms, and a lost-response retry", async () => {
@@ -107,7 +108,7 @@ describe("paseo project import", () => {
     expect((await errorOf(english)).message).toBe("This host already has a project with that root directory. Nothing was added or overwritten.");
 
     const listed = await readProjectList(await get(desk, auth, "/api/projects"));
-    expect(listed.projects).toHaveLength(1);
+    expect(listed.projects).toHaveLength(2);
     expect(listed.projects[0]).toMatchObject({ name: "改名后的", defaultCwd: "/work/app/", defaultConnectionId: firstHost });
 
     const sameName = await postProject(desk, auth, importBody(firstHost, "改名后的", "/work/other"));
@@ -133,7 +134,7 @@ describe("paseo project import", () => {
     expect(await readProjectList(await get(desk, auth, "/api/projects"))).toMatchObject({
       projects: expect.any(Array),
     });
-    expect(desk.store.listProjects()).toHaveLength(7);
+    expect(desk.store.listProjects()).toHaveLength(8);
   });
 
   it("lets only one of two simultaneous imports create the project", async () => {
@@ -145,7 +146,7 @@ describe("paseo project import", () => {
       postProject(desk, auth, importBody(host, "同时", "/work/once/")),
     ]);
     expect([left.status, right.status].sort()).toEqual([201, 409]);
-    expect(desk.store.listProjects()).toHaveLength(1);
+    expect(desk.store.listProjects()).toHaveLength(2);
     expect(desk.store.listTasks({})).toHaveLength(0);
   });
 
@@ -169,7 +170,7 @@ describe("paseo project import", () => {
     }
     const exact = await postProject(desk, auth, importBody(host, "名".repeat(80), `/${"p".repeat(1999)}`));
     expect(exact.status).toBe(201);
-    expect(desk.store.listProjects()).toHaveLength(1);
+    expect(desk.store.listProjects()).toHaveLength(2);
   });
 });
 

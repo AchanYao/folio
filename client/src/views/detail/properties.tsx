@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel } from "@/lib/labels";
+import { projectOptionText } from "@/lib/project-label";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 
 export function PropertiesPanel({
@@ -117,7 +118,7 @@ export function PropertiesPanel({
         <div className="split">
           <Field label={t("project")}>
             <select name="projectId" value={projectEdit} onChange={(event) => setProjectEdit(event.target.value)}>
-              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
             </select>
           </Field>
           {locked ? <p className="tiny">{t("completedWorkflowTasksCannotChange")}</p> : (

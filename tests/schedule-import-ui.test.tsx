@@ -27,6 +27,7 @@ const project: ProjectDto = {
   id: "prj_follow", name: "跟进项目", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
   maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, createdAt: now, updatedAt: now, counts,
   schedulingPolicy: "continue_current",
+  isDefault: false,
 };
 const schedule: ScheduleDetailDto = {
   id: "sch_morning", connectionId: "con_host", connectionName: "早报机", name: "早报", prompt: "汇总今天的变更",

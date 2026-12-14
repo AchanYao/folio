@@ -9,6 +9,8 @@ import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { explainError } from "@/lib/labels";
 import { message } from "@/lib/messages";
+import { useTranslator } from "@/lib/language";
+import { projectOptionText } from "@/lib/project-label";
 
 const PRESETS = ["generic", "github", "jira", "chat_digest", "ticket"];
 
@@ -45,6 +47,7 @@ type Reveal = { url: string; secret: string | null };
 let ruleSeq = 0;
 
 export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpenTask: (id: string) => void }) {
+  const t = useTranslator();
   const [sources, setSources] = useState<EventSourceDto[]>([]);
   const [events, setEvents] = useState<ExternalEventDto[]>([]);
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
@@ -181,7 +184,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
             <Field label="默认项目">
               <select value={draft.defaultProjectId} onChange={(event) => setDraft({ ...draft, defaultProjectId: event.target.value })}>
                 <option value="">不设</option>
-                {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
               </select>
             </Field>
             <Field label="默认模板">
@@ -215,7 +218,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                 <Field label="目标项目">
                   <select value={rule.projectId} onChange={(event) => updateRule(setDraft, rule.key, { projectId: event.target.value })}>
                     <option value="">用事件源默认</option>
-                    {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
                   </select>
                 </Field>
                 <Field label="目标模板">
@@ -332,6 +335,7 @@ function IngestForm({
   onResult: (status: string, taskId?: string) => void;
   onRefreshLog: () => Promise<void>;
 }) {
+  const t = useTranslator();
   const [error, setError] = useState<string | null>(null);
   const op = usePending();
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -432,7 +436,7 @@ function IngestForm({
           <Field label="项目">
             <select name="projectId" defaultValue="">
               <option value="">按规则或事件源</option>
-              {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
             </select>
           </Field>
           <Field label="模板">

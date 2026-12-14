@@ -624,7 +624,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     priority: field("string", "任务优先级筛选：urgent、high、medium、low 或 none。省略或空字符串表示全部"),
   }),
   create_task: schema(`创建任务。仅 admin。流程快照在启动时绑定。${TASK_CARD_TOOL}`, {
-    projectId: field("string", "项目"),
+    projectId: field("string", "项目。省略、null 或空白时归入默认项目（初始名 folio-task）；显式传入不存在的项目会拒绝"),
     title: field("string", "标题"),
     description: field("string", `说明，0 到 20000 字。${TASK_CARD_FIELD}`),
     ownerName: field("string", "负责人"),
@@ -643,7 +643,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "任务 worktree 开关。省略或 null 跟随项目；true 强制启用；false 强制不启用。启动后锁定"),
     worktreeBase: field(["string", "null"], "任务 worktree 基线。省略或 null 跟随项目当前基线；1 到 200 字符原样保存，不校验 ref"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none。省略为 none"),
-  }, ["projectId", "title"]),
+  }, ["title"]),
   update_task: schema(`更新任务。仅 admin。${TASK_CARD_TOOL}`, {
     taskId: field("string", "任务 id"),
     templateId: field(["string", "null"], "仅未绑定的待启动任务可修改。留空时，启动时跟随项目默认"),

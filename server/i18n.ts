@@ -289,6 +289,7 @@ const ERROR_MESSAGE_EN: Record<string, string> = {
   "请传入当前运行节点 expectedRunId 以防止并发误操作。": "Pass the current run's expectedRunId to prevent concurrent mistakes.",
   "请先把这个 Paseo 会话关联到任务，再单独派发。关联本身不会发送提示。": "Link this Paseo session to the task before dispatching separately. Linking itself sends no prompt.",
   "请选择一个项目。": "Select a project.",
+  "默认项目不能删除。": "The default project cannot be deleted.",
   "请求来源和 Folio 不是同一个地址。": "The request origin is not the same address as Folio.",
   "评论不存在。": "Comment not found.",
   "该附件存于旧存储后端，当前不可访问。": "This attachment is on the old storage backend and is currently inaccessible.",

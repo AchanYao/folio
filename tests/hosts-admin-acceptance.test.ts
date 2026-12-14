@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { fixturePassphrase, authed, cleanup, login } from "./helpers.js";
+import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
 type Auth = { cookie: string; csrf: string };
 type RpcBody = {
@@ -111,7 +112,9 @@ describe("hosts account acceptance", () => {
       expect(body.result?.isError, body.result?.content?.[0]?.text).toBeUndefined();
       return JSON.parse(body.result?.content?.[0]?.text ?? "") as T;
     };
-    expect(await call("list_projects")).toEqual({ projects: [] });
+    expect(await call("list_projects")).toEqual({
+      projects: [expect.objectContaining({ id: DEFAULT_PROJECT_ID, name: DEFAULT_PROJECT_NAME, isDefault: true })],
+    });
     const { project } = await call<{ project: { id: string } }>("create_project", { name: "HTTP MCP" });
     const templateResponse = await rest("POST", "/templates", { name: "人工验收", stages: [{ name: "人工", kind: "human_only", autoAdvance: true }] });
     expect(templateResponse.status).toBe(201);

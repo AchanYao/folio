@@ -416,6 +416,7 @@ export type DispatchDto = {
 export type ProjectDto = {
   id: string;
   name: string;
+  isDefault: boolean;
   summary: string;
   defaultTemplateId: string | null;
   defaultConnectionId: string | null;

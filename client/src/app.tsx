@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
+import { projectOptionText } from "@/lib/project-label";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { errorText, taskPriorityLabel } from "@/lib/labels";
@@ -1136,6 +1137,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       <CreateDialog
         kind={creating}
         projects={projects}
+        defaultProjectId={view === "board" && projectId ? projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}
         templates={templates}
         templateResource={templateResource}
         connections={connections}
@@ -1188,6 +1190,7 @@ function useMinWidth(px: number) {
 function CreateDialog({
   kind,
   projects,
+  defaultProjectId,
   templates,
   templateResource,
   connections,
@@ -1199,6 +1202,7 @@ function CreateDialog({
 }: {
   kind: "project" | "task" | null;
   projects: ProjectDto[];
+  defaultProjectId: string;
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
@@ -1211,7 +1215,7 @@ function CreateDialog({
   const language = useLanguage();
   const t = useTranslator();
   const [error, setError] = useState<DisplayText | null>(null);
-  const [projectChoice, setProjectChoice] = useState(projects[0]?.id ?? "");
+  const [projectChoice, setProjectChoice] = useState(defaultProjectId || projects.find((item) => item.isDefault)?.id || projects[0]?.id || "");
   const [templateId, setTemplateId] = useState("");
   const [priorityChoice, setPriorityChoice] = useState<TaskPriority>("none");
   const [startNow, setStartNow] = useState(true);
@@ -1272,15 +1276,17 @@ function CreateDialog({
     }
     if (opened.current === "task") return;
     opened.current = "task";
-    const first = projects[0]?.id ?? "";
-    setProjectChoice(first);
+    const preferred = projects.some((item) => item.id === defaultProjectId)
+      ? defaultProjectId
+      : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? "";
+    setProjectChoice(preferred);
     setTemplateId("");
     setPriorityChoice("none");
     setStartNow(true);
     setCreatedTask(null);
     setError(null);
     setSubmitting(false);
-  }, [kind, projects]);
+  }, [kind, projects, defaultProjectId]);
 
   useEffect(() => {
     if (kind !== "task") return;
@@ -1501,7 +1507,7 @@ function CreateDialog({
                 setProjectChoice(next);
                 setTemplateId("");
               }}>
-                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
               </select>
             </Field>
             <Field label={t("workflowTemplate")}>

@@ -137,7 +137,8 @@ describe("worktree three-layer settings", () => {
   it("keeps a task preference until start freezes explicit, stored, or project default", async () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
-    const projectId = await makeProject(desk, auth, "项目开", true, "origin/dev");
+    const connectionId = await connect(desk, auth);
+    const projectId = await makeProject(desk, auth, "项目开", true, "origin/dev", connectionId);
     const follow = await makeTask(desk, auth, projectId, "跟随", {});
     expect(await taskOf(desk, auth, follow)).toMatchObject({ worktreeEnabled: null, worktreeBase: null });
 
@@ -443,7 +444,8 @@ describe("worktree three-layer settings", () => {
     const desk = await boot(new FakeSession());
     const auth = await login(desk.app, desk.passphrase);
     const admin = await issueAdmin(desk, auth);
-    const projectId = await makeProject(desk, auth, "对称", true, "origin/dev");
+    const connectionId = await connect(desk, auth);
+    const projectId = await makeProject(desk, auth, "对称", true, "origin/dev", connectionId);
     const templateId = await makeTemplate(desk, auth, [agent("开发", 0, true)]);
     const created = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId, title: "管理端", templateId, worktreeEnabled: false, worktreeBase: "origin/admin",

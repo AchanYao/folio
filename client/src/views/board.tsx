@@ -8,6 +8,7 @@ import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
+import { projectOptionText } from "@/lib/project-label";
 
 const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
 const DRAG_THRESHOLD_PX = 5;
@@ -301,7 +302,7 @@ export function Board({
         {inboxCount > 0 ? <Button type="button" className="quiet-action" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
         <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
-          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+          {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
         </select>
         <select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
           <option value="">{t("allStatuses")}</option>

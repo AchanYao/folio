@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
+import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "@shared/default-project.js";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type {
   CommentNotification,
@@ -1552,6 +1553,24 @@ export class DeskStore {
 
   getProject(id: string): ProjectRow | null {
     return (this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined) ?? null;
+  }
+
+  /** Inserts the default project once. An existing row keeps its name, settings, and timestamps. */
+  ensureDefaultProject(): ProjectRow {
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT OR IGNORE INTO projects(
+        id, name, summary, default_template_id, default_connection_id, default_cwd,
+        max_concurrency, scheduling_policy, worktree_base, worktree_enabled, created_at, updated_at
+      ) VALUES (?, ?, '', NULL, NULL, '', 0, 'continue_current', NULL, 1, ?, ?)`,
+    ).run(DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, now, now);
+    const row = this.getProject(DEFAULT_PROJECT_ID);
+    if (!row) throw new Error("default project missing");
+    return row;
+  }
+
+  getDefaultProject(): ProjectRow | null {
+    return this.getProject(DEFAULT_PROJECT_ID);
   }
 
   insertProject(row: ProjectInsert): void {

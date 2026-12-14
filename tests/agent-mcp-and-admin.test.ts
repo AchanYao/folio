@@ -946,7 +946,7 @@ describe("agent mcp and admin", () => {
       add_evidence: ["taskId", "kind", "title"],
       create_project: ["name"],
       create_template: ["name", "stages"],
-      create_task: ["projectId", "title"],
+      create_task: ["title"],
       update_task: ["taskId"],
       approve_stage: ["taskId", "stageId"],
       reject_stage: ["taskId", "stageId", "reason"],

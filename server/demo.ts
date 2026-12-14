@@ -1,11 +1,13 @@
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
 
 /** Example rows exist only for an explicit demo database. Never call this on the live store. */
 export function seedDemoIfEmpty(store: DeskStore): void {
   if (store.getSetting("demo_seeded") === "1") return;
-  if (store.listProjects().length > 0) {
+  // The default project is not demo data. Seed when it is the only project, or the database is empty.
+  if (store.listProjects().some((row) => row.id !== DEFAULT_PROJECT_ID)) {
     store.setSetting("demo_seeded", "1");
     return;
   }

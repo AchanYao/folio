@@ -201,7 +201,10 @@ export function Overview({
                 {projects.map((project) => (
                   <tr key={project.id}>
                     <td>
-                      <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                      <div className="chips">
+                        <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                        {project.isDefault ? <span className="chip">{t("defaultProjectBadge")}</span> : null}
+                      </div>
                       <div className="tiny">{project.summary || t("noSummary")}</div>
                     </td>
                     <td><span className="project-cell-label">{t("template")} </span>{project.defaultTemplateId ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded")) : t("notSet")}</td>
@@ -211,7 +214,7 @@ export function Overview({
                     <td className="row-actions">
                       <div className="detail-actions">
                         <Button type="button" size="sm" variant="outline" onClick={() => setEditing(project)}>{t("edit")}</Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={(event) => { deleteTriggerRef.current = event.currentTarget; setDeleting(project); }}>{t("delete")}</Button>
+                        {project.isDefault ? null : <Button type="button" size="sm" variant="ghost" onClick={(event) => { deleteTriggerRef.current = event.currentTarget; setDeleting(project); }}>{t("delete")}</Button>}
                       </div>
                     </td>
                   </tr>
@@ -502,7 +505,9 @@ function ProjectEditor({
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
-            <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
+            {project.isDefault ? <p className="tiny ml-auto">{t("defaultProjectProtected")}</p> : (
+              <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
+            )}
           </div>
         </form>
       ) : null}

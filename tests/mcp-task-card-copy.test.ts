@@ -55,7 +55,7 @@ describe("MCP task card copy", () => {
 
     expect(create.description).toContain("创建任务。仅 admin。流程快照在启动时绑定。");
     expect(create.description).toContain(TOOL_GUIDE);
-    expect(create.inputSchema.required).toEqual(["projectId", "title"]);
+    expect(create.inputSchema.required).toEqual(["title"]);
     expect(create.inputSchema.properties?.description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
     expect(create.inputSchema.properties?.acceptanceCriteria).toEqual({ type: "string", description: ACCEPTANCE_FIELD });
     expect(create.inputSchema.properties?.templateId?.type).toEqual(["string", "null"]);
@@ -108,7 +108,7 @@ function expectCliMatches(): void {
   const comment = cliTool("add_comment");
   expect(create.description).toContain("创建任务，启动时才绑定模板。仅 admin 令牌。");
   expect(create.description).toContain(TOOL_GUIDE);
-  expect(create.inputSchema.required).toEqual(["projectId", "title"]);
+  expect(create.inputSchema.required).toEqual(["title"]);
   expect(fields(create).description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
   expect(fields(create).acceptanceCriteria).toEqual({ type: "string", description: ACCEPTANCE_FIELD });
   expect(fields(create).templateId?.type).toEqual(["string", "null"]);

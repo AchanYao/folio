@@ -21,6 +21,7 @@ import type {
   WorkflowTemplateDto,
 } from "@shared/types.js";
 import { TASK_STATUSES } from "@shared/types.js";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type {
   ActivityRow,
   ArtifactRow,
@@ -141,6 +142,7 @@ export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
   return {
     id: row.id,
     name: row.name,
+    isDefault: row.id === DEFAULT_PROJECT_ID,
     summary: row.summary,
     defaultTemplateId: row.default_template_id,
     defaultConnectionId: row.default_connection_id,

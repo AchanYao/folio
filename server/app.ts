@@ -40,6 +40,7 @@ import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseSch
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
+import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
 
 const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -283,6 +284,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     requireHuman(c, opts.store);
     const current = opts.store.getProject(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "项目不存在。");
+    assertProjectDeletable(current.id);
     const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
     opts.store.deleteProject(current.id);
     schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
@@ -317,8 +319,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/tasks", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
-    const project = opts.store.getProject(text(body.projectId, "项目", 1, 80));
-    if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。");
+    const project = resolveTaskProject(opts.store, body.projectId);
     const status = body.status ? parseStatus(body.status, "patch") : "backlog";
     const now = new Date().toISOString();
     const row: TaskRow = {

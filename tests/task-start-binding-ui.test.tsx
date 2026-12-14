@@ -29,6 +29,7 @@ function project(id: string, name: string, defaultTemplateId: string | null): Pr
     id, name, summary: "", defaultTemplateId, defaultConnectionId: null, defaultCwd: "",
     maxConcurrency: 0, worktreeBase: null, createdAt, updatedAt: createdAt,
     schedulingPolicy: "continue_current",
+    isDefault: false,
     worktreeEnabled: true,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
   };

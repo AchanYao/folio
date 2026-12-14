@@ -183,6 +183,7 @@ function project(): ProjectDto {
     defaultCwd: "",
     maxConcurrency: 0,
     schedulingPolicy: "continue_current",
+    isDefault: false,
     worktreeEnabled: true,
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
