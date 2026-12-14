@@ -13,7 +13,7 @@ import { openLiveSession } from "./paseo/official.js";
 import { WorkflowEngine } from "./domain/workflow.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
-import { allowedRequestHosts, resolvePaseoWebBaseUrl } from "./url.js";
+import { loadOpenConfig, readProcessEnv } from "./config.js";
 import { observeSitePassphrase } from "./site-passphrase.js";
 import { createAttachmentStorage, drainPendingAttachmentDeletes, rememberAttachmentBackend, stopPendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 
@@ -30,7 +30,7 @@ export type OpenedDesk = {
 };
 
 export function openDesk(
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = readProcessEnv(),
   extras?: {
     opener?: (config: OpenConfig) => DeskSession;
     waitTimeoutMs?: number;
@@ -44,9 +44,9 @@ export function openDesk(
     beforeShareWrite?: () => void | Promise<void>;
   },
 ): OpenedDesk {
-  const paseoWebBaseUrl = resolvePaseoWebBaseUrl(env);
-  const demo = env.DESK_DEMO === "1";
-  const dataDir = path.resolve(env.DESK_DATA_DIR ?? (demo ? path.join("data", "demo") : path.join("data", "desk")));
+  const config = loadOpenConfig(env);
+  const demo = config.demo;
+  const dataDir = config.dataDir;
   assertDataDir(demo, dataDir);
   mkdirSync(dataDir, { recursive: true });
   if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
@@ -57,9 +57,7 @@ export function openDesk(
   const bridge = new PaseoBridge(store, secrets, extras?.opener ?? openLiveSession, {
     ...(extras?.scheduleListTimeoutMs === undefined ? {} : { scheduleListTimeoutMs: extras.scheduleListTimeoutMs }),
   });
-  const port = env.DESK_PORT ?? "47321";
-  const configuredBase = env.FOLIO_AGENT_BASE_URL?.trim();
-  const agentBaseUrl = (configuredBase && configuredBase.length > 0 ? configuredBase : `http://127.0.0.1:${port}`).replace(/\/$/, "");
+  const agentBaseUrl = config.agentBaseUrl;
   const engine = new WorkflowEngine(store, bridge, agentBaseUrl, extras?.waitTimeoutMs, {
     now: extras?.now,
     timerPollMs: extras?.timerPollMs,
@@ -84,10 +82,10 @@ export function openDesk(
     waitTimeoutMs: extras?.waitTimeoutMs,
     serveClient: extras?.serveClient,
     clientDir: extras?.serveClient ? path.resolve(import.meta.dirname, "../dist/client") : undefined,
-    allowedHosts: allowedRequestHosts(env.DESK_ALLOWED_HOSTS),
+    allowedHosts: config.allowedHosts,
     storage,
     engine,
-    paseoWebBaseUrl,
+    paseoWebBaseUrl: config.paseoWebBaseUrl,
     beforeShareWrite: extras?.beforeShareWrite,
   };
   const app = createApp(options);

@@ -12,6 +12,7 @@ import {
   type GetObjectCommandOutput,
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
+import { readAttachmentConfig, type S3AttachmentOptions } from "../config.js";
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
@@ -36,13 +37,6 @@ export class AttachmentStorageError extends Error {
   }
 }
 
-class AttachmentStorageConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AttachmentStorageConfigError";
-  }
-}
-
 class AttachmentBackendError extends Error {
   constructor(message = "无法保存附件。") {
     super(message);
@@ -61,20 +55,6 @@ export type AttachmentStorage = {
   get(key: string): Promise<AttachmentBody | null>;
   delete(key: string): Promise<void>;
 };
-
-type S3AttachmentOptions = {
-  bucket: string;
-  region: string;
-  endpoint?: string;
-  forcePathStyle: boolean;
-  prefix: string;
-  accessKeyId?: string;
-  secretAccessKey?: string;
-};
-
-export function assertAttachmentStorageEnv(env: NodeJS.ProcessEnv): void {
-  readAttachmentConfig(env);
-}
 
 export function createAttachmentStorage(env: NodeJS.ProcessEnv, dataDir: string): AttachmentStorage {
   const config = readAttachmentConfig(env);
@@ -219,58 +199,6 @@ export class S3AttachmentStorage implements AttachmentStorage {
       if (!missingObject(error)) throw new AttachmentBackendError("无法删除附件。");
     }
   }
-}
-
-function readAttachmentConfig(env: NodeJS.ProcessEnv): { backend: "local" } | { backend: "s3"; s3: S3AttachmentOptions } {
-  const raw = (env.FOLIO_ATTACHMENT_STORAGE ?? "local").trim() || "local";
-  if (raw !== "local" && raw !== "s3") {
-    throw new AttachmentStorageConfigError("FOLIO_ATTACHMENT_STORAGE 只能是 local 或 s3。");
-  }
-  if (raw === "local") return { backend: "local" };
-  const bucket = env.FOLIO_S3_BUCKET?.trim() ?? "";
-  const region = env.FOLIO_S3_REGION?.trim() ?? "";
-  if (!bucket) throw new AttachmentStorageConfigError("S3 附件存储需要 FOLIO_S3_BUCKET。");
-  if (!region) throw new AttachmentStorageConfigError("S3 附件存储需要 FOLIO_S3_REGION。");
-  const accessKeyId = env.FOLIO_S3_ACCESS_KEY_ID ?? "";
-  const secretAccessKey = env.FOLIO_S3_SECRET_ACCESS_KEY ?? "";
-  if ((accessKeyId === "") !== (secretAccessKey === "")) {
-    throw new AttachmentStorageConfigError("FOLIO_S3_ACCESS_KEY_ID 和 FOLIO_S3_SECRET_ACCESS_KEY 必须同时设置或同时省略。");
-  }
-  const prefix = (env.FOLIO_S3_PREFIX ?? "").trim().replace(/^\/+|\/+$/g, "");
-  if (prefix && prefix.split("/").some((part) => !SEGMENT.test(part))) {
-    throw new AttachmentStorageConfigError("FOLIO_S3_PREFIX 无效。");
-  }
-  const force = (env.FOLIO_S3_FORCE_PATH_STYLE ?? "").trim();
-  return {
-    backend: "s3",
-    s3: {
-      bucket,
-      region,
-      endpoint: s3Endpoint(env.FOLIO_S3_ENDPOINT),
-      forcePathStyle: force === "1" || force === "true",
-      prefix,
-      accessKeyId: accessKeyId || undefined,
-      secretAccessKey: secretAccessKey || undefined,
-    },
-  };
-}
-
-function s3Endpoint(value: string | undefined): string | undefined {
-  const endpoint = value?.trim() ?? "";
-  if (!endpoint) return undefined;
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    throw new AttachmentStorageConfigError("FOLIO_S3_ENDPOINT 不是合法的 URL。");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new AttachmentStorageConfigError("FOLIO_S3_ENDPOINT 只能是 http 或 https。");
-  }
-  if (url.username || url.password) {
-    throw new AttachmentStorageConfigError("FOLIO_S3_ENDPOINT 不能包含用户名或密码。");
-  }
-  return endpoint;
 }
 
 function assertSegment(value: string): void {

@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import type { ViteDevServer } from "vite";
 import { openDesk, type OpenedDesk } from "./open.js";
-import { resolveListenHost, resolvePaseoWebBaseUrl } from "./url.js";
-import { assertAttachmentStorageEnv } from "./storage/attachments.js";
+import { assertStartupRuntime, loadStartupConfig } from "./config.js";
 import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, trackDirectNonLoopback, writeSite, type SiteControl } from "./site-instance.js";
 import { isLoopbackListenHost } from "./site-passphrase.js";
 
-const listen = resolveListenHost(process.env);
+const startup = loadStartupConfig();
+const listen = startup.listen;
 if (!listen.ok) {
   console.error(listen.message);
   process.exit(1);
@@ -20,22 +20,21 @@ if (!listen.ok) {
 const host = listen.host;
 const shownHost = host === "0.0.0.0" ? "127.0.0.1" : host;
 
-const port = Number(process.env.DESK_PORT ?? 47321);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  console.error("[folio] DESK_PORT 不是有效端口。");
+if (!startup.port.ok) {
+  console.error(startup.port.message);
   process.exit(1);
 }
+const port = startup.port.value;
 
-const dev = process.env.DESK_DEV === "1";
+const dev = startup.dev;
 try {
-  assertAttachmentStorageEnv(process.env);
-  resolvePaseoWebBaseUrl(process.env);
+  assertStartupRuntime(startup.env);
 } catch (error) {
   console.error(error instanceof Error ? error.message : "附件存储配置无效。");
   process.exit(1);
 }
 if (dev) {
-  const desk = openDesk(process.env, { serveClient: false, listenHost: host });
+  const desk = openDesk(startup.env, { serveClient: false, listenHost: host });
   const viteHolder: { current?: ViteDevServer } = {};
   const listener = getRequestListener(desk.app.fetch);
   const server = createServer((req, res) => {
@@ -70,7 +69,7 @@ if (dev) {
 async function runProduction(): Promise<void> {
   // Only the site CLI launches main with both an IPC channel and these arguments.
   const nonce = process.argv[2]?.slice(instanceFlag.length);
-  const dataDir = process.env.DESK_DATA_DIR;
+  const dataDir = startup.rawDataDir;
   const instanceId = process.send && dataDir && nonce && instanceIdPattern.test(nonce) &&
     process.argv[2] === `${instanceFlag}${nonce}` && process.argv[3] === `${dataFlag}${dataFingerprint(dataDir)}`
     ? nonce : undefined;
@@ -136,7 +135,7 @@ async function runProduction(): Promise<void> {
     await listening;
     // An occupied port must not open, reconcile or migrate the daily database.
     if (stopping) return;
-    desk = openDesk(process.env, { serveClient: true, listenHost: host });
+    desk = openDesk(startup.env, { serveClient: true, listenHost: host });
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
         commandHint: fileURLToPath(import.meta.url), logFile: siteLog(dataDir),
