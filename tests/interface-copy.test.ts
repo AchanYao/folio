@@ -12,6 +12,14 @@ it("keeps localized interface literals in the message dictionary", () => {
     "views/settings.tsx",
     "views/template-batch-migration.tsx",
     "views/share-page.tsx",
+    "features/shell/session-gate.tsx",
+    "features/shell/use-page-route.ts",
+    "features/shell/app-shell.tsx",
+    "features/shell/global-search.tsx",
+    "features/overview/use-inbox-workspace.ts",
+    "features/overview/overview-workspace.tsx",
+    "features/board/use-board-tasks.ts",
+    "features/create/create-dialog.tsx",
     ...readdirSync(new URL("views/detail/", root)).filter((name) => name.endsWith(".tsx")).map((name) => `views/detail/${name}`),
   ];
   const unexpected: string[] = [];

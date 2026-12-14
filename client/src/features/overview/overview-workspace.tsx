@@ -1,0 +1,129 @@
+import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import type { DisplayText } from "@/lib/messages";
+import { Button } from "@/components/ui/button";
+import { useTranslator } from "@/lib/language";
+import { Overview } from "@/views/overview";
+import { TaskDetail } from "@/views/detail";
+import type { InboxWorkspaceModel } from "./use-inbox-workspace";
+
+export function OverviewWorkspace({
+  model,
+  inbox,
+  projects,
+  templates,
+  templatesLoaded,
+  templateResource,
+  connections,
+  onboarding,
+  onEditingChange,
+  onOpenTask,
+  onOpenProject,
+  onOpenStatus,
+  onOpenAgents,
+  onOpenScheduling,
+  onProjectDeleted,
+  onChanged,
+  revision,
+  authRequired,
+  onBindLeaveGuard,
+}: {
+  model: InboxWorkspaceModel;
+  inbox: InboxItemDto[];
+  projects: ProjectDto[];
+  templates: WorkflowTemplateDto[];
+  templatesLoaded: boolean;
+  templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
+  connections: ConnectionDto[];
+  onboarding?: { connected: boolean; onConnect: () => void; onOpen: (taskId: string) => void; onSkip: () => void };
+  onEditingChange: (editing: boolean) => void;
+  onOpenTask: (id: string, trigger?: HTMLElement | null) => void;
+  onOpenProject: (id: string) => void;
+  onOpenStatus: (status: string) => void;
+  onOpenAgents: () => void;
+  onOpenScheduling: () => void;
+  onProjectDeleted: (id: string) => void;
+  onChanged: () => void;
+  revision: number;
+  authRequired: boolean;
+  onBindLeaveGuard: (guard: (action: () => void) => void) => void;
+}) {
+  const t = useTranslator();
+  const session = model.inboxSession;
+  return (
+    <div className="inbox-workspace" data-open={model.inboxPanelOpen ? "true" : undefined} data-wide={model.wideInbox ? "true" : undefined}>
+      <div className="inbox-master">
+        <Overview
+          projects={projects}
+          templates={templates}
+          templatesLoaded={templatesLoaded}
+          onEditingChange={onEditingChange}
+          inbox={inbox}
+          connections={connections}
+          onboarding={onboarding}
+          onOpenTask={onOpenTask}
+          onOpenInbox={model.openInboxTask}
+          inboxView={model.inboxPanelOpen ? {
+            entries: session?.rows ?? [],
+            pendingCount: session?.pending.length ?? 0,
+            selectedId: session?.selectedId ?? null,
+            onSelect: (id) => model.openInboxTask(id, []),
+            onSort: model.onInboxSort,
+            onRefresh: model.onInboxRefresh,
+          } : null}
+          onOpenProject={onOpenProject}
+          onOpenStatus={onOpenStatus}
+          onOpenAgents={onOpenAgents}
+          onOpenScheduling={onOpenScheduling}
+          onProjectDeleted={onProjectDeleted}
+          onChanged={onChanged}
+        />
+      </div>
+      {model.inboxPanelOpen ? (
+        <div className="inbox-detail" data-inbox-panel ref={model.panelRef}>
+          {model.caughtUp && !session?.selectedId ? (
+            <div className="inbox-done">
+              <h2>{t("inboxDoneTitle")}</h2>
+              <p>{t("inboxDoneBody")}</p>
+              {(session?.pending.length ?? 0) > 0 ? <Button type="button" onClick={model.reopenInboxList}>{t("inboxRefreshList")}</Button> : null}
+              <Button type="button" variant="outline" onClick={model.closeInbox}>{t("inboxClosePanel")}</Button>
+            </div>
+          ) : session?.selectedId ? (
+            <TaskDetail
+              taskId={session.selectedId}
+              projects={projects}
+              connections={connections}
+              templates={templates}
+              templateResource={templateResource}
+              revision={revision}
+              onChanged={onChanged}
+              onClose={model.closeInbox}
+              onOpenTask={onOpenTask}
+              authRequired={authRequired}
+              inbox={{
+                wide: model.wideInbox,
+                item: model.selectedRow?.item ?? null,
+                handled: Boolean(model.selectedRow?.handled),
+                departed: Boolean(model.selectedRow && model.selectedRow.departed && !model.selectedRow.handled),
+                index: model.selectedIndex >= 0 ? model.selectedIndex + 1 : null,
+                total: session.rows.length,
+                canPrevious: model.selectedIndex > 0,
+                canNext: model.selectedIndex >= 0 && model.selectedIndex < session.rows.length - 1,
+                decisionsLocked: model.selectionDecisionsLocked,
+                onPrevious: () => model.stepInbox(-1),
+                onNext: () => model.stepInbox(1),
+                onExpand: model.expandInbox,
+                onInboxAction: model.onInboxAction,
+                readCache: model.readDetailCache,
+                writeCache: model.writeDetailCache,
+                onFresh: model.onFreshDetail,
+                onFreshFailed: model.onFreshFailed,
+                onBindLeaveGuard,
+                resetScroll: model.resetPanelScroll,
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
