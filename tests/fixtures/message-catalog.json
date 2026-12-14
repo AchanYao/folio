@@ -3231,17 +3231,445 @@
     "保存中…",
     "Saving…"
   ],
+  "scheduleAdvanced": [
+    "高级选项",
+    "Advanced"
+  ],
+  "scheduleAgentError": [
+    "出错",
+    "Error"
+  ],
+  "scheduleAgentMissing": [
+    "当前在线会话列表中未找到该 Agent，可能已归档或已删除",
+    "This Agent is not in the live session list. It may have been archived or deleted."
+  ],
+  "scheduleAgentUnknown": [
+    "未知",
+    "Unknown"
+  ],
+  "scheduleAllHosts": [
+    "全部宿主机",
+    "All hosts"
+  ],
+  "scheduleArchiveOnFinish": [
+    "完成后自动归档",
+    "Archive automatically when finished"
+  ],
+  "scheduleCap": [
+    "上限",
+    "Limit"
+  ],
+  "scheduleChooseModel": [
+    "选择 provider/model",
+    "Choose a provider/model"
+  ],
+  "scheduleChooseOnlineHost": [
+    "选择在线宿主机",
+    "Select an online host"
+  ],
+  "scheduleChooseProject": [
+    "请选择项目",
+    "Select a project"
+  ],
+  "scheduleConfig": [
+    "配置",
+    "Configuration"
+  ],
+  "scheduleConfirmCreate": [
+    "确认创建",
+    "Create task"
+  ],
+  "scheduleConfirmHost": [
+    "宿主机：{0}",
+    "Host: {0}"
+  ],
+  "scheduleConfirmRun": [
+    "确认运行",
+    "Confirm run"
+  ],
+  "scheduleConfirmSchedule": [
+    "定时任务：{0}（{1}）",
+    "Schedule: {0} ({1})"
+  ],
+  "scheduleConvert": [
+    "转为待办",
+    "Create task"
+  ],
+  "scheduleCreateTitle": [
+    "新建定时任务",
+    "New schedule"
+  ],
+  "scheduleCron": [
+    "Cron 表达式",
+    "Cron expression"
+  ],
+  "scheduleCronHint": [
+    "例如 0 9 * * *，每天 9:00。也支持 @daily。",
+    "For example, 0 9 * * * runs every day at 9:00. @daily is also supported."
+  ],
+  "scheduleCurrentSession": [
+    "当前会话：{0}",
+    "Current session: {0}"
+  ],
+  "scheduleCurrentSessionMissing": [
+    "当前会话：{0}。当前在线会话列表中未找到该 Agent，可能已归档或已删除",
+    "Current session: {0}. This Agent is not in the live session list. It may have been archived or deleted."
+  ],
+  "scheduleCwdUnspecified": [
+    "未标明目录",
+    "Directory not shown"
+  ],
+  "scheduleDefaultIsolation": [
+    "默认隔离",
+    "Default isolation"
+  ],
+  "scheduleDeleteDescription": [
+    "将从所选 Paseo 宿主机删除该定时任务，删除后无法恢复。",
+    "This deletes the schedule from the selected Paseo host. It cannot be restored."
+  ],
+  "scheduleDeleteTitle": [
+    "删除定时任务",
+    "Delete schedule"
+  ],
   "scheduleDeleted": [
     "已删除。",
     "Schedule deleted."
+  ],
+  "scheduleDetailFailed": [
+    "详情读取失败，当前仅显示列表摘要。",
+    "Could not load details. Only the list summary is shown."
+  ],
+  "scheduleEditDescription": [
+    "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。",
+    "Changes are written directly to that Paseo host. Folio MCP is not injected."
+  ],
+  "scheduleEditTitle": [
+    "编辑定时任务",
+    "Edit schedule"
+  ],
+  "scheduleEmpty": [
+    "还没有定时任务。",
+    "No schedules yet."
+  ],
+  "scheduleEmptyOffline": [
+    "暂无可显示的定时任务。上方宿主机未能返回列表，不代表没有定时任务。",
+    "No schedules to show. The host above did not return a list, which does not mean there are no schedules."
+  ],
+  "scheduleEvery": [
+    "每 {0} ms",
+    "Every {0} ms"
+  ],
+  "scheduleExistingAgent": [
+    "已有 Agent 会话",
+    "Existing Agent session"
+  ],
+  "scheduleExistingAgentDescription": [
+    "任务会写入所选 Paseo 宿主机。定时触发时会把提示词发往所选已有 Agent 会话，不会注入 Folio MCP。",
+    "The schedule is saved on the selected Paseo host. Each run sends the prompt to the selected existing Agent session. Folio MCP is not injected."
+  ],
+  "scheduleExistingAgentLine": [
+    "已有 Agent 会话 · {0}",
+    "Existing Agent session · {0}"
+  ],
+  "scheduleExistingSessionChip": [
+    "已有会话 · {0}",
+    "Existing session · {0}"
+  ],
+  "scheduleExistingSessions": [
+    "已有 Agent 会话",
+    "Existing Agent sessions"
+  ],
+  "scheduleExpires": [
+    "过期时间",
+    "Expiration"
+  ],
+  "scheduleExpiresHint": [
+    "ISO-8601，例如 2026-12-01T09:00:00+08:00",
+    "ISO-8601, for example 2026-12-01T09:00:00+08:00"
+  ],
+  "scheduleFieldJoiner": [
+    "、",
+    ", "
+  ],
+  "scheduleFilterHosts": [
+    "筛选宿主机",
+    "Filter hosts"
+  ],
+  "scheduleFilterSessions": [
+    "筛选会话",
+    "Filter sessions"
+  ],
+  "scheduleHostLine": [
+    "{0}：{1}",
+    "{0}: {1}"
+  ],
+  "scheduleImportCreating": [
+    "正在创建待办…",
+    "Creating the task…"
+  ],
+  "scheduleImportDeduplicated": [
+    "未重复创建。已有待办在项目「{0}」。",
+    "Not created again. A task already exists in project “{0}”."
+  ],
+  "scheduleImportDescription": [
+    "确认后只在所选项目创建一条未启动待办，不会自动开始，也不会改动定时任务。",
+    "This creates one unstarted task in the selected project. It does not start the task or change the schedule."
+  ],
+  "scheduleImportExists": [
+    "这条运行已经有待办「{0}」，在项目「{1}」，不会重复创建。",
+    "This run already has task “{0}” in project “{1}”, so it will not be created again."
+  ],
+  "scheduleImportHost": [
+    "宿主机：{0}（{1}）",
+    "Host: {0} ({1})"
+  ],
+  "scheduleImportLoading": [
+    "正在核对这次运行并生成预览…",
+    "Checking this run and building a preview…"
+  ],
+  "scheduleImportNoAutoStart": [
+    "确认后不会自动启动。",
+    "It will not start automatically."
+  ],
+  "scheduleImportRun": [
+    "运行：{0}",
+    "Run: {0}"
+  ],
+  "scheduleImportSchedule": [
+    "定时任务：{0}（{1}）",
+    "Schedule: {0} ({1})"
+  ],
+  "scheduleImportTruncated": [
+    "输出已截断：原脱敏输出 {0} 个字符，保留 {1} 个字符。下方是将保存的全文。",
+    "Output truncated: the redacted output was {0} characters and {1} were kept. The full text that will be saved is below."
+  ],
+  "scheduleImportedTask": [
+    "已建待办 · {0} · {1}",
+    "Task created · {0} · {1}"
+  ],
+  "scheduleIsolation": [
+    "隔离方式",
+    "Isolation"
+  ],
+  "scheduleLastRun": [
+    "上次运行",
+    "Last run"
+  ],
+  "scheduleLimitLine": [
+    "{0} · 过期 {1}",
+    "{0} · Expires {1}"
+  ],
+  "scheduleListFailed": [
+    "定时任务列表读取失败。可点击「刷新」重试。",
+    "Could not load schedules. Choose Refresh to try again."
+  ],
+  "scheduleListUnreadable": [
+    "未能读取定时任务列表。",
+    "Could not load the schedule list."
+  ],
+  "scheduleLoading": [
+    "正在读取定时任务…",
+    "Loading schedules…"
+  ],
+  "scheduleLoadingDetail": [
+    "正在读取详情…",
+    "Loading details…"
+  ],
+  "scheduleLoadingLogs": [
+    "正在读取运行日志…",
+    "Loading the run log…"
+  ],
+  "scheduleLockedAgent": [
+    "此定时任务指向已有 Agent 会话，仅可修改名称、提示词、Cron 与限制",
+    "This schedule targets an existing Agent session. Only the name, prompt, cron, and limits can be changed."
+  ],
+  "scheduleLockedModel": [
+    "此定时任务未在宿主机上设置明确模型，当前表单只修改名称、提示词、Cron 与限制，不改动其原有模型配置。",
+    "This schedule has no explicit model on the host. This form changes only the name, prompt, cron, and limits, and leaves the original model settings unchanged."
+  ],
+  "scheduleLogs": [
+    "运行日志",
+    "Run log"
+  ],
+  "scheduleLogsFailed": [
+    "运行日志读取失败。可点击「刷新日志」重试。",
+    "Could not load the run log. Choose Refresh log to try again."
+  ],
+  "scheduleMaxRuns": [
+    "最大运行次数",
+    "Maximum runs"
+  ],
+  "scheduleMaxRunsInteger": [
+    "最大运行次数必须是正整数",
+    "Maximum runs must be a positive integer."
+  ],
+  "scheduleMaxRunsRange": [
+    "最大运行次数需在 1 到 1000000 之间",
+    "Maximum runs must be from 1 to 1000000."
+  ],
+  "scheduleMcpRedacted": [
+    "已有 MCP 只展示服务名和键，凭据已在服务端遮蔽。",
+    "Existing MCP servers show only the name and keys. Credentials are redacted on the server."
+  ],
+  "scheduleMissingEdit": [
+    "缺少要编辑的定时任务。",
+    "The schedule to edit is missing."
+  ],
+  "scheduleMode": [
+    "模式",
+    "Mode"
+  ],
+  "scheduleModelUnspecified": [
+    "未标明模型",
+    "Model not shown"
+  ],
+  "scheduleNeedAgent": [
+    "请选择或填写一个已有 Agent 会话。",
+    "Select an existing Agent session, or enter its ID."
+  ],
+  "scheduleNeedAgentId": [
+    "当前没有实时会话列表，请填写会话标识。",
+    "There is no live session list. Enter a session ID."
+  ],
+  "scheduleNeedHost": [
+    "请选择一台在线宿主机。",
+    "Select an online host."
+  ],
+  "scheduleNew": [
+    "+ 新建定时任务",
+    "+ New schedule"
+  ],
+  "scheduleNewAgent": [
+    "新建独立 Agent",
+    "New Agent"
+  ],
+  "scheduleNewAgentDescription": [
+    "任务会写入所选 Paseo 宿主机。定时触发时会在宿主机新建独立 Agent 会话，不会注入 Folio MCP。",
+    "The schedule is saved on the selected Paseo host. Each run starts a new Agent session on that host. Folio MCP is not injected."
+  ],
+  "scheduleNewSessionChip": [
+    "新建会话",
+    "New session"
+  ],
+  "scheduleNewSessionLine": [
+    "新建会话 · {0} · 模式 {1} · 思考档 {2} · {3} · {4} · 归档 {5}",
+    "New session · {0} · mode {1} · thinking {2} · {3} · {4} · archive {5}"
+  ],
+  "scheduleNextChip": [
+    "{0} · 下次 {1}",
+    "{0} · Next {1}"
+  ],
+  "scheduleNextRun": [
+    "下次运行",
+    "Next run"
+  ],
+  "scheduleNoFields": [
+    "无字段",
+    "No fields"
+  ],
+  "scheduleNoLogs": [
+    "暂无运行日志。",
+    "No run log yet."
+  ],
+  "scheduleNoProjects": [
+    "还没有项目，无法创建待办。",
+    "There are no projects, so a task cannot be created."
+  ],
+  "scheduleNoSelectableSessions": [
+    "当前宿主机没有可选的已有会话。可以填写会话标识，保存时由服务端核验。",
+    "This host has no existing sessions to choose. Enter a session ID, and the server will check it when you save."
+  ],
+  "scheduleNone": [
+    "无",
+    "None"
+  ],
+  "scheduleNotEnded": [
+    "未结束",
+    "Not finished"
+  ],
+  "scheduleNotRun": [
+    "尚未运行",
+    "Not run yet"
+  ],
+  "scheduleOmpModeHint": [
+    "omp 无人值守定时建议选 full 模式",
+    "For an unattended omp schedule, full mode is recommended."
+  ],
+  "scheduleOriginalPrompt": [
+    "原提示词",
+    "Original prompt"
+  ],
+  "schedulePause": [
+    "暂停",
+    "Pause"
   ],
   "schedulePaused": [
     "已暂停。",
     "Schedule paused."
   ],
+  "schedulePickOne": [
+    "选择列表中的定时任务查看配置和运行日志。",
+    "Select a schedule to view its configuration and run log."
+  ],
+  "schedulePickProjectPath": [
+    "手填或选择项目",
+    "Enter a path or choose a project"
+  ],
+  "schedulePrompt": [
+    "提示词 (Prompt)",
+    "Prompt"
+  ],
+  "schedulePromptRedacted": [
+    "替换提示词不能包含脱敏占位符 [redacted]",
+    "The replacement prompt cannot include the redaction placeholder [redacted]."
+  ],
+  "scheduleRefreshFailed": [
+    "刷新失败：{0}",
+    "Refresh failed: {0}"
+  ],
+  "scheduleRefreshLogs": [
+    "刷新日志",
+    "Refresh log"
+  ],
+  "scheduleRegisteredProjects": [
+    "已注册项目",
+    "Registered projects"
+  ],
+  "scheduleReplacePrompt": [
+    "替换提示词（留空则保留原内容）",
+    "Replacement prompt (leave empty to keep the original)"
+  ],
+  "scheduleReplacePromptLabel": [
+    "替换提示词",
+    "Replacement prompt"
+  ],
+  "scheduleResume": [
+    "恢复",
+    "Resume"
+  ],
   "scheduleResumed": [
     "已恢复。",
     "Schedule resumed."
+  ],
+  "scheduleRunDescription": [
+    "将在所选 Paseo 宿主机上立即触发该任务执行一次，不修改定时触发规则。如已设置最大运行次数，本次执行会占用一次；用完后不再定时触发。",
+    "This runs the schedule once now on the selected Paseo host and does not change its cadence. If a maximum run count is set, this run counts toward it; once that count is used up, it no longer runs on a schedule."
+  ],
+  "scheduleRunError": [
+    "错误",
+    "Error"
+  ],
+  "scheduleRunNow": [
+    "立即运行",
+    "Run now"
+  ],
+  "scheduleRunOnCreate": [
+    "创建后立即运行",
+    "Run immediately after creating"
+  ],
+  "scheduleRunSucceeded": [
+    "已成功",
+    "Succeeded"
   ],
   "scheduleRunTriggered": [
     "已触发立即运行。",
@@ -3250,6 +3678,98 @@
   "scheduleSaved": [
     "定时任务已保存",
     "Schedule saved"
+  ],
+  "scheduleSelectProject": [
+    "选择项目",
+    "Select a project"
+  ],
+  "scheduleSelectedAgent": [
+    "已选会话：{0} · {1} · {2}",
+    "Selected session: {0} · {1} · {2}"
+  ],
+  "scheduleSelectedAgentId": [
+    "已选会话：{0}",
+    "Selected session: {0}"
+  ],
+  "scheduleSessionHintLive": [
+    "留空则使用上面选中的会话。填写后改用这个标识，并由服务端核验。",
+    "Leave this empty to use the session selected above. An ID entered here is used instead and checked by the server."
+  ],
+  "scheduleSessionHintManual": [
+    "由服务端按这个标识实时核验。",
+    "The server checks this ID live."
+  ],
+  "scheduleSessionId": [
+    "会话标识",
+    "Session ID"
+  ],
+  "scheduleStaleSnapshot": [
+    "当前宿主机快照不是实时的，缓存会话不会出现在候选里。请填写会话标识，保存时由服务端核验。",
+    "This host snapshot is not live, so cached sessions are not listed. Enter a session ID, and the server will check it when you save."
+  ],
+  "scheduleStatusActive": [
+    "已启用",
+    "Enabled"
+  ],
+  "scheduleStatusPaused": [
+    "已暂停",
+    "Paused"
+  ],
+  "scheduleSubmitTypedAgent": [
+    "将提交填写的会话标识：{0}",
+    "The entered session ID will be submitted: {0}"
+  ],
+  "scheduleTarget": [
+    "目标",
+    "Target"
+  ],
+  "scheduleTargetHost": [
+    "目标宿主机",
+    "Target host"
+  ],
+  "scheduleTargetKind": [
+    "定时任务目标",
+    "Schedule target"
+  ],
+  "scheduleTaskTitle": [
+    "待办标题",
+    "Task title"
+  ],
+  "scheduleThinking": [
+    "思考档",
+    "Thinking"
+  ],
+  "scheduleTimezone": [
+    "时区",
+    "Time zone"
+  ],
+  "scheduleTimezoneCreateHint": [
+    "留空则不传。默认建议 Asia/Shanghai。",
+    "Leave empty to omit it. Asia/Shanghai is a sensible default."
+  ],
+  "scheduleTimezoneEditHint": [
+    "未修改不会提交。原本没有时区就保持为空。",
+    "An unchanged value is not submitted. Leave this empty when the schedule has no time zone."
+  ],
+  "scheduleTriggered": [
+    "触发 {0} · Agent {1}",
+    "Triggered {0} · Agent {1}"
+  ],
+  "scheduleUnscheduled": [
+    "未排期",
+    "Not scheduled"
+  ],
+  "scheduleUntitled": [
+    "未命名",
+    "Untitled"
+  ],
+  "scheduleUntitledSession": [
+    "未命名会话",
+    "Untitled session"
+  ],
+  "scheduleWorkingDirectory": [
+    "工作目录",
+    "Working directory"
   ],
   "scheduledWakeTime": [
     "预计唤醒 {0}（{1}）",

@@ -50,7 +50,7 @@
   },
   "over800": {
     "client/src/views/detail.tsx": 1150,
-    "client/src/views/schedules.tsx": 1051,
+    "client/src/views/schedules.tsx": 1039,
     "client/src/views/templates.tsx": 1539,
     "server/agent-mcp.ts": 974,
     "server/app.ts": 1186,

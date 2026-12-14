@@ -17,9 +17,13 @@ async function mount(view: ReactNode, respond: (url: string, method: string) => 
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => Response.json(respond(url, init?.method ?? "GET")));
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root!.render(<LanguageProvider><LanguageSelect /><ChineseManagementBody>{view}</ChineseManagementBody><Feedback /></LanguageProvider>));
+  await act(async () => root!.render(
+    <LanguageProvider><LanguageSelect />{chineseBody ? <ChineseManagementBody>{view}</ChineseManagementBody> : view}<Feedback /></LanguageProvider>,
+  ));
   return host;
 }
+
+let chineseBody = true;
 
 async function click(container: ParentNode, label: string) {
   const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
@@ -59,11 +63,22 @@ function chinesePortal(host: HTMLElement, title: string) {
   return dialog;
 }
 
+function englishPortal(host: HTMLElement, title: string) {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog).not.toBeNull();
+  expect(host.contains(dialog)).toBe(false);
+  expect(dialog.querySelector(".dialog-title")?.textContent).toBe(title);
+  expect(dialog.getAttribute("lang")).toBeNull();
+  expect(document.documentElement.lang).toBe("en");
+  return dialog;
+}
+
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
+  chineseBody = true;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -144,6 +159,7 @@ it("localizes event toasts, preserves the result, and annotates the secret porta
 });
 
 it("localizes schedule toasts and annotates the editor and confirmation portals", async () => {
+  chineseBody = false;
   const connection = { id: "host", name: "宿主机原文", connection: "connected", freshness: "live" } as ConnectionDto;
   const schedule: ScheduleDetailDto = {
     id: "schedule", connectionId: connection.id, connectionName: connection.name, name: "定时原文", prompt: "原文",
@@ -167,18 +183,32 @@ it("localizes schedule toasts and annotates the editor and confirmation portals"
     throw new Error(`Unexpected ${method} ${url}`);
   });
   await act(async () => host.querySelector<HTMLButtonElement>("[data-schedule-id]")!.click());
-  await click(host, "暂停");
+  await click(host, "Pause");
   await assertToast(host, "Schedule paused.", "已暂停。");
-  await click(host, "恢复");
+  await click(host, "Resume");
   await assertToast(host, "Schedule resumed.", "已恢复。");
-  await click(host, "编辑");
-  await submit(chinesePortal(host, "编辑定时任务"));
+  await click(host, "Edit");
+  const editor = englishPortal(host, "Edit schedule");
+  expect(editor.textContent).toContain("Changes are written directly to that Paseo host. Folio MCP is not injected.");
+  await act(async () => {
+    const picker = host.querySelector(".language-select") as HTMLSelectElement;
+    picker.value = "zh-CN";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(editor.querySelector(".dialog-title")?.textContent).toBe("编辑定时任务");
+  expect(editor.getAttribute("lang")).toBeNull();
+  await act(async () => {
+    const picker = host.querySelector(".language-select") as HTMLSelectElement;
+    picker.value = "en";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await submit(editor);
   await assertToast(host, "Schedule saved", "定时任务已保存");
-  await click(host, "立即运行");
-  await click(chinesePortal(host, "立即运行"), "确认运行");
+  await click(host, "Run now");
+  await click(englishPortal(host, "Run now"), "Confirm run");
   await assertToast(host, "Run triggered.", "已触发立即运行。");
-  await click(host, "删除");
-  await click(chinesePortal(host, "删除定时任务"), "确认删除");
+  await click(host, "Delete");
+  await click(englishPortal(host, "Delete schedule"), "Confirm deletion");
   await assertToast(host, "Schedule deleted.", "已删除。");
-  expect(host.querySelector("h2")?.textContent).toBe("定时任务");
+  expect(host.querySelector("h2")?.textContent).toBe("Schedules");
 });

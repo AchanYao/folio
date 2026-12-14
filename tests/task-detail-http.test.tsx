@@ -1152,7 +1152,7 @@ it.each([
   for (const [label, pathname, heading] of [
     [labels[0], "/templates", "流程模板"],
     [labels[1], "/events", "外部事件"],
-    [labels[2], "/schedules", "定时任务"],
+    [labels[2], "/schedules", language === "en" ? "Schedules" : "定时任务"],
     [labels[3], "/model-switch", switchHeading],
     [labels[4], "/hosts", hostsHeading],
   ]) {

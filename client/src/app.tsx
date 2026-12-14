@@ -259,14 +259,14 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       ) : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
-      {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
+      {view === "templates" || view === "events" ? <ChineseManagementBody>
         {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
           setRevision((value) => value + 1);
         }} /> : null}
         {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} /> : null}
-        {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       </ChineseManagementBody> : null}
+      {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "settings" ? <Settings humanName={humanName} projects={projects} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} /> : null}
     </AppShell>
   );
