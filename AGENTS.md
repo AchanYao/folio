@@ -83,6 +83,28 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
 5. **Database & Migrations**
    - `server/db.ts` owns all SQLite schema definitions and idempotent startup migrations. Keep migrations safe for existing databases (preserve/archive user data where specified, use transactions for multi-step mutations).
 
+## Refactoring Rules
+
+Structural refactors stay inside these bounds. Names in the freeze list stay put; do not rename or remove them while refactoring.
+
+1. **Safety net first.** Keep `tests/contract-routes.test.ts`, `tests/contract-mcp-tools.test.ts`, and `tests/contract-db-schema.test.ts` green, and keep `npm run check:arch` (`scripts/check-arch.mjs`, already part of `npm run check`) green. Never raise ceilings in `scripts/arch-baseline.json`; only tighten them.
+2. **One boundary per change.** Keep structural moves separate from behavior changes. Do not fold permission changes, compatibility removal, or unrelated refactors into a refactor commit.
+3. **Migrate callers, then delete.** Move every caller and delete the old implementation in the same change. No long-lived dual implementations or empty forwarding wrappers.
+4. **Reversible and isolated.** Work on an isolated branch, pass `npm run check` before merge, and keep the step revertible with `git revert` without a destructive schema rewrite.
+5. **No weakened assertions.** Fix the implementation when tests fail. Do not regenerate contract snapshots to hide a refactor diff unless an intentional feature change owns that diff. `CONTRIBUTING.md` states the same rule.
+
+## Contract Freeze List
+
+Do not rename or drop these external contracts during a refactor:
+
+- **Token prefixes:** `desk_` (client bearer; issued scope `admin`); `folio_run_` (one open stage run).
+- **Cookie and headers:** `folio_session` (HttpOnly session cookie); `x-desk-csrf`; `x-folio-language`.
+- **Runtime env:** `DESK_BIND`, `DESK_PORT` (default `47321`), `DESK_DEV`, `DESK_DEMO`, `DESK_DATA_DIR`, `DESK_CONTAINER`, `DESK_ALLOWED_HOSTS`.
+- **Agent/CLI env and legacy aliases:** `FOLIO_BASE_URL` / `DESK_URL`, `FOLIO_TOKEN` / `DESK_TOKEN`, `FOLIO_TASK_ID`, `FOLIO_STAGE_RUN_ID`, `FOLIO_AGENT_BASE_URL`, `FOLIO_CONFIG_PATH`, `FOLIO_HOME`, `FOLIO_PASEO_WEB_URL`, `FOLIO_ATTACHMENT_STORAGE`, `FOLIO_S3_BUCKET`, `FOLIO_S3_REGION`, `FOLIO_S3_ACCESS_KEY_ID`, `FOLIO_S3_SECRET_ACCESS_KEY`, `FOLIO_S3_PREFIX`, `FOLIO_S3_FORCE_PATH_STYLE`, `FOLIO_S3_ENDPOINT`, `FOLIO_INSTALL_PASEO`, `FOLIO_SKIP_PASEO_SETUP`, `FOLIO_NPM_COMMAND`.
+- **Data paths:** repo default `data/desk` (`data/demo` in demo mode; CLI default `~/.folio/data`); `desk.sqlite` (`-wal` / `-shm`), `.folio-runtime.sqlite`, `secrets.json`, `attachments/`.
+- **Agent API:** `/api/agent/v1/*`, including Streamable HTTP MCP at `/api/agent/v1/mcp`. Existing MCP tool names and per-identity visibility stay locked by the contract tests above.
+- **SDK pin:** `SDK_PIN` is `0.20.3` for `@getpaseo/client` and `@getpaseo/protocol`.
+
 ## Frontend Guidelines
 
 - Keep screens quiet, dense, and work-focused: restrained semantic colors, fine borders, stable dimensions, no marketing heroes or nested cards.
