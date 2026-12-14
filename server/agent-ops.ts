@@ -11,6 +11,7 @@ import { HttpError } from "./errors.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
 import { publishComment } from "./events/bus.js";
+import { redactSensitiveText } from "./redact.js";
 import {
   presentArtifact,
   presentAttachment,
@@ -161,7 +162,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
         : null,
       canSubmitSetupProposal: stage?.allow_agent_submit_setup_proposal === 1,
       setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
-        ? "Call get_setup_context, then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself. A person confirms the draft in Folio before anything is created."
+        ? "Call get_setup_context and list_setup_history. Read session bodies with read_setup_history_session only when the task description allows it. Then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself, and do not edit the reading scope. A person confirms the draft in Folio before anything is created."
         : null,
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
@@ -432,11 +433,16 @@ export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: s
   return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
 
-export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown) {
+export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown, knownSecrets: readonly string[] = []) {
   const task = requireTaskAccess(store, taskId, actor);
-  const commentBody = text(body, "评论", 1, 20000);
+  let commentBody = text(body, "评论", 1, 20000);
   const row = store.transaction(() => {
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    if (actor.kind === "run") {
+      const run = store.getStageRun(actor.stageRunId);
+      const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+      if (stage?.allow_agent_submit_setup_proposal === 1) commentBody = redactSensitiveText(commentBody, knownSecrets);
+    }
     const saved = {
       id: newId("cmt"),
       task_id: task.id,

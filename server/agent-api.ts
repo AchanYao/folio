@@ -52,6 +52,8 @@ import { buildChecklist, listEvidence } from "./domain/acceptance.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "./domain/setup-proposal.js";
+import { listSetupHistory, readSetupHistorySession } from "./domain/setup-history.js";
+import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import {
   presentActivity,
   presentArtifact,
@@ -151,6 +153,30 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({ setupProposal: presentSetupProposal(opts.store, row) }, 201);
   });
 
+  app.post("/api/agent/v1/setup-task", async (c) => {
+    const actor = requireAdmin(c);
+    const body = await readLoose(c);
+    const language = body.language === undefined || body.language === null || body.language === "" ? "zh-CN" : body.language;
+    if (language !== "zh-CN" && language !== "en") throw new HttpError(400, "bad_field", "language 只能是 zh-CN 或 en。");
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, body, language);
+    return c.json({ ...outcome, task: presentTask(outcome.task) }, outcome.created ? 201 : 200);
+  });
+
+  app.post("/api/agent/v1/tasks/:id/setup-proposal/history/sessions", async (c) => {
+    const actor = actorOf(c);
+    const taskId = c.req.param("id");
+    assertSetupProposalActor(opts.store, actor, taskId);
+    return c.json(await listSetupHistory(opts.store, opts.bridge, taskId, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/setup-proposal/history/session", async (c) => {
+    const actor = actorOf(c);
+    const taskId = c.req.param("id");
+    assertSetupProposalActor(opts.store, actor, taskId);
+    const body = await readJson(c);
+    return c.json(await readSetupHistorySession(opts.store, opts.bridge, taskId, body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
+  });
+
   app.get("/api/agent/v1/tasks/:id/evidences", (c) => {
     const task = requireTaskAccess(opts.store, c.req.param("id"), actorOf(c));
     return c.json({ evidences: listEvidence(opts.store, task.id) });
@@ -216,7 +242,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    return c.json({ comment: presentComment(addTaskComment(opts.store, actor, c.req.param("id"), body.body)) }, 201);
+    return c.json({ comment: presentComment(addTaskComment(opts.store, actor, c.req.param("id"), body.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) }, 201);
   });
 
   app.post("/api/agent/v1/tasks/:id/attachments", async (c) => {

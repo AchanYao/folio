@@ -8,7 +8,8 @@ import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import { IncompleteArchiveDirectory, type DeskSession } from "../server/paseo/official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions, WaitReceipt } from "../server/paseo/official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, CreationInspectResult, HistoryAgentListing, HistoryAgentRecord, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
+import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -110,6 +111,27 @@ export class FakeSession implements DeskSession {
     }
     if (this.failList) throw this.failList;
     return this.agents;
+  }
+
+  /** When set, history listing uses these records instead of `agents`. */
+  historyRecords: HistoryAgentRecord[] | null = null;
+  failHistory: unknown = null;
+  timelineItems = new Map<string, Array<{ type?: string; text?: string; timestamp?: string | null }>>();
+
+  async listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing> {
+    if (this.failHistory) throw this.failHistory;
+    const source = this.historyRecords ?? this.agents.map((agent) => ({ agent, project: null }));
+    const visible = source.filter((item) => (options.includeArchived || !item.agent.archivedAt) && (options.includeBackground || !item.agent.background));
+    const cap = Math.min(5, Math.max(1, Math.floor(options.maxPages) || 1)) * 200;
+    return { agents: visible.slice(0, cap), truncated: visible.length > cap };
+  }
+
+  async readAgentTimelineExcerpt(agentId: string, limits?: TimelineExcerptLimits): Promise<TimelineExcerpt> {
+    const agent = this.historyRecords?.find((item) => item.agent.id === agentId)?.agent ?? this.agents.find((item) => item.id === agentId);
+    if (!agent) throw Object.assign(new Error("会话不存在。"), { code: "not_found" });
+    const messages = conversationMessages((this.timelineItems.get(agentId) ?? []).map((item) => ({ item, timestamp: item.timestamp })));
+    const taken = takeConversationExcerpt(messages, limits);
+    return { agent, entries: taken.entries, truncated: taken.truncated };
   }
 
   async inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult> {

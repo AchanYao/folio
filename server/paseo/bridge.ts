@@ -7,7 +7,7 @@ import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
 import { completeCatalogProjects, type CreationInspectResult, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions } from "./official.js";
+import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
@@ -852,6 +852,32 @@ export class PaseoBridge {
     return agents;
   }
 
+  async readSetupHistory(connectionId: string): Promise<{ status: "ok" | "unreachable" | "error"; agents: HistoryAgentListing["agents"]; truncated: boolean; error: string | null }> {
+    try {
+      return await this.withHistorySession(connectionId, async (session) => {
+        const page = await session.listHistoryAgents({ includeArchived: true, includeBackground: true, maxPages: 5 });
+        return { status: "ok" as const, agents: page.agents, truncated: page.truncated, error: null };
+      });
+    } catch (error) {
+      const code = this.readCode(error);
+      return {
+        status: code === "not_live" || code === "not_found" ? "unreachable" : "error",
+        agents: [],
+        truncated: false,
+        error: this.historyError(error),
+      };
+    }
+  }
+
+  async readSetupHistoryExcerpt(connectionId: string, agentId: string): Promise<TimelineExcerpt> {
+    return this.withHistorySession(connectionId, (session) => session.readAgentTimelineExcerpt(agentId, {
+      maxPages: 4,
+      maxEntries: 40,
+      maxCharsPerMessage: 1200,
+      maxTotalChars: 12_000,
+    }));
+  }
+
   async pollOnce(connectionId: string): Promise<void> {
     await this.sync(connectionId);
   }
@@ -869,6 +895,41 @@ export class PaseoBridge {
       throw error;
     }
     return runtime.session;
+  }
+
+  private async withHistorySession<T>(connectionId: string, run: (session: DeskSession) => Promise<T>): Promise<T> {
+    const live = this.liveHistorySession(connectionId);
+    if (live) return run(live);
+    const connection = this.store.getConnection(connectionId);
+    if (!connection) throw Object.assign(new Error("连接不存在。"), { code: "not_found" });
+    const session = this.opener(this.openConfig(connectionId, connection, `folio-history-${connectionId}`, false));
+    const owned = ![...this.runtimes.values()].some((runtime) => runtime.session === session);
+    try {
+      await session.connect();
+    } catch (error) {
+      if (owned) await session.close().catch(() => undefined);
+      const failure = error instanceof Error ? error : new Error("连接失败。");
+      throw Object.assign(failure, { code: "not_live" });
+    }
+    try {
+      return await run(session);
+    } finally {
+      if (owned) await session.close().catch(() => undefined);
+    }
+  }
+
+  private liveHistorySession(connectionId: string): DeskSession | null {
+    const live = this.runtimes.get(connectionId);
+    const current = this.store.getConnection(connectionId);
+    if (live?.session && live.connection === "connected" && current && live.endpointGeneration === current.endpoint_generation) {
+      return live.session;
+    }
+    return null;
+  }
+
+  private historyError(error: unknown): string {
+    const raw = error instanceof Error ? error.message : "读取历史失败。";
+    return redactSensitiveText(raw, this.knownSecrets()).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]");
   }
 
   private requireLiveEndpoint(connectionId: string, expectedEndpointGeneration: number): DeskSession {

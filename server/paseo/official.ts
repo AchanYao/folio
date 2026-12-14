@@ -6,6 +6,7 @@ import { catalogRootKey } from "@shared/catalog-root.js";
 import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
+import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits, type TimelineMessage } from "./history-excerpt.js";
 import {
   createDaemonSchedule,
   daemonScheduleLogs,
@@ -43,6 +44,8 @@ export type DeskSession = {
   getConnectionState(): DeskConnectionState;
   getServerId?(): string | null;
   listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]>;
+  listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing>;
+  readAgentTimelineExcerpt(agentId: string, limits?: TimelineExcerptLimits): Promise<TimelineExcerpt>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   subscribeAgents(
@@ -87,6 +90,16 @@ export class IncompleteArchiveDirectory extends Error {
     super("Paseo Agent 目录不是单次完整回包（分页、超出上限或格式异常）");
   }
 }
+
+export type HistoryProject = { projectName: string | null; rootPath: string | null };
+
+export type HistoryAgentRecord = { agent: NormalizedAgent; project: HistoryProject | null };
+
+export type HistoryAgentListing = { agents: HistoryAgentRecord[]; truncated: boolean };
+
+export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage[]; truncated: boolean };
+
+export type { TimelineExcerptLimits, TimelineMessage };
 
 /** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
 export type FinalActivity = {
@@ -295,7 +308,10 @@ export function openLiveSession(config: OpenConfig): DeskSession {
   return new OfficialSession(client, daemon, config.connectTimeoutMs ?? 8_000);
 }
 
-type DirectoryEntry = { agent: RawAgentSnapshot };
+type DirectoryEntry = {
+  agent: RawAgentSnapshot;
+  project?: { projectName?: string | null; checkout?: { mainRepoRoot?: string | null } | null } | null;
+};
 type DirectoryPage = {
   entries: DirectoryEntry[];
   pageInfo: { hasMore: boolean; nextCursor: string | null };
@@ -386,6 +402,71 @@ export class OfficialSession implements DeskSession {
       throw new IncompleteArchiveDirectory();
     }
     return pageToAgents(page);
+  }
+
+  async listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing> {
+    const maxPages = Math.min(5, Math.max(1, Math.floor(options.maxPages) || 1));
+    const agents: HistoryAgentRecord[] = [];
+    let cursor: string | undefined;
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const page = await this.client.agents.list({
+        filter: {
+          ...(options.includeArchived ? { includeArchived: true } : {}),
+          ...(options.includeBackground ? { includeBackground: true } : {}),
+        },
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      }) as DirectoryPage;
+      if (!Array.isArray(page.entries)) throw new IncompleteArchiveDirectory();
+      const batch = page.entries.slice(0, 200);
+      for (const entry of batch) {
+        const name = entry.project?.projectName?.trim() || null;
+        const root = entry.project?.checkout?.mainRepoRoot?.trim() || null;
+        agents.push({
+          agent: normalizeAgent(entry.agent),
+          project: entry.project ? { projectName: name, rootPath: root } : null,
+        });
+      }
+      const next = page.pageInfo?.nextCursor ?? null;
+      const hasMore = page.pageInfo?.hasMore === true;
+      const oversized = batch.length < page.entries.length;
+      // A further page with no cursor cannot be fetched. Treat it as incomplete, not as the end.
+      if (!hasMore || !next) return { agents, truncated: oversized || hasMore };
+      if (pageIndex === maxPages - 1) return { agents, truncated: true };
+      cursor = next;
+    }
+    return { agents, truncated: true };
+  }
+
+  async readAgentTimelineExcerpt(agentId: string, limits: TimelineExcerptLimits = {}): Promise<TimelineExcerpt> {
+    const maxPages = Math.min(4, Math.max(1, Math.floor(limits.maxPages ?? 4) || 1));
+    const handle = this.client.agents.ref(agentId);
+    let cursor: { epoch: string; seq: number } | undefined;
+    const pages: TimelineMessage[][] = [];
+    let agent: NormalizedAgent | null = null;
+    let truncated = false;
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const page = await handle.timeline.refetch({
+        direction: pageIndex === 0 ? "tail" : "before",
+        limit: 32,
+        wholeTurns: true,
+        ...(cursor ? { cursor } : {}),
+      });
+      if (page.agentId !== agentId || !page.agent || page.agent.id !== agentId) {
+        throw Object.assign(new Error("会话不存在。"), { code: "not_found" });
+      }
+      if (pageIndex === 0) agent = normalizeAgent(page.agent);
+      if (page.gap || page.staleCursor) truncated = true;
+      pages.push(conversationMessages(page.entries));
+      if (!page.hasOlder || !page.startCursor || page.gap || page.staleCursor) break;
+      if (pageIndex === maxPages - 1) {
+        truncated = true;
+        break;
+      }
+      cursor = page.startCursor;
+    }
+    if (!agent) throw Object.assign(new Error("会话不存在。"), { code: "not_found" });
+    const taken = takeConversationExcerpt(pages.reverse().flat(), limits);
+    return { agent, entries: taken.entries, truncated: truncated || taken.truncated };
   }
 
   async archiveAgent(agentId: string) {

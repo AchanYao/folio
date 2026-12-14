@@ -30,6 +30,7 @@ import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
 import { readBoundedBody, readJsonObject } from "./http-body.js";
 import { requestLanguage } from "./i18n.js";
+import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
@@ -384,6 +385,15 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       worktree: startWorktreeFromBody(body),
     });
     return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+  });
+
+  app.post("/api/setup-task", async (c) => {
+    const actor = human(c);
+    const header = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
+    const language = header.explicit ? header.language : "zh-CN";
+    const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "human", name: actor.name }, body, language);
+    return c.json({ ...outcome, task: presentTask(outcome.task) }, outcome.created ? 201 : 200);
   });
 
   app.post("/api/tasks/:id/template-migration/preview", async (c) => {

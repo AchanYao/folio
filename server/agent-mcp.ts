@@ -34,6 +34,8 @@ import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/temp
 import { migrateTemplateTasks } from "./domain/template-batch-migration.js";
 import { drainTaskProjects } from "./domain/stage-slot.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "./domain/setup-proposal.js";
+import { listSetupHistory, readSetupHistorySession } from "./domain/setup-history.js";
+import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
@@ -96,9 +98,10 @@ const ADMIN_TOOLS = [
   "list_model_switch_events",
   "list_task_events",
   "cancel_stage_wait",
+  "create_setup_task",
 ] as const;
 
-const SETUP_TOOLS = ["get_setup_context", "submit_setup_proposal"] as const;
+const SETUP_TOOLS = ["get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal"] as const;
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
@@ -239,7 +242,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     const linkedTaskId = text(args.linkedTaskId, "关联任务");
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
-  if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body)) };
+  if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) };
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
@@ -269,6 +272,12 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     }, secrets);
     return { setupProposal: presentSetupProposal(opts.store, row) };
   }
+  if (name === "list_setup_history" || name === "read_setup_history_session") {
+    const taskId = taskIdOf(actor, args);
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
+    return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
+  }
   if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
@@ -281,6 +290,13 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
   if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
+  if (name === "create_setup_task") {
+    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+    const language = args.language === undefined || args.language === null || args.language === "" ? "zh-CN" : args.language;
+    if (language !== "zh-CN" && language !== "en") throw new HttpError(400, "bad_field", "language 只能是 zh-CN 或 en。");
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
+    return { ...outcome, task: presentTask(outcome.task) };
+  }
   if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
   if (name === "update_template") {
@@ -823,6 +839,22 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   migrate_task_template: schema("按预览令牌确认统一 Patch 迁移。仅 admin。预览过期或不可迁移时拒绝，不修改数据。不要传 scope。", {
     taskId: field("string", "任务 id"), planToken: field("string", "预览返回的 planToken"),
   }, ["taskId", "planToken"]),
+  list_setup_history: schema("只读列出读取范围内的历史会话元数据，不含正文。阶段令牌仅在开启提交权限时可用，可以省略 taskId。范围以任务正文为准。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+  }),
+  read_setup_history_session: schema("抽样读取一条历史会话的用户和助手正文。任务正文未开启读取会话正文时拒绝。阶段令牌仅在开启提交权限时可用。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+    connectionId: field("string", "宿主机连接 id"),
+    agentId: field("string", "会话 id"),
+  }, ["connectionId", "agentId"]),
+  create_setup_task: schema("在默认项目生成或复用未完成的初始化任务。不新增流程模板。仅 admin。", {
+    autoStart: field("boolean", "是否立即启动。默认 false"),
+    reuseExisting: field("boolean", "已有未完成初始化任务时是否复用。默认 true"),
+    language: { type: "string", enum: ["zh-CN", "en"], description: "任务正文语言，默认 zh-CN" },
+    connectionId: field("string", "分析阶段宿主机，可省略"),
+    cwd: field("string", "分析阶段工作目录，可省略"),
+    modelCandidates: field("array", "分析阶段模型候选，可省略", { items: field("object", "候选模型") }),
+  }),
 };
 
 function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {

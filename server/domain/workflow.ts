@@ -35,6 +35,7 @@ import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./wo
 import { applyWorkflowPatch, tryCompileWorkflowPatch } from "./workflow-patch.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "./task-workflow.js";
 import { stageEnvMissingText, type StageEnvGap } from "../stage-env.js";
+import { ensureSetupTaskEnvironment } from "./setup-task.js";
 
 const OPEN_RUN_STATUS: Record<string, true> = {
   starting: true,
@@ -488,6 +489,7 @@ export class WorkflowEngine {
     if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
       throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
     }
+    await ensureSetupTaskEnvironment(this.store, this.bridge, taskId);
     const prepared = this.store.transaction(() => {
       const task = this.requireTask(taskId);
       assertTaskNotClosed(task);
@@ -4994,7 +4996,7 @@ export class WorkflowEngine {
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
     if (stage.allow_agent_edit_future_stages === 1) tools.push("patch_task_workflow");
-    if (stage.allow_agent_submit_setup_proposal === 1) tools.push("get_setup_context", "submit_setup_proposal");
+    if (stage.allow_agent_submit_setup_proposal === 1) tools.push("get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal");
     return tools;
   }
 

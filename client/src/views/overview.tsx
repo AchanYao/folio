@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
@@ -81,6 +81,23 @@ export function Overview({
   }, [editingOpen, onEditingChange]);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const editDeleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const setupTask = usePending();
+  async function createSetupTask() {
+    if (!setupTask.begin()) return;
+    try {
+      const result = await api.request<{ task: { id: string }; created: boolean }>("/api/setup-task", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      onChanged();
+      if (!result.created) notify(message("setupTaskReused"));
+      onOpenTask(result.task.id);
+    } catch (err) {
+      notify(err instanceof ApiError ? err.displayText : errorText(err));
+    } finally {
+      setupTask.end();
+    }
+  }
   const names = new Map(templates.map((item) => [item.id, item.name]));
   const inProgress = projects.reduce((sum, project) => sum + project.counts.in_progress, 0);
   const awaiting = projects.reduce((sum, project) => sum + project.counts.awaiting_review, 0);
@@ -180,7 +197,12 @@ export function Overview({
         </button>
       </div>
       <section className="panel" id="overview-projects">
-        <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
+        <div className="pool-head">
+          <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
+          <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask()}>
+            {setupTask.pending ? t("creatingSetupTask") : t("createSetupTask")}
+          </Button>
+        </div>
         {projects.length === 0 ? (
           <div className="empty">
             <h2>{t("noProjectsYet")}</h2>

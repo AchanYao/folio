@@ -354,6 +354,58 @@ describe("locked Paseo SDK wire contract", () => {
     }
   });
 
+  it("pages history agents with project roots and keeps only conversation text", async () => {
+    const project = { projectKey: "project", projectName: "Contract", checkout: {
+      cwd: "/work/app", isGit: true, currentBranch: null, remoteUrl: null, isPaseoOwnedWorktree: false, mainRepoRoot: "/work/app",
+    } };
+    const directory = (hasCursor: boolean) => ({
+      entries: [{ agent: { ...agentSnapshot(), id: hasCursor ? "agt_old" : "agt_new" }, project }],
+      pageInfo: { nextCursor: hasCursor ? null : "cursor-2", prevCursor: null, hasMore: !hasCursor },
+    });
+    const entry = (type: string, text: string, seq: number) => ({
+      provider: "omp", timestamp: "2026-11-25T00:00:00.000Z", seqStart: seq, seqEnd: seq,
+      sourceSeqRanges: [{ startSeq: seq, endSeq: seq }], collapsed: ["identity"], turnId: "turn",
+      item: { type, text },
+    });
+    const daemon = await host(true, directory, undefined, (request) => {
+      const older = Boolean(request.cursor);
+      return {
+        agent: { ...agentSnapshot(), id: "agt_new" },
+        entries: older
+          ? [entry("user_message", "older question", 1)]
+          : [
+            entry("user_message", "latest question", 3),
+            entry("assistant_message", "latest answer", 4),
+            entry("tool_call", "tool output hidden", 5),
+            entry("reasoning", "reasoning hidden", 6),
+          ],
+        hasOlder: !older,
+        hasNewer: false,
+        startCursor: { epoch: "epoch", seq: older ? 1 : 3 },
+        endCursor: { epoch: "epoch", seq: older ? 1 : 6 },
+      };
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const listed = await session.listHistoryAgents({ includeArchived: true, includeBackground: true, maxPages: 5 });
+      expect(listed.truncated).toBe(false);
+      expect(listed.agents.map((item) => item.agent.id)).toEqual(["agt_new", "agt_old"]);
+      expect(listed.agents[0]?.project).toEqual({ projectName: "Contract", rootPath: "/work/app" });
+      const requests = daemon.inbound.filter((item) => item.type === "fetch_agents_request");
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.page).toMatchObject({ cursor: "cursor-2" });
+      const excerpt = await session.readAgentTimelineExcerpt("agt_new");
+      expect(excerpt.entries.map((item) => item.role)).toEqual(["user", "user", "assistant"]);
+      expect(excerpt.entries.map((item) => item.text)).toEqual(["older question", "latest question", "latest answer"]);
+      expect(JSON.stringify(excerpt)).not.toContain("tool output hidden");
+      expect(JSON.stringify(excerpt)).not.toContain("reasoning hidden");
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
   it("sends archive RPCs and preserves a Workspace rejection for the caller", async () => {
     const daemon = await host(true);
     const session = open(daemon.url);

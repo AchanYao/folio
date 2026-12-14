@@ -3394,6 +3394,32 @@ export class DeskStore {
       .run(...values, patch.updated_at, id);
   }
 
+  patchTaskStageEnv(
+    id: string,
+    patch: {
+      connection_id?: string | null;
+      cwd?: string | null;
+      provider?: string | null;
+      mode_id?: string | null;
+      thinking_option_id?: string | null;
+      model_candidates_json?: string;
+      updated_at: string;
+    },
+  ): void {
+    const fields = ["connection_id", "cwd", "provider", "mode_id", "thinking_option_id", "model_candidates_json"] as const;
+    const sets: string[] = [];
+    const values: Array<string | null> = [];
+    for (const field of fields) {
+      if (patch[field] !== undefined) {
+        sets.push(`${field} = ?`);
+        values.push(patch[field] ?? null);
+      }
+    }
+    if (!sets.length) return;
+    this.db.prepare(`UPDATE task_stages SET ${sets.join(", ")}, updated_at = ? WHERE id = ? AND archived_at IS NULL`)
+      .run(...values, patch.updated_at, id);
+  }
+
   updateStageRun(
     id: string,
     patch: Partial<

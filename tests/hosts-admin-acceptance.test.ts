@@ -98,13 +98,13 @@ describe("hosts account acceptance", () => {
     expect(listed.status).toBe(200);
     expect(listed.body.result?.tools?.map((tool) => tool.name).sort()).toEqual([
       "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "add_artifact", "add_evidence", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
-      "get_setup_context", "submit_setup_proposal",
+      "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
       "get_scheduling_settings", "update_scheduling_settings",
       "delete_template",
       "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "approve_stage", "reject_stage", "reset_reject_count",
       "patch_task_workflow",
-      "link_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template",
+      "link_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template", "create_setup_task",
       "get_model_switch_config", "update_model_switch_config", "test_model_switch", "list_model_switch_events", "list_task_events", "cancel_stage_wait",
     ].sort());
     const call = async <T>(tool: string, args: Record<string, unknown> = {}) => {
