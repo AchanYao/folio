@@ -249,7 +249,9 @@ describe("current paseo workspace", () => {
     release();
     await delivering;
     const after = await load(desk, auth, taskId);
-    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_2", stageRunId: after.task.currentRunId });
+    expect(session.creates[1]?.options.workspaceId).toBe("ws_1");
+    expect(session.creates[1]?.options.worktree).toBeUndefined();
+    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_1", stageRunId: after.task.currentRunId });
     expect(after.currentWorkspace?.stageRunId).not.toBe(firstRun);
   });
 
@@ -273,7 +275,7 @@ describe("current paseo workspace", () => {
     expect(after.currentWorkspace?.stageRunId).not.toBe(firstRun);
   });
 
-  it("drops the link across a provider rebuild, then uses the new workspace", async () => {
+  it("drops the link across a provider rebuild, then reopens the same workspace", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     session.serverId = "srv_test";
@@ -298,7 +300,9 @@ describe("current paseo workspace", () => {
     release();
     await until(() => session.creates.length === 2);
     const after = await load(desk, auth, taskId);
-    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_new", stageRunId: runId });
+    expect(session.creates[1]?.options.workspaceId).toBe("ws_1");
+    expect(session.creates[1]?.options.worktree).toBeUndefined();
+    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_1", stageRunId: runId });
   });
 
   it("points a same-stage reject at the new run and not the parked run", async () => {
@@ -332,7 +336,9 @@ describe("current paseo workspace", () => {
     release();
     expect((await rejecting).status).toBe(200);
     const after = await load(desk, auth, taskId);
-    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_retry", stageRunId: after.task.currentRunId });
+    expect(session.creates[1]?.options.workspaceId).toBe("ws_1");
+    expect(session.creates[1]?.options.worktree).toBeUndefined();
+    expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_1", stageRunId: after.task.currentRunId });
     expect(after.currentWorkspace?.stageRunId).not.toBe(parkedRun);
   });
 

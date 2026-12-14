@@ -245,7 +245,7 @@ describe("workspace isolation save and runtime", () => {
     })).status).toBe(200);
     await until(() => session.creates.length === 6);
     expect(session.creates[5]?.options.worktree).toBeUndefined();
-    expect(session.creates[5]?.options.workspaceId).toBeUndefined();
+    expect(session.creates[5]?.options.workspaceId).toBe("ws_dev");
     await deliverCurrent(desk, taskId);
     await until(() => session.creates.length === 7);
     expect(session.creates[6]?.options.workspaceId).toBe("ws_dev");

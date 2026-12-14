@@ -86,9 +86,13 @@ type LedgerRead =
 type WorkspacePlacement =
   | { mode: "local" }
   | { mode: "branch-off" }
-  | { mode: "reuse"; workspaceId: string; connectionId: string; endpointGeneration: number }
+  | { mode: "reuse"; workspaceId: string; connectionId: string; endpointGeneration: number; plain?: true }
   | { mode: "unverified"; error: string; unreachable: boolean }
   | { mode: "fail"; error: string; workspaceInvalid?: true };
+
+function workspaceLost(reason: string): boolean {
+  return /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason);
+}
 
 function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string, recordCreation = true) {
   if (placement.mode !== "reuse" && recordCreation) return { workspace_creation_nonce: nonce, cwd };
@@ -374,6 +378,7 @@ export class WorkflowEngine {
   private batchHoldCount = new Map<string, number>();
   private deferredSlotProjects = new Set<string>();
   private batchCompetitors = new Set<string>();
+  private readonly unavailablePlainWorkspaces = new Set<string>();
   private readonly archive: WorkflowArchive;
 
   constructor(
@@ -2797,11 +2802,34 @@ export class WorkflowEngine {
       return;
     }
     const reason = snapshot.error?.trim() || "远端创建失败。";
-    if (/(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason)) {
+    if (workspaceLost(reason) && !snapshot.agentId) {
+      void this.fallbackFailedPlainCreate(run, reason);
+      return;
+    }
+    if (workspaceLost(reason)) {
       this.failSession(run, "invalid_workspace", reason);
       return;
     }
     this.failRun(run, reason);
+  }
+
+  private async fallbackFailedPlainCreate(run: StageRunRow, reason: string): Promise<void> {
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if (fresh.paseo_agent_id || fresh.status !== "starting" || !this.runIsCurrent(fresh.id, "starting", fresh.candidate_index)) return;
+    const task = this.store.getTask(fresh.task_id);
+    const stage = this.store.getTaskStage(fresh.task_stage_id);
+    if (!task || !stage) {
+      this.failSession(fresh, "invalid_workspace", reason);
+      return;
+    }
+    const placement = await this.resolveSharedWorkspace(task, stage, fresh);
+    const current = this.store.getStageRun(fresh.id) ?? fresh;
+    if (current.paseo_agent_id || !this.runIsCurrent(current.id, "starting", current.candidate_index)) return;
+    if (!placement || placement.mode !== "reuse" || !placement.plain) {
+      this.failSession(current, "invalid_workspace", reason);
+      return;
+    }
+    this.schedulePlainFallback(current, placement.workspaceId, reason);
   }
 
   private exhaustCreateRetries(run: StageRunRow): void {
@@ -3560,11 +3588,15 @@ export class WorkflowEngine {
       // The pinned SDK also turns negative create replies into plain Errors.
       // An arbitrary create rejection does not establish that the workspace is gone.
       if ((placement.mode === "reuse" || placement.mode === "branch-off")
-        && /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(outcome.reason)) {
+        && workspaceLost(outcome.reason)) {
+        if (placement.mode === "reuse" && placement.plain && !run.paseo_agent_id) {
+          this.schedulePlainFallback(run, placement.workspaceId, outcome.reason);
+          return;
+        }
         this.failSession(run, "invalid_workspace", outcome.reason);
         return;
       }
-      const workspaceRestoreSuggested = placement.mode === "reuse"
+      const workspaceRestoreSuggested = placement.mode === "reuse" && !placement.plain
         && this.store.getTask(run.task_id)?.archive_workspace_on_workflow_complete === 1;
       this.failRun(run, outcome.reason, workspaceRestoreSuggested);
       return;
@@ -4581,16 +4613,18 @@ export class WorkflowEngine {
 
   private async resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null> {
     const project = this.store.getProject(task.project_id);
-    if (!effectiveWorktreeEnabled(task, project)) return { mode: "local" };
+    if (effectiveWorktreeEnabled(task, project)) {
+      const isolated = await this.resolveIsolatedWorkspace(task, stage, run, project);
+      if (isolated) return isolated;
+    }
+    return this.resolvePlainWorkspace(task, run, project);
+  }
+
+  private async resolveIsolatedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow, project: ProjectRow | null): Promise<WorkspacePlacement | null> {
     const stages = this.store.listTaskStages(task.id);
-    const roles = isolationRoles(stages.map((item) => ({
-      position: item.position,
-      kind: item.kind,
-      isolateWorkspace: item.isolate_workspace === 1,
-      groupKey: isolationGroupKey(item.connection_id ?? project?.default_connection_id ?? null, item.cwd || project?.default_cwd || null),
-    })));
+    const roles = this.isolationRolesFor(task, project);
     const role = roles.get(stage.position);
-    if (!role) return { mode: "local" };
+    if (!role) return null;
     const owner = stages.find((item) => item.position === role.ownerPosition);
     if (!owner) return { mode: "local" };
     const source = this.workspaceSourceRun(task.id, owner, run);
@@ -4628,6 +4662,119 @@ export class WorkflowEngine {
         this.store.updateStageRun(source.id, { ...spawnWorkspaceBinding(current, boundId), paseo_endpoint_generation: endpointGeneration, updated_at: this.stamp() });
       }
       return { mode: "reuse", workspaceId: boundId, connectionId, endpointGeneration };
+    });
+  }
+
+  // A normal directory is not an isolation group. Reuse only a workspace this task's own
+  // Folio dispatch already bound on the same connection, endpoint, and directory.
+  private resolvePlainWorkspace(task: TaskRow, run: StageRunRow, project: ProjectRow | null): WorkspacePlacement {
+    const connectionId = run.connection_id;
+    const cwd = run.cwd ?? "";
+    if (!connectionId) return { mode: "local" };
+    const connection = this.store.getConnection(connectionId);
+    if (!connection) return { mode: "local" };
+    const wanted = isolationGroupKey(connectionId, cwd);
+    const blocked = this.unavailablePlainWorkspaceIds(task.id);
+    const roles = effectiveWorktreeEnabled(task, project) ? this.isolationRolesFor(task, project) : new Map();
+    const stageAt = new Map(this.store.listTaskStages(task.id).map((item) => [item.id, item]));
+    const candidates = this.store.listStageRuns(task.id).filter((item) => {
+      const workspaceId = item.paseo_workspace_id?.trim() ?? "";
+      // A switch can clear the agent id and spawn nonce while the bound workspace id remains.
+      if (item.kind !== "agent" || item.external_session === 1 || !workspaceId) return false;
+      if (!sameEndpoint(item, connection) || isolationGroupKey(item.connection_id, item.cwd) !== wanted) return false;
+      const sourceStage = stageAt.get(item.task_stage_id);
+      if (sourceStage && roles.has(sourceStage.position)) return false;
+      if (blocked.has(workspaceId)) return false;
+      return !this.store.workspaceUsedByOtherTask(task.id, connectionId, connection.endpoint_generation, workspaceId);
+    });
+    candidates.sort((left, right) => {
+      if (left.started_at !== right.started_at) return left.started_at < right.started_at ? 1 : -1;
+      return left.id < right.id ? 1 : -1;
+    });
+    const workspaceId = candidates[0]?.paseo_workspace_id?.trim();
+    if (!workspaceId) return { mode: "local" };
+    return { mode: "reuse", plain: true, workspaceId, connectionId, endpointGeneration: connection.endpoint_generation };
+  }
+
+  private isolationRolesFor(task: TaskRow, project: ProjectRow | null) {
+    return isolationRoles(this.store.listTaskStages(task.id).map((item) => ({
+      position: item.position,
+      kind: item.kind,
+      isolateWorkspace: item.isolate_workspace === 1,
+      groupKey: isolationGroupKey(item.connection_id ?? project?.default_connection_id ?? null, item.cwd || project?.default_cwd || null),
+    })));
+  }
+
+  private unavailablePlainWorkspaceIds(taskId: string): Set<string> {
+    const ids = new Set<string>();
+    const prefix = `${taskId}\0`;
+    for (const key of this.unavailablePlainWorkspaces) {
+      if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+    }
+    for (const row of this.store.listActivity(taskId)) {
+      if (row.kind !== "plain_workspace_unavailable") continue;
+      const match = /^普通工作区「([^」]*)」已确认不存在或已归档/.exec(row.body);
+      if (match?.[1]) ids.add(match[1]);
+    }
+    return ids;
+  }
+
+  private notePlainWorkspaceUnavailable(taskId: string, workspaceId: string): void {
+    this.unavailablePlainWorkspaces.add(`${taskId}\0${workspaceId}`);
+    const body = `普通工作区「${workspaceId}」已确认不存在或已归档，没有创建代理，改为在原目录继续。`;
+    if (this.store.listActivity(taskId).some((row) => row.kind === "plain_workspace_unavailable" && row.body === body)) return;
+    this.activity(taskId, { kind: "system", name: "Folio" }, "plain_workspace_unavailable", body);
+  }
+
+  private schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void {
+    const fresh = this.store.getStageRun(run.id) ?? run;
+    if (fresh.paseo_agent_id || fresh.status !== "starting" || !this.runIsCurrent(fresh.id, "starting", fresh.candidate_index)) return;
+    if (this.unavailablePlainWorkspaces.has(`${fresh.task_id}\0${workspaceId}`)) {
+      this.failRun(fresh, reason);
+      return;
+    }
+    const stage = this.store.getTaskStage(fresh.task_stage_id);
+    const task = this.store.getTask(fresh.task_id);
+    if (!stage || !task) {
+      this.failRun(fresh, reason);
+      return;
+    }
+    this.notePlainWorkspaceUnavailable(fresh.task_id, workspaceId);
+    const now = this.stamp();
+    const pending = parsePendingSwitch(fresh.pending_switch_json);
+    if (pending && pending.transport !== "continue") {
+      this.store.updateStageRun(fresh.id, {
+        spawn_nonce: null,
+        workspace_creation_nonce: null,
+        unreconciled_nonce: null,
+        updated_at: now,
+      });
+      this.store.clearPendingStagePrompt(fresh.id);
+      queueMicrotask(() => {
+        const current = this.store.getStageRun(fresh.id);
+        if (!current || current.status !== "starting" || current.paseo_agent_id || current.spawn_nonce
+          || !this.runIsCurrent(current.id, "starting", current.candidate_index)) return;
+        const plan = parsePendingSwitch(current.pending_switch_json);
+        if (!plan || plan.transport === "continue") return;
+        void this.continuePendingSwitch(current, stage, task, plan);
+      });
+      return;
+    }
+    this.store.revokeRunTokens(fresh.id, now);
+    const token = this.issueToken(fresh, stage, now);
+    this.store.updateStageRun(fresh.id, {
+      spawn_nonce: null,
+      workspace_creation_nonce: null,
+      unreconciled_nonce: null,
+      updated_at: now,
+    });
+    this.store.clearPendingStagePrompt(fresh.id);
+    this.deferredTokens.set(fresh.id, token);
+    queueMicrotask(() => {
+      const current = this.store.getStageRun(fresh.id);
+      if (!current || current.status !== "starting" || current.paseo_agent_id || current.spawn_nonce
+        || !this.runIsCurrent(current.id, "starting", current.candidate_index)) return;
+      void this.spawnAgent(current, this.deferredTokens.get(current.id) ?? token);
     });
   }
 
