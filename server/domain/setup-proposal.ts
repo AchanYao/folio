@@ -24,7 +24,7 @@ import {
   parseWorkflowFlag,
   rejectLimitPromptOf,
   templateNeedsCatalogConnection,
-} from "../workflow-api.js";
+} from "./templates/stages.js";
 
 const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 const OPEN_AGENT: Record<string, true> = { starting: true, running: true };

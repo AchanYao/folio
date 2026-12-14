@@ -47,7 +47,7 @@ import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
-import { assertStageRunCurrent } from "./workflow-api.js";
+import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
 import {
   diagnoseModelSwitch,
   listModelSwitchEvents,

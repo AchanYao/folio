@@ -29,7 +29,7 @@ import { mountAgentModelSwitchApi } from "./model-switch-api.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
 import { responseFinished } from "./response-finished.js";
-import { assertStageRunCurrent } from "./workflow-api.js";
+import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
 import { listTemplateAudits, templateAuditLimit } from "./admin-audit.js";
 import { agentTemplateAudit, auditOriginOf } from "./template-change.js";
 import {
@@ -73,9 +73,8 @@ import {
 } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/types.js";
-import { AttachmentStorageError } from "./storage/attachments.js";
-import { MultipartReadError, parseStreamingUpload } from "./storage/multipart.js";
-import { persistTaskAttachment, sendTaskAttachment } from "./workflow-api.js";
+import { parseStreamingUpload } from "./storage/multipart.js";
+import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "./storage/task-attachments.js";
 
 type AgentApiOptions = AdminOptions & EventApiOptions & {
   secrets: ConnectionSecrets;
@@ -703,16 +702,6 @@ function record(store: DeskStore, taskId: string, actor: FolioActor, kind: strin
     body,
     created_at: new Date().toISOString(),
   });
-}
-
-function uploadFailure(error: unknown): HttpError {
-  if (error instanceof HttpError) return error;
-  if (error instanceof MultipartReadError) return new HttpError(error.status, error.code, error.message);
-  if (error instanceof AttachmentStorageError) {
-    const tooLarge = error.message.includes("25");
-    return new HttpError(tooLarge ? 413 : 400, tooLarge ? "too_large" : "bad_file", error.message);
-  }
-  return new HttpError(502, "storage_unavailable", "附件存储暂时不可用。");
 }
 
 function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {

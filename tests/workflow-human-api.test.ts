@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isTaskLinkDuplicate } from "../server/workflow-api.js";
+import { isTaskLinkDuplicate } from "../server/domain/task-links.js";
 import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 describe("workflow human API", () => {

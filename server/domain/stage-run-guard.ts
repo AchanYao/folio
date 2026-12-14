@@ -1,0 +1,23 @@
+import { isOpenStageRunStatus } from "@shared/vocab.js";
+import type { DeskStore } from "../db.js";
+import { HttpError } from "../errors.js";
+
+export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
+  const token = tokenId ? store.getRunToken(tokenId) : null;
+  const task = store.getTask(taskId);
+  const run = store.getStageRun(stageRunId);
+  const open = run != null && isOpenStageRunStatus(run.status);
+  if (
+    !token ||
+    token.revoked_at !== null ||
+    token.task_id !== taskId ||
+    token.stage_run_id !== stageRunId ||
+    !task ||
+    !run ||
+    run.task_id !== taskId ||
+    task.current_run_id !== run.id
+  ) {
+    throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+  }
+  if (!open) throw new HttpError(409, "not_active", "这次运行已经结束。");
+}

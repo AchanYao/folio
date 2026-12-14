@@ -22,7 +22,7 @@ import {
   presentTaskLink,
   presentTaskStage,
 } from "./present.js";
-import { assertStageRunCurrent } from "./workflow-api.js";
+import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
 
 const OPEN_RUN: Record<string, true> = {
   running: true,

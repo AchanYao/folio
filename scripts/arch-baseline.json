@@ -41,14 +41,9 @@
     "domainToApiPresent": [
       "server/domain/attach-session.ts -> server/present.ts",
       "server/domain/events.ts -> server/present.ts",
-      "server/domain/setup-proposal.ts -> server/workflow-api.ts",
       "server/domain/workflow.ts -> server/present.ts"
     ],
-    "serviceToRouteModule": [
-      "server/agent-admin.ts -> server/workflow-api.ts",
-      "server/agent-ops.ts -> server/workflow-api.ts",
-      "server/workflow-patch-parse.ts -> server/workflow-api.ts"
-    ],
+    "serviceToRouteModule": [],
     "paseoToDomain": [
       "server/paseo/schedule-task-draft.ts -> server/domain/task-history.ts"
     ]
@@ -64,7 +59,6 @@
     "server/domain/workflow.ts": 5828,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
-    "server/workflow-api.ts": 1261,
     "shared/types.ts": 1102
   }
 }

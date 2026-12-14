@@ -4,7 +4,7 @@ import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { HttpError } from "./errors.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
-import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./workflow-api.js";
+import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
 
 const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent"] as const;
 const FIELD_KEYS = [
