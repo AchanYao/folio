@@ -85,7 +85,7 @@ describe("workflow Paseo archive policy", () => {
     const result = await f.engine.closeTask(id, human, { reason: "No longer needed", expectedRunId: current.id });
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual(["workspace_1", "isolated-second"]);
-    expect(result.task).toMatchObject({ status: "closed", workflowState: "closed" });
+    expect(result.task).toMatchObject({ status: "closed", workflow_state: "closed" });
     expect(f.store.listStageRuns(id).map((run) => run.status)).toEqual(["delivered", "delivered", "canceled"]);
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.store.listActivity(id).filter((row) => row.kind === "paseo_workspace_archived")).toHaveLength(2);
@@ -105,7 +105,7 @@ describe("workflow Paseo archive policy", () => {
     });
     try {
       const { task } = await f.engine.closeTask(id, human, { reason: "No longer needed", expectedRunId: run.id });
-      expect(task).toMatchObject({ status: "closed", workflowState: "closed" });
+      expect(task).toMatchObject({ status: "closed", workflow_state: "closed" });
       await setImmediate();
       expect(f.store.listActivity(id).map((row) => row.kind)).not.toContain("paseo_workspace_archived");
     } finally {

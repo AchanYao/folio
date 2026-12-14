@@ -1,4 +1,3 @@
-import type { ExternalEventDto, TaskDto } from "@shared/types.js";
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, ExternalEventRow, TaskRow } from "../db.js";
@@ -7,7 +6,6 @@ import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { parseRoutingRules } from "../events/rules.js";
 import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
-import { presentExternalEvent, presentTask } from "../present.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
@@ -18,10 +16,10 @@ type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" |
 export type { InboundEventInput };
 export { sourceNamespace };
 
-type IngestResult = {
+export type IngestResult = {
   status: "processed" | "deduplicated" | "ignored" | "error";
-  event: ExternalEventDto;
-  task: TaskDto | null;
+  event: ExternalEventRow;
+  task: TaskRow | null;
 };
 
 export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngine, input: InboundEventInput): Promise<IngestResult> {
@@ -98,7 +96,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
   }
   const saved = store.getTask(claim.taskId);
   const event = requireEvent(store, claim.eventId);
-  const result = { status: "processed" as const, event: presentExternalEvent(event), task: saved ? presentTask(saved) : null };
+  const result = { status: "processed" as const, event, task: saved ?? null };
   emitProcessed(result, input);
   return result;
 }
@@ -180,8 +178,8 @@ function finish(
   }
   const result = {
     status,
-    event: presentExternalEvent(requireEvent(store, eventId)),
-    task: task ? presentTask(store.getTask(task.id) ?? task) : null,
+    event: requireEvent(store, eventId),
+    task: task ? store.getTask(task.id) ?? task : null,
   };
   emitProcessed(result, input);
   return result;
@@ -191,8 +189,8 @@ function duplicated(store: DeskStore, existing: ExternalEventRow): IngestResult 
   const task = existing.task_id ? store.getTask(existing.task_id) : null;
   const result = {
     status: "deduplicated" as const,
-    event: presentExternalEvent(existing),
-    task: task ? presentTask(task) : null,
+    event: existing,
+    task,
   };
   emitFolioEvent({
     type: "external_event.processed",
@@ -297,7 +295,7 @@ function emitProcessed(result: IngestResult, input: InboundEventInput): void {
   emitFolioEvent({
     type: "external_event.processed",
     taskId: result.task?.id,
-    at: result.event.createdAt,
+    at: result.event.created_at,
     payload: { eventId: result.event.id, status: result.status, externalKey: input.externalKey, sourceId: input.sourceId },
   });
 }

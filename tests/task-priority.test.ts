@@ -238,7 +238,7 @@ describe("task priority", () => {
       autoStart: false,
       payload: { issue: { team: "api" }, priority: "Low" },
     });
-    expect(created.task?.projectId).toBe(urgentProject);
+    expect(created.task?.project_id).toBe(urgentProject);
     expect(created.task?.priority).toBe("none");
     const taskId = created.task?.id ?? "";
     expect((await human(desk, auth, "PATCH", `/api/tasks/${taskId}`, { priority: "high" })).status).toBe(200);

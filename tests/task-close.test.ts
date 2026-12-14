@@ -212,7 +212,7 @@ it("settles pending external starts and merges redelivery without reopening the 
   for (const eventId of [event.id, launchEvent.id]) expect(f.store.getExternalEvent(eventId)?.start_status).toBe("failed");
   await f.engine.start();
   const merged = await ingestFromBody(f.store, f.engine, { ...input, autoStart: true, deliveryId: "after", body: "New external fact" });
-  expect(merged.task).toMatchObject({ id, status: "closed", workflowState: "closed", closeReason: "Replaced" });
+  expect(merged.task).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });
   expect(f.store.listComments(id).map((row) => row.body).join("\n")).toContain("New external fact");
   expect(f.store.listTasks({ projectId: f.projectId })).toHaveLength(1);
   expect(f.store.listStageRuns(id)).toEqual([]);

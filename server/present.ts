@@ -15,6 +15,7 @@ import type {
   TaskStatus,
   EventSourceDto,
   ExternalEventDto,
+  CloseTaskResult,
   RoutingRule,
   TokenDto,
   WorkflowStageDto,
@@ -386,6 +387,42 @@ export function presentExternalEvent(row: ExternalEventRow): ExternalEventDto {
     runSummary: parseRunSummary(row.run_summary_json),
     createdAt: row.created_at,
   };
+}
+
+// Domain returns rows. Mapping stays here so present.ts does not import workflow or events (that edge cycles).
+export function presentCloseTaskResult(result: Omit<CloseTaskResult, "task"> & { task: TaskRow }): CloseTaskResult {
+  return { ...result, task: presentTask(result.task) };
+}
+
+export function presentRunTaskContentUpdate(result: {
+  task: TaskRow;
+  changedFields: string[];
+  revisionCommentId: string;
+}): { task: TaskDto; changedFields: string[]; revisionCommentId: string } {
+  return { task: presentTask(result.task), changedFields: result.changedFields, revisionCommentId: result.revisionCommentId };
+}
+
+export function presentExternalEventIngest(result: {
+  status: "processed" | "deduplicated" | "ignored" | "error";
+  event: ExternalEventRow;
+  task: TaskRow | null;
+}): {
+  status: "processed" | "deduplicated" | "ignored" | "error";
+  event: ExternalEventDto;
+  task: TaskDto | null;
+} {
+  return {
+    status: result.status,
+    event: presentExternalEvent(result.event),
+    task: result.task ? presentTask(result.task) : null,
+  };
+}
+
+export function presentAttachSession(result: { task: TaskRow; run: StageRunRow }): {
+  task: TaskDto;
+  run: Omit<StageRunDto, "paseoWorkspaceId">;
+} {
+  return { task: presentTask(result.task), run: presentStageRun(result.run) };
 }
 
 function parseRunSummary(raw: string | null): EventRunSummary | null {

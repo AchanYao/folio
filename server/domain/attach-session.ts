@@ -1,4 +1,4 @@
-import type { AgentUsageDto, NormalizedAgent, StageRunDto, TaskDto } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
@@ -6,7 +6,6 @@ import type { DeskStore, ProjectRow, StageRunRow, TaskRow, TaskStageRow, Workflo
 import { HttpError } from "../errors.js";
 import { sameEndpoint } from "../paseo/endpoint-generation.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
-import { presentStageRun, presentTask } from "../present.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { isBlockSatisfied, type WorkflowActor } from "./workflow.js";
@@ -26,8 +25,8 @@ export type AttachSessionInput = {
 };
 
 export type AttachSessionResult = {
-  task: TaskDto;
-  run: Omit<StageRunDto, "paseoWorkspaceId">;
+  task: TaskRow;
+  run: StageRunRow;
 };
 
 type LiveAnswer<T> = { ok: true; value: T } | { ok: false; reason: string; unreachable: boolean };
@@ -209,7 +208,7 @@ function response(ctx: AttachContext, taskId: string, runId: string): AttachSess
   const task = ctx.store.getTask(taskId);
   const run = ctx.store.getStageRun(runId);
   if (!task || !run) throw new HttpError(404, "not_found", "任务不存在。", undefined, "Task not found.");
-  return { task: presentTask(task), run: presentStageRun(run) };
+  return { task, run };
 }
 
 type TargetPlan =

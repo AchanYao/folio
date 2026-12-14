@@ -12,7 +12,7 @@ import { text } from "./http/validate.js";
 import { getEventAdapter } from "./events/adapters.js";
 import { parseRoutingRules } from "./events/rules.js";
 import { MAX_HOOK_BYTES, readBoundedBody, readJsonObject } from "./http-body.js";
-import { presentEventSource, presentExternalEvent } from "./present.js";
+import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 
 export type EventApiOptions = {
@@ -54,9 +54,9 @@ export function mountHumanEventApi<E extends { Variables: object }>(
     const normalized = getEventAdapter(source.source_type).normalize(c.req.raw.headers, raw, parsed);
     const deliveryId = normalized.deliveryId;
     const replay = existingDelivery(opts.store, sourceNamespace(source.id, source.source_type), deliveryId);
-    if (replay) return c.json(replay);
+    if (replay) return c.json(presentExternalEventIngest(replay));
     if ("ignored" in normalized) {
-      return c.json(recordIgnoredInbound(opts.store, {
+      return c.json(presentExternalEventIngest(recordIgnoredInbound(opts.store, {
         sourceId: source.id,
         sourceType: source.source_type,
         externalKey: `ignored:${deliveryId ?? newId("raw")}`,
@@ -72,7 +72,7 @@ export function mountHumanEventApi<E extends { Variables: object }>(
         templateId: null,
         autoStart: null,
         payload: parsed ?? {},
-      }, normalized.reason));
+      }, normalized.reason)));
     }
     const input: InboundEventInput = {
       sourceId: source.id,
@@ -91,7 +91,7 @@ export function mountHumanEventApi<E extends { Variables: object }>(
       autoStart: normalized.autoStart ?? null,
       payload: normalized.payload,
     };
-    return c.json(await ingestExternalEvent(opts.store, opts.engine, input));
+    return c.json(presentExternalEventIngest(await ingestExternalEvent(opts.store, opts.engine, input)));
   });
 }
 
@@ -168,7 +168,7 @@ function mountEventRoutes<E extends { Variables: object }>(
   app.post(`${prefix}/events/ingest`, async (c) => {
     gate(c);
     const body = await readJson(c);
-    return c.json(await ingestFromBody(opts.store, opts.engine, body));
+    return c.json(presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, body)));
   });
 
   app.post(`${prefix}/events/dry-run`, async (c) => {

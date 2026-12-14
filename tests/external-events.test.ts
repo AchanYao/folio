@@ -927,7 +927,7 @@ describe("external events", () => {
       payload: {},
     });
     expect(result.status).toBe("processed");
-    expect(result.event.startStatus).toBe("skipped_no_template");
+    expect(result.event.start_status).toBe("skipped_no_template");
     const task = desk.store.getTask(result.task!.id);
     expect(task?.workflow_state).toBe("idle");
     expect(task?.template_id).toBeNull();

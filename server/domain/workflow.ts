@@ -5,7 +5,6 @@ import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type Model
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
-import type { TaskDto } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
@@ -23,7 +22,6 @@ import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCoo
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
 import type { NormalizedAgent } from "@shared/types.js";
-import { presentTask } from "../present.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
@@ -631,7 +629,7 @@ export class WorkflowEngine {
     });
   }
 
-  async closeTask(taskId: string, actor: WorkflowActor, input: Record<string, unknown>): Promise<CloseTaskResult> {
+  async closeTask(taskId: string, actor: WorkflowActor, input: Record<string, unknown>): Promise<Omit<CloseTaskResult, "task"> & { task: TaskRow }> {
     if (actor.kind !== "human" && (actor.kind !== "agent" || actor.allowWorkflowAdmin !== true || actor.stageRunId)) {
       throw new HttpError(403, "forbidden", "只有负责人或管理令牌可以关闭任务。");
     }
@@ -685,7 +683,7 @@ export class WorkflowEngine {
       this.activity(taskId, actor, "task_closed", notice ? `${reason}\n\n${notice}` : reason, now,
         remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
       this.store.closePendingExternalStarts(taskId);
-      return { task: presentTask(this.requireTask(taskId)), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
+      return { task: this.requireTask(taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
     });
     for (const runId of result.canceledRunIds) {
       this.advanceTurnGeneration(runId);
@@ -694,7 +692,7 @@ export class WorkflowEngine {
     this.archive.enqueueClose(taskId);
     emitFolioEvent({ type: "task.closed", taskId, at: now });
     await this.flushReadyWaits();
-    await this.drainWaitingSlots(result.task.projectId, { deferRemote: true });
+    await this.drainWaitingSlots(result.task.project_id, { deferRemote: true });
     return result;
   }
 
@@ -1082,7 +1080,7 @@ export class WorkflowEngine {
   async updateTaskContentByRun(
     actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
     body: Record<string, unknown>,
-  ): Promise<{ task: TaskDto; changedFields: string[]; revisionCommentId: string }> {
+  ): Promise<{ task: TaskRow; changedFields: string[]; revisionCommentId: string }> {
     if (Object.hasOwn(body, "templateId")) {
       throw new HttpError(403, "forbidden", "阶段令牌不能修改流程模板。", undefined, "Stage tokens cannot change the workflow template.");
     }
@@ -1125,7 +1123,7 @@ export class WorkflowEngine {
       return { task, comment, changedFields: changed.map((item) => item.key) };
     });
     publishComment(saved.comment);
-    return { task: presentTask(saved.task), changedFields: saved.changedFields, revisionCommentId: saved.comment.id };
+    return { task: saved.task, changedFields: saved.changedFields, revisionCommentId: saved.comment.id };
   }
 
   async evaluateBlockedDependents(sourceTaskId: string): Promise<void> {

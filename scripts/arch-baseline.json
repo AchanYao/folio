@@ -38,11 +38,7 @@
       "server/domain/workflow.ts -> server/paseo/official.ts",
       "server/domain/workflow.ts -> server/paseo/workflow-observations.ts"
     ],
-    "domainToApiPresent": [
-      "server/domain/attach-session.ts -> server/present.ts",
-      "server/domain/events.ts -> server/present.ts",
-      "server/domain/workflow.ts -> server/present.ts"
-    ],
+    "domainToApiPresent": [],
     "serviceToRouteModule": [],
     "paseoToDomain": [
       "server/paseo/schedule-task-draft.ts -> server/domain/task-history.ts"
@@ -56,7 +52,7 @@
     "server/app.ts": 1186,
     "server/db.ts": 2998,
     "server/domain/setup-proposal.ts": 907,
-    "server/domain/workflow.ts": 5828,
+    "server/domain/workflow.ts": 5826,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
     "shared/types.ts": 1102

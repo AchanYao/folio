@@ -42,7 +42,7 @@ import { requiredText } from "./http/validate.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readBoundedBody } from "./http-body.js";
-import { presentArtifact, presentComment, presentExternalEvent, presentProject, presentTask, presentTaskLink, presentTaskStage, presentTemplate } from "./present.js";
+import { presentArtifact, presentCloseTaskResult, presentComment, presentExternalEvent, presentExternalEventIngest, presentProject, presentRunTaskContentUpdate, presentTask, presentTaskLink, presentTaskStage, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
@@ -170,7 +170,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     taskIdOf(actor, args);
     const body = { ...args };
     delete body.taskId;
-    return opts.engine.updateTaskContentByRun(actor, body);
+    return presentRunTaskContentUpdate(await opts.engine.updateTaskContentByRun(actor, body));
   }
   assertToolArgs(name, args, actor.kind !== "run");
   if (name === "get_task_context") return readTaskContext(opts.store, actor, taskIdOf(actor, args), args);
@@ -316,7 +316,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
-  if (name === "close_task") return opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args);
+  if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
@@ -337,7 +337,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { link: presentTaskLink(opts.store, row, row.source_task_id) };
   }
   if (name === "list_connections") return { connections: opts.bridge.view() };
-  if (name === "ingest_external_event") return ingestFromBody(opts.store, opts.engine, args);
+  if (name === "ingest_external_event") return presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
   if (name === "list_external_events") {
     const status = optional(args.status);
     if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {

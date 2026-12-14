@@ -62,9 +62,11 @@ import {
   presentArtifact,
   presentAssociation,
   presentAttachment,
+  presentCloseTaskResult,
   presentComment,
   presentDispatch,
   presentProject,
+  presentRunTaskContentUpdate,
   presentStageRun,
   presentTask,
   presentTaskLink,
@@ -533,7 +535,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     if (actor.kind === "run") {
       if (c.req.param("id") !== actor.taskId) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
-      return c.json(await opts.engine.updateTaskContentByRun(actor, body));
+      return c.json(presentRunTaskContentUpdate(await opts.engine.updateTaskContentByRun(actor, body)));
     }
     const admin = requireAdmin(c);
     return c.json({ task: presentTask(await saveTaskUpdate(opts, admin, c.req.param("id"), body)) });
@@ -561,7 +563,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {
     const actor = requireAdmin(c, "forbidden");
-    return c.json(await opts.engine.closeTask(c.req.param("id"), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, await readJson(c)));
+    return c.json(presentCloseTaskResult(await opts.engine.closeTask(c.req.param("id"), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, await readJson(c))));
   });
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {

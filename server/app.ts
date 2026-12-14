@@ -28,7 +28,7 @@ import { mountAgentApi } from "./agent-api.js";
 import { mountHumanEventApi } from "./events-api.js";
 import { mountHumanModelSwitchApi } from "./model-switch-api.js";
 import { mountScheduleApi } from "./schedules-api.js";
-import { presentActivity, presentArtifact, presentAssociation, presentDispatch, presentProject, presentTask, presentToken, presentAttachment, presentComment, presentStageRun, presentTaskStage } from "./present.js";
+import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentCloseTaskResult, presentDispatch, presentProject, presentTask, presentToken, presentAttachment, presentComment, presentStageRun, presentTaskStage } from "./present.js";
 import { presentSlotWait } from "./domain/stage-slot.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ConnectionSecrets } from "./secrets.js";
@@ -381,7 +381,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.post("/api/tasks/:id/close", async (c) => {
     const actor = requireHuman(c, opts.store);
-    return c.json(await opts.engine.closeTask(c.req.param("id"), actor, await readBody(c)));
+    return c.json(presentCloseTaskResult(await opts.engine.closeTask(c.req.param("id"), actor, await readBody(c))));
   });
 
   app.patch("/api/tasks/:id", async (c) => {
@@ -596,7 +596,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       sendPrompt,
       worktree,
     });
-    return c.json(result, 201);
+    return c.json(presentAttachSession(result), 201);
   });
 
   app.get("/api/tokens", (c) => {
