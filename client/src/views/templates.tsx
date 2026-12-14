@@ -17,8 +17,9 @@ import { formatWhen } from "@/lib/format";
 import { workflowTemplateDocsUrl, type WorkflowDocsSection } from "@/lib/docs";
 import { locateModel, modelChoices, type ModelCatalog } from "@/lib/model-catalog";
 import { dropEdge, reorderList, useListReorder } from "@/lib/reorder";
-import { STAGE_KIND_LABEL, explainError } from "@/lib/labels";
-import { message, translate, type Language } from "@/lib/messages";
+import { errorText, stageKindLabel } from "@/lib/labels";
+import { display, message, translate, type DisplayText, type Language, type LocalizedText, type MessageKey } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
 import {
   catalogConnectionPatch,
   clearRejectedCatalog,
@@ -131,12 +132,13 @@ function nextKey(): string {
   return `stg_${draftSeq}`;
 }
 
-export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void; policyLanguage?: Language }) {
+export function Templates({ connections, onChanged }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void }) {
+  const language = useLanguage(), t = useTranslator();
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
   const [editor, setEditor] = useState<EditorState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [busy, setBusy] = useState(false);
   const sessionRef = useRef(0);
   const draftRef = useRef(0);
@@ -148,7 +150,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
-  const beforeImport = useRef<{ editor: EditorState | null; error: string | null } | null>(null);
+  const beforeImport = useRef<{ editor: EditorState | null; error: DisplayText | null } | null>(null);
   const focusImportAfterCancel = useRef(false);
 
   function updateEditor(next: EditorState | null | ((current: EditorState | null) => EditorState | null)) {
@@ -190,7 +192,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
   }
 
   useEffect(() => {
-    load().catch((err: unknown) => setError(explainError(err)));
+    load().catch((err: unknown) => setError(errorText(err)));
   }, []);
 
   useEffect(() => {
@@ -206,9 +208,9 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
     try {
       await action();
     } catch (err) {
-      if (err instanceof ApiError) setError(explainError(err));
+      if (err instanceof ApiError) setError(errorText(err));
       else if (err instanceof Error && err.message) setError(err.message);
-      else setError("操作失败");
+      else setError(message("actionFailed"));
     } finally {
       setBusy(false);
     }
@@ -236,7 +238,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
     <div className="stack page-wrap wide">
       <header className="page-head">
         <div>
-          <h2>流程模板</h2>
+          <h2>{t("workflowTemplates")}</h2>
         </div>
         <div className="detail-actions">
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
@@ -244,19 +246,19 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
             onChanged?.();
             await load(seeded.template.id);
             notify(message("standardTemplateReady"));
-          })}>一键生成标准研发 5 阶段</Button>
-          <Button ref={importButton} type="button" variant="outline" disabled={busy || Boolean(editor?.importReview)} onClick={() => setDialog("import")}>导入模板</Button>
-          <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>新建模板</Button>
+          })}>{t("templateSeedStandard")}</Button>
+          <Button ref={importButton} type="button" variant="outline" disabled={busy || Boolean(editor?.importReview)} onClick={() => setDialog("import")}>{t("templateImport")}</Button>
+          <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>{t("templateNew")}</Button>
         </div>
       </header>
-      {error ? <p className="note bad">{error}</p> : null}
+      {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div className="master">
         <section className="panel">
-          <h3 id="template-list-heading" tabIndex={-1}>模板</h3>
-          {templates.length === 0 ? <p className="tiny">{editor ? "还没有模板" : "还没有模板。可以生成标准研发流程，或从空白新建。"}</p> : templates.map((item) => (
+          <h3 id="template-list-heading" tabIndex={-1}>{t("templateListHeading")}</h3>
+          {templates.length === 0 ? <p className="tiny">{editor ? t("templateEmptyEditing") : t("templateEmptyIdle")}</p> : templates.map((item) => (
             <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
               <div className="row-title">{item.name}</div>
-              <div className="tiny">{item.stages.length} 个阶段</div>
+              <div className="tiny">{t("stageCount", item.stages.length)}</div>
             </button>
           ))}
         </section>
@@ -265,7 +267,6 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
             <TemplateForm
               key={`${editor.id ?? "draft"}:${sessionRef.current}`}
               editor={editor}
-              policyLanguage={editor.importReview ? "zh-CN" : policyLanguage}
               connections={connections}
               busy={busy}
               duplicateName={templates.some((item) => item.name === editor.name.trim())}
@@ -291,11 +292,11 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
                     if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id, importReview: undefined };
                     return current;
                   });
-                  if (!snapshot.id || snapshot.importReview) notify(snapshot.importReview ? "已导入为新模板" : message("templateCreated"));
+                  if (!snapshot.id || snapshot.importReview) notify(snapshot.importReview ? message("templateImported") : message("templateCreated"));
                   else await offerMigration(saved.template.id);
                 } catch (err) {
                   if (snapshot.importReview && sessionRef.current !== request.session) {
-                    notify(explainError(err));
+                    notify(errorText(err));
                     return;
                   }
                   const sameDraft = sessionRef.current === request.session && draftRef.current === request.draft;
@@ -310,7 +311,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
               onCopy={() => selectEditor({
                 ...editor,
                 id: null,
-                name: `${editor.name} 副本`.slice(0, 80),
+                name: t("templateCopyName", editor.name).slice(0, 80),
                 stages: editor.stages.map((stage) => ({ ...stage, sourceStageId: null })),
               })}
               onDelete={(event) => {
@@ -321,26 +322,25 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
             />
           ) : selected ? <div className="section">
             <div className="pool-head"><strong className="break">{selected.name}</strong><div className="detail-actions">
-              <Button ref={exportButton} type="button" size="sm" variant="outline" onClick={() => setDialog({ exportId: selected.id })}>导出模板</Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>编辑模板</Button>
+              <Button ref={exportButton} type="button" size="sm" variant="outline" onClick={() => setDialog({ exportId: selected.id })}>{t("templateExport")}</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>{t("templateEdit")}</Button>
               <Button type="button" size="sm" variant="quiet-danger" onClick={(event) => {
                 deleteTrigger.current = event.currentTarget;
                 setDeleting({ id: selected.id, name: selected.name, fromEditor: false });
-              }}>删除模板</Button>
+              }}>{t("templateDelete")}</Button>
             </div></div>
-            <p className="muted">{selected.description || "未填写说明"}</p>
-            <p lang={policyLanguage}>{translate(policyLanguage, "sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
-            <div lang={policyLanguage}>
-              <strong>{translate(policyLanguage, "sendBackGuidance")}</strong>
-              <p className="break muted">{selected.rejectLimitPrompt || translate(policyLanguage, "sendBackDefaultGuidance")}</p>
+            <p className="muted">{selected.description || t("templateNoDescription")}</p>
+            <p>{t("sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
+            <div>
+              <strong>{t("sendBackGuidance")}</strong>
+              <p className="break muted">{selected.rejectLimitPrompt || t("sendBackDefaultGuidance")}</p>
             </div>
-            <p className="tiny" lang={policyLanguage}>{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => translate(policyLanguage, label)).join(" · ") || translate(policyLanguage, "templateArchiveOff")}</p>
-            <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "stageAgentReuseStatus",
-              translate(policyLanguage, selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
-            <h3>流程阶段 · {selected.stages.length}</h3>
-            {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
-            <TemplateAuditPanel templateId={selected.id} language={policyLanguage} />
-          </div> : <div className="empty"><h2>选择或新建一个模板</h2></div>}
+            <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => t(label)).join(" · ") || t("templateArchiveOff")}</p>
+            <p className="tiny">{t("stageAgentReuseStatus", t(selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
+            <h3>{t("templateStagesHeading", selected.stages.length)}</h3>
+            {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{stageKindLabel(stage.kind, language)}</span></div>)}
+            <TemplateAuditPanel templateId={selected.id} language={language} />
+          </div> : <div className="empty"><h2>{t("templateChooseOrCreate")}</h2></div>}
         </section>
       </div>
       {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onImported={(template) => { setTemplates((current) => upsertTemplate(current, template)); onChanged?.(); setSelectedId(template.id); void offerMigration(template.id); }} onCloseAutoFocus={(event) => {
@@ -368,7 +368,7 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
           setSelectedId((current) => remaining.some((item) => item.id === current) ? current : remaining[0]?.id ?? null);
         }}
       />
-      {migrationPlan ? <TemplateBatchMigrationDialog templateId={migrationPlan.templateId} plan={migrationPlan} language={policyLanguage} onClose={() => setMigrationPlan(null)} /> : null}
+      {migrationPlan ? <TemplateBatchMigrationDialog templateId={migrationPlan.templateId} plan={migrationPlan} language={language} onClose={() => setMigrationPlan(null)} /> : null}
     </div>
   );
 }
@@ -395,9 +395,10 @@ function DeleteTemplateDialog({
   onClose: () => void;
   onDeleted: () => Promise<void>;
 }) {
+  const language = useLanguage(), t = useTranslator();
   const [preview, setPreview] = useState<TemplateReferencePreview | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<DisplayText | null>(null);
+  const [deleteError, setDeleteError] = useState<DisplayText | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -412,7 +413,7 @@ function DeleteTemplateDialog({
     deletedRef.current = false;
     api.request<TemplateReferencePreview>(`/api/templates/${target.id}/references`).then(
       (data) => { if (!cancelled) setPreview(data); },
-      (err: unknown) => { if (!cancelled) setLoadError(explainError(err)); },
+      (err: unknown) => { if (!cancelled) setLoadError(errorText(err)); },
     );
     return () => { cancelled = true; };
   }, [target?.id, attempt]);
@@ -432,7 +433,7 @@ function DeleteTemplateDialog({
       deletedRef.current = true;
       await onDeleted();
     } catch (err) {
-      setDeleteError(explainError(err));
+      setDeleteError(errorText(err));
       setBusy(false);
     }
   }
@@ -440,8 +441,8 @@ function DeleteTemplateDialog({
     <Dialog
       open={target !== null}
       onOpenChange={(open) => { if (!open && !busy) onClose(); }}
-      title="删除模板"
-      description="删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。"
+      title={t("templateDelete")}
+      description={t("templateDeleteDescription")}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         cancelRef.current?.focus();
@@ -458,26 +459,26 @@ function DeleteTemplateDialog({
     >
       {target ? (
         <div className="stack">
-          <p className="break">将删除模板「{target.name}」（{target.id}）。此操作不能撤销。</p>
-          {!preview && !loadError ? <p>正在读取引用…</p> : null}
-          {loadError ? <p className="note bad">读取引用失败：{loadError}</p> : null}
-          {unreferenced ? <p>没有项目、事件源或任务引用此模板。</p> : null}
+          <p className="break">{t("templateDeleteBody", target.name, target.id)}</p>
+          {!preview && !loadError ? <p>{t("templateDeleteLoading")}</p> : null}
+          {loadError ? <p className="note bad">{t("templateDeleteLoadFailed", display(loadError, language))}</p> : null}
+          {unreferenced ? <p>{t("templateDeleteUnreferenced")}</p> : null}
           {references && !unreferenced ? (
             <ul className="close-task-impacts">
-              {references.projectDefaults.map((item) => <li key={item.id} className="break">将清空项目「{item.name}」的默认模板。</li>)}
-              {references.eventSourceDefaults.map((item) => <li key={item.id} className="break">将清空事件源「{item.name}」的默认模板。</li>)}
+              {references.projectDefaults.map((item) => <li key={item.id} className="break">{t("templateDeleteClearProject", item.name)}</li>)}
+              {references.eventSourceDefaults.map((item) => <li key={item.id} className="break">{t("templateDeleteClearSource", item.name)}</li>)}
               {references.eventSourceRoutingRules.map((item) => (
-                <li key={item.id} className="break">将从事件源「{item.name}」的路由规则中移除模板，共 {item.matchedRulesCount} 条。之后这些规则改用事件源或项目的默认模板。</li>
+                <li key={item.id} className="break">{t("templateDeleteRemoveRules", item.name, item.matchedRulesCount)}</li>
               ))}
-              {references.unboundPreferenceTaskCount > 0 ? <li>{references.unboundPreferenceTaskCount} 个尚未启动、但预选了此模板的任务会保留预选；启动时会提示改选。</li> : null}
-              {references.boundTaskCount > 0 ? <li>{references.boundTaskCount} 个已绑定快照的任务会继续按快照运行，不受影响。</li> : null}
+              {references.unboundPreferenceTaskCount > 0 ? <li>{t("templateDeleteUnboundTasks", references.unboundPreferenceTaskCount)}</li> : null}
+              {references.boundTaskCount > 0 ? <li>{t("templateDeleteBoundTasks", references.boundTaskCount)}</li> : null}
             </ul>
           ) : null}
-          {deleteError ? <p className="note bad">{deleteError}</p> : null}
+          {deleteError ? <p className="note bad">{display(deleteError, language)}</p> : null}
           <div className="detail-actions">
-            <Button type="button" variant="danger" disabled={busy || !preview} onClick={() => void confirmDelete()}>{busy ? "正在删除…" : "确认删除"}</Button>
-            {loadError ? <Button type="button" variant="outline" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>重试</Button> : null}
-            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
+            <Button type="button" variant="danger" disabled={busy || !preview} onClick={() => void confirmDelete()}>{busy ? t("deleting") : t("templateConfirmDelete")}</Button>
+            {loadError ? <Button type="button" variant="outline" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>{t("retry")}</Button> : null}
+            <Button ref={cancelRef} type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
           </div>
         </div>
       ) : null}
@@ -487,7 +488,6 @@ function DeleteTemplateDialog({
 
 function TemplateForm({
   editor,
-  policyLanguage,
   connections,
   busy,
   duplicateName,
@@ -500,7 +500,6 @@ function TemplateForm({
   onDelete,
 }: {
   editor: EditorState;
-  policyLanguage: Language;
   connections: ConnectionDto[];
   busy: boolean;
   duplicateName: boolean;
@@ -512,11 +511,12 @@ function TemplateForm({
   onCopy: () => void;
   onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const language = useLanguage(), t = useTranslator();
   const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();
-  const [validationError, setValidationError] = useState<string | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" }>("");
+  const [validationError, setValidationError] = useState<DisplayText | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" } | null>(null);
   const [liveCatalogs, setLiveCatalogs] = useState<Record<string, Catalog>>({});
-  const [catalogError, setCatalogError] = useState<{ id: string; message: string } | null>(null);
+  const [catalogError, setCatalogError] = useState<{ id: string; message: DisplayText } | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogTicket = useRef(0);
   const connectionIds = connections.map((item) => item.id);
@@ -570,7 +570,7 @@ function TemplateForm({
       onChanged?.();
     }).catch((err: unknown) => {
       if (mine !== catalogTicket.current) return;
-      setCatalogError({ id, message: explainError(err) });
+      setCatalogError({ id, message: errorText(err) });
     }).finally(() => {
       if (mine === catalogTicket.current) setCatalogBusy(false);
     });
@@ -588,17 +588,13 @@ function TemplateForm({
   const maxRejects = Number(editor.maxRejects);
   const validThreshold = Number.isInteger(maxRejects) && maxRejects >= 1 && maxRejects <= 20;
   const archivesBoth = editor.archiveAgentOnStageDeliver && editor.archiveWorkspaceOnWorkflowComplete;
-  const thresholdHint = validThreshold
-    ? translate(policyLanguage, "sendBackThresholdHint", rejectHardLimit(maxRejects))
-    : typeof validationError !== "string" && validationError.key === "sendBackInvalidThreshold"
-      ? undefined
-      : translate(policyLanguage, "sendBackInvalidThreshold");
+  const thresholdHint = validThreshold ? t("sendBackThresholdHint", rejectHardLimit(maxRejects)) : validationError !== null && typeof validationError === "object" && "key" in validationError && validationError.key === "sendBackInvalidThreshold" ? undefined : t("sendBackInvalidThreshold");
   function save() {
     if (busy || catalogBlocked) return;
-    setValidationError("");
+    setValidationError(null);
     setInvalidKey(undefined);
     if (!editor.name.trim() || editor.name.trim().length > 80) {
-      setValidationError("模板名称须为 1 到 80 个字符。");
+      setValidationError(message("templateNameRequired"));
       return;
     }
     if (!validThreshold) {
@@ -612,11 +608,12 @@ function TemplateForm({
     const stages = [];
     for (const [position, item] of editor.stages.entries()) {
       try {
-        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null, policyLanguage));
+        stages.push(stagePayload(item, position, editor.stages, editor.id ? item.sourceStageId : null));
       } catch (err) {
         setStageKey(item.key);
         setInvalidKey(item.key);
-        setValidationError(`阶段 ${position + 1}（${item.name.trim() || "未命名"}） · ${err instanceof Error ? err.message : explainError(err)}`);
+        const detail = isDraftIssue(err) ? err.text : err instanceof Error && err.message ? err.message : errorText(err);
+        setValidationError(fillMessage("templateStageIssue", position + 1, item.name.trim() || message("templateUnnamed"), detail));
         return;
       }
     }
@@ -629,92 +626,90 @@ function TemplateForm({
       if (!importing) save();
     }}>
       {editor.importReview ? <section className="template-import-summary" aria-labelledby="template-import-title">
-        <p className="tiny">第 2 步（共 2 步）</p>
-        <h3 id="template-import-title" ref={reviewHeading} tabIndex={-1}>核对导入模板</h3>
-        <p>核对模板和本地执行设置。确认后创建新的独立模板，不会创建或启动任务。</p>
-        {duplicateName ? <p className="note">已有同名模板。保存会另建模板，不会覆盖现有模板。</p> : null}
-        {catalogBlocked ? <p className="note">{connections.length ? "请选择目标实例的模型目录宿主机。" : "请先添加宿主机连接，再选择模型目录宿主机。"}</p> : null}
+        <p className="tiny">{t("templateImportStep")}</p>
+        <h3 id="template-import-title" ref={reviewHeading} tabIndex={-1}>{t("templateImportReviewTitle")}</h3>
+        <p>{t("templateImportReviewBody")}</p>
+        {duplicateName ? <p className="note">{t("templateImportDuplicateName")}</p> : null}
+        {catalogBlocked ? <p className="note">{connections.length ? t("templateImportPickCatalog") : t("templateImportAddHost")}</p> : null}
         <ul className="template-import-checks">
           {editor.stages.map((item, position) => {
             const review = editor.importReview?.get(item.key);
             const hints = review?.rebindHints;
-            const overrides = hints?.hadConnectionOverride && hints.hadCwdOverride ? "宿主机和目录" : hints?.hadConnectionOverride ? "宿主机" : hints?.hadCwdOverride ? "目录" : "";
+            const overrideKey = hints?.hadConnectionOverride && hints.hadCwdOverride ? "templateImportOverrideHostDir" as const : hints?.hadConnectionOverride ? "templateImportOverrideHost" as const : hints?.hadCwdOverride ? "templateImportOverrideDir" as const : null;
             const catalogId = stageCatalogConnectionId(item.connectionId, editor.catalogConnectionId, connectionIds);
             const catalog = catalogId ? catalogFor(catalogId) : null;
-            const title = `${position + 1}. ${item.name || "未命名阶段"}`;
+            const title = `${position + 1}. ${item.name || t("templateStageUnnamed")}`;
             const emptyPool = item.kind === "agent" && !item.candidates.some((candidate) => candidate.provider.trim());
-            const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate).length);
+            const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate, language).length);
             const expired = item.kind === "delay" && item.delayMode === "absolute" && Date.parse(item.waitUntil) < Date.now();
             const reduced = review?.isolationReduced && roles.get(position)?.role === "follower";
-            if (!overrides && !reduced && !emptyPool && !unmatched && !expired) return null;
+            if (overrideKey == null && !reduced && !emptyPool && !unmatched && !expired) return null;
             return <li key={item.key}>
               <button type="button" className="template-import-jump" onClick={() => setStageKey(item.key)}>{title}</button>
-              {overrides && item.kind === "agent" ? <div>源端曾覆写{overrides}；可在高级设置中按需重选。</div> : null}
-              {reduced ? <div>移除源端绑定后，独立 worktree 改为跟随前序阶段。若仍需隔离，请重新指定宿主机或目录后再勾选。</div> : null}
-              {expired ? <div>固定时间点已过期，新任务进入该阶段时会立即到期。</div> : null}
-              {emptyPool ? <div>{item.name || "此阶段"}：候选池为空，可手工添加模型。</div> : null}
-              {unmatched ? <div>有候选项不在目标宿主机目录中，请核对或替换。</div> : null}
+              {overrideKey && item.kind === "agent" ? <div>{t(overrideKey)}</div> : null}
+              {reduced ? <div>{t("templateImportIsolationReduced")}</div> : null}
+              {expired ? <div>{t("templateImportExpired")}</div> : null}
+              {emptyPool ? <div>{t("templateImportEmptyPool", item.name || t("templateImportThisStage"))}</div> : null}
+              {unmatched ? <div>{t("templateImportUnmatched")}</div> : null}
             </li>;
           })}
         </ul>
       </section> : null}
-      <div className="flex justify-end"><TemplateDocsLink language={policyLanguage} /></div>
+      <div className="flex justify-end"><TemplateDocsLink language={language} /></div>
       <div className="split template-head">
-        <Field label="模板名称" required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
-        <Field label="说明"><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
+        <Field label={t("templateName")} required><input required value={editor.name} onChange={(event) => onChange({ ...editor, name: event.target.value })} /></Field>
+        <Field label={t("description")}><textarea className="template-note" rows={2} value={editor.description} onChange={(event) => onChange({ ...editor, description: event.target.value })} /></Field>
       </div>
-      <div className="form-grid" lang={policyLanguage}>
+      <div className="form-grid">
         <div className="flex flex-wrap items-end gap-x-2 gap-y-1">
-          <Field label={translate(policyLanguage, "sendBackThreshold")} hint={thresholdHint}>
-            <input aria-label={translate(policyLanguage, "sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
+          <Field label={t("sendBackThreshold")} hint={thresholdHint}>
+            <input aria-label={t("sendBackThreshold")} className="max-w-28" type="number" min={1} max={20} value={editor.maxRejects} onChange={(event) => onChange({ ...editor, maxRejects: event.target.value })} />
           </Field>
-          <TemplateDocsLink language={policyLanguage} section="send-back" />
+          <TemplateDocsLink language={language} section="send-back" />
         </div>
-        <Field label={translate(policyLanguage, "sendBackGuidance")}>
-          <textarea aria-label={translate(policyLanguage, "sendBackGuidance")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={translate(policyLanguage, "sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
+        <Field label={t("sendBackGuidance")}>
+          <textarea aria-label={t("sendBackGuidance")} rows={3} maxLength={MAX_REJECT_LIMIT_PROMPT} placeholder={t("sendBackGuidancePlaceholder")} value={editor.rejectLimitPrompt} onChange={(event) => onChange({ ...editor, rejectLimitPrompt: event.target.value })} />
         </Field>
       </div>
-      <fieldset className="template-archive" lang={policyLanguage}>
-        <legend className="tiny">{translate(policyLanguage, "templateArchiveTitle")}</legend>
+      <fieldset className="template-archive">
+        <legend className="tiny">{t("templateArchiveTitle")}</legend>
         <div className="split">
           {ARCHIVE_OPTIONS.map(({ key, label, hint }) => (
-            <PolicyOption key={key} id={key} label={translate(policyLanguage, label)} checked={editor[key]}
+            <PolicyOption key={key} id={key} label={t(label)} checked={editor[key]}
               onChange={(checked) => onChange((current) => current && { ...current, [key]: checked })}
-              hint={translate(policyLanguage, hint)} language={policyLanguage} section="auto-archive"
-              interaction={archivesBoth && key === "archiveWorkspaceOnWorkflowComplete" ? translate(policyLanguage, "templateArchiveBothHint") : undefined} />
+              hint={t(hint)} language={language} section="auto-archive"
+              interaction={archivesBoth && key === "archiveWorkspaceOnWorkflowComplete" ? t("templateArchiveBothHint") : undefined} />
           ))}
         </div>
       </fieldset>
-      <PolicyOption id="reuse-stage-agent" label={translate(policyLanguage, "reuseStageAgent")} checked={editor.reuseStageAgent}
+      <PolicyOption id="reuse-stage-agent" label={t("reuseStageAgent")} checked={editor.reuseStageAgent}
         onChange={(checked) => onChange((current) => current && { ...current, reuseStageAgent: checked })}
-        hint={translate(policyLanguage, "reuseStageAgentHint")} language={policyLanguage} section="reuse-stage-agent"
-        interaction={editor.archiveAgentOnStageDeliver ? translate(policyLanguage, "reuseStageAgentArchiveHint") : undefined} />
+        hint={t("reuseStageAgentHint")} language={language} section="reuse-stage-agent"
+        interaction={editor.archiveAgentOnStageDeliver ? t("reuseStageAgentArchiveHint") : undefined} />
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
-          <span>选择宿主机以加载模型列表</span>
-          <select aria-label="选择宿主机以加载模型列表" value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
-            {catalogSelectedId === "" ? <option value="">请选择宿主机</option> : null}
+          <span>{t("templateCatalogHost")}</span>
+          <select aria-label={t("templateCatalogHost")} value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
+            {catalogSelectedId === "" ? <option value="">{t("templateCatalogPlaceholder")}</option> : null}
             {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
       ) : null}
-      {validationError && <p className="note bad" role="alert" lang={typeof validationError === "string" ? undefined : policyLanguage}>
-        {typeof validationError === "string" ? validationError : translate(policyLanguage, validationError.key, MAX_REJECT_LIMIT_PROMPT)}
-      </p>}
-      <section className="console-frame" aria-label="模板阶段">
+      {validationError ? <p className="note bad" role="alert">{typeof validationError === "object" && "key" in validationError ? t(validationError.key, MAX_REJECT_LIMIT_PROMPT) : display(validationError, language)}</p> : null}
+      <section className="console-frame" aria-label={t("templateStagesLabel")}>
         <div className="console-grid">
-          <nav className="console-index template-stage-index" aria-label="阶段索引" ref={stageReorder.listRef}>
+          <nav className="console-index template-stage-index" aria-label={t("templateStageIndex")} ref={stageReorder.listRef}>
             {editor.stages.map((item, position) => {
               const edge = dropEdge(position, editor.stages.length, draggedStage < 0 ? null : draggedStage, stageReorder.target);
-              const name = item.name.trim() || "未命名阶段";
+              const name = item.name.trim() || t("templateStageUnnamed");
               return (
                 <div key={item.key} className={`stage-index-item${edge ? ` is-drop-${edge}` : ""}${draggedStage === position ? " is-reorder-source" : ""}`} data-reorder-id={item.key} data-reorder-index={position} data-drop={edge ?? undefined}>
                   <button type="button" className="stage-index-select" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
                     <span className="stage-index">{position + 1}</span>
-                    <span><strong>{name}</strong><small>{invalidKey === item.key ? "需修正" : STAGE_KIND_LABEL[item.kind]}</small></span>
+                    <span><strong>{name}</strong><small>{invalidKey === item.key ? t("templateNeedsFix") : stageKindLabel(item.kind, language)}</small></span>
                   </button>
                   {editor.stages.length > 1 ? (
-                    <button type="button" className="reorder-handle" tabIndex={-1} aria-label={`拖拽调整阶段顺序：${name}`} onPointerDown={stageReorder.onHandlePointerDown}>
+                    <button type="button" className="reorder-handle" tabIndex={-1} aria-label={t("templateDragStage", name)} onPointerDown={stageReorder.onHandlePointerDown}>
                       <GripVertical aria-hidden="true" size={16} />
                     </button>
                   ) : null}
@@ -727,8 +722,7 @@ function TemplateForm({
           key={stage.key}
           index={index}
           stage={stage}
-          policyLanguage={policyLanguage}
-          followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || `阶段 ${(roles.get(index)?.ownerPosition ?? index) + 1}`) : null}
+          followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || t("templateFollowerStage", (roles.get(index)?.ownerPosition ?? index) + 1)) : null}
           connections={connections}
           catalogConnectionId={editor.catalogConnectionId}
           catalogFor={catalogFor}
@@ -743,7 +737,7 @@ function TemplateForm({
             setStageKey((editor.stages[index + 1] ?? editor.stages[index - 1])?.key);
             if (invalidKey === stage.key) {
               setInvalidKey(undefined);
-              setValidationError("");
+              setValidationError(null);
             }
             onChange((current) => current ? { ...current, stages: withIsolation(current.stages.filter((item) => item.key !== stage.key)) } : current);
           }}
@@ -757,15 +751,15 @@ function TemplateForm({
         const next = blankStage("agent");
         setStageKey(next.key);
         onChange({ ...editor, stages: withIsolation([...editor.stages, next]) });
-      }}>新增阶段</Button>
+      }}>{t("templateAddStage")}</Button>
       <div className="detail-actions">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>{importing ? "放弃导入" : "取消"}</Button>
-        {importing ? <Button type="button" disabled={busy || catalogBlocked} onClick={save}>确认导入并保存</Button>
-          : <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? "保存模板" : "创建模板"}</Button>}
-        {catalogBlocked ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, connections.length === 0 ? "templateAddHost" : "templateChooseHost")}</span> : null}
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>{importing ? t("templateAbandonImport") : t("cancel")}</Button>
+        {importing ? <Button type="button" disabled={busy || catalogBlocked} onClick={save}>{t("templateConfirmImport")}</Button>
+          : <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? t("templateSave") : t("templateCreate")}</Button>}
+        {catalogBlocked ? <span className="tiny">{t(connections.length === 0 ? "templateAddHost" : "templateChooseHost")}</span> : null}
         {!importing ? <>
-          <Button type="button" variant="outline" onClick={onCopy}>复制</Button>
-          <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? "删除模板" : "放弃草稿"}</Button>
+          <Button type="button" variant="outline" onClick={onCopy}>{t("copy")}</Button>
+          <Button type="button" variant={editor.id ? "quiet-danger" : "quiet"} size="sm" onClick={onDelete}>{editor.id ? t("templateDelete") : t("templateDiscardDraft")}</Button>
         </> : null}
       </div>
     </form>
@@ -775,7 +769,6 @@ function TemplateForm({
 function StageEditor({
   index,
   stage,
-  policyLanguage,
   followerName,
   connections,
   catalogConnectionId,
@@ -793,12 +786,11 @@ function StageEditor({
 }: {
   index: number;
   stage: StageDraft;
-  policyLanguage: Language;
   followerName: string | null;
   connections: ConnectionDto[];
   catalogConnectionId: string;
   catalogFor: (id: string) => Catalog | null;
-  catalogError: { id: string; message: string } | null;
+  catalogError: { id: string; message: DisplayText } | null;
   catalogBusy: boolean;
   importing: boolean;
   canDelete: boolean;
@@ -809,6 +801,7 @@ function StageEditor({
   onFetch: (connectionId: string) => void;
   stageCount: number;
 }) {
+  const language = useLanguage(), t = useTranslator();
   const agent = stage.kind === "agent";
   const candidateReorder = useListReorder<HTMLDivElement>((from, to) => {
     onChange({ candidates: reorderList(stage.candidates, from, to) });
@@ -817,33 +810,33 @@ function StageEditor({
   const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
   const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
   const choices = modelChoices(catalog);
-  const rejectTarget = <Field label="默认打回目标">
-    <select aria-label="默认打回目标" value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
-      <option value="">不指定</option>
-      {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || "未命名"}</option>)}
+  const rejectTarget = <Field label={t("templateDefaultReject")}>
+    <select aria-label={t("templateDefaultReject")} value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
+      <option value="">{t("templateRejectUnspecified")}</option>
+      {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || t("templateUnnamed")}</option>)}
     </select>
   </Field>;
   const draggedCandidate = candidateReorder.sourceId == null ? -1 : stage.candidates.findIndex((item) => item.key === candidateReorder.sourceId);
   return (
     <fieldset className="stage-box">
       <div className="stage-head">
-        <span className="stage-title">阶段 {index + 1}</span>
+        <span className="stage-title">{t("templateStageHeading", index + 1)}</span>
         <div className="detail-actions">
-          <Button type="button" size="sm" variant="ghost" disabled={index === 0} onClick={() => onMove(-1)}>上移</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={index + 1 >= stageCount} onClick={() => onMove(1)}>下移</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={!canDelete} onClick={onDelete}>删除</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={index === 0} onClick={() => onMove(-1)}>{t("templateMoveUp")}</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={index + 1 >= stageCount} onClick={() => onMove(1)}>{t("templateMoveDown")}</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={!canDelete} onClick={onDelete}>{t("delete")}</Button>
         </div>
       </div>
       <div className="split stage-pair">
-        <Field label="阶段名称" required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
-        <Field label="阶段类型" required>
+        <Field label={t("templateStageName")} required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
+        <Field label={t("templateStageKind")} required>
           <select value={stage.kind} onChange={(event) => onChange({ kind: event.target.value as StageKind })}>
-            {(Object.keys(STAGE_KIND_LABEL) as StageKind[]).map((kind) => <option key={kind} value={kind}>{STAGE_KIND_LABEL[kind]}</option>)}
+            {(["agent", "human_only", "delay"] as const).map((kind) => <option key={kind} value={kind}>{stageKindLabel(kind, language)}</option>)}
           </select>
         </Field>
       </div>
       {stage.kind === "human_only" ? (
-        <Field label="评审说明">
+        <Field label={t("templateReviewNotes")}>
           <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
         </Field>
       ) : null}
@@ -851,25 +844,25 @@ function StageEditor({
         <>
           <div className="section template-candidate-pool">
             <div className="pool-head">
-              <h3>模型候选池 <abbr className="req" title="必填">*</abbr></h3>
+              <h3>{t("templateCandidatePool")} <abbr className="req" title={t("required")}>*</abbr></h3>
               <div className="pool-tools">
-                {stage.connectionId ? <span className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateHostOverridden")}</span> : null}
+                {stage.connectionId ? <span className="tiny">{t("templateHostOverridden")}</span> : null}
                 {activeConnectionId ? (
-                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? "拉取中…" : catalog ? "刷新可用模型" : "拉取可用模型"}</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={catalogBusy} onClick={() => onFetch(activeConnectionId)}>{catalogBusy ? t("templateFetchingModels") : catalog ? t("templateRefreshModels") : t("templateFetchModels")}</Button>
                 ) : null}
               </div>
             </div>
-            {catalog?.fetchedAt ? <p className="tiny">上次拉取 {formatWhen(catalog.fetchedAt)}{catalog.source === "snapshot" ? "（已保存的快照，不是当前在线状态）" : ""}</p> : null}
+            {catalog?.fetchedAt ? <p className="tiny">{t("templateLastFetched", formatWhen(catalog.fetchedAt, language))}{catalog.source === "snapshot" ? t("templateSnapshotNote") : ""}</p> : null}
             {catalogError && catalogError.id === activeConnectionId ? (
-              <p className="note bad" role="alert">{catalog ? `刷新失败，当前仍是上次成功拉取的模型，不是本次实时结果。${catalogError.message}` : catalogError.message}</p>
+              <p className="note bad" role="alert">{catalog ? t("templateRefreshFailed", display(catalogError.message, language)) : display(catalogError.message, language)}</p>
             ) : null}
-            {activeConnectionId && !catalog && catalogError?.id !== activeConnectionId ? <p className="tiny">尚未拉取可用模型。</p> : null}
-            {catalog && choices.length === 0 ? <p className="tiny">该宿主机当前无可用模型，仍可手工填写。</p> : null}
+            {activeConnectionId && !catalog && catalogError?.id !== activeConnectionId ? <p className="tiny">{t("templateModelsNotFetched")}</p> : null}
+            {catalog && choices.length === 0 ? <p className="tiny">{t("templateNoModels")}</p> : null}
             {choices.length > 0 ? (
               <div className="candidate-head" aria-hidden="true">
-                <span>模型 <abbr className="req" title="必填">*</abbr></span>
-                <span>模式</span>
-                <span>思考档位</span>
+                <span>{t("templateModelColumn")} <abbr className="req" title={t("required")}>*</abbr></span>
+                <span>{t("templateModeColumn")}</span>
+                <span>{t("templateThinkingColumn")}</span>
                 <span />
               </div>
             ) : null}
@@ -897,23 +890,23 @@ function StageEditor({
                 );
               })}
             </div>
-            <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>添加模型</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>{t("templateAddModel")}</Button>
           </div>
-          <Field label="角色指令">
+          <Field label={t("templateRolePrompt")}>
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
           <details className="stage-advanced">
-            <summary lang={policyLanguage}>{advancedSummary(stage, followerName, connections, projects, earlier, policyLanguage)}</summary>
+            <summary>{advancedSummary(stage, followerName, connections, projects, earlier, language)}</summary>
             <div className="stack">
-              <Field label="覆写 Paseo 宿主机连接">
+              <Field label={t("templateOverrideConnection")}>
                 <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
-                  <option value="">沿用项目默认连接</option>
+                  <option value="">{t("templateUseProjectConnection")}</option>
                   {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </Field>
-              {catalog && catalog.source !== "live" ? <p className="tiny">项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。</p> : null}
-              <Field label="选择 Paseo 项目">
-                <select aria-label="选择 Paseo 项目" value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
+              {catalog && catalog.source !== "live" ? <p className="tiny">{t("templateProjectsNotInSnapshot")}</p> : null}
+              <Field label={t("templateChooseProject")}>
+                <select aria-label={t("templateChooseProject")} value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;
                   if (!id) {
                     if (projects.some((item) => item.rootPath === stage.cwd)) onChange({ cwd: "" });
@@ -922,55 +915,55 @@ function StageEditor({
                   const project = projects.find((item) => item.id === id);
                   if (project) onChange({ cwd: project.rootPath });
                 }}>
-                  <option value="">不绑定</option>
+                  <option value="">{t("templateProjectUnbound")}</option>
                   {projects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
                 </select>
               </Field>
-              <Field label="或自定义目录路径">
-                <input value={stage.cwd} placeholder="沿用项目默认目录" onChange={(event) => onChange({ cwd: event.target.value })} />
+              <Field label={t("templateCustomDirectory")}>
+                <input value={stage.cwd} placeholder={t("templateProjectDefaultDirectory")} onChange={(event) => onChange({ cwd: event.target.value })} />
               </Field>
-              <label className="tiny" lang={policyLanguage}><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> {translate(policyLanguage, "templateWorktreeStart")}</label>
-              {followerName ? <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "templateWorktreeInherited", followerName)} <TemplateDocsLink language={policyLanguage} section="workspace-isolation" /></p> : null}
-              <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> 交付后自动推进或完成</label>
-              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> 允许阶段 Agent 编辑任务需求正文</label>
-              <label className="tiny" lang={policyLanguage}><input type="checkbox" checked={stage.allowAgentSpawnTasks} onChange={(event) => onChange({ allowAgentSpawnTasks: event.target.checked })} /> {translate(policyLanguage, "allowAgentSpawnTasks")}</label>
-              <p className="tiny" lang={policyLanguage}>{translate(policyLanguage, "allowAgentSpawnRisk")}</p>
-              <label className="tiny" lang={policyLanguage}><input type="checkbox" checked={stage.allowAgentEditFutureStages} onChange={(event) => onChange({ allowAgentEditFutureStages: event.target.checked })} />{translate(policyLanguage, "allowAgentFutureStages")}</label>
+              <label className="tiny"><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> {t("templateWorktreeStart")}</label>
+              {followerName ? <p className="tiny">{t("templateWorktreeInherited", followerName)} <TemplateDocsLink language={language} section="workspace-isolation" /></p> : null}
+              <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> {t("templateAutoAdvance")}</label>
+              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> {t("templateAllowEditTask")}</label>
+              <label className="tiny"><input type="checkbox" checked={stage.allowAgentSpawnTasks} onChange={(event) => onChange({ allowAgentSpawnTasks: event.target.checked })} /> {t("allowAgentSpawnTasks")}</label>
+              <p className="tiny">{t("allowAgentSpawnRisk")}</p>
+              <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditFutureStages} onChange={(event) => onChange({ allowAgentEditFutureStages: event.target.checked })} />{t("allowAgentFutureStages")}</label>
               {rejectTarget}
-              <div className="split" lang={policyLanguage}>
-                <Field label={translate(policyLanguage, "templateTimeoutThreshold")} hint={translate(policyLanguage, "templateTimeoutRange")}>
-                  <input aria-label={translate(policyLanguage, "templateTimeoutThreshold")} type="text" inputMode="numeric"
-                    placeholder={translate(policyLanguage, "templateTimeoutDisabled")} value={stage.timeoutAmount}
+              <div className="split">
+                <Field label={t("templateTimeoutThreshold")} hint={t("templateTimeoutRange")}>
+                  <input aria-label={t("templateTimeoutThreshold")} type="text" inputMode="numeric"
+                    placeholder={t("templateTimeoutDisabled")} value={stage.timeoutAmount}
                     onChange={(event) => onChange({ timeoutAmount: event.target.value })} />
                 </Field>
-                <Field label={translate(policyLanguage, "templateTimeoutUnit")}>
-                  <select aria-label={translate(policyLanguage, "templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
+                <Field label={t("templateTimeoutUnit")}>
+                  <select aria-label={t("templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
                     onChange={(event) => onChange({ timeoutUnit: event.target.value as StageDraft["timeoutUnit"] })}>
-                    <option value="seconds">{translate(policyLanguage, "templateTimeoutSeconds")}</option>
-                    <option value="minutes">{translate(policyLanguage, "templateTimeoutMinutes")}</option>
-                    <option value="hours">{translate(policyLanguage, "templateTimeoutHours")}</option>
-                    <option value="days">{translate(policyLanguage, "templateTimeoutDays")}</option>
+                    <option value="seconds">{t("templateTimeoutSeconds")}</option>
+                    <option value="minutes">{t("templateTimeoutMinutes")}</option>
+                    <option value="hours">{t("templateTimeoutHours")}</option>
+                    <option value="days">{t("templateTimeoutDays")}</option>
                   </select>
                 </Field>
               </div>
               {stage.timeoutAmount.trim() !== "" ? (
-                <Field label={translate(policyLanguage, "templateTimeoutEscalation")}>
-                  <select aria-label={translate(policyLanguage, "templateTimeoutEscalation")} value={stage.timeoutEscalation}
+                <Field label={t("templateTimeoutEscalation")}>
+                  <select aria-label={t("templateTimeoutEscalation")} value={stage.timeoutEscalation}
                     onChange={(event) => onChange({ timeoutEscalation: event.target.value as StageDraft["timeoutEscalation"] })}>
-                    <option value="inbox">{translate(policyLanguage, "templateTimeoutInbox")}</option>
-                    <option value="inbox_and_notify">{translate(policyLanguage, "templateTimeoutInboxNotify")}</option>
+                    <option value="inbox">{t("templateTimeoutInbox")}</option>
+                    <option value="inbox_and_notify">{t("templateTimeoutInboxNotify")}</option>
                   </select>
                 </Field>
               ) : null}
-              <div className="split" lang={policyLanguage}>
-                <Field label={translate(policyLanguage, "stageConcurrencyLimit")} hint={translate(policyLanguage, "stageConcurrencyLimitHint")}>
-                  <input aria-label={translate(policyLanguage, "stageConcurrencyLimit")} inputMode="numeric"
-                    placeholder={translate(policyLanguage, "stageConcurrencyUnlimited")} value={stage.maxConcurrency}
+              <div className="split">
+                <Field label={t("stageConcurrencyLimit")} hint={t("stageConcurrencyLimitHint")}>
+                  <input aria-label={t("stageConcurrencyLimit")} inputMode="numeric"
+                    placeholder={t("stageConcurrencyUnlimited")} value={stage.maxConcurrency}
                     onChange={(event) => onChange({ maxConcurrency: event.target.value })} />
                 </Field>
-                <Field label={translate(policyLanguage, "stageConcurrencyKey")} hint={translate(policyLanguage, "stageConcurrencyKeyHint")}>
-                  <input aria-label={translate(policyLanguage, "stageConcurrencyKey")}
-                    placeholder={translate(policyLanguage, "stageConcurrencyKeyPlaceholder")} value={stage.concurrencyKey}
+                <Field label={t("stageConcurrencyKey")} hint={t("stageConcurrencyKeyHint")}>
+                  <input aria-label={t("stageConcurrencyKey")}
+                    placeholder={t("stageConcurrencyKeyPlaceholder")} value={stage.concurrencyKey}
                     onChange={(event) => onChange({ concurrencyKey: event.target.value })} />
                 </Field>
               </div>
@@ -979,9 +972,9 @@ function StageEditor({
         </>
       ) : null}
       {stage.kind === "delay" ? (
-        <DelayFields stage={stage} onChange={onChange} policyLanguage={policyLanguage} />
+        <DelayFields stage={stage} onChange={onChange} />
       ) : null}
-      {importing && stage.kind === "delay" ? <Field label="阶段说明">
+      {importing && stage.kind === "delay" ? <Field label={t("templateStageNotes")}>
         <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
       </Field> : null}
       {(importing || stage.defaultRejectKey) && !agent && earlier.length > 0 ? rejectTarget : null}
@@ -1020,70 +1013,71 @@ function CandidateRow({
   onMove: (delta: number) => void;
   onDelete: () => void;
 }) {
+  const language = useLanguage(), t = useTranslator();
   const located = locateModel(catalog, candidate.provider);
   const modeKnown = located.provider?.modes.some((mode) => mode.id === candidate.modeId) ?? false;
   const thinkingOptions = located.model?.thinkingOptions ?? [];
   const thinkingKnown = thinkingOptions.some((option) => option.id === candidate.thinkingOptionId);
-  const mismatches = importing ? catalogMismatches(catalog, candidate) : [];
+  const mismatches = importing ? catalogMismatches(catalog, candidate, language) : [];
   return (
     <div className={`candidate-row${drop ? ` is-drop-${drop}` : ""}${dragging ? " is-reorder-source" : ""}`} data-reorder-id={candidate.key} data-reorder-index={index} data-drop={drop ?? undefined}>
-      <Field label={`模型 ${index + 1}`} required>
+      <Field label={t("templateModelN", index + 1)} required>
         {choices.length > 0 ? (
-          <select aria-label={`模型 ${index + 1}`} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
-            <option value="">选择模型</option>
+          <select aria-label={t("templateModelN", index + 1)} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
+            <option value="">{t("templateChooseModel")}</option>
             {candidate.provider && !choices.includes(candidate.provider) ? <option value={candidate.provider}>{candidate.provider}</option> : null}
             {choices.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         ) : (
-          <input aria-label={`模型 ${index + 1}`} value={candidate.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => onProvider(event.target.value)} />
+          <input aria-label={t("templateModelN", index + 1)} value={candidate.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => onProvider(event.target.value)} />
         )}
       </Field>
-      <Field label="模式">
+      <Field label={t("templateModeColumn")}>
         {located.provider ? (
-          <select aria-label={`模式 ${index + 1}`} value={candidate.modeId} onChange={(event) => onMode(event.target.value)}>
-            <option value="">默认</option>
+          <select aria-label={t("templateModeN", index + 1)} value={candidate.modeId} onChange={(event) => onMode(event.target.value)}>
+            <option value="">{t("templateDefaultOption")}</option>
             {candidate.modeId && !modeKnown ? <option value={candidate.modeId}>{candidate.modeId}</option> : null}
             {located.provider.modes.map((mode) => <option key={mode.id} value={mode.id}>{mode.label || mode.id}</option>)}
           </select>
         ) : (
-          <input aria-label={`模式 ${index + 1}`} value={candidate.modeId} onChange={(event) => onMode(event.target.value)} />
+          <input aria-label={t("templateModeN", index + 1)} value={candidate.modeId} onChange={(event) => onMode(event.target.value)} />
         )}
       </Field>
-      <Field label="思考档位">
+      <Field label={t("templateThinkingColumn")}>
         {located.model && thinkingOptions.length === 0 && !(importing && candidate.thinkingOptionId) ? (
-          <select aria-label={`思考档位 ${index + 1}`} disabled value=""><option value="">该模型无思考档位</option></select>
+          <select aria-label={t("templateThinkingN", index + 1)} disabled value=""><option value="">{t("templateNoThinking")}</option></select>
         ) : located.model ? (
-          <select aria-label={`思考档位 ${index + 1}`} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
-            <option value="">默认</option>
+          <select aria-label={t("templateThinkingN", index + 1)} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
+            <option value="">{t("templateDefaultOption")}</option>
             {candidate.thinkingOptionId && !thinkingKnown ? <option value={candidate.thinkingOptionId}>{candidate.thinkingOptionId}</option> : null}
             {thinkingOptions.map((option) => <option key={option.id} value={option.id}>{option.label || option.id}</option>)}
           </select>
         ) : (
-          <input aria-label={`思考档位 ${index + 1}`} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)} />
+          <input aria-label={t("templateThinkingN", index + 1)} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)} />
         )}
       </Field>
       <div className="candidate-ops">
         {count > 1 ? (
-          <button type="button" className="reorder-handle" tabIndex={-1} aria-label={`拖拽调整模型 ${index + 1} 的顺序`} onPointerDown={onDragStart}>
+          <button type="button" className="reorder-handle" tabIndex={-1} aria-label={t("templateDragModel", index + 1)} onPointerDown={onDragStart}>
             <GripVertical aria-hidden="true" size={16} />
           </button>
         ) : null}
-        <Button type="button" size="sm" variant="ghost" aria-label="上移模型" disabled={index === 0} onClick={() => onMove(-1)}>↑</Button>
-        <Button type="button" size="sm" variant="ghost" aria-label="下移模型" disabled={index + 1 >= count} onClick={() => onMove(1)}>↓</Button>
-        <Button type="button" size="sm" variant="ghost" aria-label="删除模型" onClick={onDelete}>×</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={t("templateMoveModelUp")} disabled={index === 0} onClick={() => onMove(-1)}>↑</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={t("templateMoveModelDown")} disabled={index + 1 >= count} onClick={() => onMove(1)}>↓</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label={t("templateDeleteModel")} onClick={onDelete}>×</Button>
       </div>
-      {mismatches.length ? <p className="template-import-candidate note" role="status">当前宿主机目录未找到：{mismatches.join("、")}。请核对或替换。</p> : null}
+      {mismatches.length ? <p className="template-import-candidate note" role="status">{t("templateCatalogMissing", mismatches.join(language === "en" ? ", " : "、"))}</p> : null}
     </div>
   );
 }
 
-function catalogMismatches(catalog: Catalog | null, candidate: CandidateDraft): string[] {
+function catalogMismatches(catalog: Catalog | null, candidate: CandidateDraft, language: Language): string[] {
   if (!catalog || !candidate.provider) return [];
   const { model, provider } = locateModel(catalog, candidate.provider);
   const issues: string[] = [];
-  if (!model) issues.push(`模型 ${candidate.provider}`);
-  if (candidate.modeId && !provider?.modes.some((mode) => mode.id === candidate.modeId)) issues.push(`模式 ${candidate.modeId}`);
-  if (candidate.thinkingOptionId && !model?.thinkingOptions?.some((option) => option.id === candidate.thinkingOptionId)) issues.push(`思考档位 ${candidate.thinkingOptionId}`);
+  if (!model) issues.push(translate(language, "templateMismatchModel", candidate.provider));
+  if (candidate.modeId && !provider?.modes.some((mode) => mode.id === candidate.modeId)) issues.push(translate(language, "templateMismatchMode", candidate.modeId));
+  if (candidate.thinkingOptionId && !model?.thinkingOptions?.some((option) => option.id === candidate.thinkingOptionId)) issues.push(translate(language, "templateMismatchThinking", candidate.thinkingOptionId));
   return issues;
 }
 
@@ -1126,7 +1120,8 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
 
 type LocalTimeIssue = "templateInvalidLocalTime" | "templateLocalTimeGap" | "templateLocalTimeOverlap";
 
-function DelayFields({ stage, onChange, policyLanguage }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void; policyLanguage: Language }) {
+function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: (patch: Partial<StageDraft>) => void }) {
+  const language = useLanguage(), t = useTranslator();
   const [localHint, setLocalHint] = useState<LocalTimeIssue | null>(null);
   const [offsetChoices, setOffsetChoices] = useState<Array<{ offset: string; iso: string }>>([]);
   function clearLocal() {
@@ -1135,28 +1130,28 @@ function DelayFields({ stage, onChange, policyLanguage }: { stage: StageDraft; o
   }
   return (
     <fieldset className="stage-box">
-      <legend>等待方式</legend>
-      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "relative"} onChange={() => { clearLocal(); onChange({ delayMode: "relative" }); }} /> 相对延时</label>
+      <legend>{t("templateDelayLegend")}</legend>
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "relative"} onChange={() => { clearLocal(); onChange({ delayMode: "relative" }); }} /> {t("templateDelayRelative")}</label>
       {stage.delayMode === "relative" ? (
         <div className="split">
-          <Field label="数值" required><input type="number" min={1} value={stage.delayAmount} onChange={(event) => onChange({ delayAmount: event.target.value })} /></Field>
-          <Field label="单位" required>
+          <Field label={t("templateDelayAmount")} required><input type="number" min={1} value={stage.delayAmount} onChange={(event) => onChange({ delayAmount: event.target.value })} /></Field>
+          <Field label={t("templateTimeoutUnit")} required>
             <select value={stage.delayUnit} onChange={(event) => onChange({ delayUnit: event.target.value as StageDraft["delayUnit"] })}>
-              <option value="seconds">秒</option>
-              <option value="minutes">分钟</option>
-              <option value="hours">小时</option>
-              <option value="days">天</option>
+              <option value="seconds">{t("templateTimeoutSeconds")}</option>
+              <option value="minutes">{t("templateTimeoutMinutes")}</option>
+              <option value="hours">{t("templateTimeoutHours")}</option>
+              <option value="days">{t("templateTimeoutDays")}</option>
             </select>
           </Field>
         </div>
       ) : null}
-      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "absolute"} onChange={() => { clearLocal(); onChange({ delayMode: "absolute" }); }} /> 绝对时间点</label>
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "absolute"} onChange={() => { clearLocal(); onChange({ delayMode: "absolute" }); }} /> {t("templateDelayAbsolute")}</label>
       {stage.delayMode === "absolute" ? (
         <>
-          <Field label="等待至的 ISO 时间" required>
+          <Field label={t("templateWaitUntilIso")} required>
             <input value={stage.waitUntil} onChange={(event) => { clearLocal(); onChange({ waitUntil: event.target.value, waitUntilEdited: true }); }} placeholder="2026-12-01T09:00:45.123+08:00" />
           </Field>
-          <Field label={translate(policyLanguage, "templateFillIsoFromLocal")}>
+          <Field label={t("templateFillIsoFromLocal")}>
             <input type="datetime-local" step={1} onChange={(event) => {
               const parsed = localDateTimeToIso(event.target.value);
               if (!parsed.ok) {
@@ -1169,8 +1164,8 @@ function DelayFields({ stage, onChange, policyLanguage }: { stage: StageDraft; o
               setLocalHint(null);
             }} />
           </Field>
-          {localHint ? <p lang={policyLanguage} className={offsetChoices.length ? "note" : "note bad"}>
-            {translate(policyLanguage, localHint)} <TemplateDocsLink language={policyLanguage} section="delay" />
+          {localHint ? <p className={offsetChoices.length ? "note" : "note bad"}>
+            {t(localHint)} <TemplateDocsLink language={language} section="delay" />
           </p> : null}
           {offsetChoices.length > 0 ? (
             <div className="detail-actions">
@@ -1185,11 +1180,11 @@ function DelayFields({ stage, onChange, policyLanguage }: { stage: StageDraft; o
           ) : null}
         </>
       ) : null}
-      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "daily"} onChange={() => { clearLocal(); onChange({ delayMode: "daily" }); }} /> 每日固定时刻</label>
+      <label className="tiny"><input type="radio" name={`delay-${stage.key}`} checked={stage.delayMode === "daily"} onChange={() => { clearLocal(); onChange({ delayMode: "daily" }); }} /> {t("templateDelayDaily")}</label>
       {stage.delayMode === "daily" ? (
         <div className="split">
-          <Field label="时刻" required><input type="time" value={stage.waitUntilTime} onChange={(event) => onChange({ waitUntilTime: event.target.value })} /></Field>
-          <Field label="时区" required><input value={stage.waitTimezone} onChange={(event) => onChange({ waitTimezone: event.target.value })} /></Field>
+          <Field label={t("templateDelayTime")} required><input type="time" value={stage.waitUntilTime} onChange={(event) => onChange({ waitUntilTime: event.target.value })} /></Field>
+          <Field label={t("templateDelayTimezone")} required><input value={stage.waitTimezone} onChange={(event) => onChange({ waitTimezone: event.target.value })} /></Field>
         </div>
       ) : null}
     </fieldset>
@@ -1373,10 +1368,14 @@ function serialize(editor: EditorState, connectionIds: readonly string[], stages
   };
 }
 
-function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null, policyLanguage: Language) {
+function fillMessage(key: MessageKey, ...values: Array<string | number | DisplayText>): LocalizedText { const at = (language: Language) => translate(language, key, ...values.map((value) => typeof value === "object" ? display(value, language) : value)); return { "zh-CN": at("zh-CN"), en: at("en") }; }
+function isDraftIssue(err: unknown): err is Error & { text: DisplayText } { return err instanceof Error && "text" in err; }
+function draftIssue(key: MessageKey): never { const text = message(key); throw Object.assign(new Error(text["zh-CN"]), { text }); }
+
+function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null) {
   const name = stage.name.trim();
-  if (!name || name.length > 80) throw new Error("阶段名称须为 1 到 80 个字符。");
-  if (stage.promptTemplate.trim().length > 20000) throw new Error("阶段说明不能超过 20000 个字符。");
+  if (!name || name.length > 80) draftIssue("templateStageNameLength");
+  if (stage.promptTemplate.trim().length > 20000) draftIssue("templateStagePromptLength");
   const targetIndex = stages.findIndex((item) => item.key === stage.defaultRejectKey);
   const base = {
     position,
@@ -1397,24 +1396,24 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
       const civilDate = new Date(`${text.slice(0, 10)}T00:00:00Z`);
       if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(text)
         || Number.isNaN(Date.parse(text)) || Number.isNaN(civilDate.getTime()) || !civilDate.toISOString().startsWith(text.slice(0, 10))) {
-        throw new Error("请填写等待至的 ISO 时间");
+        draftIssue("templateWaitUntilRequired");
       }
       return { ...base, waitUntil: text };
     }
     if (stage.delayMode === "daily") {
-      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(stage.waitUntilTime)) throw new Error("每日时刻必须是 HH:mm。");
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(stage.waitUntilTime)) draftIssue("templateDailyTimeFormat");
       const waitTimezone = stage.waitTimezone.trim() || "Asia/Shanghai";
       try {
         new Intl.DateTimeFormat(undefined, { timeZone: waitTimezone });
       } catch {
-        throw new Error("请填写有效的时区。");
+        draftIssue("templateTimezoneInvalid");
       }
       return { ...base, waitUntilTime: stage.waitUntilTime, waitTimezone };
     }
     const amount = Number(stage.delayAmount);
-    if (!Number.isInteger(amount) || amount < 1) throw new Error("相对延时必须是正整数。");
+    if (!Number.isInteger(amount) || amount < 1) draftIssue("templateDelayPositive");
     const factor = stage.delayUnit === "days" ? 86400 : stage.delayUnit === "hours" ? 3600 : stage.delayUnit === "minutes" ? 60 : 1;
-    if (amount * factor > 365 * 86400) throw new Error("相对延时不能超过 365 天。");
+    if (amount * factor > 365 * 86400) draftIssue("templateDelayMax");
     return { ...base, delaySeconds: amount * factor };
   }
   if (stage.kind === "human_only") return base;
@@ -1423,19 +1422,19 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     modeId: item.modeId.trim() || null,
     thinkingOptionId: item.thinkingOptionId.trim() || null,
   }));
-  if (candidates.length > 16) throw new Error("最多可填写 16 个候选模型。");
-  if (stage.cwd.trim().length > 2000) throw new Error("自定义目录路径不能超过 2000 个字符。");
+  if (candidates.length > 16) draftIssue("templateCandidateLimit");
+  if (stage.cwd.trim().length > 2000) draftIssue("templateDirectoryLength");
   const seen = new Set<string>();
   for (const item of candidates) {
     const slash = item.provider.indexOf("/");
     if (!item.provider.split("/", 1)[0]?.trim() || slash < 0 || !item.provider.slice(slash + 1).trim() || item.provider.length > 200) {
-      throw new Error("候选模型须使用 provider/model 格式且不能超过 200 个字符。");
+      draftIssue("templateCandidateFormat");
     }
     if ((item.modeId?.length ?? 0) > 2000 || (item.thinkingOptionId?.length ?? 0) > 2000) {
-      throw new Error("候选模型的模式和思考档位不能超过 2000 个字符。");
+      draftIssue("templateCandidateOptionLength");
     }
     const key = JSON.stringify(item);
-    if (seen.has(key)) throw new Error("候选模型不能重复。");
+    if (seen.has(key)) draftIssue("templateCandidateDuplicate");
     seen.add(key);
   }
   let timeoutSeconds: number | null = null;
@@ -1444,7 +1443,7 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     const factor = stage.timeoutUnit === "days" ? 86400 : stage.timeoutUnit === "hours" ? 3600 : stage.timeoutUnit === "minutes" ? 60 : 1;
     const seconds = amount * factor;
     if (!Number.isFinite(amount) || !isStageTimeoutSeconds(seconds)) {
-      throw new Error(translate(policyLanguage, "templateTimeoutRange"));
+      draftIssue("templateTimeoutRange");
     }
     timeoutSeconds = seconds;
   }
@@ -1452,12 +1451,12 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
   let maxConcurrency: number | null = null;
   if (rawLimit) {
     const amount = Number(rawLimit);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 100) throw new Error(translate(policyLanguage, "stageConcurrencyInvalid"));
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100) draftIssue("stageConcurrencyInvalid");
     maxConcurrency = amount;
   }
   const concurrencyKey = stage.concurrencyKey.trim();
   if (concurrencyKey && concurrencyKeyError(concurrencyKey)) {
-    throw new Error(translate(policyLanguage, "stageConcurrencyKeyInvalid"));
+    draftIssue("stageConcurrencyKeyInvalid");
   }
   return {
     ...base,

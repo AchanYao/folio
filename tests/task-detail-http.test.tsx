@@ -1150,7 +1150,7 @@ it.each([
   expect(window.location.pathname).toBe("/tasks");
 
   for (const [label, pathname, heading] of [
-    [labels[0], "/templates", "流程模板"],
+    [labels[0], "/templates", language === "en" ? "Workflow templates" : "流程模板"],
     [labels[1], "/events", language === "en" ? "External events" : "外部事件"],
     [labels[2], "/schedules", language === "en" ? "Schedules" : "定时任务"],
     [labels[3], "/model-switch", switchHeading],
@@ -1221,8 +1221,8 @@ it("keeps shared form tooltips in Chinese inside the out-of-scope management bod
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());
   await chooseLanguage("en", topbar());
   await click(() => document.querySelector(".manage-links button[aria-label='Workflow templates']"));
-  await click(() => button("新建模板"));
-  expect(document.querySelector(".content .req")?.getAttribute("title")).toBe("必填");
+  await click(() => button("New template"));
+  expect(document.querySelector(".content .req")?.getAttribute("title")).toBe("Required");
   expect(document.querySelector("#reuse-stage-agent-label")?.textContent).toBe("Prefer reusing the stage Agent");
   expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
 });

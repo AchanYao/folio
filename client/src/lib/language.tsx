@@ -19,7 +19,6 @@ function initialLanguage(): Language {
 }
 
 const LanguageContext = createContext<{ language: Language; choose: (language: Language) => void } | null>(null);
-const ManagementLanguageContext = createContext<Language | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState(initialLanguage);
@@ -38,16 +37,6 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
 
 export function useLanguage() {
   return useContext(LanguageContext)?.language ?? "zh-CN";
-}
-
-export function ChineseManagementBody({ children }: { children: ReactNode }) {
-  return <LanguageContext.Provider value={null}>
-    <ManagementLanguageContext.Provider value="zh-CN"><div lang="zh-CN">{children}</div></ManagementLanguageContext.Provider>
-  </LanguageContext.Provider>;
-}
-
-export function useManagementLanguage() {
-  return useContext(ManagementLanguageContext);
 }
 
 export type Translator = (key: MessageKey, ...values: unknown[]) => string;

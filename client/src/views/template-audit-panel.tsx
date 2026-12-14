@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { explainError } from "@/lib/labels";
-import { translate, type Language } from "@/lib/messages";
+import { errorText } from "@/lib/labels";
+import { display, translate, type DisplayText, type Language } from "@/lib/messages";
 
 type AuditRow = {
   id: string;
@@ -16,27 +16,27 @@ type AuditRow = {
 export function TemplateAuditPanel({ templateId, language }: { templateId: string; language: Language }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<AuditRow[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<DisplayText | null>(null);
   useEffect(() => {
     setOpen(false);
     setRows(null);
-    setError("");
+    setError(null);
   }, [templateId]);
   async function toggle() {
     if (open) { setOpen(false); return; }
     setOpen(true);
-    setError("");
+    setError(null);
     try {
       const result = await api.request<{ audits: AuditRow[] }>(`/api/templates/${encodeURIComponent(templateId)}/audits`);
       setRows(result.audits);
     } catch (issue) {
-      setError(explainError(issue));
+      setError(errorText(issue));
     }
   }
   return <section>
     <Button type="button" size="sm" variant="outline" onClick={() => void toggle()}>{translate(language, "templateAuditHeading")}</Button>
     {open ? <div className="stack">
-      {error ? <p className="note bad" role="alert">{error}</p> : null}
+      {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {rows == null && !error ? <p className="tiny">{translate(language, "templateAuditLoading")}</p> : null}
       {rows?.length === 0 ? <p className="tiny">{translate(language, "templateAuditEmpty")}</p> : null}
       {rows?.map((row) => <details key={row.id}>

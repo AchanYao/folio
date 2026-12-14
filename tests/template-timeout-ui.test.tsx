@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import type { ConnectionDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";
 
 let view: Root | null = null;
@@ -11,6 +12,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
 });
 
 const connection: ConnectionDto = {
@@ -67,8 +69,9 @@ async function renderWith(templates: WorkflowTemplateDto[]) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   view = createRoot(host);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
   await act(async () => {
-    view?.render(createElement(Templates, { connections: [connection], policyLanguage: "en" }));
+    view?.render(createElement(LanguageProvider, null, createElement(Templates, { connections: [connection] })));
   });
   return { host, calls };
 }
@@ -108,13 +111,13 @@ function setValue(found: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElem
 
 it("configures an agent-only timeout with a convenient unit and reminder mode", async () => {
   const { host, calls } = await renderWith([]);
-  await until(() => button(host, "新建模板"));
-  await act(async () => button(host, "新建模板").click());
-  await act(async () => setValue(document.querySelector<HTMLSelectElement>('select[aria-label="选择宿主机以加载模型列表"]')!, "con_1"));
+  await until(() => button(host, "New template"));
+  await act(async () => button(host, "New template").click());
+  await act(async () => setValue(document.querySelector<HTMLSelectElement>('select[aria-label="Choose a host to load models"]')!, "con_1"));
   await act(async () => {
-    setValue(control(host, "模板名称"), "超时模板");
-    setValue(control(host, "阶段名称"), "开发");
-    setValue(control(host, "模型 1"), "omp/viate/grok-4.7");
+    setValue(control(host, "Template name"), "超时模板");
+    setValue(control(host, "Stage name"), "开发");
+    setValue(control(host, "Model 1"), "omp/viate/grok-4.7");
   });
   await act(async () => setValue(control(host, "Timeout threshold"), "2"));
   await act(async () => {
@@ -125,7 +128,7 @@ it("configures an agent-only timeout with a convenient unit and reminder mode", 
   expect(summary?.textContent).toMatch(/^Advanced settings/u);
   expect(summary?.textContent).toContain("Timeout: 2 hours");
   expect(summary?.textContent).toContain("Browser notification");
-  await act(async () => button(host, "创建模板").click());
+  await act(async () => button(host, "Create template").click());
   await until(() => {
     expect(calls.some((call) => call.method === "POST" && call.path === "/api/templates")).toBe(true);
   });
@@ -136,12 +139,12 @@ it("configures an agent-only timeout with a convenient unit and reminder mode", 
 
 it("round-trips an arbitrary valid server threshold without rounding it", async () => {
   const { host, calls } = await renderWith([template([stage({ timeoutSeconds: 5000, timeoutEscalation: "inbox" })])]);
-  await until(() => button(host, "编辑模板"));
-  await act(async () => button(host, "编辑模板").click());
+  await until(() => button(host, "Edit template"));
+  await act(async () => button(host, "Edit template").click());
   expect(control(host, "Timeout threshold").value).toBe("5000");
   expect(control(host, "Unit").value).toBe("seconds");
   expect(control(host, "Escalation").value).toBe("inbox");
-  await act(async () => button(host, "保存模板").click());
+  await act(async () => button(host, "Save template").click());
   await until(() => {
     expect(calls.some((call) => call.method === "PATCH" && call.path === "/api/templates/tpl_1")).toBe(true);
   });

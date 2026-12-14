@@ -1,6 +1,6 @@
 import type { DispatchState, InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskPriority, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/types";
 import { ApiError } from "@/lib/api";
-import { display, message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
+import { message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 
 const workflow: Record<WorkflowState, MessageKey> = {
   idle: "notStarted",
@@ -58,9 +58,6 @@ export const stageStatusLabel = (status: TaskStageStatus, language: Language) =>
 export const runStatusLabel = (status: StageRunStatus, language: Language) => translate(language, runStatus[status]);
 export const dispatchLabel = (state: DispatchState, language: Language) => translate(language, dispatch[state]);
 
-export const STAGE_KIND_LABEL: Record<StageKind, string> = {
-  agent: stageKindLabel("agent", "zh-CN"), human_only: stageKindLabel("human_only", "zh-CN"), delay: stageKindLabel("delay", "zh-CN"),
-};
 export const PASEO_UNREACHABLE_BANNER = translate("zh-CN", "paseoUnreachableBanner");
 
 export function inboxBadge(item: Pick<InboxItemDto, "reason" | "stageKind">, language: Language = "zh-CN"): string {
@@ -73,11 +70,6 @@ export function linkLabel(relation: LinkRelation, outgoing: boolean, language: L
 
 export function errorText(err: unknown): DisplayText {
   return err instanceof ApiError ? err.displayText : message("actionFailed");
-}
-
-// Management bodies still use Chinese, including errors from shared endpoints.
-export function explainError(err: unknown): string {
-  return display(errorText(err), "zh-CN");
 }
 
 export function formatBytes(size: number): string {

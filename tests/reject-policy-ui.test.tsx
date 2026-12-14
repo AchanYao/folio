@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { api } from "../client/src/lib/api.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
@@ -33,6 +34,7 @@ afterEach(async () => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   while (opened.length) {
     const item = opened.pop();
     if (!item) break;
@@ -42,6 +44,14 @@ afterEach(async () => {
 });
 
 describe("reject policy ui", () => {
+  async function chooseTemplateLanguage(language: "en" | "zh-CN") {
+    const picker = document.querySelector(".language-select") as HTMLSelectElement;
+    await act(async () => {
+      picker.value = language;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
   it("does not offer a switch to disable agent reject on a template", async () => {
     const desk = await boot();
     opened.push(desk);
@@ -61,8 +71,9 @@ describe("reject policy ui", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     view = createRoot(host);
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
     await act(async () => {
-      view?.render(createElement(Templates, { connections: [] }));
+      view?.render(createElement(LanguageProvider, null, createElement(LanguageSelect), createElement(Templates, { connections: [] })));
     });
     await act(async () => {
       button("新建模板").click();
@@ -78,7 +89,7 @@ describe("reject policy ui", () => {
     expect(control("超限引导提示词")).toBeInstanceOf(HTMLTextAreaElement);
     expect(control("超限引导提示词").getAttribute("placeholder")).toBe("留空用内置英文引导");
     expect(document.body.textContent).not.toContain("留空时使用内置");
-    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
+    await chooseTemplateLanguage("en");
     expect(control("Send-back guidance threshold").value).toBe("3");
     expect(control("Send-back guidance").getAttribute("placeholder")).toBe("Blank uses built-in English guidance");
     expect(document.body.textContent).not.toMatch(/optional|Leave blank|One count per task|new Agent stages receive guidance/i);
@@ -102,7 +113,7 @@ describe("reject policy ui", () => {
     expect(document.body.textContent).not.toContain("Hard limit: 42");
     await act(async () => setControl("Send-back guidance threshold", "3"));
     expect(document.body.textContent).not.toContain("integer from 1 to 20");
-    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "zh-CN" })); });
+    await chooseTemplateLanguage("zh-CN");
 
     await act(async () => {
       setControl("阶段类型", "delay");

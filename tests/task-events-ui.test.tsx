@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConnectionDto, InboxItemDto, ProjectDto, TaskStageDto } from "@shared/types";
 import { api } from "../client/src/lib/api.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
@@ -21,6 +22,7 @@ afterEach(async () => {
   view?.unmount();
   view = null;
   document.body.replaceChildren();
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   while (opened.length) {
     const item = opened.pop();
     if (!item) break;
@@ -46,8 +48,9 @@ describe("task event wait interface", () => {
     await act(async () => { setControl("阶段类型", "human_only"); });
     expect(document.body.textContent ?? "").not.toContain("允许阶段 Agent 创建子任务");
 
-    await render(createElement(Templates, { connections: [connection], policyLanguage: "en" }));
-    await act(async () => { button("新建模板").click(); });
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    await render(createElement(LanguageProvider, null, createElement(Templates, { connections: [connection] })));
+    await act(async () => { button("New template").click(); });
     expect(document.body.textContent ?? "").toContain("Allow the stage Agent to create child tasks");
     expect(document.body.textContent ?? "").toContain("Child tasks use this project's concurrency slots");
   });

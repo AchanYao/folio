@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../client/src/lib/api.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
@@ -43,6 +44,14 @@ afterEach(async () => {
 });
 
 describe("template create draft", () => {
+  async function chooseDraftLanguage(language: "en" | "zh-CN") {
+    const picker = document.querySelector(".language-select") as HTMLSelectElement;
+    await act(async () => {
+      picker.value = language;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
   it("discards an unsaved draft without a write and confirms before deleting a saved template", async () => {
     const desk = await boot();
     opened.push(desk);
@@ -160,7 +169,8 @@ describe("template create draft", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     view = createRoot(host);
-    await act(async () => { view?.render(createElement(Templates, { connections: [] })); });
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    await act(async () => { view?.render(createElement(LanguageProvider, null, createElement(LanguageSelect), createElement(Templates, { connections: [] }))); });
     await act(async () => { button("新建模板").click(); });
     const checkbox = (name: string) => {
       const label = [...host.querySelectorAll("label")].find((item) => item.querySelector("span")?.textContent === name);
@@ -205,7 +215,7 @@ describe("template create draft", () => {
     expect(hintText(workspace())).toMatch(/正常完成或直接关闭.*专属 Workspace.*Agent.*终端.*移除受管 worktree.*不重试.*Paseo 恢复/);
     expect(hintText(workspace())).toMatch(/仅正常完成.*末段 Agent.*归档未确认.*跳过/);
     await expectRuleLink(workspace(), "workflow-templates.zh-CN.md", "auto-archive");
-    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "en" })); });
+    await chooseDraftLanguage("en");
     const enAgent = checkbox("Archive Agent after stage delivery");
     const enWorkspace = checkbox("Archive Workspace on completion or closure");
     const enReuse = checkbox("Prefer reusing the stage Agent");
@@ -214,7 +224,7 @@ describe("template create draft", () => {
     await expectRuleLink(enAgent, "workflow-templates.md", "auto-archive");
     await expectRuleLink(enWorkspace, "workflow-templates.md", "auto-archive");
     await expectRuleLink(enReuse, "workflow-templates.md", "reuse-stage-agent");
-    await act(async () => { view?.render(createElement(Templates, { connections: [], policyLanguage: "zh-CN" })); });
+    await chooseDraftLanguage("zh-CN");
     await act(async () => { agent().click(); });
     expect(agent().hasAttribute("aria-describedby")).toBe(false);
     expect(host.textContent).not.toContain("归档本次 Agent");

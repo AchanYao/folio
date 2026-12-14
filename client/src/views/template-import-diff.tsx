@@ -28,10 +28,15 @@ export function TemplateImportDiff({
   localOverridePositions: number[];
 }) {
   const text = (key: typeof STAGE_OP[keyof typeof STAGE_OP]) => translate(language, key);
+  const separator = language === "en" ? ", " : "、";
+  const none = translate(language, "templateImportImpactNone");
+  const projectNames = impacts?.projectDefaults.map((item) => item.name) ?? [];
+  const sourceNames = impacts?.eventSourceDefaults.map((item) => item.name) ?? [];
+  const routes = impacts?.eventSourceRoutingRules.map((item) => translate(language, "templateImportRouteItem", item.name, item.matchedRulesCount)) ?? [];
   return <div className="stack">
     <p className="note">{translate(language, "templateImportPreviewOnly")}</p>
     <p className="tiny">{translate(language, "templateImportKeepCatalog")}</p>
-    {localOverridePositions.length > 0 ? <p className="note">{translate(language, "templateImportLocalOverride")} {localOverridePositions.map((position) => position + 1).join("、")}</p> : null}
+    {localOverridePositions.length > 0 ? <p className="note">{translate(language, "templateImportLocalOverride")} {localOverridePositions.map((position) => position + 1).join(separator)}</p> : null}
     <h3>{translate(language, "migrationPolicyChanges")}</h3>
     {diff.policy.length === 0 ? <p className="tiny">{translate(language, "migrationNoChanges")}</p> : <ul className="plain-list">
       {diff.policy.map((change) => <li key={change.field}><strong>{change.field}</strong> {shown(change.before)} → {shown(change.after)}</li>)}
@@ -43,12 +48,12 @@ export function TemplateImportDiff({
         {"highlights" in change && change.highlights.length > 0 ? <span className="tiny"> {change.highlights.join(" · ")}</span> : null}
       </li>)}
     </ul>}
-    <h3>受影响范围</h3>
+    <h3>{translate(language, "templateImportImpactHeading")}</h3>
     <ul className="plain-list">
-      <li>项目默认模板 {impacts?.projectDefaults.map((item) => item.name).join("、") || "无"}</li>
-      <li>事件源默认模板 {impacts?.eventSourceDefaults.map((item) => item.name).join("、") || "无"}</li>
-      <li>事件源路由 {impacts?.eventSourceRoutingRules.map((item) => `${item.name}（${item.matchedRulesCount}）`).join("、") || "无"}</li>
-      <li>未绑定在途任务 {impacts?.unboundPreferenceTaskCount ?? 0}，已绑定在途任务 {impacts?.boundTaskCount ?? 0}</li>
+      <li>{translate(language, "templateImportImpactProjects", projectNames.length === 0 ? none : projectNames.join(separator))}</li>
+      <li>{translate(language, "templateImportImpactSources", sourceNames.length === 0 ? none : sourceNames.join(separator))}</li>
+      <li>{translate(language, "templateImportImpactRoutes", routes.length === 0 ? none : routes.join(separator))}</li>
+      <li>{translate(language, "templateImportImpactTasks", impacts?.unboundPreferenceTaskCount ?? 0, impacts?.boundTaskCount ?? 0)}</li>
     </ul>
   </div>;
 }

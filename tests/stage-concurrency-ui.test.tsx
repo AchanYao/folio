@@ -104,7 +104,7 @@ it("saves a stage limit and shared key from the template editor", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   view = createRoot(host);
-  await act(async () => { view?.render(createElement(Templates, { connections: [connection], policyLanguage: "zh-CN" })); });
+  await act(async () => { view?.render(createElement(Templates, { connections: [connection] })); });
   const button = (label: string) => [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === label) as HTMLButtonElement;
   await act(async () => button("新建模板").click());
   const field = (label: string) => {

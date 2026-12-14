@@ -4,8 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowPatchSummary, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
 import { ApiError, api } from "../client/src/lib/api.js";
-import { ChineseManagementBody, LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect, useLanguage } from "../client/src/lib/language.js";
-import type { Language } from "../client/src/lib/messages.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
@@ -175,12 +174,12 @@ describe("template save migration prompt", () => {
       return {};
     });
     await render(mount(), createElement(LanguageProvider, null, createElement(TemplateShell)));
-    await until(() => expect(maybeButton("编辑模板")).toBeTruthy());
-    await click("编辑模板");
-    await click("保存模板");
+    await until(() => expect(maybeButton("Edit template")).toBeTruthy());
+    await click("Edit template");
+    await click("Save template");
     await until(() => expect(dialog()?.textContent).toContain("Template saved"));
     expect(dialog()?.getAttribute("lang")).toBe("en");
-    expect(document.querySelector("h2")?.textContent).toBe("流程模板");
+    expect(document.querySelector("h2")?.textContent).toBe("Workflow templates");
     expect(dialog()?.textContent).toContain("Cannot migrate now");
     expect(dialog()?.textContent).toContain("A stage run is still open");
     expect(dialog()?.textContent).toContain("Already current: 0 tasks");
@@ -238,14 +237,14 @@ describe("template save migration prompt", () => {
       return {};
     });
     await render(mount(), createElement(LanguageProvider, null, createElement(TemplateShell)));
-    await until(() => expect(maybeButton("编辑模板")).toBeTruthy());
-    await click("编辑模板");
-    await click("保存模板");
+    await until(() => expect(maybeButton("Edit template")).toBeTruthy());
+    await click("Edit template");
+    await click("Save template");
     await until(() => expect(maybeButton("Migrate 2 tasks")).toBeTruthy());
     await click("Migrate 2 tasks");
     await until(() => expect(dialog()?.textContent).toContain("Workflow template not found."));
     expect(dialog()?.textContent).not.toContain("流程模板不存在。");
-    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("流程模板");
+    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("Workflow templates");
     const picker = document.querySelector(".language-select") as HTMLSelectElement;
     await act(async () => {
       picker.value = "zh-CN";
@@ -375,10 +374,9 @@ function setControl(label: string, value: string) {
 }
 
 function TemplateShell() {
-  const language: Language = useLanguage();
   return <>
     <LanguageSelect />
-    <ChineseManagementBody><Templates policyLanguage={language} connections={[]} /></ChineseManagementBody>
+    <Templates connections={[]} />
   </>;
 }
 

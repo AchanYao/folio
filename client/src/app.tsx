@@ -10,7 +10,7 @@ import { CreateDialog } from "@/features/create/create-dialog";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
 import { message } from "@/lib/messages";
-import { ChineseManagementBody, LanguageProvider, useLanguage, useTranslator } from "@/lib/language";
+import { LanguageProvider, useTranslator } from "@/lib/language";
 import { isSharePath, type View } from "@/lib/page-route";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
@@ -42,7 +42,6 @@ function AppRoot() {
 }
 
 function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: DeskSession) {
-  const language = useLanguage();
   const t = useTranslator();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -259,12 +258,11 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       ) : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
-      {view === "templates" ? <ChineseManagementBody>
-        <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
+      {view === "templates" ? <Templates connections={connections} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
           setRevision((value) => value + 1);
         }} />
-      </ChineseManagementBody> : null}
+      : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "settings" ? <Settings humanName={humanName} projects={projects} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} /> : null}

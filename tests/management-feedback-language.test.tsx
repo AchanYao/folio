@@ -3,7 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { Feedback } from "../client/src/components/ui/feedback.js";
-import { ChineseManagementBody, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Events } from "../client/src/views/events.js";
 import { Schedules } from "../client/src/views/schedules.js";
 import { Templates } from "../client/src/views/templates.js";
@@ -18,12 +18,10 @@ async function mount(view: ReactNode, respond: (url: string, method: string) => 
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => root!.render(
-    <LanguageProvider><LanguageSelect />{chineseBody ? <ChineseManagementBody>{view}</ChineseManagementBody> : view}<Feedback /></LanguageProvider>,
+    <LanguageProvider><LanguageSelect />{view}<Feedback /></LanguageProvider>,
   ));
   return host;
 }
-
-let chineseBody = true;
 
 async function click(container: ParentNode, label: string) {
   const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
@@ -68,12 +66,11 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
-  chineseBody = true;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-it("keeps template body Chinese and translates every template toast in place", async () => {
+it("translates the template page, delete dialog, and toasts in place", async () => {
   const template = { id: "tpl_fixture", name: "模板原文", description: "", stages: [], maxRejects: 3, rejectLimitPrompt: "" };
   let templates: typeof template[] = [];
   vi.stubGlobal("confirm", () => true);
@@ -87,9 +84,10 @@ it("keeps template body Chinese and translates every template toast in place", a
     if (method === "POST" || method === "PATCH") { templates = [template]; return { template }; }
     throw new Error(`Unexpected ${method} ${url}`);
   });
-  await click(host, "一键生成标准研发 5 阶段");
+  expect(host.querySelector("h2")?.textContent).toBe("Workflow templates");
+  await click(host, "Generate the standard 5-stage workflow");
   await assertToast(host, "Standard development template is ready", "标准研发模板已就绪");
-  await click(host, "新建模板");
+  await click(host, "New template");
   await act(async () => {
     const [name, stageName] = Array.from(host.querySelectorAll<HTMLInputElement>("form input[required]"));
     for (const [input, text] of [[name!, "模板原文"], [stageName!, "人工复核"]] as const) {
@@ -102,20 +100,35 @@ it("keeps template body Chinese and translates every template toast in place", a
   });
   await submit(host);
   await assertToast(host, "Template created", "模板已创建");
-  await click(host, "编辑模板");
+  await click(host, "Edit template");
   await submit(host);
   await assertToast(host, "Template saved", "模板已保存");
-  await click(host, "编辑模板");
-  await click(host, "删除模板");
-  const confirm = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === "确认删除");
-  expect(confirm, "确认删除").toBeDefined();
+  await click(host, "Edit template");
+  await click(host, "Delete template");
+  const dialog = englishPortal(host, "Delete template");
+  expect(dialog.textContent).toContain("This deletes template “模板原文”");
+  expect(dialog.textContent).toContain("No project, event source, or task references this template.");
+  const picker = host.querySelector(".language-select") as HTMLSelectElement;
+  await act(async () => {
+    picker.value = "zh-CN";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(dialog.querySelector(".dialog-title")?.textContent).toBe("删除模板");
+  expect(dialog.textContent).toContain("将删除模板「模板原文」");
+  expect(host.querySelector("h2")?.textContent).toBe("流程模板");
+  await act(async () => {
+    picker.value = "en";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(dialog.querySelector(".dialog-title")?.textContent).toBe("Delete template");
+  const confirm = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === "Confirm deletion");
+  expect(confirm, "Confirm deletion").toBeDefined();
   await act(async () => confirm!.click());
   await assertToast(host, "Template deleted", "模板已删除");
-  expect(host.querySelector("h2")?.textContent).toBe("流程模板");
+  expect(host.querySelector("h2")?.textContent).toBe("Workflow templates");
 });
 
 it("localizes event toasts, preserves the result, and annotates the secret portal", async () => {
-  chineseBody = false;
   const source: EventSourceDto = {
     id: "src_fixture", name: "事件原文", sourceType: "generic", enabled: true, hasWebhookSecret: true,
     defaultProjectId: null, defaultTemplateId: null, autoStart: false, routingRules: [], createdAt: "", updatedAt: "",
@@ -166,7 +179,6 @@ it("localizes event toasts, preserves the result, and annotates the secret porta
 });
 
 it("localizes schedule toasts and annotates the editor and confirmation portals", async () => {
-  chineseBody = false;
   const connection = { id: "host", name: "宿主机原文", connection: "connected", freshness: "live" } as ConnectionDto;
   const schedule: ScheduleDetailDto = {
     id: "schedule", connectionId: connection.id, connectionName: connection.name, name: "定时原文", prompt: "原文",
