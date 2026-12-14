@@ -1,0 +1,37 @@
+import type Database from "better-sqlite3";
+import { applyBaseSchema } from "./001-base-schema.js";
+import { ensureConnectionColumns, ensureWorkflowColumns } from "./002-connection-and-workflow-columns.js";
+import {
+  archiveOpenBlockers,
+  backfillLegacyModelCandidates,
+  dropAllowAgentRejectColumn,
+  ensureCommentAndTaskStatusMigrations,
+  migrateClientTokens,
+  migrateRejectBudget,
+  migrateSchedulingPolicy,
+} from "./003-comments-tasks-and-legacy-migrations.js";
+import {
+  convergeOpenStageRuns,
+  ensurePostRebuildStageRunIndexes,
+  rebuildLegacyStageChecks,
+} from "./004-post-tx-stage-rebuild-and-converge.js";
+
+export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
+  const apply = db.transaction(() => {
+    applyBaseSchema(db);
+    ensureConnectionColumns(db);
+    ensureWorkflowColumns(db);
+    ensureCommentAndTaskStatusMigrations(db);
+    migrateClientTokens(db);
+    backfillLegacyModelCandidates(db);
+    archiveOpenBlockers(db);
+    dropAllowAgentRejectColumn(db);
+    migrateRejectBudget(db);
+    migrateSchedulingPolicy(db, options.schedulingSettingKey);
+  });
+  apply();
+  // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.
+  rebuildLegacyStageChecks(db);
+  ensurePostRebuildStageRunIndexes(db);
+  convergeOpenStageRuns(db);
+}

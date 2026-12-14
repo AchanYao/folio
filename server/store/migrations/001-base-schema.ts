@@ -1,0 +1,489 @@
+import type Database from "better-sqlite3";
+import * as vocab from "@shared/vocab.js";
+import { sqlInList } from "./helpers.js";
+
+export const CLIENT_TOKEN_COLUMNS = `
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_prefix TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'admin',
+  can_approve_human_stages INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+`;
+
+export const STAGE_COLUMNS = {
+  workflow_stages: `
+        id TEXT PRIMARY KEY,
+        template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
+        prompt_template TEXT NOT NULL DEFAULT '',
+        connection_id TEXT,
+        cwd TEXT,
+        provider TEXT,
+        mode_id TEXT,
+        thinking_option_id TEXT,
+        model_candidates_json TEXT NOT NULL DEFAULT '[]',
+        isolate_workspace INTEGER NOT NULL DEFAULT 0,
+        delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
+        wait_until TEXT,
+        wait_until_time TEXT,
+        wait_timezone TEXT,
+        auto_advance INTEGER NOT NULL DEFAULT 1,
+        default_reject_position INTEGER,
+        allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
+        allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+       allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
+        max_concurrency INTEGER,
+        concurrency_key TEXT,
+        archived_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`,
+  task_stages: `
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        source_stage_id TEXT,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
+        prompt_template TEXT NOT NULL DEFAULT '',
+        connection_id TEXT,
+        cwd TEXT,
+        provider TEXT,
+        mode_id TEXT,
+        thinking_option_id TEXT,
+        model_candidates_json TEXT NOT NULL DEFAULT '[]',
+        isolate_workspace INTEGER NOT NULL DEFAULT 0,
+        delay_seconds INTEGER,
+        timeout_seconds INTEGER,
+        timeout_escalation TEXT,
+        wait_until TEXT,
+        wait_until_time TEXT,
+        wait_timezone TEXT,
+        auto_advance INTEGER NOT NULL DEFAULT 1,
+        default_reject_position INTEGER,
+        allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
+        allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
+        allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+        allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
+        max_concurrency INTEGER,
+        concurrency_key TEXT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (${sqlInList(vocab.TASK_STAGE_STATUSES)})),
+        archived_at TEXT,
+        carried_workspace_run_id TEXT,
+        previous_agent_stage_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL`,
+  stage_runs: `
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT NOT NULL REFERENCES task_stages(id) ON DELETE CASCADE,
+        attempt INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.STAGE_KINDS)})),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.STAGE_RUN_STATUSES)})),
+        connection_id TEXT,
+        paseo_agent_id TEXT,
+        paseo_agent_title TEXT,
+        paseo_workspace_id TEXT,
+        paseo_endpoint_generation INTEGER,
+        workspace_created_by_folio INTEGER NOT NULL DEFAULT 0,
+        workspace_creation_nonce TEXT,
+        workspace_creation_cwd TEXT,
+        provider TEXT,
+        candidate_index INTEGER NOT NULL DEFAULT 0,
+        fallback_history_json TEXT NOT NULL DEFAULT '[]',
+        spawn_nonce TEXT,
+        unreconciled_nonce TEXT,
+        create_retry_count INTEGER NOT NULL DEFAULT 0,
+        pending_switch_json TEXT,
+        rejection_json TEXT,
+        handoff_json TEXT,
+        reuse_dispatch_json TEXT,
+        pending_stage_prompt TEXT,
+        reuse_baseline_json TEXT,
+        agent_token_id TEXT,
+        usage_json TEXT,
+        timeout_escalated_at TEXT,
+        timeout_snoozed_until TEXT,
+        timeout_escalation_count INTEGER NOT NULL DEFAULT 0,
+        cwd TEXT,
+        wake_at TEXT,
+        delivery_summary TEXT,
+        delivered_by TEXT,
+        last_message TEXT,
+        error TEXT,
+        paseo_session_failure TEXT,
+        paseo_runtime_collected INTEGER NOT NULL DEFAULT 0,
+        workspace_restore_suggested INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        updated_at TEXT NOT NULL,
+        auto_reject_parked INTEGER NOT NULL DEFAULT 0,
+        external_session INTEGER NOT NULL DEFAULT 0`,
+} as const;
+
+export const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", string[]> = {
+  workflow_stages: ["CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position)"],
+  task_stages: ["CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position)"],
+  stage_runs: [
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)",
+  ],
+};
+
+export function applyBaseSchema(db: Database.Database): void {
+  db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        default_template_id TEXT,
+        default_connection_id TEXT,
+        default_cwd TEXT NOT NULL DEFAULT '',
+        max_concurrency INTEGER NOT NULL DEFAULT 0,
+        worktree_base TEXT,
+        worktree_enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'none',
+        owner_type TEXT NOT NULL,
+        owner_name TEXT NOT NULL,
+        owner_agent_key TEXT,
+        reviewer_name TEXT NOT NULL,
+        next_action TEXT NOT NULL DEFAULT '',
+        acceptance_criteria TEXT NOT NULL DEFAULT '',
+        acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0,
+        template_id TEXT,
+        archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0,
+        archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0,
+        reuse_stage_agent INTEGER NOT NULL DEFAULT 0,
+        current_stage_id TEXT,
+        workflow_state TEXT NOT NULL DEFAULT 'idle',
+        completed_at TEXT,
+        closed_at TEXT,
+        closed_by TEXT,
+        close_reason TEXT,
+        pending_stage_rejection_json TEXT,
+        max_rejects INTEGER NOT NULL DEFAULT 3,
+        reject_limit_prompt TEXT NOT NULL DEFAULT '',
+        external_ref TEXT,
+        external_url TEXT NOT NULL DEFAULT '',
+        external_source_id TEXT,
+        worktree_enabled INTEGER,
+        worktree_base TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        href TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS activity (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        actor_type TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_task ON activity(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidences (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        task_stage_id TEXT,
+        stage_run_id TEXT,
+        kind TEXT NOT NULL CHECK(kind IN (${sqlInList(vocab.EVIDENCE_KINDS)})),
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.EVIDENCE_STATUSES)})),
+        payload_json TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.ACTOR_TYPES)})),
+        actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_evidences_task ON task_evidences(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_evidence_criteria_links (
+        evidence_id TEXT NOT NULL REFERENCES task_evidences(id) ON DELETE CASCADE,
+        ref_position INTEGER NOT NULL,
+        item_key TEXT,
+        PRIMARY KEY(evidence_id, ref_position)
+      );
+      CREATE TABLE IF NOT EXISTS task_acceptance_checks (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        item_key TEXT NOT NULL,
+        checked_by TEXT NOT NULL,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY(task_id, item_key)
+      );
+      CREATE TABLE IF NOT EXISTS connections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        transport TEXT NOT NULL DEFAULT 'direct',
+        relay_security TEXT,
+        watch_enabled INTEGER NOT NULL DEFAULT 0,
+        inject_folio_mcp INTEGER NOT NULL DEFAULT 1,
+        server_id TEXT,
+        endpoint_generation INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_observations (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        PRIMARY KEY (connection_id, agent_id)
+      );
+      -- Last redacted model list. providers_json/fetched_at stay null until a fetch succeeds.
+      -- issued_seq orders overlapping fetches; source_seq is the success currently stored.
+      -- Projects and workspaces are not stored. Endpoint changes delete the row.
+      CREATE TABLE IF NOT EXISTS connection_model_catalogs (
+        connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+        endpoint_generation INTEGER NOT NULL,
+        providers_json TEXT,
+        fetched_at TEXT,
+        source_seq INTEGER NOT NULL DEFAULT 0,
+        issued_seq INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS agent_tokens (${CLIENT_TOKEN_COLUMNS});
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        csrf TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS associations (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        agent_title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(task_id, connection_id, agent_id)
+      );
+      CREATE TABLE IF NOT EXISTS dispatches (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        agent_title TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        message_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        state TEXT NOT NULL,
+        paseo_status TEXT,
+        last_message TEXT,
+        error TEXT,
+        allow_interrupt INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workflow_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        catalog_connection_id TEXT,
+        max_rejects INTEGER NOT NULL DEFAULT 3,
+        reject_limit_prompt TEXT NOT NULL DEFAULT '',
+        archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0,
+        archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0,
+        reuse_stage_agent INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workflow_stages (
+        ${STAGE_COLUMNS.workflow_stages}
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position);
+      CREATE TABLE IF NOT EXISTS task_stages (
+        ${STAGE_COLUMNS.task_stages}
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position);
+      CREATE TABLE IF NOT EXISTS stage_runs (
+        ${STAGE_COLUMNS.stage_runs}
+      );
+      CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt);
+      CREATE TABLE IF NOT EXISTS run_tokens (
+        id TEXT PRIMARY KEY,
+        stage_run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        actor_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_run_tokens_run ON run_tokens(stage_run_id);
+      CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.ACTOR_TYPES)})),
+        actor_name TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_comments_task ON comments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_share_links (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE,
+        include_comments INTEGER NOT NULL CHECK(include_comments IN (0, 1)),
+        include_workflow INTEGER NOT NULL CHECK(include_workflow IN (0, 1)),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_share_links_task ON task_share_links(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS comment_turn_dispatches (
+        run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        endpoint_generation INTEGER NOT NULL,
+        agent_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        PRIMARY KEY (run_id, connection_id, endpoint_generation, agent_id, message_id)
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS attachments (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        storage_backend TEXT NOT NULL CHECK(storage_backend IN (${sqlInList(vocab.ATTACHMENT_STORAGE_BACKENDS)})),
+        storage_key TEXT NOT NULL,
+        uploaded_by_type TEXT NOT NULL CHECK(uploaded_by_type IN (${sqlInList(vocab.HUMAN_AGENT_ACTOR_TYPES)})),
+        uploaded_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_attachments_task ON attachments(task_id, created_at);
+      CREATE TABLE IF NOT EXISTS task_links (
+        id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        target_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        relation TEXT NOT NULL CHECK(relation IN (${sqlInList(vocab.LINK_RELATIONS)})),
+        unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(source_task_id, target_task_id, relation),
+        CHECK(source_task_id <> target_task_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_links_source ON task_links(source_task_id);
+      CREATE INDEX IF NOT EXISTS idx_task_links_target ON task_links(target_task_id);
+      CREATE TABLE IF NOT EXISTS pending_attachment_deletes (
+        id TEXT PRIMARY KEY,
+        storage_backend TEXT NOT NULL,
+        storage_key TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(storage_backend, storage_key)
+      );
+      CREATE TABLE IF NOT EXISTS event_sources (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        default_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        default_template_id TEXT REFERENCES workflow_templates(id) ON DELETE SET NULL,
+        auto_start INTEGER NOT NULL DEFAULT 0,
+        routing_rules_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS admin_audit_logs (
+        id TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        subject_name TEXT NOT NULL,
+        actor_type TEXT NOT NULL CHECK(actor_type IN (${sqlInList(vocab.HUMAN_AGENT_ACTOR_TYPES)})),
+        actor_name TEXT NOT NULL,
+        actor_token_id TEXT,
+        entry TEXT NOT NULL CHECK(entry IN (${sqlInList(vocab.ADMIN_AUDIT_ENTRIES)})),
+        affected_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS external_events (
+        id TEXT PRIMARY KEY,
+        source_id TEXT REFERENCES event_sources(id) ON DELETE SET NULL,
+        source_type TEXT NOT NULL,
+        external_key TEXT NOT NULL,
+        delivery_id TEXT,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        external_url TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL DEFAULT '',
+        labels_json TEXT NOT NULL DEFAULT '[]',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK(status IN (${sqlInList(vocab.EXTERNAL_EVENT_STATUSES)})),
+        error TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_external_events_delivery
+        ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_external_events_key ON external_events(source_type, external_key);
+      CREATE TABLE IF NOT EXISTS model_switch_cooldowns (
+        provider TEXT PRIMARY KEY,
+        failed_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        rule_id TEXT,
+        reason TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS model_switch_events (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN (${sqlInList(vocab.MODEL_SWITCH_OUTCOMES)})),
+        task_id TEXT,
+        stage_name TEXT NOT NULL DEFAULT '',
+        from_provider TEXT NOT NULL DEFAULT '',
+        to_provider TEXT,
+        source TEXT,
+        mode TEXT,
+        rule_id TEXT,
+        rule_name TEXT,
+        reason_code TEXT NOT NULL,
+        error_excerpt TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_model_switch_events_created ON model_switch_events(created_at, id);
+    `);
+  db.exec(`
+        CREATE TABLE IF NOT EXISTS schedule_run_imports (
+          connection_id TEXT NOT NULL,
+          schedule_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, schedule_id, run_id)
+        );
+      `);
+}
+
