@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { displayNameIssue } from "@shared/human-identity.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
-import type { AgentViewDto } from "@shared/types.js";
+import type { AgentViewDto, TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
 import { isUnreconciledRun, type DeskStore, type TaskRow, type TokenRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
@@ -31,6 +31,7 @@ import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./paseo/target.js";
 import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
+import { resolveListedCurrentAgents } from "./paseo/current-agent.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
@@ -257,7 +258,13 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       q: empty(c.req.query("q")),
       priority: parsePriorityFilter(c.req.query("priority")),
     });
-    return c.json({ tasks: tasks.map((row) => presentListedTask(opts.store, row)) });
+    const secrets = opts.secrets.allValues();
+    const currentAgents = resolveListedCurrentAgents(opts.store, tasks, {
+      observe: (connectionId, agentId, endpointGeneration) => opts.bridge.observeBoundAgent(connectionId, agentId, endpointGeneration),
+      webBaseUrl: opts.paseoWebBaseUrl,
+      secrets,
+    });
+    return c.json({ tasks: tasks.map((row) => presentListedTask(opts.store, row, currentAgents.get(row.id) ?? null)) });
   });
 
   app.post("/api/tasks", async (c) => {
@@ -874,7 +881,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   };
 }
 
-function presentListedTask(store: DeskStore, row: TaskRow) {
+function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
   const stages = store.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
   const currentRun = row.current_run_id ? store.getStageRun(row.current_run_id) : null;
@@ -895,6 +902,7 @@ function presentListedTask(store: DeskStore, row: TaskRow) {
     linkCount: links.length,
     currentRunUnreconciled: isUnreconciledRun(currentRun),
     waitingOn,
+    currentAgent,
   };
 }
 

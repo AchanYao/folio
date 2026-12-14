@@ -52,6 +52,9 @@ function taskListKey(query: string, projectId: string, status: string, onlyWaiti
 type StartHold = { task: TaskDto; minSeq: number };
 
 function mergeStartedTask(listed: TaskDto, started: TaskDto): TaskDto {
+  const currentAgent = started.currentAgent !== undefined && started.currentRunId === listed.currentRunId
+    ? started.currentAgent
+    : null;
   return {
     ...listed,
     ...started,
@@ -62,6 +65,7 @@ function mergeStartedTask(listed: TaskDto, started: TaskDto): TaskDto {
     stageCount: started.stageCount ?? listed.stageCount,
     linkCount: started.linkCount ?? listed.linkCount,
     waitingOn: started.waitingOn ?? (started.workflowState === "waiting_dependencies" ? listed.waitingOn : undefined),
+    currentAgent,
   };
 }
 
@@ -74,7 +78,10 @@ function overlayStartHolds(incoming: TaskDto[], seq: number, holds: Map<string, 
   const tasks = incoming.map((item) => {
     const hold = holds.get(item.id);
     if (!hold || seq < hold.minSeq || item.updatedAt < hold.task.updatedAt) {
-      return hold ? mergeStartedTask(item, hold.task) : item;
+      if (!hold) return item;
+      const merged = mergeStartedTask(item, hold.task);
+      if (item.currentRunId !== hold.task.currentRunId) return merged;
+      return { ...merged, currentAgent: item.currentAgent ?? null };
     }
     drop.push(item.id);
     return item;

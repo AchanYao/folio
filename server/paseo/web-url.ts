@@ -18,6 +18,18 @@ export function buildPaseoWorkspaceUrl(input: {
   return `${base}/h/${encodeURIComponent(serverId)}/workspace/${encodeURIComponent(encoded)}`;
 }
 
+export function buildPaseoAgentUrl(input: {
+  webBaseUrl: string;
+  serverId: string | null;
+  agentId: string | null;
+}): string | null {
+  const serverId = input.serverId?.trim() ?? "";
+  const agentId = input.agentId?.trim() ?? "";
+  const base = input.webBaseUrl.trim().replace(/\/+$/, "");
+  if (!serverId || !agentId || !base || isDotSegment(serverId) || isDotSegment(agentId)) return null;
+  return `${base}/h/${encodeURIComponent(serverId)}/agent/${encodeURIComponent(agentId)}`;
+}
+
 function isDotSegment(value: string): boolean {
   return value === "." || value === "..";
 }

@@ -1062,6 +1062,12 @@ const messages = {
   displayNameTooLong: ["显示名太长。", "Display name is too long."],
   displayNameControl: ["显示名不能包含换行或控制字符。", "Display name cannot contain line breaks or control characters."],
   displayNameSaved: ["已保存显示名", "Display name saved"],
+  agentExecutionRunning: ["正在执行", "Running"],
+  agentExecutionAwaiting: ["已停下等待交付", "Stopped · awaiting delivery"],
+  agentExecutionPermission: ["等待权限", "Permission needed"],
+  agentExecutionDisconnected: ["通信中断", "Disconnected"],
+  agentExecutionUnknown: ["状态未知", "Status unknown"],
+  openPaseoSession: ["在 Paseo 中打开会话", "Open session in Paseo"],
 } satisfies Record<string, readonly [zhCN: string, en: string, enSingular?: string, countIndex?: number]>;
 
 export type MessageKey = keyof typeof messages;

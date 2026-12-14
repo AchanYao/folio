@@ -401,6 +401,35 @@ export class PaseoBridge {
   }
 
   /**
+   * Live directory read for the board. Reads the session phase without
+   * applyConnectionState, which would persist the phase and emit workflow
+   * events. A stored observation is not a stand-in for this snapshot.
+   */
+  observeBoundAgent(connectionId: string, agentId: string, expectedEndpointGeneration: number): {
+    connection: ConnectionPhase;
+    subscription: SubscriptionPhase;
+    snapshotReady: boolean;
+    endpointMatched: boolean;
+    liveAgent: NormalizedAgent | null;
+  } {
+    const runtime = this.runtimes.get(connectionId);
+    if (!runtime) {
+      return { connection: "idle", subscription: "none", snapshotReady: false, endpointMatched: false, liveAgent: null };
+    }
+    const connection = runtime.session ? this.phase(runtime.session.getConnectionState().status) : runtime.connection;
+    const endpointMatched = runtime.endpointGeneration === expectedEndpointGeneration;
+    const live = endpointMatched && connection === "connected" && runtime.subscription === "healthy" && runtime.snapshotReady;
+    const agent = live ? runtime.agents.get(agentId) ?? null : null;
+    return {
+      connection,
+      subscription: runtime.subscription,
+      snapshotReady: runtime.snapshotReady,
+      endpointMatched,
+      liveAgent: agent ? this.redactAgent(agent) : null,
+    };
+  }
+
+  /**
    * Strict live read: a genuine daemon refresh, never a stored observation.
    * The call is refused unless this bridge is connected with a published
    * snapshot for the current watch and endpoint generation. The result is

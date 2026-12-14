@@ -55,7 +55,7 @@ function resolveWorkspace(run: StageRunRow, store: DeskStore, bridge: WorkspaceC
   }
 }
 
-function resolveServerId(connection: ConnectionRow): string | null {
+export function resolveServerId(connection: ConnectionRow): string | null {
   const stored = textId(connection.server_id);
   if (stored) return stored;
   if (connection.transport !== "relay") return null;

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ExternalLink } from "lucide-react";
 import { display, message, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_PRIORITIES, TASK_STATUSES, compareTaskPriority, isTaskStatus, type ProjectDto, type TaskDto } from "@shared/types";
+import { TASK_PRIORITIES, TASK_STATUSES, compareTaskPriority, isTaskStatus, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
@@ -141,6 +142,7 @@ export function Board({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const listStale = Boolean(error) && tasks.length > 0;
   const listModeButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<DragSession | null>(null);
   const overRef = useRef<string | null>(null);
@@ -385,8 +387,12 @@ export function Board({
                   data-task-id={task.id}
                   tabIndex={0}
                   aria-label={task.title}
-                  onClick={(event) => onOpen(task.id, event.currentTarget)}
+                  onClick={(event) => {
+                    if (triggeredFromLink(event)) return;
+                    onOpen(task.id, event.currentTarget);
+                  }}
                   onKeyDown={(event) => {
+                    if (triggeredFromLink(event)) return;
                     if (event.key !== "Enter" && event.key !== " ") return;
                     event.preventDefault();
                     onOpen(task.id, event.currentTarget);
@@ -398,7 +404,8 @@ export function Board({
                       <PrioritySlot priority={task.priority ?? "none"} />
                       <div className="row-title">{task.title}</div>
                     </div>
-                    <TaskMarks task={task} project />
+                    <TaskMarks task={task} project listStale={listStale} />
+                    {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
                   </td>
                   <td>{task.nextAction || "—"}</td>
                   <td>{formatWhen(task.updatedAt, language)}</td>
@@ -446,30 +453,38 @@ export function Board({
           {dropTarget ? <p className="drop-hint">{t("boardDropToStart")}</p> : null}
           {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
           {preview.map((task) => (
-            <button
+            <div
               key={task.id}
-              type="button"
-              className="task-card"
+              className="task-card-shell"
               data-active={task.id === activeId}
-              data-task-id={task.id}
               data-dragging={draggingId === task.id ? "true" : undefined}
               data-starting={pendingIds.has(task.id) ? "true" : undefined}
-              aria-busy={pendingIds.has(task.id) || undefined}
-              onPointerDown={canDragStart(task, pendingIds, Boolean(onStartTask)) ? (event) => onCardPointerDown(event, task) : undefined}
-              onClick={(event) => onOpen(task.id, event.currentTarget)}
             >
-              <div className="task-card-top">
-                <span className="task-card-lead">
-                  <span className="tiny">{task.projectName}</span>
-                  {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
-                </span>
-                {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
-              </div>
-              <h3>{task.title}</h3>
-              {pendingIds.has(task.id) ? <p className="tiny">{t("boardStartStarting")}</p> : null}
-              {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
-              <TaskMarks task={task} />
-            </button>
+              <button
+                type="button"
+                className="task-card"
+                data-active={task.id === activeId}
+                data-task-id={task.id}
+                data-dragging={draggingId === task.id ? "true" : undefined}
+                data-starting={pendingIds.has(task.id) ? "true" : undefined}
+                aria-busy={pendingIds.has(task.id) || undefined}
+                onPointerDown={canDragStart(task, pendingIds, Boolean(onStartTask)) ? (event) => onCardPointerDown(event, task) : undefined}
+                onClick={(event) => onOpen(task.id, event.currentTarget)}
+              >
+                <div className="task-card-top">
+                  <span className="task-card-lead">
+                    <span className="tiny">{task.projectName}</span>
+                    {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
+                  </span>
+                  {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
+                </div>
+                <h3>{task.title}</h3>
+                {pendingIds.has(task.id) ? <p className="tiny">{t("boardStartStarting")}</p> : null}
+                {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
+                <TaskMarks task={task} listStale={listStale} />
+              </button>
+              {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
+            </div>
           ))}
           {hiddenCount > 0 ? (
             <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
@@ -492,12 +507,73 @@ function unreconciledChip(task: TaskDto, language: Parameters<typeof workflowChi
   return state;
 }
 
-function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean }) {
+const AGENT_ROW_KEY: Record<TaskCurrentAgentState, "agentExecutionRunning" | "agentExecutionAwaiting" | "agentExecutionPermission" | "agentExecutionDisconnected" | "agentExecutionUnknown"> = {
+  running: "agentExecutionRunning",
+  awaiting_delivery: "agentExecutionAwaiting",
+  permission: "agentExecutionPermission",
+  disconnected: "agentExecutionDisconnected",
+  unknown: "agentExecutionUnknown",
+};
+
+const AGENT_CHIP_KEY: Record<TaskCurrentAgentState, "agentExecutionRunning" | "awaitingDelivery" | "agentExecutionPermission" | "agentExecutionDisconnected" | "agentExecutionUnknown"> = {
+  running: "agentExecutionRunning",
+  awaiting_delivery: "awaitingDelivery",
+  permission: "agentExecutionPermission",
+  disconnected: "agentExecutionDisconnected",
+  unknown: "agentExecutionUnknown",
+};
+
+function displayedAgentState(agent: TaskCurrentAgentDto, listStale: boolean): TaskCurrentAgentState {
+  return listStale && agent.state === "running" ? "unknown" : agent.state;
+}
+
+function triggeredFromLink(event: ReactMouseEvent | ReactKeyboardEvent): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  return Boolean(target?.closest("a"));
+}
+
+function agentStateChip(task: TaskDto, state: TaskCurrentAgentState, language: Parameters<typeof workflowChip>[1]): string {
+  const label = translate(language, AGENT_CHIP_KEY[state]);
+  if (task.currentStageName && task.currentStagePosition && task.stageCount) {
+    return `${task.currentStagePosition}/${task.stageCount} ${task.currentStageName} · ${label}`;
+  }
+  return label;
+}
+
+function TaskAgentRow({ agent, listStale }: { agent: TaskCurrentAgentDto; listStale: boolean }) {
+  const t = useTranslator();
+  const state = displayedAgentState(agent, listStale);
+  const summary = `${t(AGENT_ROW_KEY[state])} · ${agent.hostName} · ${agent.label}`;
+  const openLabel = `${summary} · ${t("openPaseoSession")}`;
+  return (
+    <div className="task-agent-row" title={summary}>
+      <span className="task-agent-state">
+        <span className="task-agent-dot" data-state={state} aria-hidden="true" />
+        <span className="task-agent-state-text">{t(AGENT_ROW_KEY[state])}</span>
+      </span>
+      <span className="task-agent-host">{agent.hostName}</span>
+      <span className="task-agent-sep" aria-hidden="true">·</span>
+      <span className="task-agent-label">{agent.label}</span>
+      {agent.url ? (
+        <a className="task-agent-link" href={agent.url} target="_blank" rel="noopener noreferrer" aria-label={openLabel} title={openLabel}>
+          <ExternalLink size={12} aria-hidden="true" />
+        </a>
+      ) : <span className="task-agent-link" aria-hidden="true" />}
+    </div>
+  );
+}
+
+function TaskMarks({ task, project = false, listStale = false }: { task: TaskDto; project?: boolean; listStale?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   const waiting = task.workflowState === "waiting_dependencies";
   const unreconciled = task.currentRunUnreconciled === true;
-  const flow = unreconciled ? unreconciledChip(task, language) : workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
+  const shown = task.currentAgent ? displayedAgentState(task.currentAgent, listStale) : null;
+  const flow = unreconciled
+    ? unreconciledChip(task, language)
+    : shown && shown !== "running" && task.workflowState === "running"
+      ? agentStateChip(task, shown, language)
+      : workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
   const external = task.externalRef || (task.externalUrl ? t("external") : "");
   const dependencies = waiting ? task.waitingOn : undefined;
   const first = dependencies?.[0];
@@ -507,7 +583,7 @@ function TaskMarks({ task, project = false }: { task: TaskDto; project?: boolean
     <>
       <div className="chips">
         {project ? <span className="tiny">{task.projectName}</span> : null}
-        {flow ? <span className="chip" data-kind={unreconciled ? "needs_check" : task.workflowState}>{flow}</span> : null}
+        {flow ? <span className="chip" data-kind={unreconciled ? "needs_check" : shown && shown !== "running" && task.workflowState === "running" ? shown : task.workflowState}>{flow}</span> : null}
         {external ? <span className="chip">{external}</span> : null}
         {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
       </div>

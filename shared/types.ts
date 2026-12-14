@@ -240,6 +240,8 @@ export type TaskDto = {
   currentRunId: string | null;
   /** Current run is `starting` and its spawn was left unreconciled. Board and list use this instead of a plain running chip. */
   currentRunUnreconciled?: boolean;
+  /** Human task list only. Absent on task detail and agent APIs. */
+  currentAgent?: TaskCurrentAgentDto | null;
   workflowState: WorkflowState;
   completedAt: string | null;
   closedAt: string | null;
@@ -260,6 +262,22 @@ export type TaskDto = {
   stageCount?: number;
   linkCount?: number;
   waitingOn?: Array<{ taskId: string; title: string; unlockStageName: string | null }>;
+};
+
+export type TaskCurrentAgentState =
+  | "running"
+  | "awaiting_delivery"
+  | "permission"
+  | "disconnected"
+  | "unknown";
+
+export type TaskCurrentAgentDto = {
+  state: TaskCurrentAgentState;
+  hostName: string;
+  label: string;
+  connectionId: string;
+  stageRunId: string;
+  url: string | null;
 };
 
 export type CloseRemoteNotice = {
