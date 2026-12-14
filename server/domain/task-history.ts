@@ -1,3 +1,5 @@
+import { truncateUtf16 } from "@shared/text.js";
+
 const PROMPT_PREVIEW_UNITS = 200;
 export const PROMPT_HISTORY_LIMIT = 20;
 
@@ -10,16 +12,6 @@ type HistoryPage<T> = {
   nextBeforeId: string | null;
   missingCursor: boolean;
 };
-
-export function truncateUtf16(value: string, maxUnits: number): string {
-  if (value.length <= maxUnits) return value;
-  let out = "";
-  for (const char of value) {
-    if (out.length + char.length > maxUnits) break;
-    out += char;
-  }
-  return out;
-}
 
 export function previewText(value: string): TextPreview {
   const length = value.length;

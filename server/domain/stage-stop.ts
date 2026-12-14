@@ -1,7 +1,7 @@
 import type { StageStopReasonDto } from "@shared/types.js";
 import type { ActivityRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
 import { isUnreconciledRun } from "../db.js";
-import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 
 const PERMISSION_FALLBACK = "需要人在 Paseo 里处理权限。";

@@ -4,18 +4,9 @@ import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { HttpError } from "../errors.js";
-import type {
-  CatalogProject,
-  CreateAgentOptions,
-  CreatedAgent,
-  CreationLedgerSnapshot,
-  CreationPhase,
-  FinalActivity,
-  HistoryAgentRecord,
-  ProviderSwitchCall,
-  WaitReceipt,
-} from "../domain/ports/paseo.js";
-import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
+import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, CreationPhase, FinalActivity, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt } from "../domain/ports/paseo.js";
+import { commandFailureKind } from "../domain/ports/paseo-helpers.js";
+import { explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits, type TimelineMessage } from "./history-excerpt.js";
 import {

@@ -4,7 +4,7 @@ import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, StageRunRow } from "../db.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
-import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory } from "../paseo/official.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";

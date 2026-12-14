@@ -5,7 +5,7 @@ import type { ConnectionRow, DeskStore, StageRunRow, TaskRow } from "../db.js";
 import { isUnreconciledRun } from "../db.js";
 import { redactSensitiveText } from "../redact.js";
 import { resolveServerId } from "./current-workspace.js";
-import { sameEndpoint } from "./endpoint-generation.js";
+import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
 import { buildPaseoAgentUrl } from "./web-url.js";
 
 const HIDDEN_TASK_STATUS: Record<string, true> = { done: true, closed: true };

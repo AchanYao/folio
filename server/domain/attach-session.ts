@@ -4,7 +4,7 @@ import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.j
 import { newId } from "../crypto.js";
 import type { DeskStore, ProjectRow, StageRunRow, TaskRow, TaskStageRow, WorkflowStageRow } from "../db.js";
 import { HttpError } from "../errors.js";
-import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";

@@ -15,7 +15,7 @@ import {
 } from "../db.js";
 import { HttpError } from "../errors.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
-import { sameEndpoint } from "../paseo/endpoint-generation.js";
+import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
 import { isTaskClosed } from "./task-closure.js";
 

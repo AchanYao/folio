@@ -3,7 +3,7 @@ import type { DispatchState, NormalizedAgent } from "@shared/types.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, DispatchRow } from "../db.js";
 import { HttpError } from "../errors.js";
-import { isUnknownDelivery } from "../paseo/explain.js";
+import { isUnknownDelivery } from "./ports/paseo-helpers.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 

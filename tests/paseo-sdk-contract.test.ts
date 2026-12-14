@@ -28,7 +28,7 @@ import {
 } from "@getpaseo/protocol/schedule/rpc-schemas";
 import { finishFromWait, openLiveSession, type DeskSession } from "../server/paseo/official.js";
 import { normalizeAgent } from "../server/paseo/normalize.js";
-import { truncateUtf16 } from "../server/domain/task-history.js";
+import { truncateUtf16 } from "@shared/text.js";
 type Host = { url: string; inbound: Array<Record<string, unknown>>; close: () => Promise<void> };
 type TimelinePage = {
   agent: unknown;

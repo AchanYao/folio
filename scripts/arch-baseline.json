@@ -16,31 +16,20 @@
   ],
   "crossLayerEdges": {
     "domainToPaseo": [
-      "server/domain/attach-session.ts -> server/paseo/endpoint-generation.ts",
       "server/domain/comment-notification.ts -> server/paseo/bridge.ts",
-      "server/domain/comment-notification.ts -> server/paseo/endpoint-generation.ts",
-      "server/domain/comment-notification.ts -> server/paseo/explain.ts",
       "server/domain/dispatch.ts -> server/paseo/bridge.ts",
-      "server/domain/dispatch.ts -> server/paseo/explain.ts",
       "server/domain/setup-history.ts -> server/paseo/bridge.ts",
       "server/domain/setup-task.ts -> server/paseo/bridge.ts",
       "server/domain/setup-task.ts -> server/paseo/official.ts",
-      "server/domain/stage-stop.ts -> server/paseo/endpoint-generation.ts",
       "server/domain/workflow-archive.ts -> server/paseo/bridge.ts",
-      "server/domain/workflow-archive.ts -> server/paseo/endpoint-generation.ts",
       "server/domain/workflow-archive.ts -> server/paseo/official.ts",
-      "server/domain/workflow-patch.ts -> server/paseo/endpoint-generation.ts",
       "server/domain/workflow.ts -> server/paseo/bridge.ts",
-      "server/domain/workflow.ts -> server/paseo/endpoint-generation.ts",
-      "server/domain/workflow.ts -> server/paseo/explain.ts",
       "server/domain/workflow.ts -> server/paseo/official.ts",
       "server/domain/workflow.ts -> server/paseo/workflow-observations.ts"
     ],
     "domainToApiPresent": [],
     "serviceToRouteModule": [],
-    "paseoToDomain": [
-      "server/paseo/schedule-task-draft.ts -> server/domain/task-history.ts"
-    ]
+    "paseoToDomain": []
   },
   "over800": {
     "client/src/views/detail.tsx": 1150,
@@ -50,9 +39,9 @@
     "server/app.ts": 1186,
     "server/db.ts": 2998,
     "server/domain/setup-proposal.ts": 907,
-    "server/domain/workflow.ts": 5826,
+    "server/domain/workflow.ts": 5825,
     "server/paseo/bridge.ts": 1417,
-    "server/paseo/official.ts": 1077,
+    "server/paseo/official.ts": 1068,
     "shared/types.ts": 1102
   }
 }

@@ -1,6 +1,6 @@
 import type { ConnectionRow, DeskStore, StageRunRow, TaskRow } from "../db.js";
 import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/types.js";
-import { sameEndpoint } from "./endpoint-generation.js";
+import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
 import { buildPaseoWorkspaceUrl } from "./web-url.js";
 
 type WorkspaceCache = {

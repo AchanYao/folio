@@ -1,4 +1,4 @@
-import { truncateUtf16 } from "../domain/task-history.js";
+import { truncateUtf16 } from "@shared/text.js";
 
 export const SCHEDULE_IMPORT_DESCRIPTION_MAX = 20_000;
 export const SCHEDULE_IMPORT_TITLE_MAX = 160;

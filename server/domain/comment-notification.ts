@@ -1,8 +1,7 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
 import type { CommentRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
-import { sameEndpoint } from "../paseo/endpoint-generation.js";
-import { commandFailureKind } from "../paseo/explain.js";
+import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
 import type { WorkflowEngine } from "./workflow.js";

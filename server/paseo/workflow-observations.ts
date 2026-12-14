@@ -10,7 +10,7 @@ import type {
 } from "../domain/ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
 import type { PaseoBridge } from "./bridge.js";
-import { commandFailureKind } from "./explain.js";
+import { commandFailureKind } from "../domain/ports/paseo-helpers.js";
 import type { PromptTurn } from "./official.js";
 
 export type {
