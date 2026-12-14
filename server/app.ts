@@ -35,7 +35,7 @@ import { resolveListedCurrentAgents } from "./paseo/current-agent.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { mountWorkflowApi, presentHumanTaskLink, taskTemplatePreference, taskTemplatePreferencePatch } from "./workflow-api.js";
-import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseSchedulingPolicy, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
@@ -192,6 +192,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       default_connection_id: projectRef(opts.store, body.defaultConnectionId, "connection"),
       default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
       max_concurrency: concurrencyOf(body.maxConcurrency),
+      scheduling_policy: parseSchedulingPolicy(body.schedulingPolicy) ?? "continue_current",
       worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
       worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
       created_at: now,
@@ -214,6 +215,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const current = opts.store.getProject(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "项目不存在。");
     const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
+    const schedulingPolicy = parseSchedulingPolicy(body.schedulingPolicy);
     const now = new Date().toISOString();
     opts.store.updateProject(current.id, {
       name: name === undefined ? current.name : name,
@@ -222,6 +224,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       default_connection_id: defaultConnectionId === undefined ? current.default_connection_id : defaultConnectionId,
       default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
       max_concurrency: maxConcurrency,
+      scheduling_policy: schedulingPolicy,
       worktree_base: worktreeBase,
       worktree_enabled: worktreeEnabled,
       updated_at: now,

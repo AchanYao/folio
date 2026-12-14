@@ -9,7 +9,7 @@ import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { isTaskLinkDuplicate, maxRejectsOf, optionalTaskTemplateId, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, taskTemplatePreference, taskTemplatePreferencePatch, unlockOf } from "./workflow-api.js";
-import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseSchedulingPolicy, parseWorktreeBase, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
@@ -32,6 +32,7 @@ export function createProject(store: DeskStore, body: Record<string, unknown>) {
     default_connection_id: projectRef(store, body.defaultConnectionId, "connection"),
     default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
     max_concurrency: concurrencyOf(body.maxConcurrency),
+    scheduling_policy: parseSchedulingPolicy(body.schedulingPolicy) ?? "continue_current",
     worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
     worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
     created_at: now,
@@ -53,6 +54,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const current = store.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
   const maxConcurrency = body.maxConcurrency === undefined ? current.max_concurrency : concurrencyOf(body.maxConcurrency);
+  const schedulingPolicy = parseSchedulingPolicy(body.schedulingPolicy);
   const before = current.max_concurrency;
   store.updateProject(current.id, {
     name: name === undefined ? current.name : name,
@@ -61,6 +63,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
     default_connection_id: defaultConnectionId === undefined ? current.default_connection_id : defaultConnectionId,
     default_cwd: defaultCwd === undefined ? current.default_cwd : defaultCwd,
     max_concurrency: maxConcurrency,
+    scheduling_policy: schedulingPolicy,
     worktree_base: worktreeBase,
     worktree_enabled: worktreeEnabled,
     updated_at: new Date().toISOString(),

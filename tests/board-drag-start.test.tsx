@@ -374,6 +374,7 @@ describe("board start request", () => {
     return {
       id: "prj_1", name: "北窗", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
       maxConcurrency: 1, worktreeBase: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      schedulingPolicy: "continue_current",
       worktreeEnabled: true,
       counts: { backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
     };

@@ -61,6 +61,13 @@ export function isWorkflowState(value: string): value is WorkflowState {
 }
 
 export type StageKind = "agent" | "human_only" | "delay";
+export const SCHEDULING_POLICIES = ["continue_current", "earlier_first"] as const;
+export type SchedulingPolicy = (typeof SCHEDULING_POLICIES)[number];
+
+export function isSchedulingPolicy(value: unknown): value is SchedulingPolicy {
+  return value === "continue_current" || value === "earlier_first";
+}
+
 export type TimeoutEscalationMode = "inbox" | "inbox_and_notify";
 export const STAGE_TIMEOUT_MIN_SECONDS = 60;
 export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
@@ -414,6 +421,7 @@ export type ProjectDto = {
   defaultConnectionId: string | null;
   defaultCwd: string;
   maxConcurrency: number;
+  schedulingPolicy: SchedulingPolicy;
   worktreeBase: string | null;
   worktreeEnabled: boolean;
   createdAt: string;

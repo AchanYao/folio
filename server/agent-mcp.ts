@@ -586,7 +586,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["taskId", "expectedRunId"]),
   get_inbox: schema("读取收件箱。仅 admin。", {}),
   list_projects: schema("列出项目。仅 admin。", {}),
-  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), maxConcurrency: field("number", "并发上限") }, ["name"]),
+  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "调度规则。continue_current 为当前任务优先续跑，新建省略时使用它；earlier_first 为先提交的任务优先。更新省略则保持原值。" }, maxConcurrency: field("number", "并发上限") }, ["name"]),
   update_project: schema("更新项目。仅 admin。id 与 projectId 至少填一个，运行时校验。", {
     id: field("string", "项目 id"),
     projectId: field("string", "项目 id，与 id 同义"),
@@ -597,6 +597,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultCwd: field("string", "默认工作目录"),
     worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不改；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
     worktreeEnabled: field("boolean", "是否默认启用 worktree。省略表示不改。关闭不清空已保存的基线"),
+    schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "调度规则。continue_current 为当前任务优先续跑；earlier_first 为先提交的任务优先。省略保持原值。" },
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
   }),
   list_templates: schema("列出流程模板。仅 admin。", {}),

@@ -3,7 +3,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, InboxItemDto, ProjectDto, SchedulingPolicy, WorkflowTemplateDto } from "@shared/types";
 import { TASK_STATUSES } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -336,9 +336,11 @@ function ProjectEditor({
   const [defaultCwd, setDefaultCwd] = useState(project?.defaultCwd ?? "");
   const [worktreeBase, setWorktreeBase] = useState(project?.worktreeBase ?? "");
   const [worktreeEnabled, setWorktreeEnabled] = useState(project?.worktreeEnabled !== false);
+  const [schedulingPolicy, setSchedulingPolicy] = useState<SchedulingPolicy>(project?.schedulingPolicy ?? "continue_current");
   const op = usePending();
   const worktreeBaseTouched = useRef(false);
   const worktreeEnabledTouched = useRef(false);
+  const schedulingPolicyTouched = useRef(false);
   const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
   const keepCwd = useRef(true);
@@ -350,10 +352,12 @@ function ProjectEditor({
     setDefaultCwd(project?.defaultCwd ?? "");
     setWorktreeBase(project?.worktreeBase ?? "");
     setWorktreeEnabled(project?.worktreeEnabled !== false);
+    setSchedulingPolicy(project?.schedulingPolicy === "earlier_first" ? "earlier_first" : "continue_current");
     worktreeBaseTouched.current = false;
     worktreeEnabledTouched.current = false;
+    schedulingPolicyTouched.current = false;
     keepCwd.current = true;
-  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled]);
+  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled, project?.schedulingPolicy]);
   useEffect(() => {
     const requested = connectionId;
     const ticket = catalogSeq.current + 1;
@@ -394,6 +398,7 @@ function ProjectEditor({
           ...worktreeBasePatch(worktreeBaseTouched.current, worktreeBase),
           ...(worktreeEnabledTouched.current ? { worktreeEnabled } : {}),
           maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
+          ...(schedulingPolicyTouched.current ? { schedulingPolicy } : {}),
         }),
       });
       notify(message("projectSaved"));
@@ -460,6 +465,15 @@ function ProjectEditor({
             setWorktreeBase(value);
           }} />
           <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={project.maxConcurrency} /></ConstraintField>
+          <Field label={t("schedulingRule")} hint={t("schedulingRuleHint")}>
+            <select name="schedulingPolicy" value={schedulingPolicy} onChange={(event) => {
+              schedulingPolicyTouched.current = true;
+              setSchedulingPolicy(event.target.value === "earlier_first" ? "earlier_first" : "continue_current");
+            }}>
+              <option value="continue_current">{t("schedulingContinueCurrent")}</option>
+              <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
+            </select>
+          </Field>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>

@@ -146,6 +146,7 @@ export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
     defaultConnectionId: row.default_connection_id,
     defaultCwd: row.default_cwd,
     maxConcurrency: row.max_concurrency,
+    schedulingPolicy: row.scheduling_policy === "earlier_first" ? "earlier_first" : "continue_current",
     worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
     worktreeEnabled: row.worktree_enabled !== 0,
     createdAt: row.created_at,

@@ -1,4 +1,12 @@
 import { HttpError } from "./errors.js";
+import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/types.js";
+
+/** Omitted means keep the stored rule on update, or the create default. Null, blanks, and other values are rejected. */
+export function parseSchedulingPolicy(value: unknown): SchedulingPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (isSchedulingPolicy(value)) return value;
+  throw new HttpError(400, "bad_field", "调度规则只能是 continue_current 或 earlier_first。");
+}
 
 /** `undefined` means the caller omitted the field. `null` clears it. The ref is stored unchanged. */
 export function parseWorktreeBase(value: unknown): string | null | undefined {

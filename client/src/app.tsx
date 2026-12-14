@@ -997,6 +997,7 @@ function CreateDialog({
             worktreeBase: worktreeBase || null,
             worktreeEnabled,
             maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
+            schedulingPolicy: form.get("schedulingPolicy") === "earlier_first" ? "earlier_first" : "continue_current",
           }),
         });
         onCreated({ project });
@@ -1092,6 +1093,12 @@ function CreateDialog({
             <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => setWorktreeEnabled(event.target.checked)} />{t("worktreeEnabledLabel")}</label>
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
             <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
+            <Field label={t("schedulingRule")} hint={t("schedulingRuleHint")}>
+              <select name="schedulingPolicy" defaultValue="continue_current">
+                <option value="continue_current">{t("schedulingContinueCurrent")}</option>
+                <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
+              </select>
+            </Field>
           </>
         ) : (
           <>
