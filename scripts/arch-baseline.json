@@ -9,11 +9,9 @@
     ],
     [
       "server/domain/attach-session.ts",
-      "server/domain/comment-notification.ts",
       "server/domain/events.ts",
       "server/domain/setup-task.ts",
-      "server/domain/workflow.ts",
-      "server/workflow-api.ts"
+      "server/domain/workflow.ts"
     ]
   ],
   "crossLayerEdges": {
@@ -43,7 +41,6 @@
     "domainToApiPresent": [
       "server/domain/attach-session.ts -> server/present.ts",
       "server/domain/events.ts -> server/present.ts",
-      "server/domain/events.ts -> server/workflow-api.ts",
       "server/domain/setup-proposal.ts -> server/workflow-api.ts",
       "server/domain/workflow.ts -> server/present.ts"
     ],
@@ -69,7 +66,7 @@
     "server/domain/workflow.ts": 5828,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
-    "server/workflow-api.ts": 1279,
+    "server/workflow-api.ts": 1261,
     "shared/types.ts": 1102
   }
 }

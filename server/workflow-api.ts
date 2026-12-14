@@ -32,6 +32,7 @@ import { requestLanguage } from "./i18n.js";
 import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { optionalTaskTemplateId } from "./domain/templates/preference.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
 import { drainTaskProjects } from "./domain/stage-slot.js";
@@ -548,25 +549,6 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     if (cleanup) await drainPendingAttachmentDeletes(opts.store, opts.storage);
     return c.json({ ok: true });
   });
-}
-
-export function optionalTaskTemplateId(value: unknown): string | null {
-  return value == null || value === "" ? null : text(value, "模板", 1, 80);
-}
-
-export function taskTemplatePreference(store: DeskStore, value: unknown): string | null {
-  const id = optionalTaskTemplateId(value);
-  if (id) store.requireTaskTemplate(id);
-  return id;
-}
-
-export function taskTemplatePreferencePatch(store: DeskStore, task: TaskRow, body: Record<string, unknown>): { template_id?: string | null } {
-  if (body.templateId === undefined) return {};
-  if (task.closed_at || task.status === "closed" || task.status === "done" || task.workflow_state !== "idle" || store.taskHasStages(task.id)) {
-    throw new HttpError(409, "already_bound", "只有尚未绑定流程且未完成或关闭的任务才能修改模板偏好。", undefined,
-      "Only open, unfinished tasks that have not bound a workflow can change their template preference.");
-  }
-  return { template_id: taskTemplatePreference(store, body.templateId) };
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {

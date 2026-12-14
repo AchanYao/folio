@@ -7,7 +7,7 @@ import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { presentExternalEvent, presentTask } from "../present.js";
-import { taskTemplatePreference } from "../workflow-api.js";
+import { taskTemplatePreference } from "./templates/preference.js";
 import type { WorkflowEngine } from "./workflow.js";
 
 type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
