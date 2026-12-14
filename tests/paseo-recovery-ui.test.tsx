@@ -669,6 +669,8 @@ function payload(): { task: TaskDto; acceptanceAction: AcceptanceAction | null; 
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
+    maxConcurrency: null,
+    concurrencyKey: null,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

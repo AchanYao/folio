@@ -33,6 +33,8 @@ function stage(overrides: Partial<WorkflowStageDto> = {}): WorkflowStageDto {
     ...overrides,
     allowAgentSpawnTasks: overrides.allowAgentSpawnTasks ?? false,
     allowAgentEditFutureStages: overrides.allowAgentEditFutureStages ?? false,
+    maxConcurrency: overrides.maxConcurrency ?? null,
+    concurrencyKey: overrides.concurrencyKey ?? null,
   };
 }
 

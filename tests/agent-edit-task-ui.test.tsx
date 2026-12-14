@@ -170,6 +170,8 @@ function taskStage(allowAgentEditTask: boolean): TaskStageDto {
     allowAgentEditTask,
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
+    maxConcurrency: null,
+    concurrencyKey: null,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

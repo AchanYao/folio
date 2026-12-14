@@ -461,7 +461,7 @@ describe("task template migration", () => {
     expect(f.store.getTaskStage(f.store.getTask(peer)!.current_stage_id!)?.name).toBe("A");
   });
 
-  it.each(["waiting_dependencies", "waiting_slot"] as const)("preserves %s both before launch and between stages", async (state) => {
+  it.each(["waiting_dependencies", "waiting_slot"] as const)("keeps %s until a free human stage can leave the slot queue", async (state) => {
     const f = await setup();
     const [a, b, c] = f.editStages();
     const peer = await f.create("已交付前缀");
@@ -478,10 +478,18 @@ describe("task template migration", () => {
       expect(plan).toMatchObject({ canMigrate: true, taskCategory: "in_progress", nextStage: { name: next } });
       expect((await f.request(url, "POST", { planToken: plan.planToken })).status).toBe(200);
       const task = f.store.getTask(id)!;
-      expect(task).toMatchObject({ workflow_state: state, current_run_id: null });
+      // A human stage does not need a slot. Draining after migration starts it.
+      // A dependency wait is not a slot queue, so it stays put.
+      if (state === "waiting_slot") {
+        expect(task.workflow_state).toBe("waiting_human");
+        expect(task.current_run_id).not.toBeNull();
+        expect(f.store.listStageRuns(id)).toHaveLength(1);
+      } else {
+        expect(task).toMatchObject({ workflow_state: state, current_run_id: null });
+        expect(f.store.listStageRuns(id)).toEqual([]);
+      }
       expect(f.store.getTaskStage(task.current_stage_id!)?.name).toBe(next);
       expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["A", "B", "X", "C"]);
-      expect(f.store.listStageRuns(id)).toEqual([]);
     }
   });
 

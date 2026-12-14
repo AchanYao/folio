@@ -18,6 +18,7 @@ import {
 import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
+import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
 import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import { newId } from "./crypto.js";
 import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
@@ -33,6 +34,7 @@ import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domai
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
+import { drainTaskProjects } from "./domain/stage-slot.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { notifyCommentStages, pendingCommentReceipt } from "./domain/comment-notification.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
@@ -203,6 +205,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
     const body = await readJson(c);
     const migration = applyTemplateTaskMigration(opts.store, c.req.param("id"), body.entries, actor, request.explicit ? request.language : undefined);
+    await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
     return c.json({ migration });
   });
 
@@ -394,6 +397,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const actor = human(c);
     const body = await readJson(c);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 
@@ -617,7 +621,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks"]);
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
         throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
       }
@@ -634,7 +638,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
       }
     } else if (kind === "delay") {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks"]);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
       if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
         throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
       }
@@ -642,7 +646,7 @@ function previewTemplateImport(value: unknown): TemplateImportPreview {
         throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
       }
     } else {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks"]);
+      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
     }
     // Validate before normalization so an invalid isolation value cannot be discarded.
     const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
@@ -708,6 +712,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
       allow_agent_spawn_tasks: allowAgentSpawnTasksOf(kind, record.allowAgentSpawnTasks),
       allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, record.allowAgentEditFutureStages),
+      ...stageConcurrencyOf(kind, record),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
     };
@@ -845,6 +850,31 @@ function assertDelayHasNoExecutionConfig(record: Record<string, unknown>): void 
   if (provider || modeId || thinking || candidates.length > 0 || record.isolateWorkspace === true) {
     throw new HttpError(400, "bad_field", "定时阶段不能配置模型或并行隔离。");
   }
+}
+
+function stageConcurrencyOf(kind: StageKind, record: Record<string, unknown>): { max_concurrency: number | null; concurrency_key: string | null } {
+  const maxConcurrency = record.maxConcurrency === undefined ? null : record.maxConcurrency;
+  const concurrencyKey = record.concurrencyKey === undefined ? null : record.concurrencyKey;
+  let max: number | null = null;
+  let key: string | null = null;
+  if (maxConcurrency !== null) {
+    if (typeof maxConcurrency !== "number" || concurrencyLimitError(maxConcurrency)) {
+      throw new HttpError(400, "bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。");
+    }
+    max = maxConcurrency;
+  }
+  if (concurrencyKey !== null) {
+    if (typeof concurrencyKey !== "string") throw new HttpError(400, "bad_field", "共享并发键须为文字，或留空。");
+    const normalized = normalizeConcurrencyKey(concurrencyKey);
+    if (normalized && concurrencyKeyError(normalized)) {
+      throw new HttpError(400, "bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。");
+    }
+    key = normalized;
+  }
+  if (kind !== "agent" && (max !== null || key !== null)) {
+    throw new HttpError(400, "bad_field", "只有代理阶段可以设置并发上限或共享并发键。");
+  }
+  return { max_concurrency: max, concurrency_key: key };
 }
 
 function timerConfigOf(kind: StageKind, record: Record<string, unknown>): {

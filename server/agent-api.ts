@@ -493,6 +493,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     if (actor.kind !== "run") requireAdmin(c, "forbidden");
     const result = patchTaskForActor(opts.store, actor, c.req.param("id"), await readJson(c));
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 
@@ -510,6 +511,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c, "forbidden");
     const body = await readJson(c);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
   });
 

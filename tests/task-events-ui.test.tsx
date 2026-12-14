@@ -199,6 +199,8 @@ function stageFixture(allowAgentSpawnTasks: boolean): TaskStageDto {
     allowAgentEditTask: false,
     allowAgentSpawnTasks,
     allowAgentEditFutureStages: false,
+    maxConcurrency: null,
+    concurrencyKey: null,
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

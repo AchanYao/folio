@@ -9,7 +9,7 @@ type PortableStageBase = Pick<WorkflowStageDto, "position" | "name" | "promptTem
 
 export type PortableStage = PortableStageBase & (
   | ({ kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; rebindHints?: RebindHints }
-    & Partial<Pick<WorkflowStageDto, "timeoutSeconds" | "timeoutEscalation">>)
+    & Partial<Pick<WorkflowStageDto, "timeoutSeconds" | "timeoutEscalation" | "maxConcurrency" | "concurrencyKey">>)
   | { kind: "human_only" }
   | ({ kind: "delay" } & ({ delaySeconds: number } | { waitUntil: string } | { waitUntilTime: string; waitTimezone?: string }))
 );
@@ -61,6 +61,8 @@ function portableStage(stage: WorkflowStageDto): PortableStage {
       isolateWorkspace: stage.isolateWorkspace,
       modelCandidates: normalizeStageModels(stage).modelCandidates,
       ...(stage.timeoutSeconds != null ? { timeoutSeconds: stage.timeoutSeconds, timeoutEscalation: stage.timeoutEscalation ?? "inbox" } : {}),
+      maxConcurrency: stage.maxConcurrency,
+      concurrencyKey: stage.concurrencyKey,
       ...(Object.keys(hints).length ? { rebindHints: hints } : {}),
     };
   }

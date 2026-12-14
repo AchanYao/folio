@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { StageKind, WorkflowPatchSummary } from "@shared/types.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
+import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
 import {
   STAGE_CONFIG_COLUMNS,
@@ -20,7 +21,7 @@ import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "connection_id", "cwd", "isolate_workspace"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
@@ -51,6 +52,9 @@ export type StageFieldPatch = Partial<{
   wait_until: string | null;
   wait_until_time: string | null;
   wait_timezone: string | null;
+}> & Partial<{
+  max_concurrency: number | null;
+  concurrency_key: string | null;
 }>;
 
 export type WorkflowPatchOp =
@@ -436,6 +440,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       model_candidates_json: "[]", isolate_workspace: 0, delay_seconds: null, timeout_seconds: null, timeout_escalation: null,
       wait_until: null, wait_until_time: null, wait_timezone: null, auto_advance: kind === "delay" ? 1 : 1, default_reject_position: null,
       allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0, allow_agent_edit_future_stages: 0,
+      max_concurrency: null, concurrency_key: null,
     },
   };
 }
@@ -471,6 +476,14 @@ function checkField(key: string, value: unknown): PatchIssue | null {
     if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) return issue("bad_field", `${key} 需要是非负整数或空。`, `${key} must be a non-negative integer or empty.`);
   } else if (key === "timeout_escalation") {
     if (value != null && value !== "inbox" && value !== "inbox_and_notify") return issue("bad_field", "超时升级方式无效。", "The timeout escalation mode is invalid.");
+  } else if (key === "max_concurrency") {
+    if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100)) {
+      return issue("bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。", "Stage concurrency limit must be an integer from 1 to 100, or empty.");
+    }
+  } else if (key === "concurrency_key") {
+    if (value != null && (typeof value !== "string" || concurrencyKeyError(value))) {
+      return issue("bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。", "A shared concurrency key must be 1 to 80 characters and cannot contain control characters.");
+    }
   } else if (typeof value !== "string" && value != null) {
     return issue("bad_field", `${key} 需要是文字或空。`, `${key} must be text or empty.`);
   }

@@ -199,6 +199,8 @@ export function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     allowAgentSpawnTasks: row.allow_agent_spawn_tasks === 1,
     allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
+    maxConcurrency: row.max_concurrency,
+    concurrencyKey: row.concurrency_key,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -231,6 +233,8 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     allowAgentEditTask: row.allow_agent_edit_task === 1,
     allowAgentSpawnTasks: row.allow_agent_spawn_tasks === 1,
     allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
+    maxConcurrency: row.max_concurrency,
+    concurrencyKey: row.concurrency_key,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

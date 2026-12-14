@@ -460,6 +460,10 @@ export type WorkflowStageDto = {
   allowAgentEditTask: boolean;
   allowAgentSpawnTasks: boolean;
   allowAgentEditFutureStages: boolean;
+  /** Null means this stage does not add its own cap. */
+  maxConcurrency: number | null;
+  /** Null means the stage does not share a project concurrency lane. */
+  concurrencyKey: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -505,9 +509,19 @@ export type TaskStageDto = {
   allowAgentEditTask: boolean;
   allowAgentSpawnTasks: boolean;
   allowAgentEditFutureStages: boolean;
+  maxConcurrency: number | null;
+  concurrencyKey: string | null;
   status: TaskStageStatus;
   createdAt: string;
   updatedAt: string;
+};
+
+/** Why a task is in `waiting_slot` right now. Absent or null when it is not waiting. */
+export type SlotWaitDto = {
+  reason: "project_limit" | "stage_limit" | "concurrency_key" | "earlier_first";
+  limit: number | null;
+  concurrencyKey: string | null;
+  activeCount: number;
 };
 
 export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";

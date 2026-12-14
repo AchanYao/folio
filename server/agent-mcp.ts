@@ -32,6 +32,7 @@ import { buildInbox } from "./domain/inbox.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { migrateTemplateTasks } from "./domain/template-batch-migration.js";
+import { drainTaskProjects } from "./domain/stage-slot.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
@@ -234,6 +235,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "patch_task_workflow" && actor.kind === "run") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (actor.kind !== "agent") {
@@ -256,7 +258,9 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     }
     const template = presentTemplate(opts.store, updateTemplate(opts.store, text(args.id ?? args.templateId, "模板"), args));
     if (args.migrateTasks === false) return { template };
-    return { template, migration: migrateTemplateTasks(opts.store, template.id, actor) };
+    const migration = migrateTemplateTasks(opts.store, template.id, actor);
+    await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
+    return { template, migration };
   }
   if (name === "delete_template") {
     const deleted = deleteTemplate(opts.store, templateDeleteId(args), {
@@ -309,6 +313,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "migrate_task_template") {
     const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor, args.scope);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
@@ -316,6 +321,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
   if (name === "approve_stage") {
@@ -490,6 +496,8 @@ const STAGE_ITEM: JsonField = {
     waitTimezone: { type: "string", description: "IANA 时区，默认 Asia/Shanghai" },
     timeoutSeconds: { type: ["number", "null"], description: "Agent 阶段超时升级阈值，60 到 2592000 的整数秒；省略或 null 表示不启用" },
     timeoutEscalation: { type: ["string", "null"], description: "超时升级提醒方式：inbox 或 inbox_and_notify；配置阈值后省略默认 inbox，null 表示不配置" },
+    maxConcurrency: { type: ["number", "null"], description: "代理阶段并发上限，1 到 100 的整数。省略或 null 表示不限制。只填 concurrencyKey 时同一时间默认只跑 1 个。非代理阶段不能填写" },
+    concurrencyKey: { type: ["string", "null"], description: "同项目共享并发键，去首尾空白后 1 到 80 个字符，不能含控制字符。省略、空白或 null 表示不共享。非代理阶段不能填写" },
   },
 };
 
@@ -683,7 +691,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "启动时覆盖任务偏好。省略沿用偏好或项目默认；null 清除覆盖并按项目当前开关固化"),
     worktreeBase: field(["string", "null"], "启动时覆盖任务基线。省略保持原值；空字符串或 null 回到跟随项目当前基线"),
   }, ["taskId"]),
-  patch_task_workflow: schema("修改已绑定任务的后续流程或模型。admin 遵守流程补丁硬约束；开启权限的阶段令牌只能改当前阶段之后尚未开始的阶段。成功后脱离模板同步，不触碰正在运行的会话。", {
+  patch_task_workflow: schema("修改已绑定任务的后续流程或模型。admin 遵守流程补丁硬约束；开启权限的阶段令牌只能改当前阶段之后尚未开始的阶段。成功后脱离模板同步，不触碰正在运行的会话。update_stage 和 insert_stage 的代理阶段还可改 maxConcurrency（1 到 100 或 null）与 concurrencyKey（共享并发键或 null）。", {
     taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
     ops: field("array", "1 到 60 条补丁：update_stage、insert_stage、remove_stage、reorder_stages、update_policy", { items: field("object", "流程补丁") }),
     reason: field("string", "原因，去首尾空白后 1 到 4000 字"),

@@ -248,6 +248,8 @@ export type WorkflowStageRow = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
+  max_concurrency: number | null;
+  concurrency_key: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -278,6 +280,8 @@ export type TaskStageRow = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
+  max_concurrency: number | null;
+  concurrency_key: string | null;
   status: TaskStageStatus;
   archived_at: string | null;
   carried_workspace_run_id: string | null;
@@ -482,6 +486,8 @@ export type WorkflowStageInput = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks?: number;
   allow_agent_edit_future_stages: number;
+  max_concurrency?: number | null;
+  concurrency_key?: string | null;
 };
 
 export type StageWaitRow = {
@@ -517,7 +523,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
-  "allow_agent_edit_future_stages",
+  "allow_agent_edit_future_stages", "max_concurrency", "concurrency_key",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
 type ProjectInsert = {
@@ -592,6 +598,8 @@ const STAGE_COLUMNS = {
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+        max_concurrency INTEGER,
+        concurrency_key TEXT,
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`,
@@ -621,6 +629,8 @@ const STAGE_COLUMNS = {
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+        max_concurrency INTEGER,
+        concurrency_key TEXT,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
         archived_at TEXT,
         carried_workspace_run_id TEXT,
@@ -1264,6 +1274,10 @@ export class DeskStore {
     this.ensureColumn("task_stages", "allow_agent_edit_task", "allow_agent_edit_task INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("workflow_stages", "allow_agent_spawn_tasks", "allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("task_stages", "allow_agent_spawn_tasks", "allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("workflow_stages", "max_concurrency", "max_concurrency INTEGER");
+    this.ensureColumn("task_stages", "max_concurrency", "max_concurrency INTEGER");
+    this.ensureColumn("workflow_stages", "concurrency_key", "concurrency_key TEXT");
+    this.ensureColumn("task_stages", "concurrency_key", "concurrency_key TEXT");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS task_events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2526,6 +2540,7 @@ export class DeskStore {
     );
     for (const stage of stages) {
       insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
+        max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
@@ -2589,6 +2604,8 @@ export class DeskStore {
         ...stage,
         timeout_seconds: stage.timeout_seconds ?? null,
         timeout_escalation: stage.timeout_escalation ?? null,
+        max_concurrency: stage.max_concurrency ?? null,
+        concurrency_key: stage.concurrency_key ?? null,
         id: newId("tstg"),
         taskId,
         timestamp,
@@ -3146,6 +3163,47 @@ export class DeskStore {
       )
       .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
     return row.n;
+  }
+
+  /** Tasks currently holding a project slot, with the stage that holds it. Same predicate as countRunningTasks. */
+  listStageSlotOccupants(projectId: string, exceptTaskId?: string): Array<{
+    task_id: string;
+    stage_id: string;
+    source_stage_id: string | null;
+    kind: StageKind;
+    max_concurrency: number | null;
+    concurrency_key: string | null;
+  }> {
+    return this.db.prepare(
+      `SELECT t.id AS task_id, s.id AS stage_id, s.source_stage_id, s.kind, s.max_concurrency, s.concurrency_key
+       FROM tasks t
+       JOIN task_stages s ON s.id = t.current_stage_id
+       LEFT JOIN stage_runs r ON r.id = t.current_run_id
+       WHERE t.project_id = ?
+         AND (
+           t.workflow_state = 'running'
+           OR (
+             t.workflow_state = 'blocked'
+             AND r.id IS NOT NULL
+             AND r.status IN ('starting', 'running')
+           )
+         )
+         AND NOT (
+           r.id IS NOT NULL
+           AND r.status = 'starting'
+           AND r.paseo_agent_id IS NULL
+           AND r.unreconciled_nonce IS NOT NULL
+           AND r.spawn_nonce IS NOT NULL
+           AND r.unreconciled_nonce = r.spawn_nonce
+         )${exceptTaskId ? " AND t.id <> ?" : ""}`,
+    ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
+      task_id: string;
+      stage_id: string;
+      source_stage_id: string | null;
+      kind: StageKind;
+      max_concurrency: number | null;
+      concurrency_key: string | null;
+    }>;
   }
 
   listTasksByWorkflow(projectId: string, workflowState: WorkflowState): TaskRow[] {

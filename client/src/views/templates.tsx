@@ -6,6 +6,7 @@ import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS, type ConnectionDt
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
+import { concurrencyKeyError } from "@shared/stage-concurrency";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -65,6 +66,8 @@ type StageDraft = {
   timeoutAmount: string;
   timeoutUnit: "seconds" | "minutes" | "hours" | "days";
   timeoutEscalation: "inbox" | "inbox_and_notify";
+  maxConcurrency: string;
+  concurrencyKey: string;
 };
 
 type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
@@ -959,6 +962,18 @@ function StageEditor({
                   </select>
                 </Field>
               ) : null}
+              <div className="split" lang={policyLanguage}>
+                <Field label={translate(policyLanguage, "stageConcurrencyLimit")} hint={translate(policyLanguage, "stageConcurrencyLimitHint")}>
+                  <input aria-label={translate(policyLanguage, "stageConcurrencyLimit")} inputMode="numeric"
+                    placeholder={translate(policyLanguage, "stageConcurrencyUnlimited")} value={stage.maxConcurrency}
+                    onChange={(event) => onChange({ maxConcurrency: event.target.value })} />
+                </Field>
+                <Field label={translate(policyLanguage, "stageConcurrencyKey")} hint={translate(policyLanguage, "stageConcurrencyKeyHint")}>
+                  <input aria-label={translate(policyLanguage, "stageConcurrencyKey")}
+                    placeholder={translate(policyLanguage, "stageConcurrencyKeyPlaceholder")} value={stage.concurrencyKey}
+                    onChange={(event) => onChange({ concurrencyKey: event.target.value })} />
+                </Field>
+              </div>
             </div>
           </details>
         </>
@@ -1101,6 +1116,10 @@ function advancedSummary(stage: StageDraft, followerName: string | null, connect
     tags.push(translate(language, "templateTimeoutSummary", stage.timeoutAmount, translate(language, unit[stage.timeoutUnit])));
     if (stage.timeoutEscalation === "inbox_and_notify") tags.push(translate(language, "templateTimeoutNotifySummary"));
   }
+  const limitText = stage.maxConcurrency.trim();
+  const keyText = stage.concurrencyKey.trim();
+  if (keyText) tags.push(translate(language, "templateStageConcurrencyKey", keyText, limitText || "1"));
+  else if (limitText) tags.push(translate(language, "templateStageConcurrency", limitText));
   return tags.length === 0 ? translate(language, "templateStageAdvanced")
     : translate(language, "templateStageAdvancedOverrides", tags.join(" · "));
 }
@@ -1204,6 +1223,8 @@ function blankStage(kind: StageKind): StageDraft {
     timeoutAmount: "",
     timeoutUnit: "minutes",
     timeoutEscalation: "inbox",
+    maxConcurrency: "",
+    concurrencyKey: "",
   };
 }
 
@@ -1301,6 +1322,8 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     draft.timeoutUnit = split.unit;
   }
   if ("timeoutEscalation" in stage && stage.timeoutEscalation) draft.timeoutEscalation = stage.timeoutEscalation;
+  if ("maxConcurrency" in stage && typeof stage.maxConcurrency === "number") draft.maxConcurrency = String(stage.maxConcurrency);
+  if ("concurrencyKey" in stage && typeof stage.concurrencyKey === "string") draft.concurrencyKey = stage.concurrencyKey;
   if ("delaySeconds" in stage && stage.delaySeconds) {
     draft.delayMode = "relative";
     const split = splitDelay(stage.delaySeconds);
@@ -1423,12 +1446,25 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     }
     timeoutSeconds = seconds;
   }
+  const rawLimit = stage.maxConcurrency.trim();
+  let maxConcurrency: number | null = null;
+  if (rawLimit) {
+    const amount = Number(rawLimit);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100) throw new Error(translate(policyLanguage, "stageConcurrencyInvalid"));
+    maxConcurrency = amount;
+  }
+  const concurrencyKey = stage.concurrencyKey.trim();
+  if (concurrencyKey && concurrencyKeyError(concurrencyKey)) {
+    throw new Error(translate(policyLanguage, "stageConcurrencyKeyInvalid"));
+  }
   return {
     ...base,
     connectionId: stage.connectionId || null,
     cwd: stage.cwd || null,
     timeoutSeconds,
     timeoutEscalation: timeoutSeconds === null ? null : stage.timeoutEscalation,
+    maxConcurrency,
+    concurrencyKey: concurrencyKey || null,
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,

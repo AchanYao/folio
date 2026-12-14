@@ -7,6 +7,7 @@ import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNoti
 import type { TaskDto } from "@shared/types.js";
 import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "@shared/types.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
+import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { hashToken, newId } from "../crypto.js";
 import type { CommentRow, DeskStore, ModelRespawnHandoff, ProjectRow, StageRejection, StageRunRow, TaskLinkRow, TaskRow, TaskStageRow } from "../db.js";
 import { isUnreconciledRun } from "../db.js";
@@ -48,6 +49,16 @@ const ADVANCEABLE_CLOSE: Record<string, true> = {
   waiting_timer: true,
   awaiting_delivery: true,
 };
+
+function stageLimitOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_stage_id" | "max_concurrency" | "concurrency_key">): StageConcurrencyFields {
+  return {
+    kind: stage.kind,
+    id: stage.id,
+    sourceStageId: stage.source_stage_id,
+    maxConcurrency: stage.max_concurrency,
+    concurrencyKey: stage.concurrency_key,
+  };
+}
 const TERMINAL_RUN_STATUS: Record<string, true> = {
   delivered: true,
   rejected: true,
@@ -1170,8 +1181,11 @@ export class WorkflowEngine {
     const task = this.store.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_dependencies" || this.unmetBlocks(taskId).length > 0) return false;
     const project = this.store.getProject(task.project_id);
-    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
-    return this.agentStageReachedThisTurn(task) !== null;
+    if (!project || readSchedulingPolicy(this.store) !== "earlier_first") return false;
+    const stage = this.agentStageReachedThisTurn(task);
+    if (!stage) return false;
+    if (project.max_concurrency > 0) return true;
+    return stageBucket(stageLimitOf(stage)) != null;
   }
 
   private agentStageReachedThisTurn(task: TaskRow): TaskStageRow | null {
@@ -1207,6 +1221,7 @@ export class WorkflowEngine {
       return;
     }
     if (this.stopped) return;
+    const tried = new Set<string>();
     try {
       for (;;) {
         if (this.stopped) return;
@@ -1219,14 +1234,18 @@ export class WorkflowEngine {
           const project = this.store.getProject(projectId);
           if (!project) return null;
           if (project.max_concurrency > 0 && this.store.countRunningTasks(projectId) >= project.max_concurrency) return null;
-          const next = this.store.listTasksByWorkflow(projectId, "waiting_slot")[0];
+          const next = this.store.listTasksByWorkflow(projectId, "waiting_slot").find((candidate) => {
+            if (tried.has(candidate.id)) return false;
+            const queuedStage = candidate.current_stage_id ? this.store.getTaskStage(candidate.current_stage_id) : null;
+            return !queuedStage || !this.stageBucketFull(queuedStage, projectId, candidate.id);
+          });
           if (!next) return null;
           const task = this.store.getTask(next.id);
           const run = task?.current_run_id ? this.store.getStageRun(task.current_run_id) : null;
           if (task && run && run.task_id === task.id && run.status === "starting") {
-            if (this.olderBatchCompetitorWaiting(task)) return { mode: "held" as const };
             const stage = this.store.getTaskStage(run.task_stage_id);
             if (!stage) return null;
+            if (this.olderBatchCompetitorWaiting(task, stage)) return { mode: "held" as const };
             const now = this.stamp();
             const unmet = this.unmetBlocks(task.id);
             if (unmet.length > 0) {
@@ -1261,9 +1280,15 @@ export class WorkflowEngine {
         else await this.launch(claimed.taskId, { kind: "system", name: "Folio" }, { fromQueue: true, deferRemote: options?.deferRemote });
         const after = this.store.getTask(claimed.taskId);
         if (after?.workflow_state === "waiting_slot") {
+          const stage = after.current_stage_id ? this.store.getTaskStage(after.current_stage_id) : null;
+          if (stage && this.stageBucketFull(stage, projectId, after.id)) {
+            tried.add(after.id);
+            continue;
+          }
           const head = this.store.listTasksByWorkflow(projectId, "waiting_slot")[0];
           // Full slot: this task is still the head. An older waiter that appeared mid-drain is not.
           if (!head || head.id === claimed.taskId) return;
+          tried.add(claimed.taskId);
         }
       }
     } finally {
@@ -1275,8 +1300,8 @@ export class WorkflowEngine {
     const task = this.store.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_slot") return;
     const project = this.store.getProject(task.project_id);
-    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return;
-    if (this.store.countRunningTasks(project.id) >= project.max_concurrency) return;
+    if (!project) return;
+    if (project.max_concurrency > 0 && this.store.countRunningTasks(project.id) >= project.max_concurrency) return;
     await this.drainWaitingSlots(project.id);
   }
 
@@ -1767,13 +1792,20 @@ export class WorkflowEngine {
     const human = stage.kind === "human_only";
     const delay = stage.kind === "delay";
     const needsSlot = !human && !delay;
+    const bucket = needsSlot ? stageBucket(stageLimitOf(stage)) : null;
+    const admission = bucket ? stageAdmission(stageLimitOf(stage), this.slotOccupants(project.id, task.id)) : null;
+    const stageFull = admission != null && !admission.ok;
     const full = needsSlot && project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     // earlier_first also waits when an older same-project task is already queued, even if a slot is free.
-    const yieldToBatch = !full && needsSlot && this.olderBatchCompetitorWaiting(task);
-    const yieldToEarlier = !full && !yieldToBatch && this.hasEarlierWaitingTask(project, task, needsSlot);
-    const wait = full || yieldToEarlier || yieldToBatch;
+    const yieldToBatch = !full && !stageFull && needsSlot && this.olderBatchCompetitorWaiting(task, stage);
+    const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot);
+    const wait = full || stageFull || yieldToEarlier || yieldToBatch;
     const slotBody = full
       ? `项目同时运行上限是 ${project.max_concurrency}，任务在排队。`
+      : stageFull && bucket?.concurrencyKey
+        ? `共享并发键「${bucket.concurrencyKey}」同时只能跑 ${bucket.limit} 个，当前已有 ${admission?.activeCount ?? 0} 个，任务在排队。`
+      : stageFull
+        ? `阶段同时运行上限是 ${bucket?.limit ?? 0}，当前已有 ${admission?.activeCount ?? 0} 个，任务在排队。`
       : yieldToBatch
         ? "同批更早的任务还没入队，任务在排队。"
         : "有更早提交的任务在等槽，任务在排队。";
@@ -1870,22 +1902,57 @@ export class WorkflowEngine {
     return { kind: delay ? "delay" : human ? "human" : "agent", run, token };
   }
 
-  private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, needsSlot: boolean): boolean {
-    if (!needsSlot || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
-    return this.store.listTasksByWorkflow(project.id, "waiting_slot").some((other) =>
-      other.id !== task.id && (other.created_at < task.created_at || (other.created_at === task.created_at && other.id < task.id)));
+  private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, stage: TaskStageRow, needsSlot: boolean): boolean {
+    if (!needsSlot || readSchedulingPolicy(this.store) !== "earlier_first") return false;
+    const mine = stageBucket(stageLimitOf(stage));
+    const competeOnProject = project.max_concurrency > 0;
+    if (!competeOnProject && !mine) return false;
+    const occupants = this.slotOccupants(project.id, task.id);
+    return this.store.listTasksByWorkflow(project.id, "waiting_slot").some((other) => {
+      if (other.id === task.id) return false;
+      if (other.created_at > task.created_at || (other.created_at === task.created_at && other.id >= task.id)) return false;
+      const otherStage = other.current_stage_id ? this.store.getTaskStage(other.current_stage_id) : null;
+      if (!otherStage) return false;
+      const otherLimit = stageBucket(stageLimitOf(otherStage));
+      if (otherLimit && !stageAdmission(stageLimitOf(otherStage), occupants).ok) return false;
+      const sameBucket = mine != null && otherLimit != null && mine.bucket === otherLimit.bucket;
+      return competeOnProject || sameBucket;
+    });
   }
 
-  private olderBatchCompetitorWaiting(task: TaskRow): boolean {
+  private olderBatchCompetitorWaiting(task: TaskRow, stage: TaskStageRow): boolean {
     const project = this.store.getProject(task.project_id);
-    if (!project || readSchedulingPolicy(this.store) !== "earlier_first" || project.max_concurrency <= 0) return false;
+    if (!project || readSchedulingPolicy(this.store) !== "earlier_first") return false;
+    const mine = stageBucket(stageLimitOf(stage));
+    const competeOnProject = project.max_concurrency > 0;
+    if (!competeOnProject && !mine) return false;
     for (const otherId of this.batchCompetitors) {
       if (otherId === task.id) continue;
       const other = this.store.getTask(otherId);
       if (!other || other.project_id !== task.project_id || other.workflow_state !== "waiting_dependencies") continue;
-      if (this.compareTaskAge(other.id, task.id) < 0) return true;
+      if (this.compareTaskAge(other.id, task.id) >= 0) continue;
+      if (competeOnProject) return true;
+      const otherStage = this.agentStageReachedThisTurn(other);
+      const otherLimit = otherStage ? stageBucket(stageLimitOf(otherStage)) : null;
+      if (mine && otherLimit && mine.bucket === otherLimit.bucket) return true;
     }
     return false;
+  }
+
+  private slotOccupants(projectId: string, exceptTaskId?: string): StageConcurrencyFields[] {
+    return this.store.listStageSlotOccupants(projectId, exceptTaskId).map((row) => ({
+      kind: row.kind,
+      id: row.stage_id,
+      sourceStageId: row.source_stage_id,
+      maxConcurrency: row.max_concurrency,
+      concurrencyKey: row.concurrency_key,
+    }));
+  }
+
+  private stageBucketFull(stage: TaskStageRow, projectId: string, exceptTaskId?: string): boolean {
+    const fields = stageLimitOf(stage);
+    if (!stageBucket(fields)) return false;
+    return !stageAdmission(fields, this.slotOccupants(projectId, exceptTaskId)).ok;
   }
 
   private commitDelivery(
@@ -5162,8 +5229,12 @@ export class WorkflowEngine {
     const task = this.store.getTask(taskId);
     if (!task || !this.occupiesSlot(task)) return;
     const project = this.store.getProject(task.project_id);
-    if (!project || project.max_concurrency === 0) return;
-    if (this.store.countRunningTasks(project.id, task.id) < project.max_concurrency) return;
+    if (!project) return;
+    const projectFull = project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
+    const stage = task.current_stage_id ? this.store.getTaskStage(task.current_stage_id) : null;
+    const bucket = stage ? stageBucket(stageLimitOf(stage)) : null;
+    const stageFull = stage != null && this.stageBucketFull(stage, project.id, task.id);
+    if (!projectFull && !stageFull) return;
     const now = this.stamp();
     this.store.transaction(() => {
       const fresh = this.store.getTask(task.id);
@@ -5178,7 +5249,12 @@ export class WorkflowEngine {
         current_run_id: null,
         updated_at: now,
       });
-      this.activity(task.id, { kind: "system", name: "Folio" }, "waiting_slot", "换到的项目已经满槽，任务重新排队。");
+      const body = projectFull
+        ? "换到的项目已经满槽，任务重新排队。"
+        : bucket?.concurrencyKey
+          ? `换到的项目里共享并发键「${bucket.concurrencyKey}」已满，任务重新排队。`
+          : "换到的项目里该阶段并发已满，任务重新排队。";
+      this.activity(task.id, { kind: "system", name: "Folio" }, "waiting_slot", body);
     });
   }
 

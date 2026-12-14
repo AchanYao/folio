@@ -1,5 +1,6 @@
 import type { ModelCandidate, StageKind } from "@shared/types.js";
 import { normalizeStageModels } from "@shared/types.js";
+import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { HttpError } from "./errors.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
@@ -9,7 +10,7 @@ const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeli
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
   "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "connectionId", "cwd", "isolateWorkspace",
-  "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
+  "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "maxConcurrency", "concurrencyKey",
 ] as const;
 
 export function parseStartCustomization(body: Record<string, unknown>): StartCustomization | null {
@@ -159,6 +160,8 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (Object.hasOwn(record, "waitUntil")) fields.wait_until = blank(record.waitUntil, 80);
   if (Object.hasOwn(record, "waitUntilTime")) fields.wait_until_time = blank(record.waitUntilTime, 8);
   if (Object.hasOwn(record, "waitTimezone")) fields.wait_timezone = blank(record.waitTimezone, 80);
+  if (Object.hasOwn(record, "maxConcurrency")) fields.max_concurrency = concurrencyLimitField(record.maxConcurrency);
+  if (Object.hasOwn(record, "concurrencyKey")) fields.concurrency_key = concurrencyKeyField(record.concurrencyKey);
   if (Object.hasOwn(record, "modelCandidates") || Object.hasOwn(record, "provider") || Object.hasOwn(record, "modeId") || Object.hasOwn(record, "thinkingOptionId")) {
     const models = normalizeStageModels({
       provider: Object.hasOwn(record, "provider") ? blank(record.provider, 200) : null,
@@ -173,6 +176,27 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
     fields.model_candidates_json = JSON.stringify(models.modelCandidates);
   }
   return fields;
+}
+
+function concurrencyLimitField(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100) {
+    throw new HttpError(400, "bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。", undefined, "Stage concurrency limit must be an integer from 1 to 100, or empty.");
+  }
+  return value;
+}
+
+function concurrencyKeyField(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value !== "string") {
+    throw new HttpError(400, "bad_field", "共享并发键须为文字，或留空。", undefined, "A shared concurrency key must be text, or empty.");
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (concurrencyKeyError(trimmed)) {
+    throw new HttpError(400, "bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。", undefined, "A shared concurrency key must be 1 to 80 characters and cannot contain control characters.");
+  }
+  return trimmed;
 }
 
 function candidates(value: unknown): ModelCandidate[] {

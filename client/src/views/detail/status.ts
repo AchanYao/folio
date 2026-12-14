@@ -3,6 +3,7 @@ import type { Translator } from "@/lib/language";
 import { LEGACY_WORKSPACE_RESTORE_SUFFIX, type Language, type MessageKey } from "@/lib/messages";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { PaseoSessionFailure, StageRunDto, TaskDto, TaskStageDto } from "@shared/types";
+import type { SlotWaitDto } from "@shared/types";
 
 const SESSION_FAILURE: Record<PaseoSessionFailure, MessageKey> = {
   archived: "paseoSessionArchived",
@@ -44,7 +45,7 @@ function errorReason(raw: string): MessageKey | null {
 
 type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, permissionPending = false, language, t }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, permissionPending = false, language, t, slotWait = null }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -57,6 +58,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   mcpInjected: boolean | null;
   language: Language;
   t: Translator;
+  slotWait?: SlotWaitDto | null;
   /** Same-endpoint pending permission while the workflow has not yet flipped to blocked. */
   permissionPending?: boolean;
 }): Decision {
@@ -146,7 +148,18 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   switch (state) {
     case "idle": return action("notStarted", "startTheFirstStageWhen");
     case "waiting_dependencies": return action("waitingOnDependencies193", finalAgent ? "finalAgentWaitingOnDependencies" : "theWorkflowResumesWhenThe");
-    case "waiting_slot": return action("queued", finalAgent ? "finalAgentQueued" : "itResumesWhenASlot", finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined);
+    case "waiting_slot": {
+      const next = finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined;
+      if (!slotWait) return action("queued", finalAgent ? "finalAgentQueued" : "itResumesWhenASlot", next);
+      const detail = slotWait.reason === "concurrency_key"
+        ? t("slotWaitKey", slotWait.concurrencyKey ?? "", slotWait.limit ?? 1, slotWait.activeCount)
+        : slotWait.reason === "stage_limit"
+          ? t("slotWaitStage", slotWait.limit ?? 0, slotWait.activeCount)
+          : slotWait.reason === "earlier_first"
+            ? t("slotWaitEarlier")
+            : t("slotWaitProject", slotWait.limit ?? 0, slotWait.activeCount);
+      return { label: t("queued"), detail, next };
+    }
     case "blocked": return action("blocked", "checkTheCurrentTurnAnd", choose);
     case "waiting_human": return action("needsHuman", stage?.kind === "human_only" ? "detailHumanStage"
       : stage?.status === "delivered" ? "detailReviewDelivery" : "detailManualConfirmation", choose);

@@ -28,6 +28,7 @@ import { mountHumanModelSwitchApi } from "./model-switch-api.js";
 import { mountScheduleApi } from "./schedules-api.js";
 import { presentActivity, presentArtifact, presentAssociation, presentDispatch, presentProject, presentTask, presentToken } from "./present.js";
 import { presentAttachment, presentComment, presentStageRun, presentTaskStage } from "./present.js";
+import { presentSlotWait } from "./domain/stage-slot.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "./paseo/target.js";
@@ -882,6 +883,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
+    slotWait: presentSlotWait(store, task),
     evidencePack,
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,

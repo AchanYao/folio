@@ -95,6 +95,8 @@ function payload(snoozed = false): Detail {
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
+    maxConcurrency: null,
+    concurrencyKey: null,
     timeoutSeconds: 7200,
     timeoutEscalation: "inbox_and_notify",
     status: "active",

@@ -7,6 +7,7 @@ import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import { selectPendingStage } from "@shared/pending-stage";
 import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, InboxItemDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
 import type { StageWaitDto } from "@shared/types";
+import type { SlotWaitDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -54,6 +55,7 @@ type DetailPayload = {
   closedUpstreams?: { taskId: string; title: string }[];
   stageWait?: StageWaitDto | null;
   stageStopReason: StageStopReasonDto | null;
+  slotWait?: SlotWaitDto | null;
 };
 
 type Tab = "activity" | "files" | "links" | "props";
@@ -538,7 +540,7 @@ export function TaskDetail({
   const stop = data.stageStopReason;
   const permissionPending = stop?.kind === "permission";
   const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
-    sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected,
+    sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected, slotWait: data.slotWait,
     permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
   const rawOwnedByStop = stop?.kind === "execution_error" && action.rawRunId != null && action.rawRunId === run?.id;
   const mcpOffCopy = primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack");
