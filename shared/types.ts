@@ -77,14 +77,14 @@ export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
 /** Request header carrying the human UI language to Folio's human API. */
 export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
 
+/** Authenticated JSON and template-share cap. Inbound webhooks use MAX_HOOK_BYTES in server/http-body.ts; raising this must not widen that pre-auth body limit. */
 export const MAX_JSON_BYTES = 1024 * 1024;
 
 export type LocalizedTextDto = { message: string; hint?: string };
 
 export type ErrorTranslationsDto = { "zh-CN": LocalizedTextDto; en: LocalizedTextDto };
 
-export const STAGE_TIMEOUT_MIN_SECONDS = 60;
-export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
+export { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "./stage-timeout.js";
 
 export type ModelCandidate = {
   provider: string;

@@ -6,7 +6,7 @@ import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
 import type { TaskDto } from "@shared/types.js";
-import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "@shared/types.js";
+import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { hashToken, newId } from "../crypto.js";
@@ -858,7 +858,7 @@ export class WorkflowEngine {
         throw new HttpError(409, "timeout_not_active", "当前运行没有可延后的超时提醒。");
       }
       const seconds = input.extendSeconds ?? stage.timeout_seconds;
-      if (!Number.isInteger(seconds) || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+      if (!isStageTimeoutSeconds(seconds)) {
         throw new HttpError(400, "bad_field", "extendSeconds 必须是 60 到 2592000 之间的整数。");
       }
       const until = new Date(now.getTime() + seconds * 1000).toISOString();

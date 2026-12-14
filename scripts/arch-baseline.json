@@ -69,7 +69,7 @@
     "server/domain/workflow.ts": 5828,
     "server/paseo/bridge.ts": 1427,
     "server/paseo/official.ts": 1134,
-    "server/workflow-api.ts": 1280,
+    "server/workflow-api.ts": 1279,
     "shared/types.ts": 1102
   }
 }

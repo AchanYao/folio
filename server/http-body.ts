@@ -1,5 +1,6 @@
 import { HttpError } from "./errors.js";
 
+/** Inbound webhook body cap, applied before signature checks. Independent of shared MAX_JSON_BYTES so internal or template limits can grow without widening unsigned hooks. */
 export const MAX_HOOK_BYTES = 1024 * 1024;
 
 export async function readBoundedBody(req: Request, maxBytes: number, message: string): Promise<Buffer> {

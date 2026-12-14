@@ -6,8 +6,6 @@ import {
   FOLIO_LANGUAGE_HEADER,
   MAX_JSON_BYTES,
   normalizeStageModels,
-  STAGE_TIMEOUT_MAX_SECONDS,
-  STAGE_TIMEOUT_MIN_SECONDS,
   type CommentMention,
   type LinkStageDto,
   type ModelCandidate,
@@ -18,6 +16,7 @@ import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
+import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import { newId } from "./crypto.js";
 import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
@@ -943,7 +942,7 @@ function timeoutPolicyOf(kind: StageKind, record: Record<string, unknown>): {
   if (kind !== "agent") {
     throw new HttpError(400, "bad_field", "只有 Agent 阶段可以配置超时升级。");
   }
-  if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+  if (!isStageTimeoutSeconds(seconds)) {
     throw new HttpError(400, "bad_field", "超时秒数必须是 60 到 30 天的整数。");
   }
   const mode = rawMode ?? "inbox";
@@ -963,7 +962,7 @@ function candidateIndexOf(value: unknown): number | undefined {
 
 function extendSecondsOf(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < STAGE_TIMEOUT_MIN_SECONDS || value > STAGE_TIMEOUT_MAX_SECONDS) {
+  if (!isStageTimeoutSeconds(value)) {
     throw new HttpError(400, "bad_field", "延后秒数必须是 60 到 30 天的整数。");
   }
   return value;

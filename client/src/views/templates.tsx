@@ -2,11 +2,12 @@ import { notify } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { GripVertical } from "lucide-react";
-import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS, type ConnectionDto, type ModelCandidate, type StageKind, type TemplateTaskMigrationPlan, type WorkflowStageDto, type WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, ModelCandidate, StageKind, TemplateTaskMigrationPlan, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import type { PortableStage, RebindHints, TemplateImportPreview } from "@shared/template-share";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import { concurrencyKeyError } from "@shared/stage-concurrency";
+import { isStageTimeoutSeconds } from "@shared/stage-timeout";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -1444,8 +1445,7 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     const amount = Number(stage.timeoutAmount);
     const factor = stage.timeoutUnit === "days" ? 86400 : stage.timeoutUnit === "hours" ? 3600 : stage.timeoutUnit === "minutes" ? 60 : 1;
     const seconds = amount * factor;
-    if (!Number.isFinite(amount) || !Number.isInteger(seconds)
-      || seconds < STAGE_TIMEOUT_MIN_SECONDS || seconds > STAGE_TIMEOUT_MAX_SECONDS) {
+    if (!Number.isFinite(amount) || !isStageTimeoutSeconds(seconds)) {
       throw new Error(translate(policyLanguage, "templateTimeoutRange"));
     }
     timeoutSeconds = seconds;
