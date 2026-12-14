@@ -1826,12 +1826,12 @@ export class WorkflowEngine {
         ? "同批更早的任务还没入队，任务在排队。"
         : "有更早提交的任务在等槽，任务在排队。";
     if (wait && queueWithoutRun) {
-      // 失败、权限和中断写下的 blocked 不是人工受阻。原样带进 waiting_slot 后，humanBlockHeld 会把它当成人工受阻，出队和对账都清不掉，末段交付被 workflow_blocked 挡住。
+      // 失败、权限和中断写下的 blocked 不是人工受阻。原样带进 waiting_slot 后，humanBlockHeld 会把它当成人工受阻，出队和对账都清不掉，末段交付被 workflow_blocked 挡住。delay / human_only 留下的 awaiting_review 也不能留在这条队列里，否则离开定时等待后会停在待验收并误进收件箱。
       const queued = task.status === "done"
         ? "backlog"
         : this.humanBlockHeld(task)
           ? "blocked"
-          : task.status === "blocked"
+          : task.status === "blocked" || task.status === "awaiting_review"
             ? "in_progress"
             : task.status;
       this.store.updateTask(task.id, {
@@ -1890,7 +1890,7 @@ export class WorkflowEngine {
     this.store.bindSatisfiedWaitRun(task.id, stage.id, runId);
     this.store.updateTaskStage(stage.id, { status: "active", updated_at: now });
     const queuedStatus = task.status === "done" ? "backlog" : "in_progress";
-    const progressed = delay ? "in_progress" as const : human ? "awaiting_review" as const : wait ? queuedStatus : "in_progress" as const;
+    const progressed = delay || human ? "awaiting_review" as const : wait ? queuedStatus : "in_progress" as const;
     this.store.updateTask(task.id, {
       current_stage_id: stage.id,
       current_run_id: runId,

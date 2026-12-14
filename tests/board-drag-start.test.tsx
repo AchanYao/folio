@@ -202,7 +202,7 @@ describe("desktop backlog drag start", () => {
     ["waiting_dependencies", "backlog", "有未满足的前置依赖，已进入等前置。"],
     ["waiting_slot", "backlog", "项目并发已满，已进入等槽位。"],
     ["waiting_human", "awaiting_review", "已启动，首阶段需人工处理（已移至待验收）。"],
-    ["waiting_timer", "in_progress", "已启动，进入定时等待。"],
+    ["waiting_timer", "awaiting_review", "已启动，进入定时等待（已移至待验收）。"],
     ["blocked", "blocked", "已进入受阻状态。打开详情查看。"],
     ["failed", "blocked", "已进入失败状态。打开详情查看。"],
     ["completed", "done", "已启动并直接完成。"],
@@ -211,6 +211,13 @@ describe("desktop backlog drag start", () => {
     await drag(card(), column("in_progress"));
     expect(document.querySelector(".board-start-note")?.textContent).toContain(text);
     expect(document.body.textContent).not.toContain("已启动流程。");
+  });
+
+  it("says an English timed-wait start moved to awaiting acceptance", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
+    mount(board({ onStartTask: async () => started("waiting_timer", "awaiting_review") }));
+    await drag(card(), column("in_progress"));
+    expect(document.querySelector(".board-start-note")?.textContent).toContain("Started. Waiting for the timer (moved to awaiting acceptance).");
   });
 
   it("offers details for a blocked start and a template chooser for template errors", async () => {

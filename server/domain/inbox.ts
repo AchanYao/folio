@@ -233,7 +233,8 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
           };
       candidates.push(item(task, "needs_check", unreconciledDetail));
     }
-    if (task.status === "awaiting_review") {
+    // waiting_timer 的 status 也是 awaiting_review，但它到期自动推进，不进收件箱。
+    if (task.status === "awaiting_review" && task.workflow_state !== "waiting_timer") {
       candidates.push(item(task, "awaiting_review", parked ?? {
         "zh-CN": "等待人工验收。回合结束不等于通过。",
         en: "Waiting for human acceptance. A finished turn is not an approval.",

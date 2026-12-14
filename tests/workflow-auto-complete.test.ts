@@ -2021,7 +2021,7 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
       expect(body.task).toMatchObject({ status: "done", workflowState: "completed", currentRunId: null });
     } else {
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/start`, {})).status).toBe(200);
-      expect(desk.store.getTask(upstream)).toMatchObject({ status: "in_progress", workflow_state: "waiting_timer" });
+      expect(desk.store.getTask(upstream)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
       expect(desk.store.getTask(healthy)?.workflow_state).toBe("waiting_dependencies");
       clock = new Date("2026-06-01T00:02:00.000Z");
       await desk.engine.processDueTimers(clock);

@@ -313,7 +313,7 @@ describe("delay stage engine", () => {
     await desk.engine.deliverStage(taskX, detail.runs[0]!.id, { kind: "agent", name: "开发 #1", stageRunId: detail.runs[0]!.id }, { summary: "开发完" });
     detail = await load(desk, auth, taskX);
     expect(detail.task.workflowState).toBe("waiting_timer");
-    expect(detail.task.status).toBe("in_progress");
+    expect(detail.task.status).toBe("awaiting_review");
     const waiting = detail.runs.find((run) => run.status === "waiting_timer");
     expect(waiting?.wakeAt).toBe("2026-06-01T10:00:00.000Z");
     expect(waiting?.kind).toBe("delay");

@@ -64,7 +64,7 @@ describe("dispatch and reconnect", () => {
   });
 
   it.each([
-    { receipt: "idle", stage: { kind: "delay", name: "定时等待", delaySeconds: 3600 }, beforeStatus: "in_progress",
+    { receipt: "idle", stage: { kind: "delay", name: "定时等待", delaySeconds: 3600 }, beforeStatus: "awaiting_review",
       workflowState: "waiting_timer", dispatchState: "turn_finished", error: null },
     { receipt: "error", stage: { kind: "human_only", name: "人工验收" }, beforeStatus: "awaiting_review",
       workflowState: "waiting_human", dispatchState: "error", error: "旧回合失败" },

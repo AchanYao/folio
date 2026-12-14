@@ -505,7 +505,7 @@ it("distinguishes board failures, empty boards and no filter matches in both lan
     ["#board-filtered .empty p", "没有符合当前筛选条件的任务。可清除筛选查看全部，或新建任务。", "No tasks match the current filters. Clear filters to view all tasks, or create a new one."],
     ['#board-lanes [data-status="backlog"] > p', "尚未排入当前工作", "Not yet scheduled for current work"],
     ['#board-lanes [data-status="blocked"] > p', "需要人工处理才能继续", "Needs human action to unblock"],
-    ['#board-lanes [data-status="awaiting_review"] > p', "等待人工验收后才算完成", "Waiting for human acceptance before completion"],
+    ['#board-lanes [data-status="awaiting_review"] > p', "等待人工验收或定时等待", "Waiting for human acceptance or a timed wait"],
   ];
   for (const [selector, zh] of expected) expect(document.querySelector(selector)?.textContent).toBe(zh);
   expect(document.querySelector("#board-lanes .page-head p")).toBeNull();
