@@ -37,16 +37,16 @@ import { resolveCurrentWorkspace } from "./paseo/current-workspace.js";
 import { resolveListedCurrentAgents } from "./paseo/current-agent.js";
 import { isAcceptedRequestHost, requestHostname } from "./url.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
-import { taskTemplatePreference, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
-import { buildTaskRow } from "./domain/tasks/factory.js";
+import { taskTemplatePreferencePatch } from "./domain/templates/preference.js";
+import { createTask } from "./domain/tasks/service.js";
 import { mountWorkflowApi, presentHumanTaskLink } from "./workflow-api.js";
 import { assertWorktreePreferenceEditable, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { updateProject } from "./agent-admin.js";
-import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
+import { parsePriorityFilter, priorityForPatch } from "./priority.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { mountShareApi } from "./share-api.js";
-import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
+import { assertProjectDeletable } from "./default-project.js";
 
 const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -309,27 +309,8 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/tasks", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
-    const project = resolveTaskProject(opts.store, body.projectId);
-    const status = body.status ? parseStatus(body.status, "patch") : undefined;
-    const now = new Date().toISOString();
-    const row = buildTaskRow({
-      id: newId("tsk"),
-      project_id: project.id,
-      title: text(body.title, "标题", 1, 160),
-      description: text(body.description ?? "", "说明", 0, 20000),
-      status,
-      owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
-      reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
-      next_action: text(body.nextAction ?? "", "下一步", 0, 500),
-      acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-      priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
-      created_at: now,
-      updated_at: now,
-    });
-    opts.store.transaction(() => opts.store.insertTask({ ...row, template_id: taskTemplatePreference(opts.store, body.templateId), ...taskWorktreeColumns(body) }));
-    record(opts.store, row.id, actor, "created", "建立了任务。");
-    opts.store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
-    return c.json({ task: presentTask(opts.store.getTask(row.id)!) }, 201);
+    const task = createTask(opts.store, actor, body);
+    return c.json({ task: presentTask(task) }, 201);
   });
 
   app.get("/api/tasks/:id", (c) => {

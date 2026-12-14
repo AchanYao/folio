@@ -3,10 +3,10 @@ import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
-import { optionalTaskTemplateId, taskTemplatePreference, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
+import { optionalTaskTemplateId, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
 import { isTaskLinkDuplicate, relationOf, unlockOf } from "./domain/task-links.js";
-import { buildTaskRow } from "./domain/tasks/factory.js";
+import { createTask } from "./domain/tasks/service.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { HttpError } from "./errors.js";
 import { parseStatus, requiredRunId, text } from "./http/validate.js";
@@ -17,7 +17,7 @@ import { bindPortableStages } from "./template-stage-bind.js";
 import { assertWorktreePreferenceEditable, parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 import type { TemplateChangeAudit } from "./admin-audit.js";
-import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
+import { parsePriorityFilter, priorityForPatch } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
 import { patchTaskWorkflow } from "./domain/task-workflow.js";
 import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
@@ -151,30 +151,6 @@ export function seedTemplates(store: DeskStore) {
   const row = store.getWorkflowTemplate(seeded.id);
   if (!row) throw new HttpError(500, "internal", "预设模板没有写上。");
   return { row, created: seeded.created };
-}
-
-function createTask(store: DeskStore, actor: DeskAgentActor, body: Record<string, unknown>) {
-  const project = resolveTaskProject(store, body.projectId);
-  const status = body.status ? parseStatus(body.status) : undefined;
-  const now = new Date().toISOString();
-  const row = buildTaskRow({
-    id: newId("tsk"),
-    project_id: project.id,
-    title: text(body.title, "标题", 1, 160),
-    description: text(body.description ?? "", "说明", 0, 20000),
-    status,
-    owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40),
-    reviewer_name: text(body.reviewerName ?? actor.name, "验收人", 1, 40),
-    next_action: text(body.nextAction ?? "", "下一步", 0, 500),
-    acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
-    priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
-    created_at: now,
-    updated_at: now,
-  });
-  store.transaction(() => store.insertTask({ ...row, template_id: taskTemplatePreference(store, body.templateId), ...taskWorktreeColumns(body) }));
-  record(store, row.id, actor, "created", "建立了任务。");
-  store.updateProject(project.id, { name: project.name, summary: project.summary, updated_at: now });
-  return store.getTask(row.id) ?? row;
 }
 
 export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAgentActor, body: Record<string, unknown>): Promise<{ task: TaskRow; started: boolean; startError?: string }> {
