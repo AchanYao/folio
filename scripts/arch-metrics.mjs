@@ -25,7 +25,7 @@
 // server/present.ts or a route module.
 
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -38,7 +38,6 @@ const COMPOSITION = new Set(["server/main.ts", "server/open.ts"]);
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDir, "..");
-const root = path.resolve(readRoot(process.argv.slice(2)));
 
 function readRoot(argv) {
   const flag = argv.indexOf("--root");
@@ -57,32 +56,35 @@ function walk(dir, out) {
   }
 }
 
-function repoPath(full) {
+function repoPath(root, full) {
   return path.relative(root, full).split(path.sep).join("/");
 }
 
-function loadTexts() {
+export function loadTexts(root, options = {}) {
+  const includeTests = options.includeTests !== false;
   const fulls = [];
   for (const dir of SOURCE_ROOTS) {
     const abs = path.join(root, dir);
     if (statSync(abs, { throwIfNoEntry: false })?.isDirectory()) walk(abs, fulls);
   }
-  const tests = path.join(root, "tests");
-  if (statSync(tests, { throwIfNoEntry: false })?.isDirectory()) walk(tests, fulls);
+  if (includeTests) {
+    const tests = path.join(root, "tests");
+    if (statSync(tests, { throwIfNoEntry: false })?.isDirectory()) walk(tests, fulls);
+  }
   for (const file of SOURCE_CONFIGS) {
     const abs = path.join(root, file);
     if (statSync(abs, { throwIfNoEntry: false })?.isFile()) fulls.push(abs);
   }
   const texts = new Map();
-  for (const full of fulls) texts.set(repoPath(full), readFileSync(full, "utf8"));
+  for (const full of fulls) texts.set(repoPath(root, full), readFileSync(full, "utf8"));
   return texts;
 }
 
-function lineCount(text) {
+export function lineCount(text) {
   return text.split("\n").length;
 }
 
-function isSource(file) {
+export function isSource(file) {
   if (file.startsWith("tests/") || file.startsWith("scripts/")) return false;
   if (SOURCE_CONFIGS.includes(file)) return true;
   return SOURCE_ROOTS.some((dir) => file === dir || file.startsWith(`${dir}/`));
@@ -131,7 +133,7 @@ function resolveSpecifier(fromFile, spec, texts) {
 const specifierRe = /(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\sfrom\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)/g;
 const continuedFromRe = /^\s*\}\s*from\s+["']([^"']+)["']/;
 
-function importEdges(texts, sourceFiles) {
+export function importEdges(texts, sourceFiles) {
   const edges = [];
   const unresolved = [];
   for (const file of sourceFiles) {
@@ -163,7 +165,7 @@ function compareEdge(a, b) {
   return a.from.localeCompare(b.from) || a.line - b.line || (a.to ?? "").localeCompare(b.to ?? "") || (a.specifier ?? "").localeCompare(b.specifier ?? "");
 }
 
-function stronglyConnected(nodes, edges) {
+export function stronglyConnected(nodes, edges) {
   const adjacent = new Map(nodes.map((node) => [node, []]));
   for (const edge of edges) adjacent.get(edge.from)?.push(edge.to);
   const index = new Map();
@@ -220,7 +222,7 @@ function isPaseo(file) {
   return file.startsWith("server/paseo/");
 }
 
-function classifyEdges(texts, edges) {
+export function classifyEdges(texts, edges) {
   const domainToPaseo = [];
   const domainToApiPresent = [];
   const serviceToRouteModule = [];
@@ -378,8 +380,8 @@ function hanLineFiles(texts, files) {
   return { lines, files: listed };
 }
 
-function metrics() {
-  const texts = loadTexts();
+function metrics(root) {
+  const texts = loadTexts(root, { includeTests: true });
   const files = [...texts.keys()].sort();
   const sourceFiles = files.filter(isSource);
   const testCode = files.filter(isTestCode);
@@ -448,4 +450,18 @@ function metrics() {
   };
 }
 
-process.stdout.write(`${JSON.stringify(metrics(), null, 2)}\n`);
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const self = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(entry) === realpathSync(self);
+  } catch {
+    return path.resolve(entry) === self;
+  }
+}
+
+if (isDirectRun()) {
+  const root = path.resolve(readRoot(process.argv.slice(2)));
+  process.stdout.write(`${JSON.stringify(metrics(root), null, 2)}\n`);
+}

@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "check:arch": "node scripts/check-arch.mjs",
+    "check": "npm run check:arch && npm run typecheck && npm run lint && npm run test && npm run build",
     "desk": "tsx cli/desk.ts",
     "mcp": "tsx cli/mcp.ts"
   },
