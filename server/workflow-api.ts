@@ -23,7 +23,6 @@ import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowTemplateRow }
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
 import { requiredRunId, text } from "./http/validate.js";
-import { startWorktreeFromBody } from "./project-fields.js";
 import { publishComment } from "./events/bus.js";
 import { readExplained } from "./paseo/explain.js";
 import { readBoundedBody, readJsonObject } from "./http-body.js";
@@ -31,7 +30,7 @@ import { requestLanguage } from "./i18n.js";
 import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { blocksWouldCycle, isBlockSatisfied, type WorkflowEngine } from "./domain/workflow.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
-import { optionalTaskTemplateId } from "./domain/templates/preference.js";
+import { startTask } from "./domain/tasks/service.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "./template-deletion.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "./domain/template-batch-migration.js";
 import { drainTaskProjects } from "./domain/stage-slot.js";
@@ -394,13 +393,11 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 
   app.post("/api/tasks/:id/start", async (c) => {
     const actor = human(c);
-    const task = requireTask(opts.store, c.req.param("id"));
+    const id = c.req.param("id");
+    requireTask(opts.store, id);
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
-    await opts.engine.startWorkflow(task.id, { kind: "human", name: actor.name }, {
-      templateId: optionalTaskTemplateId(body.templateId),
-      worktree: startWorktreeFromBody(body),
-    });
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+    const task = await startTask(opts, { kind: "human", name: actor.name }, id, body);
+    return c.json({ task: presentTask(task) });
   });
 
   app.post("/api/setup-task", async (c) => {

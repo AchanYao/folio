@@ -3,21 +3,21 @@ import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
 import { blocksWouldCycle, type WorkflowEngine } from "./domain/workflow.js";
-import { optionalTaskTemplateId, taskTemplatePreferencePatch } from "./domain/templates/preference.js";
+import { optionalTaskTemplateId } from "./domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
 import { isTaskLinkDuplicate, relationOf, unlockOf } from "./domain/task-links.js";
-import { createTask } from "./domain/tasks/service.js";
+import { createTask, startTask } from "./domain/tasks/service.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { HttpError } from "./errors.js";
-import { parseStatus, requiredRunId, text } from "./http/validate.js";
+import { requiredRunId, text } from "./http/validate.js";
 import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { bindPortableStages } from "./template-stage-bind.js";
-import { assertWorktreePreferenceEditable, parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
+import { parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
 import type { TemplateChangeAudit } from "./admin-audit.js";
-import { parsePriorityFilter, priorityForPatch } from "./priority.js";
+import { parsePriorityFilter } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
 import { patchTaskWorkflow } from "./domain/task-workflow.js";
 import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
@@ -171,7 +171,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
   try {
-    await startTask(opts, actor, task.id, body);
+    await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, task.id, body, { allowCustom: true });
   } catch (error) {
     if (custom && error instanceof HttpError && (error.status === 400 || error.status === 409)) {
       opts.store.deleteTask(task.id);
@@ -186,78 +186,6 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     return { task: latest, started: false, startError: failedStartReason(opts, latest.id) };
   }
   return { task: latest, started: true };
-}
-
-function updateTask(store: DeskStore, actor: DeskAgentActor, id: string, body: Record<string, unknown>) {
-  if (body.projectId !== undefined && !store.getProject(text(body.projectId, "项目", 1, 80))) {
-    throw new HttpError(400, "bad_project", "项目不存在。");
-  }
-  const now = new Date().toISOString();
-  let previousProjectId = "";
-  const saved = store.transaction(() => {
-    const current = requireTask(store, id);
-    const templatePatch = taskTemplatePreferencePatch(store, current, body);
-    assertWorktreePreferenceEditable(current, store.taskHasStages(current.id), body);
-    assertTaskNotClosed(current);
-    if (body.status !== undefined) parseStatus(body.status);
-    const priority = priorityForPatch(body.priority);
-    previousProjectId = current.project_id;
-    if ((body.status === "done" || body.status === "awaiting_review") && store.taskHasStages(current.id)) {
-      throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
-    }
-    if (
-      body.status !== undefined &&
-      store.taskHasStages(current.id) &&
-      (current.status === "done" || current.workflow_state === "completed") &&
-      body.status !== current.status
-    ) {
-      throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
-    }
-    store.updateTask(current.id, {
-      ...templatePatch,
-      ...taskWorktreeColumns(body),
-      ...(priority === undefined ? {} : { priority }),
-      ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
-      ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
-      ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
-      ...(body.status === undefined ? {} : { status: parseStatus(body.status) }),
-      ...(body.ownerName === undefined ? {} : { owner_name: text(body.ownerName ?? actor.name, "负责人", 1, 40) }),
-      ...(body.reviewerName === undefined ? {} : { reviewer_name: text(body.reviewerName, "验收人", 1, 40) }),
-      ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
-      ...(body.acceptanceCriteria === undefined ? {} : { acceptance_criteria: text(body.acceptanceCriteria, "验收标准", 0, 4000) }),
-      updated_at: now,
-    });
-    record(store, current.id, actor, "updated", "更新了任务。");
-    return store.getTask(current.id) ?? current;
-  });
-  return Object.assign(saved, { previousProjectId });
-}
-
-export async function saveTaskUpdate(opts: AdminOptions, actor: DeskAgentActor, id: string, body: Record<string, unknown>): Promise<TaskRow> {
-  const saved = updateTask(opts.store, actor, id, body);
-  if (saved.previousProjectId !== saved.project_id) await opts.engine.noteProjectMove(saved.id, saved.previousProjectId, saved.project_id);
-  return opts.store.getTask(saved.id) ?? saved;
-}
-
-export async function deleteTask(opts: AdminOptions, id: string): Promise<void> {
-  const current = requireTask(opts.store, id);
-  const dependents = opts.engine.dependentTaskIds(current.id);
-  const projectId = current.project_id;
-  opts.store.deleteTask(current.id);
-  schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
-  await opts.engine.wakeTasks(dependents);
-  await opts.engine.drainWaitingSlots(projectId);
-}
-
-export async function startTask(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown> = {}): Promise<TaskRow> {
-  const task = requireTask(opts.store, taskId);
-  const custom = parseStartCustomization(body);
-  await opts.engine.startWorkflow(task.id, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, {
-    templateId: optionalTaskTemplateId(body.templateId),
-    worktree: startWorktreeFromBody(body),
-    custom,
-  });
-  return opts.store.getTask(task.id) ?? task;
 }
 
 export function patchTaskForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
@@ -377,18 +305,6 @@ function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
-}
-
-function record(store: DeskStore, taskId: string, actor: DeskAgentActor, kind: string, body: string): void {
-  store.insertActivity({
-    id: newId("act"),
-    task_id: taskId,
-    actor_type: "agent",
-    actor_name: actor.name,
-    kind,
-    body,
-    created_at: new Date().toISOString(),
-  });
 }
 
 function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {

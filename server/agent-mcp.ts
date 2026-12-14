@@ -10,14 +10,13 @@ import {
   createTemplate,
   filteredTasks,
   rejectTaskStage,
-  startTask,
   patchTaskForActor,
-  saveTaskUpdate,
   updateProject,
   updateTemplate,
   deleteTemplate, agentTemplateAudit, auditOriginOf,
   type AdminOptions,
 } from "./agent-admin.js";
+import { startTask, updateTask } from "./domain/tasks/service.js";
 import {
   addEvidenceForActor,
   addTaskComment,
@@ -315,9 +314,9 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
   }
-  if (name === "update_task") return { task: presentTask(await saveTaskUpdate(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
-  if (name === "start_workflow") return { task: presentTask(await startTask(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, taskIdOf(actor, args), args, { allowCustom: true })) };
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
