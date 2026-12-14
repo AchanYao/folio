@@ -19,7 +19,6 @@
     "paseoToDomain": []
   },
   "over800": {
-    "client/src/views/schedules.tsx": 1039,
     "client/src/views/templates.tsx": 1536,
     "server/agent-mcp.ts": 973,
     "server/app.ts": 1117,
