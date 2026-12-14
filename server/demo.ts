@@ -288,6 +288,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     status: "processed",
     start_status: "not_requested",
     error: null,
+    run_summary_json: null,
     created_at: now,
   });
   store.updateProject(desk, {

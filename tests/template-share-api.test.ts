@@ -83,7 +83,10 @@ it("exports only the committed portable definition and imports it into a second 
   const priorRuns = target.store.listStageRuns(existing.id);
   const before = target.store.listWorkflowTemplates();
   const preview = await result<{ template: typeof envelope.template; isolationReducedPositions: number[] }>(await target.post(previewPath, exported), 200);
-  expect(preview).toEqual({ template: expected, isolationReducedPositions: [] });
+  const { summary, mode, ...portablePreview } = preview as typeof preview & { mode?: string; summary?: { stageCount?: number } };
+  expect(portablePreview).toEqual({ template: expected, isolationReducedPositions: [] });
+  expect(mode).toBe("create");
+  expect(summary?.stageCount).toBe(expected.stages.length);
   expect(target.store.listWorkflowTemplates()).toEqual(before);
   await result(await target.post("/templates", preview.template), 400);
   const { template: imported } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", { ...preview.template, catalogConnectionId: localHost.id }), 201);

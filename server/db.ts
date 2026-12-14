@@ -35,6 +35,8 @@ import {
   type TaskEventRow,
 } from "./domain/task-events.js";
 import { HttpError } from "./errors.js";
+import { insertAdminAudit, type TemplateChangeAudit } from "./admin-audit.js";
+import { closePendingExternalStarts as closePendingExternalStartRows, markLaunchingEventsStarted as markLaunchingEventRows, updateExternalEventStart } from "./external-event-row.js";
 import {
   logWorkflowTemplateDeleted,
   stripTemplateIdFromRules,
@@ -467,6 +469,7 @@ export type ExternalEventRow = {
   status: vocab.ExternalEventStatus;
   start_status: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
   error: string | null;
+  run_summary_json: string | null;
   created_at: string;
 };
 
@@ -1421,7 +1424,7 @@ export class DeskStore {
     return (this.db.prepare("SELECT * FROM workflow_templates WHERE id = ?").get(id) as WorkflowTemplateRow | undefined) ?? null;
   }
 
-  insertWorkflowTemplate(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput> & WorkflowPolicyInput, stages?: WorkflowStageInput[]): void {
+  insertWorkflowTemplate(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput> & WorkflowPolicyInput, stages?: WorkflowStageInput[], audit?: TemplateChangeAudit): void {
     const tx = this.db.transaction(() => {
       this.db
         .prepare(`INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at,
@@ -1429,6 +1432,7 @@ export class DeskStore {
         .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
           row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0);
       if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      if (audit) insertAdminAudit(this.db, "workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
     });
     tx();
   }
@@ -1443,12 +1447,12 @@ export class DeskStore {
       reject_limit_prompt?: string;
       updated_at: string;
       stages?: WorkflowStageInput[] | null;
-    } & WorkflowPolicyInput,
-  ): WorkflowTemplateRow | null {
+    } & WorkflowPolicyInput, audit?: TemplateChangeAudit): WorkflowTemplateRow | null {
     let saved: WorkflowTemplateRow | null = null;
     const tx = this.db.transaction(() => {
       const current = this.getWorkflowTemplate(id);
       if (!current) return;
+      const beforeStages = audit ? this.listWorkflowStages(id) : null;
       // A second save, even with identical content within one millisecond, invalidates outstanding previews.
       const previous = Date.parse(current.updated_at);
       const timestamp = Date.parse(patch.updated_at) <= previous ? new Date(previous + 1).toISOString() : patch.updated_at;
@@ -1484,6 +1488,7 @@ export class DeskStore {
           id,
         );
       saved = this.getWorkflowTemplate(id);
+      if (audit && beforeStages && saved) insertAdminAudit(this.db, "workflow_template.updated", { id, name: saved.name }, audit.actor, audit.affected({ before: { row: current, stages: beforeStages }, after: { row: saved, stages: this.listWorkflowStages(id) } }), timestamp);
     });
     tx.immediate();
     return saved;
@@ -1529,12 +1534,7 @@ export class DeskStore {
         unboundPreferenceTaskCount: references.unboundPreferenceTaskCount,
         boundTaskCount: references.boundTaskCount,
       };
-      const auditId = newId("aud");
-      this.db.prepare(
-        `INSERT INTO admin_audit_logs(
-          id, action, subject_id, subject_name, actor_type, actor_name, actor_token_id, entry, affected_json, created_at
-        ) VALUES (?, 'workflow_template.deleted', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(auditId, current.id, current.name, audit.actorType, audit.actorName, audit.actorTokenId, audit.entry, JSON.stringify(affected), now);
+      const auditId = insertAdminAudit(this.db, "workflow_template.deleted", { id: current.id, name: current.name }, audit, affected, now);
       return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
     });
     const result = tx.immediate() ?? null;
@@ -2670,8 +2670,8 @@ export class DeskStore {
       .prepare(
         `INSERT INTO external_events(
           id, source_id, source_namespace, source_type, external_key, delivery_id, event_type, title, body, external_url, author,
-          labels_json, payload_json, task_id, status, start_status, error, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          labels_json, payload_json, task_id, status, start_status, error, created_at, run_summary_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -2691,27 +2691,21 @@ export class DeskStore {
         row.status,
         row.start_status,
         row.error,
-        row.created_at,
+        row.created_at, row.run_summary_json,
       );
   }
 
-  setExternalEventStart(id: string, startStatus: ExternalEventRow["start_status"], error: string | null): void {
-    if (error === null) {
-      this.db.prepare("UPDATE external_events SET start_status = ? WHERE id = ?").run(startStatus, id);
-      return;
-    }
-    this.db.prepare("UPDATE external_events SET start_status = ?, error = ? WHERE id = ?").run(startStatus, error, id);
+  setExternalEventStart(id: string, startStatus: ExternalEventRow["start_status"], error: string | null, runSummaryJson?: string): void {
+    updateExternalEventStart(this.db, id, startStatus, error, runSummaryJson);
   }
 
   markLaunchingEventsStarted(taskId: string, startStatus: "started"): void {
-    this.db
-      .prepare("UPDATE external_events SET start_status = ?, error = NULL WHERE task_id = ? AND start_status = 'launching'")
-      .run(startStatus, taskId);
+    if (startStatus !== "started") return;
+    markLaunchingEventRows(this.db, taskId);
   }
 
   closePendingExternalStarts(taskId: string): void {
-    this.db.prepare(`UPDATE external_events SET start_status = 'failed', error = '任务已关闭。'
-      WHERE task_id = ? AND start_status IN ('pending', 'launching')`).run(taskId);
+    closePendingExternalStartRows(this.db, taskId);
   }
 
   listPendingExternalStarts(): ExternalEventRow[] {

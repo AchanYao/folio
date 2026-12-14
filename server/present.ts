@@ -21,6 +21,7 @@ import type {
   WorkflowTemplateDto,
 } from "@shared/types.js";
 import { TASK_STATUSES } from "@shared/types.js";
+import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type {
   ActivityRow,
@@ -382,8 +383,20 @@ export function presentExternalEvent(row: ExternalEventRow): ExternalEventDto {
     status: row.status,
     startStatus: row.start_status,
     error: row.error,
+    runSummary: parseRunSummary(row.run_summary_json),
     createdAt: row.created_at,
   };
+}
+
+function parseRunSummary(raw: string | null): EventRunSummary | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as EventRunSummary;
+    if (!value || typeof value !== "object" || typeof value.summaryText !== "string" || typeof value.outcome !== "string") return null;
+    return value;
+  } catch {
+    return null;
+  }
 }
 
 function parseModelCandidates(raw: string): ModelCandidate[] {

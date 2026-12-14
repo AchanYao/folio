@@ -1,35 +1,22 @@
 import type { ExternalEventDto, TaskDto } from "@shared/types.js";
+import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, ExternalEventRow, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
-import { readRoutingRules, ruleMatches } from "../events/rules.js";
+import { parseRoutingRules } from "../events/rules.js";
 import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { presentExternalEvent, presentTask } from "../present.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { buildTaskRow } from "./tasks/factory.js";
+import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
 import type { WorkflowEngine } from "./workflow.js";
 
 type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
 
-export type InboundEventInput = {
-  sourceId: string | null;
-  sourceType: string;
-  externalKey: string;
-  deliveryId: string | null;
-  eventType: string;
-  title: string;
-  body: string;
-  externalUrl: string;
-  author: string;
-  labels: string[];
-  priority: string | null;
-  projectId: string | null;
-  templateId: string | null;
-  autoStart: boolean | null;
-  payload: unknown;
-};
+export type { InboundEventInput };
+export { sourceNamespace };
 
 type IngestResult = {
   status: "processed" | "deduplicated" | "ignored" | "error";
@@ -37,36 +24,21 @@ type IngestResult = {
   task: TaskDto | null;
 };
 
-export function sourceNamespace(sourceId: string | null, sourceType: string): string {
-  return sourceId ? `src:${sourceId}` : `direct:${sourceType}`;
-}
-
 export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngine, input: InboundEventInput): Promise<IngestResult> {
+  const plan = planInboundEvent(store, input);
+  if (plan.kind === "dedup" && plan.existing) return duplicated(store, plan.existing);
+  if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
+  if (plan.kind === "error") {
+    finish(store, input, "error", null, plan.error, runSummary(plan, { error: plan.error }));
+    throw new HttpError(400, plan.errorCode ?? "bad_event", plan.error ?? "无法处理外部事件。");
+  }
   const source = input.sourceId ? store.getEventSource(input.sourceId) : null;
-  if (input.sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
-  const namespace = sourceNamespace(input.sourceId, input.sourceType);
-  if (input.deliveryId) {
-    const existing = store.findExternalEventByNamespace(namespace, input.deliveryId);
-    if (existing) return duplicated(store, existing);
-  }
-  const rules = readRoutingRules(source?.routing_rules_json ?? "[]");
-  const rule = rules.find((item) => ruleMatches(item, {
-    eventType: input.eventType,
-    title: input.title,
-    labels: input.labels,
-    priority: input.priority,
-    payload: input.payload,
-  })) ?? null;
-  const action = rule?.action ?? "create_or_update";
-  if (action === "ignore") return finish(store, input, "ignored", null, null);
-  const projectId = rule?.projectId ?? input.projectId ?? source?.default_project_id ?? null;
-  const specifiedTemplate = rule?.templateId ?? input.templateId ?? source?.default_template_id ?? undefined;
-  const autoStart = rule?.autoStart !== undefined ? rule.autoStart : input.autoStart !== null ? input.autoStart : source?.auto_start === 1;
-  const externalRef = `${input.sourceType}:${input.externalKey}`;
-  if (!projectId || !store.getProject(projectId)) {
-    finish(store, input, "error", null, "目标项目不存在。");
-    throw new HttpError(400, "bad_project", "目标项目不存在。");
-  }
+  const namespace = plan.namespace;
+  const projectId = plan.projectId ?? "";
+  const specifiedTemplate = plan.specifiedTemplate;
+  const autoStart = plan.autoStart;
+  const externalRef = plan.externalRef;
+  const action = plan.action ?? "create_or_update";
   const now = new Date().toISOString();
   const taskId = newId("tsk");
   const owner = humanName(store);
@@ -98,28 +70,29 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
       now,
       href,
       row,
+      inbound: plan,
     });
   } catch (error) {
     const again = replay(store, input, error);
     if (again) return again;
-    if (error instanceof HttpError) finish(store, input, "error", null, error.message);
+    if (error instanceof HttpError) finish(store, input, "error", null, error.message, runSummary(plan, { error: error.message }));
     throw error;
   }
   if (claim.mode === "dedup") return duplicated(store, claim.existing);
-  if (claim.mode === "comment_only") return finish(store, input, "ignored", null, null);
+  if (claim.mode === "comment_only") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
   if (claim.mode === "merged") publishComment(claim.comment);
   if (claim.mode === "created" && claim.pending) {
     try {
       await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" });
       const outcome = classifyStart(store, claim.taskId);
-      store.setExternalEventStart(claim.eventId, outcome.status, outcome.error);
+      settleCreatedStart(store, plan, claim, outcome.status, outcome.error);
     } catch (error) {
       // 建单与启动之间项目默认模板可能被清空或删除：此时没有可用模板是预期竞态，按跳过结算。
       if (error instanceof HttpError && error.code === "no_template") {
-        store.setExternalEventStart(claim.eventId, "skipped_no_template", null);
+        settleCreatedStart(store, plan, claim, "skipped_no_template", null);
       } else {
         const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。");
-        store.setExternalEventStart(claim.eventId, "failed", reason);
+        settleCreatedStart(store, plan, claim, "failed", reason);
       }
     }
   }
@@ -140,7 +113,18 @@ export function recordIgnoredInbound(store: DeskStore, input: InboundEventInput,
   return finish(store, input, "ignored", null, reason);
 }
 
+export function dryRunExternalEvent(store: DeskStore, body: Record<string, unknown>) {
+  const draft = Object.hasOwn(body, "routingRules") ? parseRoutingRules(body.routingRules) : undefined;
+  const fields = { ...body };
+  delete fields.routingRules;
+  return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft));
+}
+
 export async function ingestFromBody(store: DeskStore, engine: WorkflowEngine, body: Record<string, unknown>): Promise<IngestResult> {
+  return ingestExternalEvent(store, engine, inboundFromBody(store, body));
+}
+
+function inboundFromBody(store: DeskStore, body: Record<string, unknown>): InboundEventInput {
   const sourceId = body.sourceId == null || body.sourceId === "" ? null : required(body.sourceId, "事件源");
   const source = sourceId ? store.getEventSource(sourceId) : null;
   if (sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
@@ -150,7 +134,7 @@ export async function ingestFromBody(store: DeskStore, engine: WorkflowEngine, b
   if (!sourceType) throw new HttpError(400, "bad_event", "来源类型不能为空。");
   const labels = body.labels === undefined ? [] : stringLabels(body.labels);
   const autoStart = body.autoStart === undefined ? null : boolFlag(body.autoStart, "自动启动");
-  return ingestExternalEvent(store, engine, {
+  return {
     sourceId,
     sourceType,
     externalKey: required(body.externalKey, "外部键"),
@@ -166,7 +150,7 @@ export async function ingestFromBody(store: DeskStore, engine: WorkflowEngine, b
     templateId: body.templateId == null || body.templateId === "" ? null : required(body.templateId, "模板"),
     autoStart,
     payload: body.payload ?? body,
-  });
+  };
 }
 
 function finish(
@@ -175,12 +159,19 @@ function finish(
   status: "ignored" | "error",
   task: TaskRow | null,
   error: string | null,
+  summary?: EventRunSummary,
 ): IngestResult {
+  const stored = summary ?? buildEventRunSummary({
+    outcome: status === "error" ? "error" : "ignored",
+    matchedRuleIndex: null,
+    matchedRuleAction: null,
+    error,
+  });
   const now = new Date().toISOString();
   let eventId = "";
   try {
     store.transaction(() => {
-      eventId = insertEvent(store, input, status, task?.id ?? null, error, now, null);
+      eventId = insertEvent(store, input, status, task?.id ?? null, error, now, null, stored);
     });
   } catch (caught) {
     const again = replay(store, input, caught);
@@ -226,6 +217,7 @@ function insertEvent(
   error: string | null,
   now: string,
   startStatus: ExternalStartStatus | null,
+  summary: EventRunSummary | null,
 ): string {
   const id = newId("evt");
   store.insertExternalEvent({
@@ -246,9 +238,35 @@ function insertEvent(
     status,
     start_status: startStatus,
     error,
+    run_summary_json: summary ? JSON.stringify(summary) : null,
     created_at: now,
   });
   return id;
+}
+
+function runSummary(plan: InboundPlan, extra: { taskId?: string | null; commentId?: string | null; artifactId?: string | null; startStatus?: string | null; templateId?: string | null; error?: string | null }): EventRunSummary {
+  const outcome = plan.kind === "dedup" ? "deduplicated" : plan.kind === "error" ? "error" : plan.kind === "append" ? "appended_comment" : plan.kind === "create" ? "created_task" : "ignored";
+  return buildEventRunSummary({
+    outcome,
+    matchedRuleIndex: plan.matchedRuleIndex,
+    matchedRuleAction: plan.action,
+    ...extra,
+  });
+}
+
+function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<Claim, { mode: "created" }>, startStatus: ExternalStartStatus, error: string | null): void {
+  const summary = buildEventRunSummary({
+    outcome: "created_task",
+    matchedRuleIndex: plan.matchedRuleIndex,
+    matchedRuleAction: plan.action,
+    taskId: claim.taskId,
+    startStatus,
+    templateId: claim.templateId,
+    artifactId: claim.artifactId,
+    error,
+  });
+  store.setExternalEventStart(claim.eventId, startStatus, error, JSON.stringify(summary));
+  store.db.prepare("UPDATE activity SET body = ? WHERE id = ?").run(summary.summaryText, claim.activityId);
 }
 
 export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
@@ -339,8 +357,8 @@ async function writeClaim(
 type Claim =
   | { mode: "dedup"; existing: ExternalEventRow }
   | { mode: "comment_only" }
-  | { mode: "merged"; eventId: string; taskId: string; comment: { id: string; task_id: string; stage_run_id: null; actor_type: "system"; created_at: string } }
-  | { mode: "created"; eventId: string; taskId: string; pending: boolean };
+  | { mode: "merged"; eventId: string; taskId: string; activityId: string; comment: { id: string; task_id: string; stage_run_id: null; actor_type: "system"; created_at: string } }
+  | { mode: "created"; eventId: string; taskId: string; pending: boolean; activityId: string; templateId: string | null; artifactId: string | null };
 
 function claimInbound(
   store: DeskStore,
@@ -356,6 +374,7 @@ function claimInbound(
     now: string;
     href: string | null;
     row: TaskRow;
+    inbound: InboundPlan;
   },
 ): Claim {
   if (input.deliveryId) {
@@ -375,9 +394,10 @@ function claimInbound(
       if (!task) throw error;
     }
     if (!task) {
-      if (plan.href) {
+      const artifactId = plan.href ? newId("art") : null;
+      if (artifactId && plan.href) {
         store.insertArtifact({
-          id: newId("art"),
+          id: artifactId,
           task_id: plan.row.id,
           label: "外部链接",
           href: plan.href,
@@ -385,29 +405,43 @@ function claimInbound(
           created_at: plan.now,
         });
       }
-      store.insertActivity({
-        id: newId("act"),
-        task_id: plan.row.id,
-        actor_type: "system",
-        actor_name: "Folio",
-        kind: "event_ingested",
-        body: `${input.sourceType} ${input.externalKey}`,
-        created_at: plan.now,
-      });
+      const activityId = newId("act");
       let startStatus: ExternalStartStatus = "not_requested";
       if (plan.autoStart) {
         const project = store.getProject(plan.projectId);
         startStatus = preference !== null || Boolean(project?.default_template_id) ? "pending" : "skipped_no_template";
       }
+      const summary = buildEventRunSummary({
+        outcome: "created_task",
+        matchedRuleIndex: plan.inbound.matchedRuleIndex,
+        matchedRuleAction: plan.inbound.action,
+        taskId: plan.row.id,
+        artifactId,
+        startStatus,
+        templateId: preference,
+      });
+      store.insertActivity({
+        id: activityId,
+        task_id: plan.row.id,
+        actor_type: "system",
+        actor_name: "Folio",
+        kind: "event_ingested",
+        body: summary.summaryText,
+        created_at: plan.now,
+      });
       return {
         mode: "created",
-        eventId: insertEvent(store, input, "processed", plan.row.id, null, plan.now, startStatus),
+        eventId: insertEvent(store, input, "processed", plan.row.id, null, plan.now, startStatus, summary),
         taskId: plan.row.id,
         pending: startStatus === "pending",
+        activityId,
+        templateId: preference,
+        artifactId,
       };
     }
   }
   const note = commentBody(plan.sourceName, input);
+  const activityId = newId("act");
   const comment = {
     id: newId("cmt"),
     task_id: task.id,
@@ -417,20 +451,28 @@ function claimInbound(
     body: note,
     created_at: plan.now,
   };
+  const summary = buildEventRunSummary({
+    outcome: "appended_comment",
+    matchedRuleIndex: plan.inbound.matchedRuleIndex,
+    matchedRuleAction: plan.inbound.action,
+    taskId: task.id,
+    commentId: comment.id,
+  });
   store.insertComment(comment);
   store.insertActivity({
-    id: newId("act"),
+    id: activityId,
     task_id: task.id,
     actor_type: "system",
     actor_name: "Folio",
     kind: "event_synced",
-    body: note,
+    body: `${summary.summaryText}\n${note}`,
     created_at: plan.now,
   });
   return {
     mode: "merged",
-    eventId: insertEvent(store, input, "processed", task.id, null, plan.now, null),
+    eventId: insertEvent(store, input, "processed", task.id, null, plan.now, null, summary),
     taskId: task.id,
+    activityId,
     comment,
   };
 }

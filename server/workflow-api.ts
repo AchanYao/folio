@@ -14,10 +14,17 @@ import {
 import { isLinkRelation, isOpenStageRunStatus, isStageKind, isTimeoutEscalationMode, type HumanAgentActorType, type LinkRelation, type StageKind, type TimeoutEscalationMode } from "@shared/vocab.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
-import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
+import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
-import { exportTemplateShare, TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
+import { exportTemplateShare } from "@shared/template-share.js";
+import { stringifyTemplateShare } from "@shared/template-yaml.js";
+import { listTemplateAudits, templateAuditLimit } from "./admin-audit.js";
+import { auditOriginOf, templateChangeAudit } from "./template-change.js";
+import { decodeShareBody, wantsYaml } from "./template-document.js";
+import { previewTemplateImport, type ShareParseDeps } from "./template-share-parse.js";
+import { importPreviewResponse } from "./template-share-preview.js";
+import { bindPortableStages } from "./template-stage-bind.js";
 import { newId } from "./crypto.js";
 import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowStageInput, WorkflowTemplateRow } from "./db.js";
 import type { AttachmentRow } from "./db.js";
@@ -104,26 +111,24 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const row = opts.store.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
-    const json = JSON.stringify(exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString()));
-    if (Buffer.byteLength(json) > MAX_JSON_BYTES) throw new HttpError(413, "too_large", "导出 JSON 超过 1 MiB。请缩短模板内容后重试。");
-    return c.body(json, 200, { "Content-Type": "application/json; charset=utf-8" });
+    const share = exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString());
+    const yaml = wantsYaml(c.req.query("format"), c.req.header("accept"));
+    const body = yaml ? stringifyTemplateShare(share) : JSON.stringify(share);
+    if (Buffer.byteLength(body) > MAX_JSON_BYTES) throw new HttpError(413, "too_large", yaml ? "导出 YAML 超过 1 MiB。请缩短模板内容后重试。" : "导出 JSON 超过 1 MiB。请缩短模板内容后重试。");
+    const type = yaml ? "text/yaml; charset=utf-8" : "application/json; charset=utf-8";
+    return c.body(body, 200, { "Content-Type": type });
   });
 
   app.post("/api/templates/import/preview", async (c) => {
     rejectRunShare(c);
     human(c);
-    const bytes = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "模板 JSON 不能超过 1 MiB。");
-    let value: unknown;
-    try {
-      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    } catch {
-      throw new HttpError(400, "bad_json", "模板内容不是合法的 UTF-8 JSON。");
-    }
-    return c.json(previewTemplateImport(value));
+    const bytes = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "模板内容不能超过 1 MiB。");
+    const preview = previewTemplateImport(decodeShareBody(bytes), shareParseDeps());
+    return c.json(importPreviewResponse(opts.store, preview, c.req.query("targetTemplateId")?.trim() ?? ""));
   });
 
   app.post("/api/templates", async (c) => {
-    human(c);
+    const actor = human(c);
     const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const now = new Date().toISOString();
     const id = newId("tpl");
@@ -145,7 +150,9 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertWorkflowTemplate(created, stages);
+    opts.store.insertWorkflowTemplate(created, stages, templateChangeAudit({
+      actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest",
+    }, "human_rest"));
     const row = opts.store.getWorkflowTemplate(id);
     if (!row) throw new HttpError(500, "internal", "模板没有写上。");
     return c.json({ template: presentTemplate(opts.store, row) }, 201);
@@ -166,12 +173,12 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   });
 
   app.patch("/api/templates/:id", async (c) => {
-    human(c);
+    const actor = human(c);
     const id = c.req.param("id");
     const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
     const current = opts.store.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
+    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(opts.store.listWorkflowStages(id), body.stages), { preserveIds: true });
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
     const effectiveStages = stages ?? opts.store.listWorkflowStages(id);
     const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
@@ -189,9 +196,18 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
       updated_at: new Date().toISOString(),
       stages,
-    });
+    }, templateChangeAudit({
+      actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest",
+    }, auditOriginOf(body, "human_rest")));
     if (!updated) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, updated) });
+  });
+
+  app.get("/api/templates/:id/audits", (c) => {
+    human(c);
+    const id = c.req.param("id");
+    if (!opts.store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
   app.post("/api/templates/:id/task-migration/preview", (c) => {
@@ -563,95 +579,15 @@ function rejectRunShare(c: { req: { header(name: string): string | undefined } }
   }
 }
 
-const SHARE_TEMPLATE_FIELDS = ["name", "description", "maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent", "stages"];
-const SHARE_STAGE_FIELDS = ["position", "name", "kind", "promptTemplate", "defaultRejectPosition", "allowAgentEditTask"];
-const SHARE_AGENT_FIELDS = ["autoAdvance", "isolateWorkspace", "modelCandidates"];
-
-function shareObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_template_share", `${label}必须是 JSON 对象。`);
-  return value as Record<string, unknown>;
-}
-
-function shareFields(record: Record<string, unknown>, label: string, required: readonly string[], optional: readonly string[] = []): void {
-  for (const key of required) {
-    if (!Object.hasOwn(record, key)) throw new HttpError(400, "bad_template_share", `${label}缺少字段 ${key}。`);
-  }
-  if (Object.keys(record).some((key) => !required.includes(key) && !optional.includes(key))) {
-    throw new HttpError(400, "bad_template_share", `${label}含有不支持或不可移植的字段。请使用 Folio 导出的模板 JSON。`);
-  }
-}
-
-function shareText(value: unknown, label: string, min: number, max: number): void {
-  if (typeof value === "string" && value.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  text(value, label, min, max);
-}
-
-function previewTemplateImport(value: unknown): TemplateImportPreview {
-  const envelope = shareObject(value, "模板交换包");
-  if (envelope.format !== TEMPLATE_SHARE_FORMAT) throw new HttpError(400, "bad_template_format", "不是 Folio 流程模板交换格式。");
-  if (envelope.schemaVersion !== 1) throw new HttpError(400, "bad_template_version", "不支持此模板格式版本；当前仅支持版本 1。");
-  shareFields(envelope, "模板交换包", ["format", "schemaVersion", "template"], ["exportedAt"]);
-  if (Object.hasOwn(envelope, "exportedAt")) canonicalWaitUntil(envelope.exportedAt, "导出时间");
-  const template = shareObject(envelope.template, "模板");
-  shareFields(template, "模板", SHARE_TEMPLATE_FIELDS);
-  shareText(template.name, "模板名", 1, 80);
-  shareText(template.description, "模板说明", 0, 2000);
-  maxRejectsOf(template.maxRejects);
-  shareText(template.rejectLimitPrompt, "超限引导提示词", 0, MAX_REJECT_LIMIT_PROMPT);
-  parseWorkflowFlag(template, "archiveAgentOnStageDeliver");
-  parseWorkflowFlag(template, "archiveWorkspaceOnWorkflowComplete");
-  parseWorkflowFlag(template, "reuseStageAgent");
-  if (!Array.isArray(template.stages) || template.stages.length < 1 || template.stages.length > 30) {
-    throw new HttpError(400, "bad_stages", "模板必须包含 1 到 30 个阶段。");
-  }
-  const stages = template.stages.map((value, position) => {
-    const label = `阶段 ${position + 1}`;
-    const stage = shareObject(value, label);
-    if (stage.position !== position) throw new HttpError(400, "bad_position", "阶段必须按位置从 0 连续排列。");
-    const kind = stageKindOf(typeof stage.kind === "string" ? stage.kind : "");
-    shareText(stage.name, `${label}的名称`, 1, 80);
-    shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
-    if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
-      if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > MAX_MODEL_CANDIDATES) {
-        throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
-      }
-      for (const value of stage.modelCandidates) {
-        const candidate = shareObject(value, `${label}的候选模型`);
-        shareFields(candidate, `${label}的候选模型`, ["provider", "modeId", "thinkingOptionId"]);
-        shareText(candidate.provider, "候选模型", 1, 200);
-        if (candidate.modeId !== null) shareText(candidate.modeId, "模式", 0, 2000);
-        if (candidate.thinkingOptionId !== null) shareText(candidate.thinkingOptionId, "思考档位", 0, 2000);
-      }
-      if (Object.hasOwn(stage, "rebindHints")) {
-        const hints = shareObject(stage.rebindHints, `${label}的重绑提示`);
-        shareFields(hints, `${label}的重绑提示`, [], ["hadConnectionOverride", "hadCwdOverride"]);
-        if (Object.values(hints).some((item) => typeof item !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
-      }
-    } else if (kind === "delay") {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
-      if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
-        throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
-      }
-      if (typeof stage.waitTimezone === "string" && /^[+-]/.test(stage.waitTimezone.trim())) {
-        throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
-      }
-    } else {
-      shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
-    }
-    // Validate before normalization so an invalid isolation value cannot be discarded.
-    const isolation = flagOf(stage.isolateWorkspace, "并行隔离") === 1;
-    return { stage, position, kind, isolateWorkspace: isolation, connectionId: null, cwd: null };
-  });
-  const isolationReducedPositions: number[] = [];
-  const normalized = normalizeIsolation(stages).map((item) => {
-    if (item.kind !== "agent") return item.stage;
-    if (stages[item.position]?.isolateWorkspace && !item.isolateWorkspace) isolationReducedPositions.push(item.position);
-    return { ...item.stage, isolateWorkspace: item.isolateWorkspace };
-  });
-  parseStages(normalized);
-  // The strict envelope/field checks precede the same value validation used on save.
-  return { template: { ...template, stages: normalized } as PortableTemplate, isolationReducedPositions };
+function shareParseDeps(): ShareParseDeps {
+  return {
+    acceptStages: (stages) => { parseStages(stages); },
+    stageKind: stageKindOf,
+    flag: flagOf,
+    canonicalWaitUntil,
+    maxRejects: maxRejectsOf,
+    workflowFlag: parseWorkflowFlag,
+  };
 }
 
 export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {

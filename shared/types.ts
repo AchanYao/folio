@@ -26,7 +26,7 @@ import {
   type TimeoutEscalationMode,
   type WorkflowState,
 } from "./vocab.js";
-
+import type { EventRunSummary } from "./event-run-summary.js";
 export {
   COVERAGE_STATUSES,
   EVIDENCE_KINDS,
@@ -861,12 +861,12 @@ export type ExternalEventDto = {
   status: ExternalEventStatus;
   startStatus: "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed" | null;
   error: string | null;
+  runSummary: EventRunSummary | null;
   createdAt: string;
 };
 
 export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
 export const SDK_PIN = "0.20.3";
-
 export type ExplainedError = { code: string; message: string; hint: string; translations?: ErrorTranslationsDto };
 
 export type AgentViewDto = NormalizedAgent & {

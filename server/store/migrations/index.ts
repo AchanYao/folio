@@ -15,6 +15,7 @@ import {
   ensurePostRebuildStageRunIndexes,
   rebuildLegacyStageChecks,
 } from "./004-post-tx-stage-rebuild-and-converge.js";
+import { ensureExternalEventSummary } from "./005-external-event-summary.js";
 
 export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
   const apply = db.transaction(() => {
@@ -28,6 +29,7 @@ export function runMigrations(db: Database.Database, options: { schedulingSettin
     dropAllowAgentRejectColumn(db);
     migrateRejectBudget(db);
     migrateSchedulingPolicy(db, options.schedulingSettingKey);
+    ensureExternalEventSummary(db);
   });
   apply();
   // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.

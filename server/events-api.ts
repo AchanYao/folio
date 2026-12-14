@@ -5,7 +5,7 @@ import { isExternalEventStatus } from "@shared/vocab.js";
 import type { FolioVariables, DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
 import type { DeskStore, EventSourceRow } from "./db.js";
-import { existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
+import { dryRunExternalEvent, existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
 import { text } from "./http/validate.js";
@@ -169,6 +169,14 @@ function mountEventRoutes<E extends { Variables: object }>(
     gate(c);
     const body = await readJson(c);
     return c.json(await ingestFromBody(opts.store, opts.engine, body));
+  });
+
+  app.post(`${prefix}/events/dry-run`, async (c) => {
+    if (/^Bearer\s+folio_run_/i.test(c.req.header("authorization") ?? "")) {
+      throw new HttpError(403, "forbidden", "阶段令牌不能试运行外部事件。");
+    }
+    gate(c);
+    return c.json(dryRunExternalEvent(opts.store, await readJson(c)));
   });
 }
 

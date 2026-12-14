@@ -58,5 +58,5 @@ it("keeps every message catalog bilingual, disjoint, and equal to the locked cop
     expect(translate("zh-CN", key as MessageKey)).toBe(entry[0]);
     expect(translate("en", key as MessageKey)).toBe(entry[1]);
   }
-  expect(seen.size).toBe(1175);
+  expect(seen.size).toBe(1190);
 });

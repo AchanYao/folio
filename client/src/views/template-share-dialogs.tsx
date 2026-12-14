@@ -1,20 +1,36 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { TemplateImportPreview, TemplateShare } from "@shared/template-share";
-import { MAX_JSON_BYTES } from "@shared/types";
+import { MAX_JSON_BYTES, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { notify, usePending } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
 import { explainError } from "@/lib/labels";
+import { translate } from "@/lib/messages";
+import { TemplateImportDiff, type TemplateImportImpacts } from "./template-import-diff";
+import type { TemplateDiff } from "@shared/template-diff";
+import type { PortableTemplate } from "@shared/template-share";
 
 type ShareDialogProps = { onClose: () => void; onCloseAutoFocus: (event: Event) => void };
 
-export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: ShareDialogProps & { onPreview: (preview: TemplateImportPreview) => void }) {
+type UpdatePreview = {
+  mode?: "create" | "update";
+  template?: PortableTemplate;
+  diff?: TemplateDiff;
+  impacts?: TemplateImportImpacts | null;
+  localOverridePositions?: number[];
+  target?: { id: string; name: string };
+};
+
+export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported }: ShareDialogProps & { onPreview: (preview: TemplateImportPreview) => void; onImported?: (template: WorkflowTemplateDto) => void }) {
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
+  const [targetId, setTargetId] = useState("");
+  const [templates, setTemplates] = useState<Array<{ id: string; name: string }>>([]);
+  const [review, setReview] = useState<UpdatePreview | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const fileTicket = useRef(0);
   const active = useRef<AbortController | null>(null);
@@ -24,9 +40,9 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
   async function readFile(chosen: File) {
     const ticket = ++fileTicket.current;
     setError("");
-    if (!/\.json$/i.test(chosen.name) || chosen.size > MAX_JSON_BYTES) {
+    if (!/\.(json|ya?ml)$/i.test(chosen.name) || chosen.size > MAX_JSON_BYTES) {
       setReading(false);
-      setError("请选择不超过 1 MiB 的 .json 文件。");
+      setError("请选择不超过 1 MiB 的 .yaml、.yml 或 .json 文件。");
       return;
     }
     setReading(true);
@@ -45,7 +61,7 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (reading || preview.pending || !text.trim()) return;
-    if (text.length > MAX_JSON_BYTES || new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
+    if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) {
       setError("模板 JSON 超过 1 MiB。请缩短内容后重试。");
       return;
     }
@@ -54,8 +70,11 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
     const request = new AbortController();
     active.current = request;
     try {
-      const result = await api.request<TemplateImportPreview>("/api/templates/import/preview", { method: "POST", body: text, signal: request.signal });
-      if (!request.signal.aborted) onPreview(result);
+      const query = targetId ? `?targetTemplateId=${encodeURIComponent(targetId)}` : "";
+      const result = await api.request<TemplateImportPreview & UpdatePreview>(`/api/templates/import/preview${query}`, { method: "POST", body: text, signal: request.signal });
+      if (request.signal.aborted) return;
+      if (result.mode === "update" && result.diff) setReview(result);
+      else onPreview(result);
     } catch (issue) {
       if (!request.signal.aborted) setError(explainError(issue));
     } finally {
@@ -68,15 +87,15 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
     className="template-share-dialog" onCloseAutoFocus={onCloseAutoFocus}>
     <form className="form-grid" onSubmit={(event) => void submit(event)}>
       <div className="detail-actions">
-        <input ref={file} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-label="选择 JSON 文件" onChange={(event) => {
+        <input ref={file} type="file" accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml" className="sr-only" tabIndex={-1} aria-label="选择模板文件" onChange={(event) => {
           const chosen = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
           if (chosen) void readFile(chosen);
         }} />
-        <Button type="button" variant="outline" disabled={preview.pending} onClick={() => file.current?.click()}>选择 JSON 文件</Button>
+        <Button type="button" variant="outline" disabled={preview.pending} onClick={() => file.current?.click()}>选择模板文件</Button>
         <span className="tiny break" role="status">{reading ? "正在读取文件…" : fileName}</span>
       </div>
-      <Field label="模板 JSON">
+      <Field label="模板 YAML 或 JSON">
         <textarea rows={7} value={text} readOnly={preview.pending} spellCheck={false} onChange={(event) => {
           fileTicket.current += 1;
           setReading(false);
@@ -85,6 +104,25 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
           setError("");
         }} />
       </Field>
+      <Field label={translate("zh-CN", "templateImportAsUpdate")}>
+        <select value={targetId} disabled={preview.pending} onChange={(event) => {
+          const next = event.target.value;
+          setTargetId(next);
+          setReview(null);
+        }} onFocus={() => {
+          if (templates.length > 0) return;
+          void api.request<{ templates: Array<{ id: string; name: string }> }>("/api/templates").then((result) => setTemplates(result.templates)).catch((issue: unknown) => setError(explainError(issue)));
+        }}>
+          <option value="">{translate("zh-CN", "templateImportAsNew")}</option>
+          {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {targetId && !templates.some((item) => item.id === targetId) ? <option value={targetId}>{targetId}</option> : null}
+        </select>
+      </Field>
+      {review?.diff ? <TemplateImportDiff language="zh-CN" diff={review.diff} impacts={review.impacts ?? null} localOverridePositions={review.localOverridePositions ?? []} /> : null}
+      {review ? <div className="detail-actions">
+        <Button type="button" variant="ghost" onClick={() => setReview(null)}>返回</Button>
+        <Button type="button" disabled={preview.pending} onClick={() => void confirmUpdate()}>{preview.pending ? "正在保存…" : "确认更新"}</Button>
+      </div> : null}
       {error ? <p className="note bad" role="alert">{error}</p> : null}
       <div className="detail-actions">
         <Button type="button" variant="ghost" onClick={onClose}>取消</Button>
@@ -92,6 +130,23 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview }: S
       </div>
     </form>
   </Dialog>;
+
+  async function confirmUpdate() {
+    if (!review?.target || !review.template || preview.pending || !preview.begin()) return;
+    setError("");
+    try {
+      const saved = await api.request<{ template: WorkflowTemplateDto }>(`/api/templates/${encodeURIComponent(review.target.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ ...review.template, auditOrigin: "import" }),
+      });
+      onImported?.(saved.template);
+      onClose();
+    } catch (issue) {
+      setError(explainError(issue));
+    } finally {
+      preview.end();
+    }
+  }
 }
 
 export function ExportTemplateDialog({ id, onClose, onCloseAutoFocus }: ShareDialogProps & { id: string }) {
@@ -127,6 +182,31 @@ export function ExportTemplateDialog({ id, onClose, onCloseAutoFocus }: ShareDia
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  async function copyYaml() {
+    try {
+      const yaml = await api.requestText(`/api/templates/${encodeURIComponent(id)}/export?format=yaml`, { method: "POST" });
+      await navigator.clipboard.writeText(yaml);
+      notify(translate("zh-CN", "templateCopiedYaml"));
+    } catch (issue) {
+      setError(explainError(issue));
+    }
+  }
+  async function downloadYaml() {
+    try {
+      const yaml = await api.requestText(`/api/templates/${encodeURIComponent(id)}/export?format=yaml`, { method: "POST" });
+      const filename = (share?.template.name ?? "folio-template").replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").trim() || "folio-template";
+      const url = URL.createObjectURL(new Blob([yaml], { type: "text/yaml;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${filename}.yaml`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (issue) {
+      setError(explainError(issue));
+    }
+  }
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="导出模板"
     description="导出已保存的模板定义，不含结构化凭据、宿主机连接、目录路径或任务记录。"
     className="template-share-dialog" onCloseAutoFocus={onCloseAutoFocus}>
@@ -140,6 +220,8 @@ export function ExportTemplateDialog({ id, onClose, onCloseAutoFocus }: ShareDia
         <Button type="button" variant="ghost" onClick={onClose}>关闭</Button>
         <Button type="button" variant="outline" disabled={!share} onClick={() => void copy()}>复制 JSON</Button>
         <Button type="button" disabled={!share} onClick={download}>下载 JSON 文件</Button>
+        <Button type="button" variant="outline" disabled={!share} onClick={() => void copyYaml()}>{translate("zh-CN", "templateCopyYaml")}</Button>
+        <Button type="button" disabled={!share} onClick={() => void downloadYaml()}>{translate("zh-CN", "templateDownloadYaml")}</Button>
       </div>
     </div>
   </Dialog>;

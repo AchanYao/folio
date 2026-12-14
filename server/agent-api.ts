@@ -30,6 +30,8 @@ import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-set
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
 import { responseFinished } from "./response-finished.js";
 import { assertStageRunCurrent } from "./workflow-api.js";
+import { listTemplateAudits, templateAuditLimit } from "./admin-audit.js";
+import { agentTemplateAudit, auditOriginOf } from "./template-change.js";
 import {
   addEvidenceForActor,
   addTaskComment,
@@ -473,9 +475,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/templates", async (c) => {
-    requireAdmin(c);
+    const actor = requireAdmin(c);
     const body = await readJson(c);
-    return c.json({ template: presentTemplate(opts.store, createTemplate(opts.store, body)) }, 201);
+    return c.json({ template: presentTemplate(opts.store, createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"))) }, 201);
   });
 
   app.get("/api/agent/v1/templates/:id", (c) => {
@@ -493,9 +495,16 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.patch("/api/agent/v1/templates/:id", async (c) => {
-    requireAdmin(c);
+    const actor = requireAdmin(c);
     const body = await readJson(c);
-    return c.json({ template: presentTemplate(opts.store, updateTemplate(opts.store, c.req.param("id"), body)) });
+    return c.json({ template: presentTemplate(opts.store, updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")))) });
+  });
+
+  app.get("/api/agent/v1/templates/:id/audits", (c) => {
+    requireAdmin(c, "forbidden");
+    const id = c.req.param("id");
+    if (!opts.store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+    return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
   app.delete("/api/agent/v1/templates/:id", (c) => {

@@ -12,12 +12,16 @@ import type { PaseoBridge } from "./paseo/bridge.js";
 import { redactSensitiveText } from "./redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 import { isTaskLinkDuplicate, maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, relationOf, unlockOf } from "./workflow-api.js";
+import { bindPortableStages } from "./template-stage-bind.js";
 import { assertWorktreePreferenceEditable, parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy, startWorktreeFromBody, taskWorktreeColumns } from "./project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "./template-deletion.js";
+import type { TemplateChangeAudit } from "./admin-audit.js";
 import { parsePriorityFilter, priorityForCreate, priorityForPatch } from "./priority.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "./workflow-patch-parse.js";
 import { patchTaskWorkflow } from "./domain/task-workflow.js";
 import { assertProjectDeletable, resolveTaskProject } from "./default-project.js";
+
+export { agentTemplateAudit, auditOriginOf } from "./template-change.js";
 
 export type AdminOptions = {
   store: DeskStore;
@@ -96,7 +100,7 @@ export async function deleteProject(opts: AdminOptions, id: string): Promise<voi
   await opts.engine.wakeTasks([...new Set(dependents)]);
 }
 
-export function createTemplate(store: DeskStore, body: Record<string, unknown>) {
+export function createTemplate(store: DeskStore, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
   const now = new Date().toISOString();
   const id = newId("tpl");
   const stages = parseStages(body.stages);
@@ -112,15 +116,15 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>) 
     reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
     created_at: now,
     updated_at: now,
-  }, stages);
+  }, stages, audit);
   const row = store.getWorkflowTemplate(id);
   if (!row) throw new HttpError(500, "internal", "模板没有写上。");
   return row;
 }
 
-export function updateTemplate(store: DeskStore, id: string, body: Record<string, unknown>) {
+export function updateTemplate(store: DeskStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
   if (!store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
-  const stages = body.stages === undefined ? undefined : parseStages(body.stages, { preserveIds: true });
+  const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(store.listWorkflowStages(id), body.stages), { preserveIds: true });
   const updated = store.updateWorkflowTemplate(id, {
     name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
@@ -132,7 +136,7 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
     reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
     updated_at: new Date().toISOString(),
     stages,
-  });
+  }, audit);
   if (!updated) throw new HttpError(404, "not_found", "流程模板不存在。");
   return updated;
 }

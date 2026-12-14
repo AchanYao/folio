@@ -15,7 +15,7 @@ import {
   saveTaskUpdate,
   updateProject,
   updateTemplate,
-  deleteTemplate,
+  deleteTemplate, agentTemplateAudit, auditOriginOf,
   type AdminOptions,
 } from "./agent-admin.js";
 import {
@@ -250,12 +250,12 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     return { ...outcome, task: presentTask(outcome.task) };
   }
   if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
-  if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args)) };
+  if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"))) };
   if (name === "update_template") {
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
       throw new HttpError(400, "bad_field", "migrateTasks 须为布尔值。", undefined, "migrateTasks must be a boolean.");
     }
-    const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args));
+    const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp"))));
     if (args.migrateTasks === false) return { template };
     const migration = migrateTemplateTasks(opts.store, template.id, actor);
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));

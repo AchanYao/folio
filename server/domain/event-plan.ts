@@ -1,0 +1,156 @@
+import type { RoutingRule } from "@shared/types.js";
+import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
+import type { DeskStore, ExternalEventRow } from "../db.js";
+import { HttpError } from "../errors.js";
+import { readRoutingRules, ruleMatches } from "../events/rules.js";
+import { taskTemplatePreference } from "./templates/preference.js";
+
+export type InboundEventInput = {
+  sourceId: string | null;
+  sourceType: string;
+  externalKey: string;
+  deliveryId: string | null;
+  eventType: string;
+  title: string;
+  body: string;
+  externalUrl: string;
+  author: string;
+  labels: string[];
+  priority: string | null;
+  projectId: string | null;
+  templateId: string | null;
+  autoStart: boolean | null;
+  payload: unknown;
+};
+
+export type InboundPlan = {
+  kind: "dedup" | "ignored" | "error" | "append" | "create";
+  namespace: string;
+  externalRef: string;
+  existing: ExternalEventRow | null;
+  matchedRuleIndex: number | null;
+  action: "create_or_update" | "comment_only" | "ignore" | null;
+  projectId: string | null;
+  specifiedTemplate: string | undefined;
+  autoStart: boolean;
+  preference: string | null;
+  projectDefaultTemplateId: string | null;
+  targetTaskId: string | null;
+  predictedStart: "pending" | "skipped_no_template" | "not_requested";
+  error: string | null;
+  errorCode: "bad_project" | "bad_template" | null;
+};
+
+export function sourceNamespace(sourceId: string | null, sourceType: string): string {
+  return sourceId ? `src:${sourceId}` : `direct:${sourceType}`;
+}
+
+export function planInboundEvent(store: DeskStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
+  const source = input.sourceId ? store.getEventSource(input.sourceId) : null;
+  if (input.sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
+  const namespace = sourceNamespace(input.sourceId, input.sourceType);
+  const externalRef = `${input.sourceType}:${input.externalKey}`;
+  const base = {
+    namespace,
+    externalRef,
+    existing: null as ExternalEventRow | null,
+    matchedRuleIndex: null as number | null,
+    action: null as InboundPlan["action"],
+    projectId: null as string | null,
+    specifiedTemplate: undefined as string | undefined,
+    autoStart: false,
+    preference: null as string | null,
+    projectDefaultTemplateId: null as string | null,
+    targetTaskId: null as string | null,
+    predictedStart: "not_requested" as const,
+    error: null as string | null,
+    errorCode: null as InboundPlan["errorCode"],
+  };
+  if (input.deliveryId) {
+    const existing = store.findExternalEventByNamespace(namespace, input.deliveryId);
+    if (existing) return { ...base, kind: "dedup", existing };
+  }
+  const rules = draftRules ?? readRoutingRules(source?.routing_rules_json ?? "[]");
+  const matchedRuleIndex = rules.findIndex((item) => ruleMatches(item, {
+    eventType: input.eventType,
+    title: input.title,
+    labels: input.labels,
+    priority: input.priority,
+    payload: input.payload,
+  }));
+  const rule = matchedRuleIndex >= 0 ? rules[matchedRuleIndex] : null;
+  const action = rule?.action ?? "create_or_update";
+  const projectId = rule?.projectId ?? input.projectId ?? source?.default_project_id ?? null;
+  const specifiedTemplate = rule?.templateId ?? input.templateId ?? source?.default_template_id ?? undefined;
+  const autoStart = rule?.autoStart !== undefined ? rule.autoStart : input.autoStart !== null ? input.autoStart : source?.auto_start === 1;
+  const matched = {
+    ...base,
+    matchedRuleIndex: matchedRuleIndex >= 0 ? matchedRuleIndex : null,
+    action,
+    projectId,
+    specifiedTemplate,
+    autoStart,
+  };
+  if (action === "ignore") return { ...matched, kind: "ignored" };
+  const project = projectId ? store.getProject(projectId) : null;
+  if (!projectId || !project) return { ...matched, kind: "error", error: "目标项目不存在。", errorCode: "bad_project" };
+  const task = store.findTaskByExternalIdentity(projectId, namespace, externalRef);
+  if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project.default_template_id };
+  if (task) {
+    return {
+      ...matched,
+      kind: "append",
+      targetTaskId: task.id,
+      projectDefaultTemplateId: project.default_template_id,
+      preference: task.template_id,
+    };
+  }
+  let preference: string | null;
+  try {
+    preference = taskTemplatePreference(store, specifiedTemplate);
+  } catch (error) {
+    if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorCode: "bad_template" };
+    throw error;
+  }
+  const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) ? "pending" : "skipped_no_template";
+  return { ...matched, kind: "create", preference, projectDefaultTemplateId: project.default_template_id, predictedStart };
+}
+
+export function dryRunFromPlan(plan: InboundPlan): EventDryRun {
+  const outcome = dryOutcome(plan);
+  const autoStart = plan.kind === "create"
+    ? plan.predictedStart === "pending" ? "start" : plan.predictedStart === "skipped_no_template" ? "skip_no_template" : "not_requested"
+    : "not_requested";
+  const templateId = plan.kind === "create" ? plan.preference ?? plan.specifiedTemplate ?? plan.projectDefaultTemplateId : plan.preference;
+  return {
+    dryRun: true,
+    deduplicated: plan.kind === "dedup",
+    matchedRuleIndex: plan.matchedRuleIndex,
+    matchedRuleAction: plan.action,
+    outcome,
+    projectId: plan.projectId,
+    templateId: templateId ?? null,
+    targetTaskId: plan.targetTaskId,
+    autoStart,
+    error: plan.error,
+    summaryText: drySummary(plan, outcome, autoStart),
+  };
+}
+
+function dryOutcome(plan: InboundPlan): EventRunOutcome {
+  if (plan.kind === "dedup") return "deduplicated";
+  if (plan.kind === "error") return "error";
+  if (plan.kind === "ignored") return "ignored";
+  if (plan.kind === "append") return "appended_comment";
+  return "created_task";
+}
+
+function drySummary(plan: InboundPlan, outcome: EventRunOutcome, autoStart: EventDryRun["autoStart"]): string {
+  const rule = plan.matchedRuleIndex == null ? "未命中路由规则，使用默认策略" : `命中规则 ${plan.matchedRuleIndex + 1}（${plan.action}）`;
+  if (outcome === "deduplicated") return `会去重：投递号已处理。${rule}。不会创建任务、评论或启动流程。`;
+  if (outcome === "error") return `不会写入：${(plan.error ?? "无法处理").replace(/。$/, "")}。${rule}。`;
+  if (outcome === "ignored") return `会忽略：${rule}。不会创建任务或评论。`;
+  if (outcome === "appended_comment") return `会向已有任务 ${plan.targetTaskId} 追加评论，不新建任务。${rule}。`;
+  const start = autoStart === "start" ? "会自动启动流程" : autoStart === "skip_no_template" ? "不会启动流程（没有可用模板）" : "不会自动启动流程";
+  return `会新建任务。项目 ${plan.projectId}，模板 ${plan.preference ?? plan.projectDefaultTemplateId ?? "未指定"}。${start}。${rule}。`;
+}

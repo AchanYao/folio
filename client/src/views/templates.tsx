@@ -28,6 +28,7 @@ import {
   upsertTemplate,
 } from "./template-catalog";
 import { ExportTemplateDialog, ImportTemplateDialog } from "./template-share-dialogs";
+import { TemplateAuditPanel } from "./template-audit-panel";
 import { TemplateBatchMigrationDialog } from "./template-batch-migration";
 
 type Catalog = ModelCatalog & {
@@ -338,14 +339,11 @@ export function Templates({ connections, onChanged, policyLanguage = "zh-CN" }: 
               translate(policyLanguage, selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
             <h3>流程阶段 · {selected.stages.length}</h3>
             {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{STAGE_KIND_LABEL[stage.kind]}</span></div>)}
-          </div> : (
-            <div className="empty">
-              <h2>选择或新建一个模板</h2>
-            </div>
-          )}
+            <TemplateAuditPanel templateId={selected.id} language={policyLanguage} />
+          </div> : <div className="empty"><h2>选择或新建一个模板</h2></div>}
         </section>
       </div>
-      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onCloseAutoFocus={(event) => {
+      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onImported={(template) => { setTemplates((current) => upsertTemplate(current, template)); onChanged?.(); setSelectedId(template.id); void offerMigration(template.id); }} onCloseAutoFocus={(event) => {
         event.preventDefault();
         (reviewHeading.current ?? importButton.current)?.focus();
       }} /> : dialog ? <ExportTemplateDialog id={dialog.exportId} onClose={() => setDialog(null)} onCloseAutoFocus={(event) => {

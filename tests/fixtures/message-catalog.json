@@ -1125,6 +1125,22 @@
     "投递结果：{0} · 任务 {1}",
     "Delivery result: {0} · Task {1}"
   ],
+  "eventDryRun": [
+    "试运行",
+    "Dry run"
+  ],
+  "eventDryRunClean": [
+    "试运行没有创建任务、评论、链接或事件，也没有启动代理。",
+    "The dry run created no task, comment, link, or event, and started no agent."
+  ],
+  "eventDryRunWorking": [
+    "试运行中…",
+    "Dry run…"
+  ],
+  "eventRunSummary": [
+    "运行摘要",
+    "Run summary"
+  ],
   "eventSourceDeleted": [
     "事件源已删除",
     "Event source deleted"
@@ -4126,9 +4142,29 @@
     "正常完成或直接关闭后，归档通过核对的专属 Workspace，并收起其中的 Agent 与终端、移除受管 worktree。归档不重试；复用前须在 Paseo 恢复。",
     "On completion or direct closure, archives eligible task-owned Workspaces and their Agents and terminals, and removes managed worktrees. No retries; restore in Paseo before reuse."
   ],
+  "templateAuditEmpty": [
+    "还没有变更记录。",
+    "No changes yet."
+  ],
+  "templateAuditHeading": [
+    "变更记录",
+    "Change history"
+  ],
+  "templateAuditLoading": [
+    "正在读取变更记录…",
+    "Loading change history…"
+  ],
   "templateChooseHost": [
     "先选择宿主机",
     "Select a host first"
+  ],
+  "templateCopiedYaml": [
+    "已复制模板 YAML",
+    "Copied template YAML"
+  ],
+  "templateCopyYaml": [
+    "复制 YAML",
+    "Copy YAML"
   ],
   "templateCreated": [
     "模板已创建",
@@ -4142,6 +4178,10 @@
     "模板已删除",
     "Template deleted"
   ],
+  "templateDownloadYaml": [
+    "下载 YAML 文件",
+    "Download YAML file"
+  ],
   "templateFillIsoFromLocal": [
     "用本地时间填 ISO",
     "Fill ISO from local time"
@@ -4149,6 +4189,26 @@
   "templateHostOverridden": [
     "已覆写宿主机",
     "Host overridden"
+  ],
+  "templateImportAsNew": [
+    "新建模板",
+    "New template"
+  ],
+  "templateImportAsUpdate": [
+    "更新已有模板",
+    "Update an existing template"
+  ],
+  "templateImportKeepCatalog": [
+    "确认后仍使用当前的模型目录宿主机。",
+    "The current model-catalog host is kept."
+  ],
+  "templateImportLocalOverride": [
+    "便携文件不含各阶段的本地宿主机或目录。确认更新会清掉这些局部覆盖。",
+    "The portable file has no per-stage host or directory. Updating clears those local overrides."
+  ],
+  "templateImportPreviewOnly": [
+    "只读预览，尚未修改模板或任务。",
+    "Read-only preview. No template or task has changed."
   ],
   "templateInvalidLocalTime": [
     "无法解析本地时间。",

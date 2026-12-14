@@ -500,6 +500,7 @@ describe("workflow recovery and failover", () => {
           status: "processed",
           start_status: "pending",
           error: null,
+          run_summary_json: null,
           created_at: at,
         });
       }
@@ -1004,6 +1005,7 @@ describe("workflow recovery and failover", () => {
         status: "processed",
         start_status: "pending",
         error: null,
+        run_summary_json: null,
         created_at: "2001-01-01T00:00:00.000Z",
       });
       await desk.engine.close();
@@ -1162,6 +1164,7 @@ describe("workflow recovery and failover", () => {
         status: "processed",
         start_status: "pending",
         error: null,
+        run_summary_json: null,
         created_at: "2001-01-01T00:00:00.000Z",
       });
       await desk.engine.close();
@@ -1310,6 +1313,7 @@ describe("workflow recovery and failover", () => {
         status: "processed",
         start_status: "pending",
         error: null,
+        run_summary_json: null,
         created_at: "2001-01-01T00:00:00.000Z",
       });
       const create = session.createAgent.bind(session);

@@ -284,6 +284,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                   <th>处理</th>
                   <th>启动</th>
                   <th>错误</th>
+                  <th>{t("eventRunSummary")}</th>
                   <th>任务</th>
                 </tr>
               </thead>
@@ -298,6 +299,7 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                     <td>{item.status}</td>
                     <td>{item.startStatus ?? "—"}</td>
                     <td className="break">{item.error || "—"}</td>
+                    <td className="break">{item.runSummary?.summaryText || "—"}</td>
                     <td>{item.taskId ? <button type="button" className="linkish" onClick={() => { if (item.taskId) onOpenTask(item.taskId); }}>{item.taskId}</button> : "—"}</td>
                   </tr>
                 ))}
@@ -337,9 +339,11 @@ function IngestForm({
 }) {
   const t = useTranslator();
   const [error, setError] = useState<string | null>(null);
+  const [dryResult, setDryResult] = useState<string | null>(null);
   const op = usePending();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const dry = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-dry") === "1";
     const form = new FormData(event.currentTarget);
     const labels = splitList(String(form.get("labels") ?? ""));
     setError(null);
@@ -390,7 +394,13 @@ function IngestForm({
     if (autoStartMode === "true") body.autoStart = true;
     if (autoStartMode === "false") body.autoStart = false;
     if (!op.begin()) return;
+    setDryResult(null);
     try {
+      if (dry) {
+        const result = await api.request<{ summaryText: string }>("/api/events/dry-run", { method: "POST", body: JSON.stringify(body) });
+        setDryResult(result.summaryText);
+        return;
+      }
       const result = await api.request<{ status: string; task: { id: string } | null }>("/api/events/ingest", {
         method: "POST",
         body: JSON.stringify(body),
@@ -453,7 +463,12 @@ function IngestForm({
             </select>
           </Field>
           {error ? <p className="note bad">{error}</p> : null}
-          <div className="detail-actions"><Button type="submit" disabled={op.pending}>{op.pending ? "投递中…" : "投递"}</Button><Button type="button" variant="ghost" disabled={op.pending} onClick={onToggle}>取消</Button></div>
+          {dryResult ? <p className="note" role="status">{dryResult} {t("eventDryRunClean")}</p> : null}
+          <div className="detail-actions">
+            <Button type="submit" disabled={op.pending}>{op.pending ? "投递中…" : "投递"}</Button>
+            <Button type="submit" data-dry="1" variant="outline" disabled={op.pending}>{op.pending ? t("eventDryRunWorking") : t("eventDryRun")}</Button>
+            <Button type="button" variant="ghost" disabled={op.pending} onClick={onToggle}>取消</Button>
+          </div>
         </form>
       ) : null}
     </section>

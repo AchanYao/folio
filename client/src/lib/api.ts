@@ -89,6 +89,24 @@ class DeskApi {
       xhr.send(body);
     });
   }
+
+  async requestText(path: string, init: RequestInit = {}): Promise<string> {
+    const onExpired = this.onSessionExpired;
+    const headers = this.headers(init.headers);
+    if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) headers.set("content-type", "text/plain;charset=utf-8");
+    const method = (init.method ?? "GET").toUpperCase();
+    if (this.csrf && method !== "GET" && method !== "HEAD") headers.set("x-desk-csrf", this.csrf);
+    const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+    const text = await response.text();
+    if (!response.ok) {
+      let data: ErrorBody;
+      try { data = JSON.parse(text) as ErrorBody; } catch { data = {}; }
+      const error = ApiError.fromResponse(response.status, data, localized("requestFailed"));
+      if (error.status === 401 && error.code === "unauthorized") onExpired?.();
+      throw error;
+    }
+    return text;
+  }
 }
 
 export const api = new DeskApi();

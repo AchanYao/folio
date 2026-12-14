@@ -176,7 +176,7 @@ describe("workflow template deletion", () => {
     expect(desk.store.getTask(waitingId)?.workflow_state).toBe("waiting_human");
     expect(desk.store.getTask(waitingId)?.current_stage_id).toBe(beforeStages[waitingId]?.[0]?.id);
 
-    const rows = auditRows(desk.store);
+    const rows = auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: body.auditId,
@@ -221,7 +221,7 @@ describe("workflow template deletion", () => {
     expect(deleted.status).toBe(200);
     const body = await deleted.json() as DeleteBody;
     expect(body).toMatchObject({ ok: true, deleted: { id: templateId, name: "管理端删除" } });
-    const row = auditRows(desk.store)[0];
+    const row = auditRows(desk.store).find((item) => item.action === "workflow_template.deleted");
     expect(row).toMatchObject({
       id: body.auditId,
       actor_type: "agent",
@@ -256,7 +256,7 @@ describe("workflow template deletion", () => {
     const missing = await agent(desk, token, "DELETE", "/api/agent/v1/templates/tpl_missing");
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: { code: "not_found", message: "流程模板不存在。" } });
-    expect(auditRows(desk.store)).toHaveLength(2);
+    expect(auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted")).toHaveLength(2);
     expect(deletionLogs()).toHaveLength(2);
     const listed = toolPayload(await rpc(desk, token, "list_templates", {})) as { templates: Array<{ id: string }> };
     expect(listed.templates.map((item) => item.id)).not.toContain(byId);
@@ -287,7 +287,7 @@ describe("workflow template deletion", () => {
     expect(await removeTemplate.json()).toMatchObject({ error: { code: "forbidden" } });
     expect(await readReferences.json()).toMatchObject({ error: { code: "forbidden" } });
     expect(desk.store.getWorkflowTemplate(templateId)?.name).toBe("不能删");
-    expect(auditRows(desk.store)).toEqual([]);
+    expect(auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted")).toEqual([]);
     expect(deletionLogs()).toEqual([]);
   });
 
@@ -330,7 +330,7 @@ describe("workflow template deletion", () => {
       const response = await human(desk, auth, "DELETE", `/api/templates/${templateId}`);
       expect(response.status).toBe(404);
       expect(await response.json()).toMatchObject({ error: { code: "not_found" } });
-      expect(auditRows(desk.store)).toEqual([]);
+      expect(auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted")).toEqual([]);
       expect(deletionLogs()).toEqual([]);
     } finally {
       await worker.terminate();

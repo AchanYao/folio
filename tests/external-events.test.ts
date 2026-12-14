@@ -761,6 +761,7 @@ describe("external events", () => {
       status: "processed",
       start_status: "pending",
       error: null,
+      run_summary_json: null,
       created_at: "2026-11-25T00:00:00.000Z",
     });
     await desk.engine.reconcileAfterConnect();
@@ -879,6 +880,7 @@ describe("external events", () => {
       status: "processed",
       start_status: "pending",
       error: null,
+      run_summary_json: null,
       created_at: "2026-11-25T00:00:00.000Z",
     });
     await desk.engine.reconcileAfterConnect();

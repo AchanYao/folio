@@ -1,0 +1,24 @@
+import { diffPortableTemplates, summarizePortable } from "@shared/template-diff.js";
+import { exportTemplateShare, type TemplateImportPreview } from "@shared/template-share.js";
+import type { DeskStore } from "./db.js";
+import { HttpError } from "./errors.js";
+import { presentTemplate } from "./present.js";
+
+export function importPreviewResponse(store: DeskStore, preview: TemplateImportPreview, targetId: string) {
+  const summary = summarizePortable(preview.template);
+  if (!targetId) return { ...preview, mode: "create" as const, summary };
+  const row = store.getWorkflowTemplate(targetId);
+  if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+  const current = presentTemplate(store, row);
+  const before = exportTemplateShare(current, new Date(0).toISOString()).template;
+  const references = store.previewWorkflowTemplateReferences(targetId);
+  return {
+    ...preview,
+    mode: "update" as const,
+    summary,
+    target: { id: row.id, name: row.name, catalogConnectionId: row.catalog_connection_id },
+    diff: diffPortableTemplates(before, preview.template),
+    impacts: references?.references ?? null,
+    localOverridePositions: current.stages.filter((stage) => stage.connectionId || stage.cwd).map((stage) => stage.position),
+  };
+}
