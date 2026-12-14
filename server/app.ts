@@ -20,6 +20,7 @@ import { presentStageWait } from "./domain/stage-waits.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "./task-event-http.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
 import { ExternalHttpError, HttpError } from "./errors.js";
+import { requiredRunId, text } from "./http/validate.js";
 import { humanName } from "./human-name.js";
 import { browserLanguage, englishErrorMessage, errorBody, explainedErrorBody, LEGACY_LANGUAGE, requestLanguage, type RequestLanguage } from "./i18n.js";
 import type { FolioActor } from "./actors.js";
@@ -1146,14 +1147,6 @@ async function readBody(c: { req: { json(): Promise<unknown> } }): Promise<Recor
   }
 }
 
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  return trimmed;
-}
-
 function profileName(value: unknown): string {
   if (typeof value !== "string") {
     throw new HttpError(400, "bad_field", "显示名需要是文字。", undefined, "Display name must be text.");
@@ -1182,14 +1175,6 @@ function optionalTemplateId(value: unknown): string | null | undefined {
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object" || !("code" in error) || typeof error.code !== "string") return undefined;
   return error.code;
-}
-
-function requiredRunId(value: unknown): string | null {
-  if (value === undefined) {
-    throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
-  }
-  if (value === null || value === "" || value === "none") return null;
-  return text(value, "运行", 1, 80);
 }
 
 function optionalSecret(value: unknown): string | null {

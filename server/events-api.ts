@@ -7,6 +7,7 @@ import type { DeskStore, EventSourceRow } from "./db.js";
 import { existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
+import { text } from "./http/validate.js";
 import { getEventAdapter } from "./events/adapters.js";
 import { parseRoutingRules } from "./events/rules.js";
 import { MAX_HOOK_BYTES, readBoundedBody, readJsonObject } from "./http-body.js";
@@ -256,14 +257,6 @@ function bearerOk(secret: string, header: string | undefined): boolean {
 
 function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
   return readJsonObject(c.req.raw, MAX_JSON_BYTES);
-}
-
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  return trimmed;
 }
 
 function flag(value: unknown, label: string): number {

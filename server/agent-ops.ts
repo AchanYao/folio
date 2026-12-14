@@ -8,6 +8,7 @@ import { setupProposalSummary } from "./domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
+import { text } from "./http/validate.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
 import { publishComment } from "./events/bus.js";
@@ -603,12 +604,4 @@ function optionalId(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim().length === 0) throw new HttpError(400, "bad_field", "id 不能为空。");
   return value.trim();
-}
-
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  return trimmed;
 }

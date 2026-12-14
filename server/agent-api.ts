@@ -44,6 +44,7 @@ import {
 import { hashToken, newId } from "./crypto.js";
 import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
+import { text } from "./http/validate.js";
 import { readExplained } from "./paseo/explain.js";
 import { readJsonObject } from "./http-body.js";
 import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
@@ -721,14 +722,6 @@ async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, u
     if (error instanceof HttpError && error.status === 413) throw error;
     return {};
   }
-}
-
-function text(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
-  const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
-  return trimmed;
 }
 
 function hrefOf(value: unknown): string {
