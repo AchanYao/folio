@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 import type { ConnectionDto, InboxItemDto, ProjectDto, SchedulingPolicy, WorkflowTemplateDto } from "@shared/types";
 import { TASK_STATUSES } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { OnboardingBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
@@ -53,7 +54,7 @@ export function Overview({
   onEditingChange?: (editing: boolean) => void;
   inbox: InboxItemDto[];
   connections: ConnectionDto[];
-  onboarding?: { onCreate: (trigger: HTMLButtonElement) => void; onSkip: () => void };
+  onboarding?: { connected: boolean; onConnect: () => void; onOpen: (taskId: string) => void; onSkip: () => void };
   onOpenTask: (id: string) => void;
   onOpenProject: (id: string) => void;
   onOpenStatus: (status: string) => void;
@@ -82,19 +83,34 @@ export function Overview({
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const editDeleteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const setupTask = usePending();
-  async function createSetupTask() {
+  const [setupSource, setSetupSource] = useState<"panel" | "guide" | null>(null);
+  async function createSetupTask(source: "panel" | "guide") {
     if (!setupTask.begin()) return;
+    setSetupSource(source);
     try {
-      const result = await api.request<{ task: { id: string }; created: boolean }>("/api/setup-task", {
+      const result = await api.request<{ task?: { id?: string }; created?: boolean; startError?: { message?: string } }>("/api/setup-task", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify(source === "guide" ? { autoStart: true } : {}),
       });
+      const taskId = result.task?.id;
+      if (!taskId) {
+        notify(message("requestFailed"));
+        return;
+      }
+      if (source === "guide") {
+        onChanged();
+        if (result.startError) notify(message("taskCreatedWithoutStarting", result.startError.message ?? ""));
+        else if (!result.created) notify(message("setupTaskReused"));
+        onboarding?.onOpen(taskId);
+        return;
+      }
       onChanged();
       if (!result.created) notify(message("setupTaskReused"));
-      onOpenTask(result.task.id);
+      onOpenTask(taskId);
     } catch (err) {
       notify(err instanceof ApiError ? err.displayText : errorText(err));
     } finally {
+      setSetupSource(null);
       setupTask.end();
     }
   }
@@ -121,16 +137,14 @@ export function Overview({
   return (
     <div className="stack page-wrap">
       {onboarding ? (
-        <section className="panel onboarding" aria-label={t("onboardingLabel")}>
-          <p aria-live="polite">{t(projects.length === 0 ? "onboardingProjectHint" : "onboardingTaskHint")}</p>
-          <div className="onboarding-actions">
-            <Button type="button" onClick={(event) => onboarding.onCreate(event.currentTarget)}>{t(projects.length === 0 ? "onboardingCreateProject" : "onboardingCreateTask")}</Button>
-            <Button type="button" variant="ghost" onClick={() => {
-              document.getElementById("overview-inbox-heading")?.focus();
-              onboarding.onSkip();
-            }}>{t("onboardingSkip")}</Button>
-          </div>
-        </section>
+        <OnboardingBanner
+          connected={onboarding.connected}
+          pending={setupTask.pending}
+          starting={setupSource === "guide"}
+          onConnect={onboarding.onConnect}
+          onStart={() => void createSetupTask("guide")}
+          onSkip={onboarding.onSkip}
+        />
       ) : null}
       <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
         <header className="inbox-head">
@@ -199,8 +213,8 @@ export function Overview({
       <section className="panel" id="overview-projects">
         <div className="pool-head">
           <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
-          <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask()}>
-            {setupTask.pending ? t("creatingSetupTask") : t("createSetupTask")}
+          <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask("panel")}>
+            {setupSource === "panel" ? t("creatingSetupTask") : t("createSetupTask")}
           </Button>
         </div>
         {projects.length === 0 ? (

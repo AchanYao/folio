@@ -37,6 +37,7 @@ import { SharePage } from "@/views/share-page";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { ThemeProvider, ThemeToggle } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
+import { useFirstRunGuide, type OnboardingFinish } from "@/lib/onboarding";
 import { Agents } from "./views/agents";
 import { Board, type BoardStartResult } from "./views/board";
 import { TaskDetail } from "./views/detail";
@@ -52,10 +53,9 @@ const management = [["templates", "workflowTemplates", GitBranch], ["events", "e
 const onboardingStorageKey = "folio.onboarding.v1";
 const inboxHeadingHash = "#overview-inbox-heading";
 const sidebarStorageKey = "folio.sidebar-collapsed";
-type OnboardingResult = "completed" | "skipped";
 type CreateResult = { project: ProjectDto } | { taskId: string };
 
-function readOnboarding(): OnboardingResult | null {
+function readOnboarding(): OnboardingFinish | null {
   try {
     const saved = localStorage.getItem(onboardingStorageKey);
     if (saved === "completed" || saved === "skipped") return saved;
@@ -145,7 +145,7 @@ function SessionGate() {
     try { localStorage.setItem(sidebarStorageKey, next ? "1" : "0"); } catch { /* Keep this page usable. */ }
   }
 
-  function finishOnboarding(result: OnboardingResult) {
+  function finishOnboarding(result: OnboardingFinish) {
     if (onboarding) return;
     const saved = readOnboarding();
     if (saved) {
@@ -235,8 +235,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   humanName: string;
   onHumanName: (name: string) => void;
   onExpired: () => void;
-  onboarding: OnboardingResult | null;
-  onFinishOnboarding: (result: OnboardingResult) => void;
+  onboarding: OnboardingFinish | null;
+  onFinishOnboarding: (result: OnboardingFinish) => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
 }) {
@@ -288,10 +288,24 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const { data: connections } = connectionResource;
   const { data: tokens } = tokenResource;
   const { data: templates } = templateResource;
+  const guide = useFirstRunGuide({
+    finished: onboarding,
+    projectsLoaded: projectResource.loaded,
+    connectionsLoaded: connectionResource.loaded,
+    projects,
+    connections,
+    view,
+    onFinish: onFinishOnboarding,
+    openTask: (id) => leaveGuard.current(() => {
+      onFinishOnboarding("completed");
+      finishOpenTask(id);
+    }),
+    goAgents: () => go("agents"),
+    goOverview: () => go("overview"),
+  });
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const taskTriggerRef = useRef<HTMLElement | null>(null);
-  const onboardingTrigger = useRef<HTMLButtonElement | null>(null);
   const returnFocusTaskRef = useRef<string | null>(null);
   const taskSeq = useRef(0);
   const startHolds = useRef(new Map<string, StartHold>());
@@ -990,13 +1004,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
                     onEditingChange={setEditingProject}
                     inbox={inbox}
                     connections={connections}
-                    onboarding={!onboarding && projectResource.loaded ? {
-                      onCreate: (trigger) => {
-                        onboardingTrigger.current = trigger;
-                        setCreating(projects.length === 0 ? "project" : "task");
-                      },
-                      onSkip: () => onFinishOnboarding("skipped"),
-                    } : undefined}
+                    onboarding={guide.overview}
                     onOpenTask={openTask}
                     onOpenInbox={openInboxTask}
                     inboxView={inboxPanelOpen ? {
@@ -1116,7 +1124,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
                 onStartTask={startTaskFromBoard}
               />
             ) : null}
-            {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} /> : null}
+            {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} onboarding={guide.host} /> : null}
             {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
             {view === "templates" || view === "events" || view === "schedules" ? <ChineseManagementBody>
               {view === "templates" ? <Templates policyLanguage={language} connections={connections} onChanged={(deletedTemplateId) => {
@@ -1142,15 +1150,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         templateResource={templateResource}
         connections={connections}
         onClose={() => setCreating(null)}
-        onCloseAutoFocus={(event) => {
-          const trigger = onboardingTrigger.current;
-          onboardingTrigger.current = null;
-          if (!trigger?.isConnected) return;
-          event.preventDefault();
-          trigger.focus();
-        }}
         onRefresh={() => setRevision((value) => value + 1)}
-        onTaskSaved={() => onFinishOnboarding("completed")}
         onCreated={(created) => {
           if ("project" in created) {
             const { project } = created;
@@ -1195,9 +1195,7 @@ function CreateDialog({
   templateResource,
   connections,
   onClose,
-  onCloseAutoFocus,
   onRefresh,
-  onTaskSaved,
   onCreated,
 }: {
   kind: "project" | "task" | null;
@@ -1207,9 +1205,7 @@ function CreateDialog({
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
   onClose: () => void;
-  onCloseAutoFocus: (event: Event) => void;
   onRefresh: () => void;
-  onTaskSaved: () => void;
   onCreated: (created: CreateResult) => void;
 }) {
   const language = useLanguage();
@@ -1358,7 +1354,6 @@ function CreateDialog({
           ...worktree,
         }),
       });
-      if (created.task.id) onTaskSaved();
       if (willStartNow) {
         try {
           await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: startBody });
@@ -1433,7 +1428,7 @@ function CreateDialog({
   }
 
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")}>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />

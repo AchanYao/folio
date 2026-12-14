@@ -18,40 +18,73 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("creates a setup task from the project panel without touching first-run onboarding", async () => {
-  const posts: string[] = [];
+it("creates a setup task from the project panel without auto-start or finishing the guide", async () => {
+  const bodies: string[] = [];
   const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/setup-task" && init?.method === "POST") {
-      posts.push(url);
+      bodies.push(String(init.body));
       await gate;
       return Response.json({ task: { id: "tsk_setup" }, created: true });
     }
     return Response.json({});
   }));
   const opened: string[] = [];
-  const host = await render("zh-CN", opened);
-  expect(host.querySelector(".onboarding")?.textContent).toContain("创建第一张任务");
+  const finished = { completed: 0 };
+  const host = await render("zh-CN", opened, { connected: true, onComplete: () => finished.completed++ });
+  expect(host.querySelector(".onboarding")?.textContent).toContain("开始初始化");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("不会创建或修改");
   const button = [...host.querySelectorAll("#overview-projects button")].find((item) => item.textContent === "生成初始化任务");
   expect(button).toBeTruthy();
   expect(host.querySelector(".onboarding")?.textContent).not.toContain("生成初始化任务");
   await act(async () => { button?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   await act(async () => { button?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
-  expect(posts).toEqual(["/api/setup-task"]);
+  expect(bodies).toEqual(["{}"]);
   expect(host.querySelector("#overview-projects button[disabled]")?.textContent).toBe("正在生成…");
+  expect(host.querySelector<HTMLButtonElement>(".onboarding button")?.disabled).toBe(true);
+  expect(finished.completed).toBe(0);
   await act(async () => { release?.(); });
   expect(opened).toEqual(["tsk_setup"]);
+  expect(finished.completed).toBe(0);
+  expect(host.querySelector(".onboarding")).not.toBeNull();
 });
 
-it("switches the setup button with the interface language", async () => {
+it("shares the setup lock so the guide start cannot run beside the project button", async () => {
+  const bodies: string[] = [];
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/setup-task" && init?.method === "POST") {
+      bodies.push(String(init.body));
+      await gate;
+      return Response.json({ task: { id: "tsk_setup" }, created: true, started: true });
+    }
+    return Response.json({});
+  }));
+  const host = await render("zh-CN", [], { connected: true });
+  const start = [...host.querySelectorAll(".onboarding button")].find((item) => item.textContent === "开始初始化");
+  const panel = [...host.querySelectorAll("#overview-projects button")].find((item) => item.textContent === "生成初始化任务");
+  await act(async () => { start?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await act(async () => { panel?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(bodies).toEqual(['{"autoStart":true}']);
+  expect(host.querySelector(".onboarding button[disabled]")?.textContent).toBe("正在开始…");
+  expect(panel?.hasAttribute("disabled")).toBe(true);
+  await act(async () => { release?.(); });
+});
+
+it("switches the setup button and the guide with the interface language", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
-  const host = await render("en", []);
+  const host = await render("en", [], { connected: false });
   expect(host.querySelector("#overview-projects")?.textContent).toContain("Create setup task");
-  expect(host.querySelector(".onboarding")?.textContent).toContain("Create your first task");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("Connect Paseo");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("until you confirm");
   expect(api.language).toBe("en");
 });
 
-async function render(language: "zh-CN" | "en", opened: string[]): Promise<HTMLElement> {
+async function render(
+  language: "zh-CN" | "en",
+  opened: string[],
+  guide: { connected: boolean; onComplete?: () => void },
+): Promise<HTMLElement> {
   localStorage.setItem("folio.interface-language", language);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"];
@@ -71,7 +104,12 @@ async function render(language: "zh-CN" | "en", opened: string[]): Promise<HTMLE
           templates={[]}
           inbox={[]}
           connections={[]}
-          onboarding={{ onCreate: () => undefined, onSkip: () => undefined }}
+          onboarding={{
+            connected: guide.connected,
+            onConnect: () => undefined,
+            onOpen: () => guide.onComplete?.(),
+            onSkip: () => undefined,
+          }}
           onOpenTask={(id) => opened.push(id)}
           onOpenProject={() => undefined}
           onOpenStatus={() => undefined}

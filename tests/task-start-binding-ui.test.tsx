@@ -472,9 +472,9 @@ describe("default immediate start when creating a task", () => {
     defaultConnectionId: "con_b", defaultCwd: "/work/b", worktreeBase: null, worktreeEnabled: false,
   };
 
-  it.each(["新建任务", "创建第一张任务"])("starts from %s when the project default can start, without touching the checkbox", async (label) => {
+  it("starts from 新建任务 when the project default can start, without touching the checkbox", async () => {
     const { requests, posts } = await boot({ projects: withDefault, templates });
-    await openTaskDialog(label);
+    await openTaskDialog("新建任务");
     expect(checkbox().checked).toBe(true);
     expect(checkbox().disabled).toBe(false);
     expect(selectWith("tpl_b").value).toBe("");
@@ -601,9 +601,7 @@ describe("default immediate start when creating a task", () => {
 
   it.each([
     ["zh-CN", "新建任务", "项目", "流程模板", "worktree", "worktree 基线分支", "高级设置"],
-    ["zh-CN", "创建第一张任务", "项目", "流程模板", "worktree", "worktree 基线分支", "高级设置"],
     ["en", "New task", "Project", "Workflow template", "Worktree", "Worktree base branch", "Advanced settings"],
-    ["en", "Create your first task", "Project", "Workflow template", "Worktree", "Worktree base branch", "Advanced settings"],
   ] as const)("places the base under the description and sends the project default from %s %s", async (language, entry, projectLabel, templateLabel, modeLabel, baseLabel, advancedLabel) => {
     const { requests } = await boot({ projects: [worktreeProject], templates, language });
     await openTaskDialog(entry);

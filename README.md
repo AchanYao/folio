@@ -64,7 +64,7 @@ folio stop
 
 Run `folio passphrase set` to enable or change the passphrase, `folio passphrase clear` to disable it, or `folio passphrase status` to check it. Use the same `--data-dir` as the site if you customized it. `set` prompts twice without echo; for automation, pass one line from a secret source via `--stdin`, never in command arguments. Setting or clearing takes effect without a restart, ends all browser sessions, and removes any legacy `owner-passphrase.txt`. New passphrases are never written in plaintext.
 
-On the Overview page, the first-run guide helps you save a task in a new or existing project. No Agent or workflow is required. Saving a task or choosing **Skip** hides the guide in that browser.
+On the Overview page, the first-run guide appears only when you have no project of your own and this browser has not finished or skipped it. It checks that a Paseo host is online, then creates and starts the setup task. Skip hides it; New project, New task, and the setup button in the project section stay available.
 
 `folio stop` asks the managed instance to shut down through a private local socket or an authenticated Windows named pipe. If the site is still starting or does not respond, the command reports an error rather than force-killing a PID. Retry after startup or check the printed log path.
 

@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import type { ExecutionKind } from "@shared/liveness";
 import { SUGGESTED_DAEMON_URL, type AgentViewDto, type ConnectionDto, type ExplainedError, type TokenDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
+import { OnboardingHostBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
@@ -41,10 +42,12 @@ export function Agents({
   connections,
   tokens,
   onChange,
+  onboarding = null,
 }: {
   connections: ConnectionDto[];
   tokens: TokenDto[];
   onChange: () => void;
+  onboarding?: { connected: boolean; onBack: () => void } | null;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -112,6 +115,7 @@ export function Agents({
         {tab === "hosts" ? <Button ref={mainAction} type="button" onClick={() => changeAdding(true)}>+ {t("addHost")}</Button>
           : !creating && <Button ref={mainAction} type="button" disabled={busy} onClick={() => beginForm(true)}>{t("newToken")}</Button>}
       </header>
+      {onboarding ? <OnboardingHostBanner connected={onboarding.connected} onBack={onboarding.onBack} /> : null}
       <div className="tabs" role="tablist" aria-label={t("hostsSections")}>
         <button type="button" role="tab" id={`${id}-hosts`} aria-controls={`${id}-host-panel`} aria-selected={tab === "hosts"} onClick={() => showTab("hosts")}>{t("hostsTab", connections.length)}</button>
         <button type="button" role="tab" id={`${id}-tokens`} aria-controls={`${id}-token-panel`} aria-selected={tab === "tokens"} onClick={() => showTab("tokens")}>{t("tokensTab", liveTokens.length)}</button>

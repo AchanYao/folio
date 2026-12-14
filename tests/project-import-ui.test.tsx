@@ -19,10 +19,10 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-it("imports the selected host project once from the guide or the top bar, without using a typed draft", async () => {
+it("imports the selected host project once from the top bar, without using a typed draft", async () => {
   const desk = workspace();
   await mount();
-  await click("创建项目", guide());
+  await click("新建项目", document.querySelector(".topbar"));
   expect(dialog().textContent).toContain("没有选择宿主机时不能导入");
   expect(button("导入", dialog())).toBeUndefined();
   await pressEscape();
@@ -51,7 +51,7 @@ it("imports the selected host project once from the guide or the top bar, withou
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.querySelector("#overview-projects")?.textContent).toContain("Folio");
 
-  await click("创建第一张任务", guide());
+  await click("新建任务", document.querySelector(".topbar"));
   expect(dialog().textContent).toContain("Folio");
   await saveTask("记一笔");
   expect(desk.taskPosts()).toEqual([expect.objectContaining({ projectId: "prj_imported", title: "记一笔" })]);
@@ -349,10 +349,6 @@ async function mount() {
   await act(async () => {
     root!.render(<App />);
   });
-}
-
-function guide() {
-  return document.querySelector<HTMLElement>('[aria-label="新手引导"], [aria-label="Getting started"]');
 }
 
 function dialog() {
