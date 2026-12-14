@@ -5,8 +5,8 @@ import {
   completeCatalogProjects,
   dedupeCatalogProjects,
   projectsFromWorkspaceEntries,
-  type PaseoCatalog,
 } from "../server/paseo/official.js";
+import type { PaseoCatalog } from "../server/domain/ports/paseo.js";
 
 describe("paseo catalog projects", () => {
   it("prefers projects.list and keeps the clearest name for a shared root", async () => {

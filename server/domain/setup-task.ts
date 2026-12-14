@@ -4,9 +4,8 @@ import type { FolioLanguage, ModelCandidate } from "@shared/types.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, ProjectRow, TaskRow, TaskStageRow, WorkflowStageInput } from "../db.js";
 import { HttpError } from "../errors.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
-import type { CatalogProject } from "./ports/paseo.js";
-import { isTempWorktreePath } from "../paseo/official.js";
+import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
+import { isTempWorktreePath } from "./ports/paseo-helpers.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { WorkflowActor } from "./workflow.js";
 import { buildTaskRow } from "./tasks/factory.js";
@@ -31,7 +30,7 @@ type ResolvedEnv = {
 
 export async function createOrReuseSetupTask(
   store: DeskStore,
-  bridge: PaseoBridge,
+  bridge: SetupTaskPaseoPort,
   engine: Starter,
   actor: WorkflowActor,
   body: Record<string, unknown>,
@@ -70,7 +69,7 @@ export async function createOrReuseSetupTask(
 }
 
 /** Fill an idle setup task before it starts. Not a setup task, or already running: no write. */
-export async function ensureSetupTaskEnvironment(store: DeskStore, bridge: PaseoBridge, taskId: string): Promise<void> {
+export async function ensureSetupTaskEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
   await fillBlankEnvironment(store, bridge, taskId);
 }
 
@@ -105,7 +104,7 @@ async function maybeStart(
   return { task: fresh, created, started: true, missingConfig: missingOf(store, fresh.id) };
 }
 
-async function fillBlankEnvironment(store: DeskStore, bridge: PaseoBridge, taskId: string): Promise<void> {
+async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
   const task = store.getTask(taskId);
   if (!task || task.project_id !== DEFAULT_PROJECT_ID || task.workflow_state !== "idle") return;
   const stage = setupStage(store, task.id);
@@ -142,7 +141,7 @@ async function fillBlankEnvironment(store: DeskStore, bridge: PaseoBridge, taskI
 
 async function resolveSetupEnv(
   store: DeskStore,
-  bridge: PaseoBridge,
+  bridge: SetupTaskPaseoPort,
   project: ProjectRow,
   explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] },
 ): Promise<ResolvedEnv> {
@@ -165,7 +164,7 @@ async function resolveSetupEnv(
   return { connectionId, cwd: cwd || null, candidates };
 }
 
-function pickConnection(store: DeskStore, bridge: PaseoBridge, explicit: string | undefined, fallbackId: string | null): string | null {
+function pickConnection(store: DeskStore, bridge: SetupTaskPaseoPort, explicit: string | undefined, fallbackId: string | null): string | null {
   const connections = store.listConnections();
   const requested = explicit?.trim();
   if (requested) return connections.some((item) => item.id === requested) ? requested : null;

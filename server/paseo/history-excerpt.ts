@@ -1,8 +1,6 @@
-export type TimelineMessage = {
-  role: "user" | "assistant";
-  text: string;
-  at: string | null;
-};
+import type { TimelineMessage } from "../domain/ports/paseo.js";
+
+export type { TimelineMessage };
 
 export type TimelineExcerptLimits = {
   maxPages?: number;

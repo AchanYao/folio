@@ -113,3 +113,135 @@ export type WorkflowObservation =
   | { kind: "wait"; ticket: ObservationTicket; serial: number; answer: ObservationAnswer<WaitReceipt> }
   | { kind: "check"; ticket: ObservationTicket; answer: ObservationAnswer<NormalizedAgent | null>; finish?: WaitReceipt }
   | { kind: "retry"; runId: string };
+
+export type PromptTurn = { kind: "active"; turnId: string }
+  | { kind: "observed"; previousTurnId: string | null; snapshot: NormalizedAgent };
+
+export type TimelineMessage = {
+  role: "user" | "assistant";
+  text: string;
+  at: string | null;
+};
+
+export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage[]; truncated: boolean };
+
+export type CreationInspectResult =
+  | { supported: false }
+  | { supported: true; snapshot: CreationLedgerSnapshot | null; error: string | null };
+
+export type SwitchAgentModelOptions = {
+  provider: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+};
+
+export type SwitchAgentProviderOptions = {
+  provider: string;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  text: string;
+  messageId: string;
+};
+
+export type PaseoCatalog = {
+  providers: Array<{
+    id: string;
+    label: string;
+    enabled: boolean;
+    status: string;
+    error?: string | null;
+    message?: string | null;
+    modes: Array<{ id: string; label: string }>;
+    models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+  }>;
+  workspaces: Array<{ id: string; cwd: string; title: string | null }>;
+  /** Real Paseo projects. Absent only on older in-process fakes; redactCatalog fills it. */
+  projects?: CatalogProject[];
+};
+
+export type SetupHistoryListing = {
+  status: "ok" | "unreachable" | "error";
+  agents: HistoryAgentRecord[];
+  truncated: boolean;
+  error: string | null;
+};
+
+/** Archive directory reads must be one complete page. Adapters throw this; the domain layer catches it. */
+export class IncompleteArchiveDirectory extends Error {
+  constructor() {
+    super("Paseo Agent 目录不是单次完整回包（分页、超出上限或格式异常）");
+  }
+}
+
+type PaseoSendOptions = { messageId: string; activeTurnBehavior: "steer" | "interrupt" };
+
+/** Methods comment notification actually calls. */
+export type CommentNotificationPaseoPort = {
+  isLive(connectionId: string): boolean;
+  inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  knownSecrets(): string[];
+  send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
+};
+
+/** Methods task dispatch actually calls. */
+export type DispatchPaseoPort = {
+  isLive(connectionId: string): boolean;
+  inspect(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
+  track(work: Promise<void>): void;
+  wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt>;
+};
+
+/** Methods setup-history actually calls. */
+export type SetupHistoryPaseoPort = {
+  knownSecrets(): string[];
+  readSetupHistory(connectionId: string): Promise<SetupHistoryListing>;
+  readSetupHistoryExcerpt(connectionId: string, agentId: string): Promise<TimelineExcerpt>;
+};
+
+/** Methods setup-task actually calls. */
+export type SetupTaskPaseoPort = {
+  isLive(connectionId: string): boolean;
+  listCatalog(connectionId: string): Promise<PaseoCatalog>;
+};
+
+/** Methods workflow archive actually calls. */
+export type WorkflowArchivePaseoPort = {
+  isLive(connectionId: string): boolean;
+  knownSecrets(): string[];
+  track(work: Promise<void>): void;
+  cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null;
+  inspect(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  archiveAgent(connectionId: string, agentId: string, expectedEndpointGeneration: number): Promise<{ archivedAt: string }>;
+  archiveWorkspace(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
+  listAgentsForWorkspaceArchive(connectionId: string, expectedEndpointGeneration: number): Promise<NormalizedAgent[]>;
+};
+
+/** Methods the workflow observation collaborator actually calls. */
+export type WorkflowObservationPaseoPort = {
+  knownSecrets(): string[];
+  onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void;
+  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void;
+  workflowConnectionState(connectionId: string): WorkflowConnectionState;
+  sampleWorkflowConnection(connectionId: string): WorkflowConnectionState;
+  acceptWorkflowObservation(connectionId: string, agent: NormalizedAgent): void;
+  wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt>;
+  inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  listAgentsLive(connectionId: string): Promise<NormalizedAgent[]>;
+  matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null>;
+  openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<{ messageId: string | null } | null>;
+};
+
+/** Methods WorkflowEngine actually calls, including the slices it passes through. */
+export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & WorkflowObservationPaseoPort & {
+  inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult>;
+  listArchivedAgents(connectionId: string, endpointGeneration: number): Promise<NormalizedAgent[]>;
+  createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }>;
+  send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
+  switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void>;
+  providerSwitching(connectionId: string): boolean | null;
+  switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall>;
+};
+
+/** Full port implemented by the Paseo bridge and injected at the composition root. */
+export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort;

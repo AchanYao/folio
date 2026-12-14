@@ -4,23 +4,14 @@ import type {
   ObservationAnswer,
   ObservationTarget,
   ObservationTicket,
+  PromptTurn,
   WaitReceipt,
   WorkflowConnectionState,
   WorkflowObservation,
-} from "../domain/ports/paseo.js";
+  WorkflowObservationPaseoPort,
+} from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
-import type { PaseoBridge } from "./bridge.js";
-import { commandFailureKind } from "../domain/ports/paseo-helpers.js";
-import type { PromptTurn } from "./official.js";
-
-export type {
-  CommandOutcome,
-  ObservationAnswer,
-  ObservationTarget,
-  ObservationTicket,
-  WorkflowConnectionState,
-  WorkflowObservation,
-};
+import { commandFailureKind } from "./ports/paseo-helpers.js";
 
 type Link = WorkflowConnectionState & { generation: number };
 type Check = { ticket: ObservationTicket; inFlight: boolean };
@@ -35,7 +26,7 @@ export class WorkflowObservations {
   private closed = false;
   private unsubscribers: Array<() => void>;
 
-  constructor(private bridge: PaseoBridge, private publish: (event: WorkflowObservation) => void | Promise<void>) {
+  constructor(private bridge: WorkflowObservationPaseoPort, private publish: (event: WorkflowObservation) => void | Promise<void>) {
     this.unsubscribers = [
       bridge.onWorkflowConnectionState((connectionId, state) => {
         const previous = this.links.get(connectionId);

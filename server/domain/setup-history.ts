@@ -2,8 +2,7 @@ import { catalogRootKey } from "@shared/catalog-root.js";
 import type { ConnectionRow, DeskStore, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
-import type { HistoryAgentRecord } from "./ports/paseo.js";
+import type { HistoryAgentRecord, SetupHistoryPaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
 import { hostAllowed, parseSetupScope, type SetupHistoryScope } from "./setup-scope.js";
 
@@ -31,7 +30,7 @@ type KeptSession = SessionMeta & { ageMs: number };
 
 export async function listSetupHistory(
   store: DeskStore,
-  bridge: PaseoBridge,
+  bridge: SetupHistoryPaseoPort,
   taskId: string,
   knownSecrets: readonly string[],
   now = Date.now(),
@@ -57,7 +56,7 @@ export async function listSetupHistory(
 
 export async function readSetupHistorySession(
   store: DeskStore,
-  bridge: PaseoBridge,
+  bridge: SetupHistoryPaseoPort,
   taskId: string,
   body: Record<string, unknown>,
   knownSecrets: readonly string[],
@@ -102,7 +101,7 @@ export async function readSetupHistorySession(
 }
 
 async function readHost(
-  bridge: PaseoBridge,
+  bridge: SetupHistoryPaseoPort,
   connection: ConnectionRow,
   scope: SetupHistoryScope,
   taskId: string,
@@ -286,7 +285,7 @@ function requireTask(store: DeskStore, taskId: string): TaskRow {
   return task;
 }
 
-function secretList(bridge: PaseoBridge, extra: readonly string[]): string[] {
+function secretList(bridge: SetupHistoryPaseoPort, extra: readonly string[]): string[] {
   return [...extra, ...bridge.knownSecrets()];
 }
 

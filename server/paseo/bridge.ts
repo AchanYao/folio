@@ -6,14 +6,12 @@ import { HttpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
-import { completeCatalogProjects, type CreationInspectResult, type DeskConnectionState, type DeskSession, type OpenConfig, type WaitReceipt, openLiveSession } from "./official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, PaseoCatalog, PromptTurn, ProviderSwitchCall, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt } from "./official.js";
+import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
+import type { BranchSuggestions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
-import type { WorkflowConnectionState } from "../domain/ports/paseo.js";
-
-export type { WorkflowConnectionState };
+import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState } from "../domain/ports/paseo.js";
 
 type AgentView = NormalizedAgent & {
   snapshot: SnapshotFreshness;
@@ -102,7 +100,7 @@ type PaseoBridgeOptions = {
   scheduleListTimeoutMs?: number;
 };
 
-export class PaseoBridge {
+export class PaseoBridge implements PaseoPort {
   private runtimes = new Map<string, Runtime>();
   private tails = new Set<Promise<void>>();
   private agentListeners = new Set<(connectionId: string, agents: NormalizedAgent[]) => void>();
@@ -842,7 +840,7 @@ export class PaseoBridge {
     return agents;
   }
 
-  async readSetupHistory(connectionId: string): Promise<{ status: "ok" | "unreachable" | "error"; agents: HistoryAgentListing["agents"]; truncated: boolean; error: string | null }> {
+  async readSetupHistory(connectionId: string): Promise<SetupHistoryListing> {
     try {
       return await this.withHistorySession(connectionId, async (session) => {
         const page = await session.listHistoryAgents({ includeArchived: true, includeBackground: true, maxPages: 5 });

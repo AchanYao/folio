@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import type { PaseoCatalog } from "../server/paseo/official.js";
+import type { PaseoCatalog } from "../server/domain/ports/paseo.js";
 import type { ModelCatalogSnapshot } from "../shared/types.js";
 import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 

@@ -1,6 +1,6 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
 import type { CommentRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
+import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -11,7 +11,7 @@ function skipped(reason: SkippedReason): CommentNotificationResult {
   return { status: "skipped", reason };
 }
 
-type DeliveryContext = { store: DeskStore; bridge: PaseoBridge; engine: WorkflowEngine };
+type DeliveryContext = { store: DeskStore; bridge: CommentNotificationPaseoPort; engine: WorkflowEngine };
 type BoundRun = StageRunRow & { paseo_agent_id: string };
 type BoundStage = { index: number; stage: TaskStageRow; run: BoundRun };
 type ReceiptStatus = CommentNotificationResult | { status: "pending"; phase: "sending" };

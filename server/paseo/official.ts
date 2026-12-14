@@ -4,11 +4,29 @@ import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { HttpError } from "../errors.js";
-import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, CreationPhase, FinalActivity, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt } from "../domain/ports/paseo.js";
-import { commandFailureKind } from "../domain/ports/paseo-helpers.js";
+import {
+  IncompleteArchiveDirectory,
+  type CatalogProject,
+  type CreateAgentOptions,
+  type CreatedAgent,
+  type CreationInspectResult,
+  type CreationLedgerSnapshot,
+  type CreationPhase,
+  type FinalActivity,
+  type HistoryAgentRecord,
+  type PaseoCatalog,
+  type PromptTurn,
+  type ProviderSwitchCall,
+  type SwitchAgentModelOptions,
+  type SwitchAgentProviderOptions,
+  type TimelineExcerpt,
+  type TimelineMessage,
+  type WaitReceipt,
+} from "../domain/ports/paseo.js";
+import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
-import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits, type TimelineMessage } from "./history-excerpt.js";
+import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import {
   createDaemonSchedule,
   daemonScheduleLogs,
@@ -46,9 +64,6 @@ export type {
  * the human inside Paseo. This adapter never sends one.
  */
 export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
-
-export type PromptTurn = { kind: "active"; turnId: string }
-  | { kind: "observed"; previousTurnId: string | null; snapshot: NormalizedAgent };
 
 export type DeskSession = {
   connect(): Promise<void>;
@@ -97,17 +112,9 @@ export type DeskSession = {
   deleteSchedule(scheduleId: string): Promise<void>;
 };
 
-export class IncompleteArchiveDirectory extends Error {
-  constructor() {
-    super("Paseo Agent 目录不是单次完整回包（分页、超出上限或格式异常）");
-  }
-}
-
 export type HistoryAgentListing = { agents: HistoryAgentRecord[]; truncated: boolean };
 
-export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage[]; truncated: boolean };
-
-export type { TimelineExcerptLimits, TimelineMessage };
+export type { TimelineExcerptLimits };
 
 type BranchDetail = {
   name: string;
@@ -122,40 +129,6 @@ export type BranchSuggestions = {
   branches: string[];
   branchDetails?: BranchDetail[];
   error: string | null;
-};
-
-export type CreationInspectResult =
-  | { supported: false }
-  | { supported: true; snapshot: CreationLedgerSnapshot | null; error: string | null };
-
-export type SwitchAgentModelOptions = {
-  provider: string;
-  modeId?: string | null;
-  thinkingOptionId?: string | null;
-};
-
-export type SwitchAgentProviderOptions = {
-  provider: string;
-  modeId?: string | null;
-  thinkingOptionId?: string | null;
-  text: string;
-  messageId: string;
-};
-
-export type PaseoCatalog = {
-  providers: Array<{
-    id: string;
-    label: string;
-    enabled: boolean;
-    status: string;
-    error?: string | null;
-    message?: string | null;
-    modes: Array<{ id: string; label: string }>;
-    models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
-  }>;
-  workspaces: Array<{ id: string; cwd: string; title: string | null }>;
-  /** Real Paseo projects. Absent only on older in-process fakes; redactCatalog fills it. */
-  projects?: CatalogProject[];
 };
 
 export type OpenConfig = {
@@ -979,11 +952,6 @@ function projectsFromLegacyWorkspaces(workspaces: PaseoCatalog["workspaces"]): C
     });
   }
   return dedupeCatalogProjects(projects);
-}
-
-export function isTempWorktreePath(dir: string): boolean {
-  const norm = dir.replace(/\\/g, "/");
-  return /\/\.paseo(?:\/|$)/.test(norm) || /\/(?:\.git\/)?worktrees\/[^/]+$/.test(norm);
 }
 
 function isTempWorktree(entry: WorkspaceCatalogEntry, dir: string): boolean {

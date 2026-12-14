@@ -13,11 +13,9 @@ import { hashToken, newId } from "../crypto.js";
 import { isUnreconciledRun, type CommentRow, type DeskStore, type ModelRespawnHandoff, type ProjectRow, type StageRejection, type StageRunRow, type TaskLinkRow, type TaskRow, type TaskStageRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
-import { IncompleteArchiveDirectory } from "../paseo/official.js";
-import { WorkflowObservations } from "../paseo/workflow-observations.js";
-import type { CommandOutcome, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, ObservationTarget, ObservationTicket, ProviderSwitchCall, WaitReceipt, WorkflowObservation } from "./ports/paseo.js";
+import { WorkflowObservations } from "./workflow-observations.js";
+import { IncompleteArchiveDirectory, type CommandOutcome, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type ObservationTarget, type ObservationTicket, type ProviderSwitchCall, type WaitReceipt, type WorkflowObservation, type WorkflowPaseoPort } from "./ports/paseo.js";
 import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
@@ -391,7 +389,7 @@ export class WorkflowEngine {
 
   constructor(
     private store: DeskStore,
-    private bridge: PaseoBridge,
+    private bridge: WorkflowPaseoPort,
     private agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,
     options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[] },

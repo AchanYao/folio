@@ -15,18 +15,7 @@
     ]
   ],
   "crossLayerEdges": {
-    "domainToPaseo": [
-      "server/domain/comment-notification.ts -> server/paseo/bridge.ts",
-      "server/domain/dispatch.ts -> server/paseo/bridge.ts",
-      "server/domain/setup-history.ts -> server/paseo/bridge.ts",
-      "server/domain/setup-task.ts -> server/paseo/bridge.ts",
-      "server/domain/setup-task.ts -> server/paseo/official.ts",
-      "server/domain/workflow-archive.ts -> server/paseo/bridge.ts",
-      "server/domain/workflow-archive.ts -> server/paseo/official.ts",
-      "server/domain/workflow.ts -> server/paseo/bridge.ts",
-      "server/domain/workflow.ts -> server/paseo/official.ts",
-      "server/domain/workflow.ts -> server/paseo/workflow-observations.ts"
-    ],
+    "domainToPaseo": [],
     "domainToApiPresent": [],
     "serviceToRouteModule": [],
     "paseoToDomain": []
@@ -39,9 +28,9 @@
     "server/app.ts": 1167,
     "server/db.ts": 2998,
     "server/domain/setup-proposal.ts": 907,
-    "server/domain/workflow.ts": 5825,
-    "server/paseo/bridge.ts": 1417,
-    "server/paseo/official.ts": 1068,
+    "server/domain/workflow.ts": 5823,
+    "server/paseo/bridge.ts": 1415,
+    "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102
   }
 }

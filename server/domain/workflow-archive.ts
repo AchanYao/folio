@@ -3,9 +3,8 @@ import { isolationGroupKey } from "@shared/workspace-isolation.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
 import type { DeskStore, StageRunRow } from "../db.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
-import { IncompleteArchiveDirectory } from "../paseo/official.js";
+import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
 
@@ -35,7 +34,7 @@ export class WorkflowArchive {
   private readonly pendingAgents = new Map<string, Promise<boolean>>();
   private readonly interruptWrites = new Set<() => void>();
 
-  constructor(private store: DeskStore, private bridge: PaseoBridge, private stamp: () => string) {}
+  constructor(private store: DeskStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string) {}
 
   hasPendingAgentArchive(runId: string): boolean {
     return this.pendingAgents.has(runId);

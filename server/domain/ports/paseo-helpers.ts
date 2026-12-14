@@ -26,3 +26,8 @@ export function commandFailureKind(error: unknown): "not_sent" | "unknown" | "re
     || /^Transport (?:closed|error)\b/i.test(message)) return "unknown";
   return "rejected";
 }
+
+export function isTempWorktreePath(dir: string): boolean {
+  const norm = dir.replace(/\\/g, "/");
+  return /\/\.paseo(?:\/|$)/.test(norm) || /\/(?:\.git\/)?worktrees\/[^/]+$/.test(norm);
+}

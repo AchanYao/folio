@@ -4,7 +4,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore, DispatchRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";
-import type { PaseoBridge } from "../paseo/bridge.js";
+import type { DispatchPaseoPort } from "./ports/paseo.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
 
 const REJECTED: ReadonlySet<DispatchState> = new Set([
@@ -19,7 +19,7 @@ const locks = new Set<string>();
 
 export async function dispatchTask(input: {
   store: DeskStore;
-  bridge: PaseoBridge;
+  bridge: DispatchPaseoPort;
   taskId: string;
   connectionId: string;
   agentId: string;
@@ -48,7 +48,7 @@ export async function dispatchTask(input: {
 
 async function runDispatch(input: {
   store: DeskStore;
-  bridge: PaseoBridge;
+  bridge: DispatchPaseoPort;
   taskId: string;
   connectionId: string;
   agentId: string;
@@ -231,7 +231,7 @@ function rememberRejection(
 async function followTurn(
   input: {
     store: DeskStore;
-    bridge: PaseoBridge;
+    bridge: DispatchPaseoPort;
     connectionId: string;
     agentId: string;
     waitTimeoutMs: number;

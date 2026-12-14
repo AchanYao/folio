@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StageRunDto, TaskDto, WorkflowTemplateDto } from "../shared/types.js";
 import { DeskStore } from "../server/db.js";
 import type { OpenedDesk } from "../server/open.js";
-import { IncompleteArchiveDirectory } from "../server/paseo/official.js";
+import { IncompleteArchiveDirectory } from "../server/domain/ports/paseo.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
 const desks: Array<OpenedDesk & { root: string }> = [];
