@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:
 import { truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { openDesk } from "../server/open.js";
 import {
   createAttachmentStorage,
@@ -28,6 +28,14 @@ import {
 import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
 const SECRET = "super-secret-value-xyz";
+const systemTempDir = tmpdir();
+// uploadTemps() lists every folio-upload-* under os.tmpdir(). Other files create
+// those names too, so this file points TMPDIR at a private parent. Node follows
+// the current TMPDIR; setStreamingUploadTempRoot still replaces one directory
+// and must stay unset for the missing-directory case.
+const uploadTempParent = mkdtempSync(path.join(systemTempDir, "folio-upload-suite-"));
+const previousTmpdir = process.env.TMPDIR;
+process.env.TMPDIR = uploadTempParent;
 const roots: string[] = [];
 const closers: Array<() => Promise<void>> = [];
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -42,6 +50,29 @@ afterEach(async () => {
   }
   for (const close of closers.splice(0).reverse()) await close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  if (previousTmpdir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = previousTmpdir;
+  rmSync(uploadTempParent, { recursive: true, force: true });
+});
+
+describe("streaming upload temp directories", () => {
+  it("does not create folio-upload directories directly in the process temp directory", async () => {
+    const parsed = await parseStreamingUpload(rawFileUpload(
+      "http://localhost/upload",
+      { cookie: "folio-test", csrf: "folio-test" },
+      "note.txt",
+      Buffer.from("hello"),
+    ));
+    try {
+      expect(path.dirname(parsed.dir)).toBe(uploadTempParent);
+      expect(uploadTempParent).not.toBe(systemTempDir);
+    } finally {
+      rmSync(parsed.dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("attachment storage", () => {

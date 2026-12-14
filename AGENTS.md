@@ -34,7 +34,7 @@ npm run build        # Build frontend into dist/client
 npm start            # Production server serving dist/client
 npm run typecheck    # tsc --noEmit (covers client, server, shared, cli, tests)
 npm run lint         # eslint .
-npm test             # vitest run (all tests, fileParallelism: false)
+npm test             # vitest run (file-parallel; workers scale with CPUs, one on 2-core CI)
 npm run check        # typecheck && lint && test && build
 npx vitest run tests/<file>.test.ts  # Targeted test run
 npm run desk -- <args>               # Legacy task_worker CLI

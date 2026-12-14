@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -35,6 +35,7 @@ const STAGE_TOOLS = [
 describe("blocker record removal", () => {
   it("archives unresolved blockers for live tasks and drops the table without rewriting status", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-blocker-"));
+    try {
     const file = path.join(root, "desk.sqlite");
     const raw = new Database(file);
     raw.exec(`
@@ -112,6 +113,9 @@ describe("blocker record removal", () => {
       expect(again.listActivity("tsk_live").filter((row) => row.kind === "blocker_archived")).toHaveLength(1);
     } finally {
       again.close();
+    }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

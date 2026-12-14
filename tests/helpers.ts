@@ -515,10 +515,17 @@ export async function boot(options?: { demo?: boolean; session?: FakeSession; no
 }
 
 // Business suites exercising password login opt into a protected fixture.
+const FIXTURE_PASSPHRASE = "isolated Folio test passphrase";
+// boot() hashes this on every call. Reuse one real scrypt result in-process;
+// production hashSecret / verifySecret stay unchanged.
+let fixturePassphraseHash: string | undefined;
+
 export function fixturePassphrase(store: DeskStore): string {
-  const passphrase = "isolated Folio test passphrase";
-  if (!store.getSetting("owner_hash")) store.setSetting("owner_hash", hashSecret(passphrase));
-  return passphrase;
+  if (!store.getSetting("owner_hash")) {
+    fixturePassphraseHash ??= hashSecret(FIXTURE_PASSPHRASE);
+    store.setSetting("owner_hash", fixturePassphraseHash);
+  }
+  return FIXTURE_PASSPHRASE;
 }
 
 export async function cleanup(dir: string): Promise<void> {
