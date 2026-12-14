@@ -1,0 +1,884 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type OpenedDesk, openDesk } from "../server/open.js";
+import { runtimeAgentConfig } from "../server/paseo/official.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { serve } from "@hono/node-server";
+import { CreateAgentRequestMessageSchema } from "@getpaseo/protocol/messages";
+import { handleStdioMessage } from "../cli/mcp.js";
+import type { ToolEnv } from "../cli/mcp-tools.js";
+
+describe("workflow security and mcp cli", () => {
+  describe("bare providers and connection password redaction", () => {
+    const opened: Array<{ root: string; close: () => Promise<void> }> = [];
+
+    afterEach(async () => {
+      while (opened.length) {
+        const item = opened.pop();
+        if (!item) break;
+        await item.close();
+        await cleanup(item.root);
+      }
+    });
+
+    it("rejects a bare provider supplied through the compatibility field", async () => {
+      const session = new FakeSession();
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const bare = await json(desk, auth, "POST", "/api/templates", {
+        name: "裸模型",
+        stages: [{ name: "开发", kind: "agent", position: 0, provider: "grok" }],
+      });
+      expect(bare.status).toBe(400);
+      expect((await bare.json()).error.message).toContain("provider/model");
+    });
+    it("redacts a plain connection password from snapshots, activity, and run errors", async () => {
+      const secret = "my-plain-secret-9981";
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const created = await json(desk, auth, "POST", "/api/connections", {
+        name: "本机",
+        url: "ws://127.0.0.1:6767/ws",
+        password: secret,
+      });
+      expect(created.status).toBe(201);
+      const connectionId = ((await created.json()) as { connection: { id: string } }).connection.id;
+      expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
+      const project = await makeProject(desk, auth, "脱敏", connectionId, 0);
+      const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
+      const taskId = await makeTask(desk, auth, project, "不要泄密", templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      const agent = session.agents[0];
+      if (!agent) throw new Error("missing agent");
+      agent.lastError = `upstream failed ${secret}`;
+      agent.pendingPermissions = [{ id: "perm_secret", name: "shell", kind: "exec", title: `allow ${secret} now`, description: `because ${secret}` }];
+      agent.status = "running";
+      agent.updatedAt = "2026-11-25T00:00:01.000Z";
+      session.emitAgents();
+      await until(async () => (await load(desk, auth, taskId)).task.workflowState === "blocked");
+      agent.pendingPermissions = [];
+      agent.status = "error";
+      agent.lastError = `still ${secret}`;
+      agent.updatedAt = "2026-11-25T00:00:02.000Z";
+      session.emitAgents();
+      await until(async () => (await load(desk, auth, taskId)).runs[0]?.status === "awaiting_delivery");
+      const listed = await desk.app.request("http://localhost/api/connections", authed(auth));
+      expect(listed.status).toBe(200);
+      const observations = desk.store.db.prepare("SELECT payload_json FROM agent_observations").all();
+      const activity = desk.store.db.prepare("SELECT body FROM activity").all();
+      const runs = desk.store.db.prepare("SELECT error FROM stage_runs").all() as Array<{ error: string | null }>;
+      const packed = JSON.stringify({ connections: await listed.json(), observations, activity, runs });
+      expect(packed).not.toContain(secret);
+      expect(packed).toContain("[REDACTED]");
+      const runError = runs.find((row) => row.error);
+      expect(runError?.error).toContain("[REDACTED]");
+    });
+
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+      const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-"));
+      const dataDir = path.join(root, "desk");
+      const desk = openDesk(
+        { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+        { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
+      );
+      const passphrase = fixturePassphrase(desk.store);
+      const openedDesk = { ...desk, root, passphrase };
+      opened.push(openedDesk);
+      return openedDesk;
+    }
+
+    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/projects", {
+        name,
+        defaultConnectionId: connectionId,
+        defaultCwd: "/work/app",
+        maxConcurrency,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { project: { id: string } }).project.id;
+    }
+
+    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+      const needsCatalog = stages.some((stage) => {
+        if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
+        return stage.kind === "agent";
+      });
+      const response = await json(desk, auth, "POST", "/api/templates", {
+        name: `模板-${stages.length}-${Math.random()}`,
+        ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        stages,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { template: { id: string } }).template.id;
+    }
+
+    function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[]) {
+      return {
+        name,
+        kind,
+        position,
+        promptTemplate: `${name}角色`,
+        modelCandidates: providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })),
+        autoAdvance: true,
+      };
+    }
+
+    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/tasks", {
+        projectId,
+        title,
+        description: "说明",
+        acceptanceCriteria: "人能验收",
+        templateId,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { task: { id: string } }).task.id;
+    }
+
+    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+      const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{
+        task: { status: string; workflowState: string };
+        stages: Array<{ id: string; status: string }>;
+        runs: Array<{ id: string; status: string; kind?: string; candidateIndex: number }>;
+      }>;
+    }
+
+    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+      return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
+    }
+
+    async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
+      const deadline = Date.now() + 4000;
+      while (!(await ready())) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for workflow");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
+  });
+
+  describe("secret redaction and stdio tool scope", () => {
+    const SECRET = "my-plain-secret-9981";
+
+    const opened: Array<{ root: string; close: () => Promise<void> }> = [];
+
+    afterEach(async () => {
+      while (opened.length) {
+        const item = opened.pop();
+        if (!item) break;
+        await item.close();
+        await cleanup(item.root);
+      }
+    });
+
+    it("redacts a known connection secret from 429 fallback history, prompts, activity, and catalog errors", async () => {
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const connectionId = await connect(desk, auth, SECRET);
+      const project = await makeProject(desk, auth, "脱敏", connectionId, 0);
+      const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/model-a", "omp/model-b"])]);
+      const taskId = await makeTask(desk, auth, project, "限流", templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      session.releaseWait({ status: "error", error: `429 rate limit ${SECRET}`, lastMessage: `尾输出 ${SECRET}` });
+      await until(() => (desk.store.listStageRuns(taskId)[0]?.candidate_index ?? 0) >= 1);
+      const run = desk.store.listStageRuns(taskId)[0];
+      const detail = await load(desk, auth, taskId);
+      const activity = desk.store.listActivity(taskId).map((row) => row.body).join("\n");
+      const continuation = session.sends.map((item) => item.text).join("\n");
+      const spawned = session.creates.map((item) => item.options.prompt).join("\n");
+      expect(run?.fallback_history_json ?? "").not.toContain(SECRET);
+      expect(run?.last_message ?? "").not.toContain(SECRET);
+      expect(JSON.stringify(detail.runs)).not.toContain(SECRET);
+      expect(activity).not.toContain(SECRET);
+      expect(`${continuation}\n${spawned}`).not.toContain(SECRET);
+      expect(continuation.length + spawned.length).toBeGreaterThan(0);
+      session.catalog = {
+        providers: [{
+          id: "omp",
+          label: "omp",
+          enabled: false,
+          status: `unavailable ${SECRET}`,
+          error: SECRET,
+          message: `provider ${SECRET}`,
+          modes: [],
+          models: [],
+        }],
+        workspaces: [],
+      };
+      const catalog = await json(desk, auth, "GET", `/api/connections/${connectionId}/catalog`, {});
+      expect(catalog.status).toBe(200);
+      const body = await catalog.json() as { providers: Array<{ status: string; error?: string; message?: string }> };
+      expect(JSON.stringify(body)).not.toContain(SECRET);
+      expect(body.providers[0]?.error).toBe("[REDACTED]");
+    });
+    it("serves scoped stdio tools and a machine-readable template schema", async () => {
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const connectionId = await connect(desk, auth, null);
+      const project = await makeProject(desk, auth, "stdio", connectionId, 0);
+      const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
+      const taskId = await makeTask(desk, auth, project, "阶段令牌", templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
+      const minted = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
+      const admin = ((await minted.json()) as { secret: string }).secret;
+      const listed = await mcp(desk, admin, "tools/list", {});
+      const tools = ((listed.result as { tools: Array<{ name: string; inputSchema: Record<string, unknown> }> }).tools);
+      const updateTemplate = tools.find((tool) => tool.name === "update_template");
+      const updateProject = tools.find((tool) => tool.name === "update_project");
+      const approve = tools.find((tool) => tool.name === "approve_stage");
+      const reject = tools.find((tool) => tool.name === "reject_stage");
+      const createTemplate = tools.find((tool) => tool.name === "create_template");
+      expect(JSON.stringify(updateTemplate?.inputSchema)).toContain("templateId");
+      expect(JSON.stringify(updateTemplate?.inputSchema)).not.toMatch(/anyOf|oneOf/);
+      expect(JSON.stringify(updateProject?.inputSchema)).not.toMatch(/anyOf|oneOf/);
+      expect(tools.some((tool) => tool.name === "upload_attachment")).toBe(false);
+      expect(approve?.inputSchema.properties).toMatchObject({ expectedRunId: expect.anything() });
+      expect(reject?.inputSchema.properties).toMatchObject({ expectedRunId: expect.anything() });
+      const stageSchema = JSON.stringify((createTemplate?.inputSchema.properties as { stages?: unknown }).stages);
+      expect(stageSchema).toContain("connectionId");
+      expect(stageSchema).toContain("cwd");
+      expect(stageSchema).toContain("modelCandidates");
+      expect(stageSchema).toContain("thinkingOptionId");
+      const renamed = await mcp(desk, admin, "tools/call", {
+        name: "update_template",
+        arguments: { templateId, name: "改过的模板" },
+      });
+      expect(renamed.result && (renamed.result as { isError?: boolean }).isError).not.toBe(true);
+      expect(JSON.stringify(renamed.result)).toContain("改过的模板");
+
+      const server = serve({ fetch: desk.app.fetch, hostname: "127.0.0.1", port: 0 });
+      try {
+        if (!server.listening) await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("missing port");
+        const live = spawn(process.execPath, ["--import", "tsx", "cli/mcp.ts"], {
+          cwd: process.cwd(),
+          env: childEnv({
+            FOLIO_BASE_URL: `http://127.0.0.1:${address.port}`,
+            FOLIO_TOKEN: runToken,
+            DESK_URL: "http://127.0.0.1:1",
+            DESK_TOKEN: "unused",
+          }),
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        const lines = createInterface({ input: live.stdout });
+        try {
+          let id = 0;
+          const call = async (method: string, params?: unknown) => {
+            const pending = once(lines, "line");
+            live.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: method === "notifications/initialized" ? undefined : ++id, method, params })}\n`);
+            if (method === "notifications/initialized") return null;
+            return JSON.parse(String((await pending)[0])) as {
+              result?: { tools?: Array<{ name: string; inputSchema?: { required?: string[] } }>; isError?: boolean; content?: Array<{ text?: string }> };
+            };
+          };
+          expect((await call("initialize", { protocolVersion: "2025-03-26" }))?.result).toBeTruthy();
+          await call("notifications/initialized");
+          const advertised = (await call("tools/list"))?.result?.tools ?? [];
+          expect(advertised.map((tool) => tool.name)).not.toContain("submit_for_review");
+          expect(advertised.find((tool) => tool.name === "add_artifact")?.inputSchema?.required ?? []).not.toContain("taskId");
+          const artifact = await call("tools/call", { name: "add_artifact", arguments: { label: "stdio artifact", href: "https://example.test/artifact" } });
+          expect(artifact?.result?.isError).not.toBe(true);
+        } finally {
+          lines.close();
+
+          live.kill();
+        }
+      } finally {
+        server.close();
+      }
+    });
+
+    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+      const root = await mkdtemp(path.join(tmpdir(), "folio-m2final-"));
+      const dataDir = path.join(root, "desk");
+      const desk = openDesk(
+        { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+        { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+      );
+      const passphrase = fixturePassphrase(desk.store);
+      const openedDesk = { ...desk, root, passphrase };
+      opened.push(openedDesk);
+      return openedDesk;
+    }
+
+    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }, password: string | null): Promise<string> {
+      const created = await json(desk, auth, "POST", "/api/connections", {
+        name: "本机",
+        url: "ws://127.0.0.1:6767/ws",
+        ...(password ? { password } : {}),
+      });
+      expect(created.status).toBe(201);
+      const id = ((await created.json()) as { connection: { id: string } }).connection.id;
+      expect((await json(desk, auth, "POST", `/api/connections/${id}/watch`, {})).status).toBe(200);
+      return id;
+    }
+
+    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/projects", {
+        name,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
+        maxConcurrency,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { project: { id: string } }).project.id;
+    }
+
+    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+      const needsCatalog = stages.some((stage) => {
+        if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
+        return stage.kind === "agent";
+      });
+      const response = await json(desk, auth, "POST", "/api/templates", {
+        name: `模板-${stages.length}-${Math.random()}`,
+        ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        stages,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { template: { id: string } }).template.id;
+    }
+
+    function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[]) {
+      return {
+        name,
+        kind,
+        position,
+        promptTemplate: `${name}角色`,
+        modelCandidates: providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })),
+        autoAdvance: true,
+      };
+    }
+
+    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/tasks", {
+        projectId,
+        title,
+        ...(templateId ? { templateId } : {}),
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { task: { id: string } }).task.id;
+    }
+
+    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+      const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{
+        task: { status: string; workflowState: string };
+        runs: Array<{ id: string; fallbackHistory: unknown; lastMessage: string | null }>;
+      }>;
+    }
+
+    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+      return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
+        method,
+        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+      })));
+    }
+
+    async function mcp(desk: OpenedDesk, token: string, method: string, params: unknown) {
+      const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      return response.json() as Promise<{ result?: { isError?: boolean; tools?: unknown; content?: Array<{ text?: string }> } }>;
+    }
+
+    async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
+      const deadline = Date.now() + 4000;
+      while (!(await ready())) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for workflow");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
+  });
+
+  describe("Paseo title length and bare providers", () => {
+    const opened: Array<{ root: string; close: () => Promise<void> }> = [];
+
+    afterEach(async () => {
+      while (opened.length) {
+        const item = opened.pop();
+        if (!item) break;
+        await item.close();
+        await cleanup(item.root);
+      }
+    });
+
+    it("truncates the Paseo title onto the installed create schema and rejects a bare provider", async () => {
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const connectionId = await connect(desk, auth);
+      const project = await makeProject(desk, auth, "标题", connectionId, 0);
+      const stageName = "阶段名".repeat(20);
+      const templateId = await makeTemplate(desk, auth, [stage(stageName, "agent", 0, ["omp/viate/grok-4.7"])]);
+      const title = `标题${"🚀".repeat(70)}`;
+      const taskId = await makeTask(desk, auth, project, title, templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      const options = session.creates[0]?.options;
+      expect(options?.title.length ?? 999).toBeLessThanOrEqual(180);
+      expect(options?.title).not.toMatch(/[\uD800-\uDBFF]$/);
+      const slash = (options?.provider ?? "").indexOf("/");
+      const parsed = CreateAgentRequestMessageSchema.safeParse({
+        type: "create_agent_request",
+        requestId: "req_folio_contract",
+        idempotencyKey: options?.idempotencyKey,
+        initialPrompt: options?.prompt,
+        env: options?.env,
+        config: {
+          provider: options?.provider.slice(0, slash),
+          model: options?.provider.slice(slash + 1),
+          cwd: options?.cwd,
+          title: options?.title,
+          mcpServers: options?.mcpServers,
+          toolPolicy: options?.toolPolicy,
+        },
+      });
+      expect(parsed.success).toBe(true);
+      const tooBig = CreateAgentRequestMessageSchema.safeParse({
+        type: "create_agent_request",
+        requestId: "req_folio_too_big",
+        config: { provider: "omp", model: "viate/grok-4.7", cwd: "/work/app", title: "x".repeat(258) },
+      });
+      expect(tooBig.success).toBe(false);
+      expect(runtimeAgentConfig({ provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null })).toEqual({ modelId: "viate/grok-4.7" });
+      const bare = await json(desk, auth, "POST", "/api/templates", {
+        name: "坏模型",
+        stages: [stage("开发", "agent", 0, ["grok"])],
+      });
+      expect(bare.status).toBe(400);
+      const dup = await json(desk, auth, "POST", "/api/templates", {
+        name: "重复模型",
+        stages: [stage("开发", "agent", 0, ["omp/viate/grok-4.7", "omp/viate/grok-4.7"])],
+      });
+      expect(dup.status).toBe(400);
+    });
+
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+      const root = await mkdtemp(path.join(tmpdir(), "folio-m2fix-"));
+      const dataDir = path.join(root, "desk");
+      const desk = openDesk(
+        { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+        { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
+      );
+      const passphrase = fixturePassphrase(desk.store);
+      const openedDesk = { ...desk, root, passphrase };
+      opened.push(openedDesk);
+      return openedDesk;
+    }
+
+    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+      const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
+      expect(created.status).toBe(201);
+      const body = (await created.json()) as { connection: { id: string } };
+      expect((await json(desk, auth, "POST", `/api/connections/${body.connection.id}/watch`, {})).status).toBe(200);
+      return body.connection.id;
+    }
+
+    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/projects", {
+        name,
+        defaultConnectionId: connectionId,
+        defaultCwd: "/work/app",
+        maxConcurrency,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { project: { id: string } }).project.id;
+    }
+
+    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+      const needsCatalog = stages.some((stage) => {
+        if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
+        return stage.kind === "agent";
+      });
+      const response = await json(desk, auth, "POST", "/api/templates", {
+        name: `模板-${stages.length}`,
+        ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        stages,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { template: { id: string } }).template.id;
+    }
+
+    function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[]) {
+      return {
+        name,
+        kind,
+        position,
+        promptTemplate: `${name}角色`,
+        modelCandidates: providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })),
+        autoAdvance: true,
+      };
+    }
+
+    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/tasks", {
+        projectId,
+        title,
+        description: "说明",
+        acceptanceCriteria: "人能验收",
+        templateId,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { task: { id: string } }).task.id;
+    }
+
+    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+      return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
+    }
+  });
+
+  describe("mcp discovery, desk fallback, and committed writes", () => {
+    const opened: Array<{ root: string; close: () => Promise<void> }> = [];
+
+    afterEach(async () => {
+      while (opened.length) {
+        const item = opened.pop();
+        if (!item) break;
+        await item.close();
+        await cleanup(item.root);
+      }
+    });
+
+    it("calls stage tools without tools/list and does not fall back when discovery returns 503", async () => {
+      const down: ToolEnv = {
+        base: "http://folio.test",
+        token: "folio_run_down",
+        fetchImpl: async () => new Response("unavailable", { status: 503 }),
+      };
+      let listed: string | null = null;
+      await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }), (payload) => {
+        listed = payload;
+      }, down);
+      expect(listed ?? "").not.toContain("submit_for_review");
+      expect(listed ?? "").not.toContain("taskId");
+      expect(JSON.parse(listed ?? "{}")).toMatchObject({ error: { code: -32000 } });
+
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const connectionId = await connect(desk, auth);
+      const project = await makeProject(desk, auth, "stdio", connectionId, 0);
+      const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
+      const taskId = await makeTask(desk, auth, project, "直接调用", templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
+      let failList = false;
+      const server = serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: async (request) => {
+          if (failList && request.method === "POST" && new URL(request.url).pathname === "/api/agent/v1/mcp") {
+            const message = await request.clone().json() as { method?: string };
+            if (message.method === "tools/list") return new Response("unavailable", { status: 503 });
+          }
+          return desk.app.fetch(request);
+        },
+      });
+      try {
+        if (!server.listening) await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("missing port");
+        const live = spawn(process.execPath, ["--import", "tsx", "cli/mcp.ts"], {
+          cwd: process.cwd(),
+          env: childEnv({
+            FOLIO_BASE_URL: `http://127.0.0.1:${address.port}`,
+            FOLIO_TOKEN: runToken,
+            DESK_URL: "http://127.0.0.1:1",
+            DESK_TOKEN: "unused",
+          }),
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        const lines = createInterface({ input: live.stdout });
+        try {
+          let id = 0;
+          const call = async (method: string, params?: unknown) => {
+            const pending = once(lines, "line");
+            live.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: method === "notifications/initialized" ? undefined : ++id, method, params })}\n`);
+            if (method === "notifications/initialized") return null;
+            return JSON.parse(String((await pending)[0])) as {
+              error?: { message?: string };
+              result?: { isError?: boolean; content?: Array<{ text?: string }>; tools?: Array<{ name: string }> };
+            };
+          };
+          expect((await call("initialize", { protocolVersion: "2025-03-26" }))?.result).toBeTruthy();
+          await call("notifications/initialized");
+          const artifact = await call("tools/call", { name: "add_artifact", arguments: { label: "direct", href: "https://example.test/direct" } });
+          const context = await call("tools/call", { name: "get_task_context", arguments: {} });
+          expect(artifact?.result?.isError).not.toBe(true);
+          expect(artifact?.result?.content?.[0]?.text ?? "").toContain("direct");
+          expect(context?.result?.isError).not.toBe(true);
+          expect(context?.result?.content?.[0]?.text ?? "").toContain(taskId);
+          failList = true;
+          const failed = await call("tools/list");
+          expect(JSON.stringify(failed)).not.toContain("submit_for_review");
+          expect(failed?.error?.message ?? failed?.result?.content?.[0]?.text ?? "").toContain("暂时不可用");
+          expect(failed?.result?.tools).toBeUndefined();
+        } finally {
+          lines.close();
+
+          live.kill();
+        }
+      } finally {
+        server.close();
+      }
+    });
+    it("falls desk artifact tools back to REST when MCP is down and keeps run tokens on MCP", async () => {
+      const session = new FakeSession();
+      session.holdWaits = true;
+      const desk = await boot(session);
+      const auth = await login(desk.app, desk.passphrase);
+      const connectionId = await connect(desk, auth);
+      const project = await makeProject(desk, auth, "降级", connectionId, 0);
+      const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
+      const taskId = await makeTask(desk, auth, project, "阶段令牌", templateId);
+      expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+      const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
+      const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
+      expect(minted.status).toBe(201);
+      const deskToken = ((await minted.json()) as { secret: string }).secret;
+      expect(deskToken.startsWith("desk_")).toBe(true);
+      const owned = await makeTask(desk, auth, project, "工人的任务", null);
+      const server = serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: async (request) => {
+          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("unavailable", { status: 503 });
+          return desk.app.fetch(request);
+        },
+      });
+      try {
+        if (!server.listening) await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("missing port");
+        const base = `http://127.0.0.1:${address.port}`;
+        const talk = async (token: string, calls: Array<{ method: string; params?: unknown }>) => {
+          const live = spawn(process.execPath, ["--import", "tsx", "cli/mcp.ts"], {
+            cwd: process.cwd(),
+            env: childEnv({
+              FOLIO_BASE_URL: base,
+              FOLIO_TOKEN: token,
+              DESK_URL: "http://127.0.0.1:1",
+              DESK_TOKEN: "unused",
+            }),
+            stdio: ["pipe", "pipe", "pipe"],
+          });
+          const lines = createInterface({ input: live.stdout });
+          try {
+            let id = 0;
+            const sent: Array<{ error?: { message?: string }; result?: { isError?: boolean; content?: Array<{ text?: string }>; tools?: Array<{ name: string }> } }> = [];
+            for (const item of calls) {
+              const pending = once(lines, "line");
+              live.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: item.method === "notifications/initialized" ? undefined : ++id, method: item.method, params: item.params })}\n`);
+              if (item.method === "notifications/initialized") continue;
+              sent.push(JSON.parse(String((await pending)[0])) as (typeof sent)[number]);
+            }
+            return sent;
+          } finally {
+            lines.close();
+
+            live.kill();
+          }
+        };
+        const deskCalls = await talk(deskToken, [
+          { method: "initialize", params: { protocolVersion: "2025-03-26" } },
+          { method: "notifications/initialized" },
+          { method: "tools/list" },
+          { method: "tools/call", params: { name: "add_artifact", arguments: { taskId: owned, label: "降级产物", href: "https://example.test/fallback" } } },
+        ]);
+        const listed = deskCalls[1]?.result?.tools?.map((tool) => tool.name) ?? [];
+        expect(listed).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+        expect(deskCalls[2]?.result?.isError).not.toBe(true);
+        expect(desk.store.listArtifacts(owned).some((row) => row.label === "降级产物")).toBe(true);
+        const runCalls = await talk(runToken, [
+          { method: "initialize", params: { protocolVersion: "2025-03-26" } },
+          { method: "notifications/initialized" },
+          { method: "tools/list" },
+          { method: "tools/call", params: { name: "add_artifact", arguments: { label: "不该降级", href: "https://example.test/run" } } },
+        ]);
+        expect(JSON.stringify(runCalls[1])).not.toContain("submit_for_review");
+        expect(runCalls[1]?.error?.message ?? "").toContain("暂时不可用");
+        expect(runCalls[1]?.result?.tools).toBeUndefined();
+        expect(runCalls[2]?.result?.isError).toBe(true);
+        expect(desk.store.listArtifacts(taskId).some((row) => row.label === "不该降级")).toBe(false);
+      } finally {
+        server.close();
+      }
+    });
+    it("does not repeat a desk write when MCP already committed and the gateway returns 504", async () => {
+      const desk = await boot(new FakeSession());
+      const auth = await login(desk.app, desk.passphrase);
+      const project = await makeProject(desk, auth, "不确定写入", null, 0);
+      const minted = await json(desk, auth, "POST", "/api/tokens", { name: "工人" });
+      expect(minted.status).toBe(201);
+      const token = requiredString(await minted.json(), "secret");
+      const taskId = await makeTask(desk, auth, project, "网关 504", null);
+      const invoke = async (env: ToolEnv, method: string, params?: unknown) => {
+        let reply = "{}";
+        await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), (value) => {
+          reply = value;
+        }, env);
+        return toolReply(reply);
+      };
+      const lost: ToolEnv = {
+        base: "http://localhost",
+        token,
+        fetchImpl: async (input, init) => {
+          const request = new Request(input, init);
+          const route = new URL(request.url).pathname;
+          const method = objectField(await request.clone().json(), "method");
+          const result = await desk.app.fetch(request);
+          if (method === "tools/call" && route.endsWith("/mcp")) {
+            expect(objectField(objectField(await result.json(), "result"), "isError")).not.toBe(true);
+            return new Response("gateway timeout", { status: 504 });
+          }
+          return result;
+        },
+      };
+      const listed = await invoke(lost, "tools/list");
+      expect(listed.result?.tools?.some((tool) => tool.name === "add_artifact")).toBe(true);
+      const artifact = await invoke(lost, "tools/call", { name: "add_artifact", arguments: { taskId, label: "只写一次", href: "https://example.test/once" } });
+      expect(artifact.result?.isError).toBe(true);
+      expect(desk.store.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
+
+      const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { name: "降级工人" });
+      expect(legacyMinted.status).toBe(201);
+      const legacyToken = requiredString(await legacyMinted.json(), "secret");
+      const legacyTask = await makeTask(desk, auth, project, "目录 503", null);
+      const down: ToolEnv = {
+        base: "http://localhost",
+        token: legacyToken,
+        fetchImpl: async (input, init) => {
+          const request = new Request(input, init);
+          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("unavailable", { status: 503 });
+          return desk.app.fetch(request);
+        },
+      };
+      const legacyList = await invoke(down, "tools/list");
+      expect(legacyList.result?.tools?.map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+      const legacyArtifact = await invoke(down, "tools/call", { name: "add_artifact", arguments: { taskId: legacyTask, label: "降级一次", href: "https://example.test/legacy" } });
+      expect(legacyArtifact.result?.isError).not.toBe(true);
+      expect(desk.store.listArtifacts(legacyTask).filter((row) => row.label === "降级一次")).toHaveLength(1);
+    });
+
+    function objectField(value: unknown, key: string): unknown {
+      if (!value || typeof value !== "object") return undefined;
+      return Reflect.get(value, key);
+    }
+
+    function requiredString(value: unknown, key: string): string {
+      const field = objectField(value, key);
+      if (typeof field !== "string" || !field) throw new Error(`missing ${key}`);
+      return field;
+    }
+
+    function toolReply(raw: string): { result?: { tools?: Array<{ name: string }>; isError?: boolean } } {
+      const result = objectField(JSON.parse(raw) as unknown, "result");
+      if (!result || typeof result !== "object") return {};
+      const toolsRaw = objectField(result, "tools");
+      const tools = Array.isArray(toolsRaw)
+        ? toolsRaw.flatMap((tool) => {
+            const name = objectField(tool, "name");
+            return typeof name === "string" ? [{ name }] : [];
+          })
+        : undefined;
+      const isError = objectField(result, "isError") === true;
+      return { result: { ...(tools ? { tools } : {}), ...(isError ? { isError } : {}) } };
+    }
+
+    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+      const root = await mkdtemp(path.join(tmpdir(), "folio-m2signoff2-"));
+      const dataDir = path.join(root, "desk");
+      const desk = openDesk(
+        { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
+        { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
+      );
+      const passphrase = fixturePassphrase(desk.store);
+      const openedDesk = { ...desk, root, passphrase };
+      opened.push(openedDesk);
+      return openedDesk;
+    }
+
+    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+      const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
+      expect(created.status).toBe(201);
+      const id = ((await created.json()) as { connection: { id: string } }).connection.id;
+      expect((await json(desk, auth, "POST", `/api/connections/${id}/watch`, {})).status).toBe(200);
+      return id;
+    }
+
+    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/projects", {
+        name,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
+        maxConcurrency,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { project: { id: string } }).project.id;
+    }
+
+    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+      const needsCatalog = stages.some((stage) => {
+        if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
+        return stage.kind === "agent";
+      });
+      const response = await json(desk, auth, "POST", "/api/templates", {
+        name: `模板-${stages.length}-${Math.random()}`,
+        ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        stages,
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { template: { id: string } }).template.id;
+    }
+
+    function stage(name: string, kind: "agent" | "human_only", position: number, providers: string[], isolate = false) {
+      return {
+        name,
+        kind,
+        position,
+        promptTemplate: `${name}角色`,
+        modelCandidates: providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })),
+        autoAdvance: true,
+        ...(isolate ? { isolateWorkspace: true } : {}),
+      };
+    }
+
+    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+      const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, ...(templateId ? { templateId } : {}) });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { task: { id: string } }).task.id;
+    }
+
+    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+      return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
+        method,
+        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+      })));
+    }
+  });
+});
+
+
+function childEnv(overrides: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("FOLIO_") || key.startsWith("DESK_")) delete env[key];
+  }
+  return { ...env, ...overrides };
+}
