@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/types.js";
 import type { FolioActor, FolioVariables } from "./actors.js";
 import {
@@ -52,56 +53,6 @@ import {
   readModelSwitchConfig,
   saveModelSwitchConfig,
 } from "./model-switch.js";
-
-const STAGE_TOOLS = [
-  "get_task_context",
-  "get_task_comments",
-  "get_stage_runs",
-  "get_linked_task",
-  "add_comment",
-  "add_artifact",
-  "add_evidence",
-  "deliver_stage",
-  "wait_for_task_events",
-] as const;
-
-const ADMIN_TOOLS = [
-  "get_inbox",
-  "list_projects",
-  "create_project",
-  "update_project",
-  "get_scheduling_settings",
-  "update_scheduling_settings",
-  "list_templates",
-  "create_template",
-  "update_template",
-  "delete_template",
-  "list_tasks",
-  "create_task",
-  "update_task",
-  "close_task",
-  "start_workflow",
-  "patch_task_workflow",
-  "approve_stage",
-  "reject_stage",
-  "reset_reject_count",
-  "link_tasks",
-  "list_connections",
-  "ingest_external_event",
-  "list_external_events",
-  "list_schedules",
-  "preview_task_template_migration",
-  "migrate_task_template",
-  "get_model_switch_config",
-  "update_model_switch_config",
-  "test_model_switch",
-  "list_model_switch_events",
-  "list_task_events",
-  "cancel_stage_wait",
-  "create_setup_task",
-] as const;
-
-const SETUP_TOOLS = ["get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal"] as const;
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));

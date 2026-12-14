@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
+import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
@@ -126,17 +127,6 @@ function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, n
     && run.connection_id === placement.connectionId && (run.paseo_endpoint_generation ?? 0) === placement.endpointGeneration;
   return { workspace_creation_nonce: null, workspace_creation_cwd: retainsOrigin ? workspaceOriginCwd(run) : null };
 }
-
-const STAGE_TOOLS = [
-  "get_task_context",
-  "get_task_comments",
-  "get_stage_runs",
-  "get_linked_task",
-  "add_comment",
-  "add_artifact",
-  "add_evidence",
-  "deliver_stage",
-] as const;
 
 export type WorkflowActor = {
   kind: "human" | "agent" | "system";
@@ -4985,13 +4975,12 @@ export class WorkflowEngine {
 
   private stageTools(task: TaskRow, stage: TaskStageRow): string[] {
     const tools: string[] = [...STAGE_TOOLS];
-    tools.push("wait_for_task_events");
     if (stage.allow_agent_spawn_tasks === 1) tools.push("spawn_child_tasks");
     const earlier = this.store.listTaskStages(task.id).some((item) => item.position < stage.position);
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
     if (stage.allow_agent_edit_future_stages === 1) tools.push("patch_task_workflow");
-    if (stage.allow_agent_submit_setup_proposal === 1) tools.push("get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal");
+    if (stage.allow_agent_submit_setup_proposal === 1) tools.push(...SETUP_TOOLS);
     return tools;
   }
 

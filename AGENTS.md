@@ -52,7 +52,7 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
    - Human routes use HttpOnly session cookie (`folio_session`) + in-memory `x-desk-csrf` header + same-host `Origin` check. Never store passphrases, Paseo passwords, or agent tokens in `localStorage` or return secrets in API responses.
    - Agent routes (`/api/agent/v1/*`) use `Authorization: Bearer` only. Never trust `role` or `status` from request bodies.
    - Three token scopes:
-     - `folio_run_` — single open stage run, minimal tool set (`STAGE_TOOLS` = 7 base tools; no `upload_attachment`, no `add_blocker`, no task completion/acceptance).
+     - `folio_run_` — single open stage run, minimal tool set (`STAGE_TOOLS` in `shared/agent-tools.ts`, plus stage-gated tools; no `upload_attachment`, no `add_blocker`, no task completion/acceptance).
      - `desk_` (`task_worker`) — assigned tasks only; cannot accept or mark tasks `done`.
      - `desk_` (`admin`) — management REST + MCP; cannot approve `human_only` stages unless issued with `canApproveHumanStages`.
    - Demo data isolation: `DESK_DEMO=1` refuses to start unless `DESK_DATA_DIR` contains a `demo` path segment; never contaminate `data/desk`.
