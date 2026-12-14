@@ -15,6 +15,7 @@ import { dispatchTask } from "./domain/dispatch.js";
 import { readStageStopReason } from "./domain/stage-stop.js";
 import { redactSensitiveText } from "./redact.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions, type WorkflowEngine } from "./domain/workflow.js";
+import { applySetupProposal, presentSetupProposal, retrySetupProposal } from "./domain/setup-proposal.js";
 import { presentStageWait } from "./domain/stage-waits.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "./task-event-http.js";
 import { assertTaskNotClosed, isTaskClosed } from "./domain/task-closure.js";
@@ -356,6 +357,18 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/tasks/:id", (c) => {
     requireHuman(c, opts.store);
     return c.json(taskDetail(opts, c.req.param("id")));
+  });
+
+  app.post("/api/tasks/:id/setup-proposal/apply", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const result = await applySetupProposal(opts.store, opts.engine, c.req.param("id"), await readBody(c), actor);
+    return c.json(result);
+  });
+
+  app.post("/api/tasks/:id/setup-proposal/retry", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const result = await retrySetupProposal(opts.store, opts.engine, c.req.param("id"), await readBody(c), actor);
+    return c.json(result);
   });
 
   app.get("/api/task-events", (c) => {
@@ -883,6 +896,10 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
+    setupProposal: (() => {
+      const proposal = store.latestSetupProposal(id);
+      return proposal ? presentSetupProposal(store, proposal) : null;
+    })(),
     slotWait: presentSlotWait(store, task),
     evidencePack,
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),

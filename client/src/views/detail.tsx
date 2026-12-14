@@ -6,6 +6,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import { selectPendingStage } from "@shared/pending-stage";
 import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CloseTaskResult, CommentDto, ConnectionDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, InboxItemDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { SetupProposalDto } from "@shared/types";
 import type { StageWaitDto } from "@shared/types";
 import type { SlotWaitDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { FilesPanel } from "./detail/files";
 import { LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
+import { SetupProposalPanel } from "./detail/setup-proposal";
 import { PropertiesPanel } from "./detail/properties";
 import { detailStatus } from "./detail/status";
 import { ShareLinks } from "./detail/share-links";
@@ -56,6 +58,7 @@ type DetailPayload = {
   stageWait?: StageWaitDto | null;
   stageStopReason: StageStopReasonDto | null;
   slotWait?: SlotWaitDto | null;
+  setupProposal?: SetupProposalDto | null;
 };
 
 type Tab = "activity" | "files" | "links" | "props";
@@ -523,6 +526,7 @@ export function TaskDetail({
     && task.workflowState === "running" && !run.autoRejectParked && !paseoUnreachable && !data.paseoPermissionPending);
   const approval = data.acceptanceAction?.kind === "approve_final_stage" ? data.acceptanceAction : null;
   const acceptance = data.acceptanceAction?.kind === "accept_task" ? data.acceptanceAction : null;
+  const proposalBlocks = data.setupProposal?.status === "pending_confirmation" || data.setupProposal?.status === "partial_failed" || data.setupProposal?.status === "applying";
   const autoClosing = isAutoClosingFinalAgent(task, current, last);
   const handoffTarget = current?.kind === "human_only" && nextPending?.id === last?.id
     && last?.kind === "agent" && last.autoAdvance ? last.id : undefined;
@@ -535,22 +539,25 @@ export function TaskDetail({
   const primary: MessageKey | null = autoClosing ? null : approval ? "accept"
     : advanceDelivered ? "advanceToNextStage"
     : canAdvance ? (task.workflowState === "waiting_timer" ? "skipWaitAdvance" : "approveAdvance") : null;
+  const visibleApproval = proposalBlocks ? null : approval;
+  const visibleAcceptance = proposalBlocks ? null : acceptance;
+  const visiblePrimary = proposalBlocks ? null : primary;
 
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const stop = data.stageStopReason;
   const permissionPending = stop?.kind === "permission";
-  const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: primary ?? (acceptance ? "accept254" : null),
+  const action = detailStatus({ task, stage: current, run, latest, stageCount: stages.length, primary: visiblePrimary ?? (visibleAcceptance ? "accept254" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected, slotWait: data.slotWait,
-    permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(approval), mcpDisabled } : null });
+    permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(visibleApproval), mcpDisabled } : null });
   const rawOwnedByStop = stop?.kind === "execution_error" && action.rawRunId != null && action.rawRunId === run?.id;
-  const mcpOffCopy = primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack");
+  const mcpOffCopy = visiblePrimary ? t("awaitingDeliveryMcpOff", t(visiblePrimary)) : t("awaitingDeliveryMcpOffSendBack");
   const showMcpOff = mcpInjected === false && Boolean(stop) && !mcpDisabled && action.detail !== mcpOffCopy;
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
   const items = data.acceptanceChecklist ?? parseAcceptanceChecklist(task.acceptanceCriteria).map((item) => ({
     ...item, checked: false, checkedBy: null, checkedAt: null, latestEvidenceStatus: null,
   }));
-  const evidenceWarningVisible = !closed && !paseoUnreachable && Boolean(primary || approval || acceptance || showReject || rejectPlain);
+  const evidenceWarningVisible = !closed && !paseoUnreachable && Boolean(visiblePrimary || visibleApproval || visibleAcceptance || showReject || rejectPlain);
   const checklistRevision = data.acceptanceChecklistRevision;
   function openRejectDraft(preferCurrent: boolean) {
     if (!current) return;
@@ -670,10 +677,10 @@ export function TaskDetail({
                 projectDefaultTemplateId={projectDefaultTemplateId}
                 project={project}
                 stages={stages}
-                primary={primary}
+                primary={visiblePrimary}
                 stageId={stageId}
-                approval={approval}
-                acceptance={acceptance}
+                approval={visibleApproval}
+                acceptance={visibleAcceptance}
                 autoClosing={autoClosing}
                 handoffTarget={handoffTarget}
                 showReject={showReject}
@@ -715,6 +722,13 @@ export function TaskDetail({
               <span className="tiny workspace-host">{workspace.connectionName}</span>
             </div>
           ) : null}
+        {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}
+          disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
+          onDone={async (advanced) => {
+            await refreshDetail(false);
+            onChanged();
+            if (advanced) await settleInboxAction("approve", true, task.id, task.title);
+          }} /> : null}
         </div>
         {(task.description.trim() || items.length > 0) && <div className="task-detail-body">
           {task.description.trim() && <div><h3>{t("description")}</h3><p className="break">{task.description}</p></div>}

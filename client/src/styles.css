@@ -1628,3 +1628,18 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .settings-limit-name { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .settings-limit-row input[type="number"] { width: 5.5rem; max-width: 100%; }
 .settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }
+
+.setup-proposal { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--background)); }
+.setup-proposal h3, .setup-proposal h4, .setup-proposal p { margin: 0; }
+.setup-proposal h4 { font-size: 13px; }
+.setup-proposal ul { list-style: none; margin: 0; padding: 0; }
+.setup-proposal-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 0; border-top: 1px solid hsl(var(--border)); }
+.setup-proposal-item > div, .setup-proposal details, .setup-proposal article { min-width: 0; }
+.setup-proposal details { margin-top: 4px; }
+.setup-proposal summary { cursor: pointer; }
+.setup-proposal .detail-actions { flex-wrap: wrap; }
+.setup-proposal button { max-width: 100%; height: auto; min-height: 32px; white-space: normal; }
+@media (max-width: 720px) {
+  .setup-proposal button { min-height: 44px; }
+  .setup-proposal input[type="checkbox"] { width: 20px; height: 20px; }
+}

@@ -117,6 +117,26 @@ export type ActivityRow = {
   created_at: string;
 };
 
+export type SetupProposalStatus = "pending_confirmation" | "applying" | "partial_failed" | "applied" | "superseded";
+
+export type SetupProposalRow = {
+  id: string;
+  task_id: string;
+  revision: number;
+  stage_run_id: string | null;
+  status: SetupProposalStatus;
+  summary: string;
+  payload_json: string;
+  selection_json: string | null;
+  results_json: string | null;
+  submitted_by_type: string;
+  submitted_by_name: string;
+  applied_by_name: string | null;
+  applied_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type ScheduleRunImportTask = {
   connection_id: string;
   schedule_id: string;
@@ -248,6 +268,7 @@ export type WorkflowStageRow = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
   created_at: string;
@@ -280,6 +301,7 @@ export type TaskStageRow = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
   status: TaskStageStatus;
@@ -486,6 +508,7 @@ export type WorkflowStageInput = {
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks?: number;
   allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal?: number;
   max_concurrency?: number | null;
   concurrency_key?: string | null;
 };
@@ -523,7 +546,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
-  "allow_agent_edit_future_stages", "max_concurrency", "concurrency_key",
+  "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "max_concurrency", "concurrency_key",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof TaskStageRow & keyof WorkflowStageRow)[];
 
 type ProjectInsert = {
@@ -598,6 +621,7 @@ const STAGE_COLUMNS = {
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+       allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
         archived_at TEXT,
@@ -629,6 +653,7 @@ const STAGE_COLUMNS = {
         allow_agent_edit_task INTEGER NOT NULL DEFAULT 0,
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
+        allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped')),
@@ -1329,6 +1354,30 @@ export class DeskStore {
     this.ensureColumn("stage_wait_conditions", "target_title", "target_title TEXT NOT NULL DEFAULT ''");
     this.ensureColumn("workflow_stages", "allow_agent_edit_future_stages", "allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("task_stages", "allow_agent_edit_future_stages", "allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("workflow_stages", "allow_agent_submit_setup_proposal", "allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("task_stages", "allow_agent_submit_setup_proposal", "allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0");
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS task_setup_proposals (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending_confirmation', 'applying', 'partial_failed', 'applied', 'superseded')),
+        summary TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL,
+        selection_json TEXT,
+        results_json TEXT,
+        submitted_by_type TEXT NOT NULL,
+        submitted_by_name TEXT NOT NULL,
+        applied_by_name TEXT,
+        applied_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(task_id, revision)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_setup_proposals_task ON task_setup_proposals(task_id, revision DESC);
+    `);
+    this.reconcileInterruptedSetupProposals();
     this.ensureColumn("workflow_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "archived_at", "archived_at TEXT");
     this.ensureColumn("task_stages", "carried_workspace_run_id", "carried_workspace_run_id TEXT");
@@ -1992,6 +2041,76 @@ export class DeskStore {
       .run(row.id, row.task_id, row.actor_type, row.actor_name, row.kind, row.body, row.created_at);
   }
 
+  latestSetupProposal(taskId: string): SetupProposalRow | null {
+    return (this.db.prepare("SELECT * FROM task_setup_proposals WHERE task_id = ? ORDER BY revision DESC LIMIT 1").get(taskId) as SetupProposalRow | undefined) ?? null;
+  }
+
+  getSetupProposal(id: string): SetupProposalRow | null {
+    return (this.db.prepare("SELECT * FROM task_setup_proposals WHERE id = ?").get(id) as SetupProposalRow | undefined) ?? null;
+  }
+
+  insertSetupProposal(row: SetupProposalRow): void {
+    this.db.prepare(`INSERT INTO task_setup_proposals(
+      id, task_id, revision, stage_run_id, status, summary, payload_json, selection_json, results_json,
+      submitted_by_type, submitted_by_name, applied_by_name, applied_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      row.id, row.task_id, row.revision, row.stage_run_id, row.status, row.summary, row.payload_json, row.selection_json, row.results_json,
+      row.submitted_by_type, row.submitted_by_name, row.applied_by_name, row.applied_at, row.created_at, row.updated_at,
+    );
+  }
+
+  supersedeOpenSetupProposals(taskId: string, updatedAt: string): void {
+    this.db.prepare(`UPDATE task_setup_proposals SET status = 'superseded', updated_at = ?
+      WHERE task_id = ? AND status IN ('pending_confirmation', 'partial_failed')`).run(updatedAt, taskId);
+  }
+
+  claimSetupProposal(input: {
+    id: string;
+    taskId: string;
+    revision: number;
+    fromStatus: SetupProposalStatus;
+    status: SetupProposalStatus;
+    selectionJson?: string;
+    resultsJson: string;
+    updatedAt: string;
+  }): boolean {
+    if (input.selectionJson === undefined) {
+      return this.db.prepare(`UPDATE task_setup_proposals SET status = ?, results_json = ?, updated_at = ?
+        WHERE id = ? AND task_id = ? AND revision = ? AND status = ?`).run(
+        input.status, input.resultsJson, input.updatedAt, input.id, input.taskId, input.revision, input.fromStatus,
+      ).changes === 1;
+    }
+    return this.db.prepare(`UPDATE task_setup_proposals SET status = ?, selection_json = ?, results_json = ?, updated_at = ?
+      WHERE id = ? AND task_id = ? AND revision = ? AND status = ?`).run(
+      input.status, input.selectionJson, input.resultsJson, input.updatedAt, input.id, input.taskId, input.revision, input.fromStatus,
+    ).changes === 1;
+  }
+
+  updateSetupProposal(
+    id: string,
+    patch: Partial<Pick<SetupProposalRow, "status" | "results_json" | "applied_by_name" | "applied_at" | "updated_at">>,
+  ): void {
+    const current = this.getSetupProposal(id);
+    if (!current) return;
+    this.db.prepare(`UPDATE task_setup_proposals
+      SET status = ?, results_json = ?, applied_by_name = ?, applied_at = ?, updated_at = ? WHERE id = ?`).run(
+      patch.status ?? current.status,
+      patch.results_json === undefined ? current.results_json : patch.results_json,
+      patch.applied_by_name === undefined ? current.applied_by_name : patch.applied_by_name,
+      patch.applied_at === undefined ? current.applied_at : patch.applied_at,
+      patch.updated_at ?? current.updated_at,
+      id,
+    );
+  }
+
+  reconcileInterruptedSetupProposals(): void {
+    const stuck = this.db.prepare("SELECT * FROM task_setup_proposals WHERE status = 'applying'").all() as SetupProposalRow[];
+    if (stuck.length === 0) return;
+    const now = new Date().toISOString();
+    const update = this.db.prepare("UPDATE task_setup_proposals SET status = 'partial_failed', results_json = ?, updated_at = ? WHERE id = ? AND status = 'applying'");
+    for (const row of stuck) update.run(JSON.stringify(interruptedSetupResults(row)), now, row.id);
+  }
+
   listConnections(): ConnectionRow[] {
     return this.db.prepare("SELECT * FROM connections ORDER BY created_at ASC").all() as ConnectionRow[];
   }
@@ -2541,6 +2660,7 @@ export class DeskStore {
     for (const stage of stages) {
       insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
         max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
+        allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
@@ -2606,6 +2726,7 @@ export class DeskStore {
         timeout_escalation: stage.timeout_escalation ?? null,
         max_concurrency: stage.max_concurrency ?? null,
         concurrency_key: stage.concurrency_key ?? null,
+        allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         id: newId("tstg"),
         taskId,
         timestamp,
@@ -3882,4 +4003,47 @@ function standardStage(
     allow_agent_spawn_tasks: 0,
     allow_agent_edit_future_stages: 0,
   };
+}
+
+type SetupInterruptItem = {
+  key: string;
+  status: string;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  binding?: { status: string; errorCode?: string | null; errorMessage?: string | null };
+};
+
+function interruptedSetupResults(row: SetupProposalRow): { templates: SetupInterruptItem[]; projects: SetupInterruptItem[] } {
+  const payload = JSON.parse(row.payload_json) as { templates?: Array<{ key: string }>; projects?: Array<{ key: string }> };
+  const selection = row.selection_json
+    ? JSON.parse(row.selection_json) as { templateKeys?: string[]; projectKeys?: string[] }
+    : null;
+  const current = row.results_json
+    ? JSON.parse(row.results_json) as { templates?: SetupInterruptItem[]; projects?: SetupInterruptItem[] }
+    : null;
+  const selectedTemplates = selection?.templateKeys ?? payload.templates?.map((item) => item.key) ?? [];
+  const selectedProjects = selection?.projectKeys ?? payload.projects?.map((item) => item.key) ?? [];
+  const templates: SetupInterruptItem[] = current?.templates ?? (payload.templates ?? []).map((item) => ({
+    key: item.key,
+    status: selectedTemplates.includes(item.key) ? "pending" : "unselected",
+  }));
+  const projects: SetupInterruptItem[] = current?.projects ?? (payload.projects ?? []).map((item) => ({
+    key: item.key,
+    status: selectedProjects.includes(item.key) ? "pending" : "unselected",
+  }));
+  for (const item of [...templates, ...projects]) {
+    if (item.status === "pending") {
+      item.status = "failed";
+      item.errorCode = "interrupted";
+      item.errorMessage = "服务重启中断了创建过程，可点击重试继续";
+    }
+    if (item.binding?.status === "pending") {
+      item.binding = {
+        status: "failed",
+        errorCode: "interrupted",
+        errorMessage: "服务重启中断了创建过程，可点击重试继续",
+      };
+    }
+  }
+  return { templates, projects };
 }

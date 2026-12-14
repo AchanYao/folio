@@ -107,6 +107,17 @@ function workspaceLost(reason: string): boolean {
   return /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason);
 }
 
+function setupProposalStillOpen(store: DeskStore, taskId: string): boolean {
+  const status = store.latestSetupProposal(taskId)?.status;
+  return status === "pending_confirmation" || status === "partial_failed" || status === "applying";
+}
+
+function assertSetupProposalSettled(store: DeskStore, taskId: string): void {
+  if (!setupProposalStillOpen(store, taskId)) return;
+  throw new HttpError(409, "setup_proposal_open", "初始化方案还没处理完，不能用普通验收跳过创建。", undefined,
+    "A setup proposal is still open, so the normal accept action cannot skip creation.");
+}
+
 function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string, recordCreation = true) {
   if (placement.mode !== "reuse" && recordCreation) return { workspace_creation_nonce: nonce, cwd };
   if (placement.mode !== "reuse") return { workspace_creation_nonce: null, cwd };
@@ -211,6 +222,7 @@ export function humanAcceptanceAction(
   currentRun: StageRunRow | null,
 ): AcceptanceAction | null {
   if (isTaskClosed(task)) return null;
+  if (setupProposalStillOpen(store, task.id)) return null;
   if (stages.length === 0) {
     return canAcceptUnstagedTask(task) ? { kind: "accept_task", stageId: null, expectedRunId: null } : null;
   }
@@ -701,6 +713,7 @@ export class WorkflowEngine {
 
   async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
     if (actor.kind !== "human") throw new HttpError(403, "human_accept_required", "验收只能由人完成。");
+    assertSetupProposalSettled(this.store, taskId);
     await this.completeWorkflowTask(taskId, actor, { expectedRunId });
   }
 
@@ -817,6 +830,7 @@ export class WorkflowEngine {
   async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; expectedRunId?: string | null }): Promise<void> {
     const task = this.requireTask(taskId);
     assertTaskNotClosed(task);
+    assertSetupProposalSettled(this.store, taskId);
     this.assertExpectedRun(task, input.expectedRunId);
     const stage = this.store.getActiveTaskStage(stageId);
     if (!stage || stage.task_id !== taskId) throw new HttpError(404, "not_found", "阶段不存在。");
@@ -4980,6 +4994,7 @@ export class WorkflowEngine {
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
     if (stage.allow_agent_edit_future_stages === 1) tools.push("patch_task_workflow");
+    if (stage.allow_agent_submit_setup_proposal === 1) tools.push("get_setup_context", "submit_setup_proposal");
     return tools;
   }
 

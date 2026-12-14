@@ -712,6 +712,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       allow_agent_edit_task: allowAgentEditTaskOf(record.allowAgentEditTask),
       allow_agent_spawn_tasks: allowAgentSpawnTasksOf(kind, record.allowAgentSpawnTasks),
       allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, record.allowAgentEditFutureStages),
+      allow_agent_submit_setup_proposal: allowAgentSubmitSetupProposalOf(kind, record.allowAgentSubmitSetupProposal),
       ...stageConcurrencyOf(kind, record),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
@@ -1055,6 +1056,13 @@ function allowAgentEditFutureStagesOf(kind: StageKind, value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 调整后续未开始阶段需要是布尔值。");
   if (value && kind !== "agent") throw new HttpError(400, "bad_field", "只有 Agent 阶段可以允许调整后续未开始阶段。");
+  return value ? 1 : 0;
+}
+
+function allowAgentSubmitSetupProposalOf(kind: StageKind, value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 提交初始化方案需要是布尔值。");
+  if (value && kind !== "agent") throw new HttpError(400, "bad_field", "只有 Agent 阶段可以提交初始化方案。");
   return value ? 1 : 0;
 }
 

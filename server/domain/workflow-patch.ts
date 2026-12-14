@@ -21,7 +21,7 @@ import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
@@ -45,6 +45,7 @@ export type StageFieldPatch = Partial<{
   allow_agent_edit_task: number;
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
   connection_id: string | null;
   cwd: string | null;
   isolate_workspace: number;
@@ -440,6 +441,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       model_candidates_json: "[]", isolate_workspace: 0, delay_seconds: null, timeout_seconds: null, timeout_escalation: null,
       wait_until: null, wait_until_time: null, wait_timezone: null, auto_advance: kind === "delay" ? 1 : 1, default_reject_position: null,
       allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0, allow_agent_edit_future_stages: 0,
+      allow_agent_submit_setup_proposal: 0,
       max_concurrency: null, concurrency_key: null,
     },
   };
@@ -470,7 +472,7 @@ function checkField(key: string, value: unknown): PatchIssue | null {
     if (typeof value !== "string" || !value.trim() || value.length > 80) return issue("bad_field", "阶段名需要是 1 到 80 个字符。", "A stage name must be 1 to 80 characters.");
   } else if (key === "prompt_template") {
     if (typeof value !== "string" || value.length > 20000) return issue("bad_field", "阶段说明太长或不是文字。", "The stage prompt is too long or not text.");
-  } else if (key === "auto_advance" || key === "allow_agent_edit_task" || key === "allow_agent_spawn_tasks" || key === "allow_agent_edit_future_stages" || key === "isolate_workspace") {
+  } else if (key === "auto_advance" || key === "allow_agent_edit_task" || key === "allow_agent_spawn_tasks" || key === "allow_agent_edit_future_stages" || key === "allow_agent_submit_setup_proposal" || key === "isolate_workspace") {
     if (value !== 0 && value !== 1) return issue("bad_field", `${key} 需要是 0 或 1。`, `${key} must be 0 or 1.`);
   } else if (key === "default_reject_position" || key === "delay_seconds" || key === "timeout_seconds") {
     if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) return issue("bad_field", `${key} 需要是非负整数或空。`, `${key} must be a non-negative integer or empty.`);

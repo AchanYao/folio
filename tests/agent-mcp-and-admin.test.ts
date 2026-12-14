@@ -940,7 +940,7 @@ describe("agent mcp and admin", () => {
 
     const listed = await rpc(desk, admin, 4, "tools/list", {});
     const tools = listed.body.result?.tools ?? [];
-    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, "spawn_child_tasks", ...ADMIN_TOOLS]);
+    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, "spawn_child_tasks", "get_setup_context", "submit_setup_proposal", ...ADMIN_TOOLS]);
     const required: Record<string, string[]> = {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],

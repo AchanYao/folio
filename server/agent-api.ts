@@ -51,6 +51,7 @@ import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, listEvidence } from "./domain/acceptance.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
+import { presentSetupProposal, setupContext, submitSetupProposal } from "./domain/setup-proposal.js";
 import {
   presentActivity,
   presentArtifact,
@@ -122,6 +123,32 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json(readTaskContext(opts.store, actorOf(c), c.req.param("id"), {
       mode: c.req.query("mode"), runId: c.req.query("runId"),
     }));
+  });
+
+  app.get("/api/agent/v1/tasks/:id/setup-proposal/context", (c) => {
+    const actor = actorOf(c);
+    const taskId = c.req.param("id");
+    assertSetupProposalActor(opts.store, actor, taskId);
+    return c.json(setupContext(opts.store, taskId, (connectionId) => {
+      try {
+        return opts.bridge.viewOne(connectionId).connection;
+      } catch {
+        return "unknown";
+      }
+    }));
+  });
+
+  app.post("/api/agent/v1/tasks/:id/setup-proposal", async (c) => {
+    const actor = actorOf(c);
+    const taskId = c.req.param("id");
+    assertSetupProposalActor(opts.store, actor, taskId);
+    const body = await readJson(c);
+    const row = submitSetupProposal(opts.store, taskId, body, {
+      type: "agent",
+      name: actor.name,
+      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+    }, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    return c.json({ setupProposal: presentSetupProposal(opts.store, row) }, 201);
   });
 
   app.get("/api/agent/v1/tasks/:id/evidences", (c) => {
@@ -585,6 +612,18 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
 function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioActor {
   return c.get("folioActor");
+}
+
+function assertSetupProposalActor(store: DeskStore, actor: FolioActor, taskId: string): void {
+  if (actor.kind === "agent") return;
+  if (actor.kind !== "run" || actor.taskId !== taskId) {
+    throw new HttpError(403, "forbidden", "当前令牌不能提交初始化方案。", undefined, "This token cannot submit a setup proposal.");
+  }
+  const run = store.getStageRun(actor.stageRunId);
+  const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+  if (!stage || stage.task_id !== taskId || stage.allow_agent_submit_setup_proposal !== 1) {
+    throw new HttpError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。", undefined, "This stage cannot submit a setup proposal.");
+  }
 }
 
 function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, errorCode = "admin_required"): DeskAgentActor {

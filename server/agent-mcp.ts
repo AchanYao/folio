@@ -33,6 +33,7 @@ import { assertTaskNotClosed } from "./domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
 import { migrateTemplateTasks } from "./domain/template-batch-migration.js";
 import { drainTaskProjects } from "./domain/stage-slot.js";
+import { presentSetupProposal, setupContext, submitSetupProposal } from "./domain/setup-proposal.js";
 import { HttpError } from "./errors.js";
 import { responseFinished } from "./response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
@@ -97,8 +98,11 @@ const ADMIN_TOOLS = [
   "cancel_stage_wait",
 ] as const;
 
+const SETUP_TOOLS = ["get_setup_context", "submit_setup_proposal"] as const;
+
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
+const SETUP_SET: Record<string, true> = Object.fromEntries(SETUP_TOOLS.map((name) => [name, true]));
 
 export function mountAgentMcp<E extends { Variables: FolioVariables }>(
   app: Hono<E>,
@@ -138,11 +142,13 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const runEdit = runEditTaskAllowed(opts.store, actor);
         const runSpawn = runSpawnListed(opts.store, actor);
         const runFuture = runFutureStagesAllowed(opts.store, actor);
+        const runSetup = runSetupProposalAllowed(opts.store, actor);
         const names = actor.kind === "agent"
-          ? [...STAGE_TOOLS, "spawn_child_tasks", ...ADMIN_TOOLS]
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...ADMIN_TOOLS]
           : [
               ...STAGE_TOOLS,
               ...(runSpawn ? ["spawn_child_tasks" as const] : []),
+              ...(runSetup ? [...SETUP_TOOLS] : []),
               ...(runReject ? ["reject_stage" as const] : []),
               ...(runEdit ? ["update_task" as const] : []),
               ...(runFuture ? ["patch_task_workflow" as const] : []),
@@ -168,11 +174,17 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
           return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", "当前阶段不允许创建子任务。") });
         }
+        if (SETUP_SET[name] && actor.kind === "run" && !runSetupProposalAllowed(opts.store, actor)) {
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。") });
+        }
         const runRejectCall = name === "reject_stage" && actor.kind === "run";
         const runEditCall = name === "update_task" && actor.kind === "run";
         const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
-        const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || name === "spawn_child_tasks";
-        const allowed = STAGE_SET[name] === true || (actor.kind === "agent" && (ADMIN_SET[name] === true || name === "spawn_child_tasks")) || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall;
+        const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks";
+        const allowed = STAGE_SET[name] === true
+          || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"))
+          || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
+          || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
         if (!known) {
           return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
         }
@@ -237,6 +249,25 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
+  if (name === "get_setup_context" || name === "submit_setup_proposal") {
+    const taskId = taskIdOf(actor, args);
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    if (name === "get_setup_context") {
+      return setupContext(opts.store, taskId, (connectionId) => {
+        try {
+          return opts.bridge.viewOne(connectionId).connection;
+        } catch {
+          return "unknown";
+        }
+      });
+    }
+    const row = submitSetupProposal(opts.store, taskId, args, {
+      type: "agent",
+      name: actor.name,
+      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+    }, secrets);
+    return { setupProposal: presentSetupProposal(opts.store, row) };
   }
   if (actor.kind !== "agent") {
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
@@ -444,6 +475,17 @@ function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_future_stages === 1);
 }
 
+function runSetupProposalAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.getTask(actor.taskId);
+  const run = store.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_submit_setup_proposal === 1);
+}
+
 type ToolSchema = {
   type: "object";
   properties: Record<string, JsonField>;
@@ -490,6 +532,7 @@ const STAGE_ITEM: JsonField = {
     allowAgentEditTask: { type: "boolean", description: "是否允许阶段 Agent 编辑任务需求正文，默认 false" },
     allowAgentSpawnTasks: { type: "boolean", description: "是否允许阶段 Agent 创建子任务，仅代理阶段可用，默认 false" },
     allowAgentEditFutureStages: { type: "boolean", description: "是否允许阶段 Agent 调整后续未开始阶段。仅 agent 阶段可开启，默认 false" },
+    allowAgentSubmitSetupProposal: { type: "boolean", description: "是否允许阶段 Agent 提交初始化方案。仅 agent 阶段可开启，默认 false。初始化方案里的新流程不能开启" },
     delaySeconds: { type: "number", description: "相对等待秒数" },
     waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
     waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
@@ -510,6 +553,15 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "任务 id"),
     mode: { type: "string", enum: ["stage", "full"], description: "省略为有界默认视图；stage 精简首读；full 未收缩视图" },
     runId: field("string", "首读运行 id，默认当前运行；阶段令牌只能指定自身运行"),
+  }),
+  get_setup_context: schema("读取初始化方案所需的宿主机、已有项目、已有流程和当前方案。不含密码、配对密钥或凭据地址。阶段令牌仅在开启提交权限时可用，可以省略 taskId。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+  }),
+  submit_setup_proposal: schema("提交初始化方案草稿，供负责人在网页上确认后创建。不会创建项目或流程。templateKey 与 existingTemplateId 不能同时传入，运行时校验。阶段令牌仅在开启提交权限时可用。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+    summary: field("string", "方案说明，0 到 2000 字"),
+    templates: field("array", "建议新建的流程，0 到 30 项。与 projects 合计至少 1 项", { items: field("object", "流程项") }),
+    projects: field("array", "建议导入的项目，0 到 50 项。与 templates 合计至少 1 项", { items: field("object", "项目项") }),
   }),
   get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),

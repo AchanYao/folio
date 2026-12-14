@@ -4,6 +4,7 @@ import { newId } from "./crypto.js";
 import type { CommentRow, DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
 import { rejectLimitGuidance } from "./domain/reject-guidance.js";
 import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
+import { setupProposalSummary } from "./domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
@@ -136,6 +137,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
       allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
       allowAgentEditFutureStages: stage.allow_agent_edit_future_stages === 1,
+      allowAgentSubmitSetupProposal: stage.allow_agent_submit_setup_proposal === 1,
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
@@ -157,8 +159,13 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
       futureStageGuidance: stage?.allow_agent_edit_future_stages === 1
         ? "Use patch_task_workflow to change only stages that have not started and come after this one. Do not change this stage, task policy, later human-only stages, or grant the same permission. A reason, expectedStageId, and expectedRunId are required."
         : null,
+      canSubmitSetupProposal: stage?.allow_agent_submit_setup_proposal === 1,
+      setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
+        ? "Call get_setup_context, then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself. A person confirms the draft in Folio before anything is created."
+        : null,
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
+    setupProposal: setupProposalSummary(store.latestSetupProposal(task.id)),
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     historySummary: store.taskHistoryCounts(task.id),

@@ -9,7 +9,7 @@ import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } fro
 const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent"] as const;
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
-  "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "connectionId", "cwd", "isolateWorkspace",
+  "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "allowAgentSubmitSetupProposal", "connectionId", "cwd", "isolateWorkspace",
   "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "maxConcurrency", "concurrencyKey",
 ] as const;
 
@@ -96,6 +96,9 @@ function parseOp(value: unknown): WorkflowPatchOp {
     if (stage.kind !== "agent" && stage.allow_agent_edit_future_stages === 1) {
       throw new HttpError(400, "bad_field", "只有 Agent 阶段可以允许调整后续未开始阶段。", undefined, "Only an Agent stage can be allowed to edit later stages.");
     }
+    if (stage.kind !== "agent" && stage.allow_agent_submit_setup_proposal === 1) {
+      throw new HttpError(400, "bad_field", "只有 Agent 阶段可以提交初始化方案。", undefined, "Only an Agent stage can submit a setup proposal.");
+    }
     return {
       op: "insert_stage",
       at: indexOf(record.at),
@@ -151,6 +154,7 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (Object.hasOwn(record, "defaultRejectPosition")) fields.default_reject_position = positionOrNull(record.defaultRejectPosition);
   if (Object.hasOwn(record, "allowAgentEditTask")) fields.allow_agent_edit_task = flag(record.allowAgentEditTask, "允许编辑任务正文");
   if (Object.hasOwn(record, "allowAgentEditFutureStages")) fields.allow_agent_edit_future_stages = flag(record.allowAgentEditFutureStages, "允许调整后续阶段");
+  if (Object.hasOwn(record, "allowAgentSubmitSetupProposal")) fields.allow_agent_submit_setup_proposal = flag(record.allowAgentSubmitSetupProposal, "允许提交初始化方案");
   if (Object.hasOwn(record, "isolateWorkspace")) fields.isolate_workspace = flag(record.isolateWorkspace, "并行隔离");
   if (Object.hasOwn(record, "connectionId")) fields.connection_id = blank(record.connectionId, 80);
   if (Object.hasOwn(record, "cwd")) fields.cwd = blank(record.cwd, 2000);

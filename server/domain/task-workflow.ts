@@ -137,6 +137,7 @@ function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: st
     if (op.op === "update_stage") {
       const stage = future(byId.get(op.stageId));
       if (op.fields.allow_agent_edit_future_stages === 1) throw futureSpread();
+      if (op.fields.allow_agent_submit_setup_proposal === 1) throw setupSpread();
       if (stage.auto_advance === 0 && op.fields.auto_advance === 1) {
         throw new HttpError(403, "future_human_gate", "不能把尚未开始阶段的自动推进从关闭改为开启。", undefined,
           "A stage token cannot turn on auto-advance for a later stage that currently waits.");
@@ -157,6 +158,7 @@ function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: st
           "A stage token can only insert stages after the current stage.");
       }
       if (op.stage.allow_agent_edit_future_stages === 1) throw futureSpread();
+      if (op.stage.allow_agent_submit_setup_proposal === 1) throw setupSpread();
     } else if (op.op === "reorder_stages") {
       for (const id of op.stageIds) future(byId.get(id));
     }
@@ -166,6 +168,11 @@ function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: st
 function futureSpread(): HttpError {
   return new HttpError(403, "future_permission_spread", "阶段令牌不能给后续阶段开启调整后续阶段的权限。", undefined,
     "A stage token cannot grant later stages permission to edit the workflow.");
+}
+
+function setupSpread(): HttpError {
+  return new HttpError(403, "future_permission_spread", "阶段令牌不能给后续阶段开启提交初始化方案的权限。", undefined,
+    "A stage token cannot grant later stages permission to submit a setup proposal.");
 }
 
 function protectedStage(runs: StageRunRow[], stageId: string): boolean {

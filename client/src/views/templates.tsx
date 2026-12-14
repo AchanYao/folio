@@ -53,6 +53,7 @@ type StageDraft = {
   allowAgentEditTask: boolean;
   allowAgentSpawnTasks: boolean;
   allowAgentEditFutureStages: boolean;
+  allowAgentSubmitSetupProposal: boolean;
   defaultRejectKey: string | null;
   candidates: CandidateDraft[];
   delayMode: DelayMode;
@@ -1210,6 +1211,7 @@ function blankStage(kind: StageKind): StageDraft {
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
+    allowAgentSubmitSetupProposal: false,
     defaultRejectKey: null,
     candidates: [{ key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }],
     delayMode: "relative",
@@ -1310,6 +1312,7 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
   draft.allowAgentEditTask = stage.allowAgentEditTask;
   draft.allowAgentSpawnTasks = stage.allowAgentSpawnTasks === true;
   draft.allowAgentEditFutureStages = stage.allowAgentEditFutureStages === true;
+  draft.allowAgentSubmitSetupProposal = "allowAgentSubmitSetupProposal" in stage && stage.allowAgentSubmitSetupProposal === true;
   draft.candidates = candidates.map((item) => ({
     key: nextKey(),
     provider: item.provider,
@@ -1385,6 +1388,7 @@ function stagePayload(stage: StageDraft, position: number, stages: StageDraft[],
     allowAgentEditTask: stage.allowAgentEditTask,
     allowAgentSpawnTasks: stage.kind === "agent" && stage.allowAgentSpawnTasks,
     allowAgentEditFutureStages: stage.kind === "agent" && stage.allowAgentEditFutureStages,
+    allowAgentSubmitSetupProposal: stage.kind === "agent" && stage.allowAgentSubmitSetupProposal,
     defaultRejectPosition: targetIndex >= 0 && targetIndex < position ? targetIndex : null,
   };
   if (stage.kind === "delay") {
