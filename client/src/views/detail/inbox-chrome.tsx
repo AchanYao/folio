@@ -1,0 +1,55 @@
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { inboxNext } from "@/lib/inbox-copy";
+import { useLanguage, useTranslator } from "@/lib/language";
+import type { InboxDetailBridge } from "./types";
+
+export function InboxChrome({ inbox, onClose, backRef }: { inbox: InboxDetailBridge; onClose: () => void; backRef: { current: HTMLButtonElement | null } }) {
+  const t = useTranslator();
+  return (
+    <div className="inbox-chrome">
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t(inbox.wide ? "inboxClosePanel" : "inboxBackToList")}</Button>
+      {inbox.index ? <span className="inbox-position">{t("inboxPosition", inbox.index, inbox.total)}</span> : null}
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canPrevious} onClick={inbox.onPrevious}>{t("inboxPrevious")}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canNext} onClick={inbox.onNext}>{t("inboxNextItem")}</Button>
+      {inbox.wide ? <Button type="button" size="sm" variant="outline" onClick={inbox.onExpand}>{t("inboxExpand")}</Button> : null}
+    </div>
+  );
+}
+
+export function InboxContext({ inbox }: { inbox: InboxDetailBridge }) {
+  const t = useTranslator();
+  const language = useLanguage();
+  const item = inbox.item;
+  if (inbox.handled) return <p className="inbox-context" role="status">{t("inboxHandled")}{item ? ` · ${item.title}` : ""}</p>;
+  if (inbox.departed || !item) return <p className="inbox-context" role="status">{t("inboxNoLongerPending")}</p>;
+  return (
+    <div className="inbox-context" role="status">
+      <p className="console-label">{t("inboxWhyWaiting")}</p>
+      <p>{item.detailByLanguage?.[language] ?? item.detail}</p>
+      <p className="inbox-next">{t("inboxNextStep", t(inboxNext[item.reason]))}</p>
+    </div>
+  );
+}
+
+export function InboxLeaveDialog({ pendingLeave, onDismiss, onConfirm }: {
+  pendingLeave: (() => void) | null;
+  onDismiss: () => void;
+  onConfirm: () => void;
+}) {
+  const t = useTranslator();
+  return (
+    <Dialog
+      open={pendingLeave !== null}
+      onOpenChange={(open) => { if (!open) onDismiss(); }}
+      title={t("inboxDiscardDraftTitle")}
+      description={t("inboxDiscardDraftBody")}
+    >
+      <div className="detail-actions">
+        <Button type="button" variant="outline" onClick={onDismiss}>{t("inboxDiscardDraftStay")}</Button>
+        <Button type="button" onClick={onConfirm}>{t("inboxDiscardDraftConfirm")}</Button>
+      </div>
+    </Dialog>
+  );
+}

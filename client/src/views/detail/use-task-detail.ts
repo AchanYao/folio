@@ -1,0 +1,336 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CloseTaskResult, InboxItemDto, TaskStageDto } from "@shared/types";
+import { notify, usePending } from "@/components/ui/feedback";
+import { ApiError, api } from "@/lib/api";
+import { newIdempotencyKey } from "@/lib/format";
+import { INBOX_LEAVING_ACTIONS } from "@/lib/inbox-session";
+import { display, message, type DisplayText } from "@/lib/messages";
+import { errorText } from "@/lib/labels";
+import { isAutoClosingFinalAgent, workflowNotices } from "./workflow-rules";
+import type { ClosePreview } from "./close-task";
+import type { DetailPayload, InboxDetailBridge, RejectDraft, Tab } from "./types";
+export function useTaskDetail({
+  taskId,
+  revision,
+  inbox,
+  onChanged,
+}: {
+  taskId: string;
+  revision: number;
+  inbox: InboxDetailBridge | null;
+  onChanged: () => void;
+}) {
+  const [data, setData] = useState<DetailPayload | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
+  const [tab, setTab] = useState<Tab>("activity");
+  const [posting, setPosting] = useState(false);
+  const [summary, setSummary] = useState("");
+  const [handoffStageId, setHandoffStageId] = useState<string | null>(null);
+  const pendingHandoff = useRef<string | null>(null);
+  const [rejectDraft, setRejectDraft] = useState<RejectDraft | "stale" | null>(null);
+  const [targetStageId, setTargetStageId] = useState("");
+  const [idempotencyKey] = useState(newIdempotencyKey);
+  const fetchSeq = useRef(0);
+  const refreshAbort = useRef<AbortController | null>(null);
+  const inboxRef = useRef(inbox);
+  inboxRef.current = inbox;
+  const loadedFor = useRef<string | null>(null);
+  const embedRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const draftRef = useRef(rejectDraft);
+  draftRef.current = rejectDraft;
+  const suppressWorkspace = useRef(false);
+  const [workspaceHold, setWorkspaceHold] = useState(false);
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [closeDraft, setCloseDraft] = useState<{ task: DetailPayload["task"]; preview?: ClosePreview } | null>(null);
+  const [attachTarget, setAttachTarget] = useState<TaskStageDto | { templateId: string; worktreeEnabled: boolean | null; worktreeBase: string | null } | null>(null);
+  const focusedOnce = useRef(false);
+
+  const refreshDetail = useCallback(async (showError: boolean): Promise<boolean> => {
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
+    const seq = ++fetchSeq.current;
+    const requestedId = taskId;
+    const held = suppressWorkspace.current;
+    try {
+      const payload = await api.request<DetailPayload>(`/api/tasks/${encodeURIComponent(requestedId)}`, { signal: controller.signal });
+      if (fetchSeq.current !== seq) return false;
+      const task = payload.task;
+      const run = payload.runs.find((item) => item.id === task.currentRunId);
+      setRejectDraft((draft) => draft && draft !== "stale" && (
+        draft.taskId !== task.id || draft.stageId !== task.currentStageId || draft.expectedRunId !== task.currentRunId
+        || draft.expectedUnreconciled !== Boolean(run?.unreconciled)
+      ) ? "stale" : draft);
+      const target = pendingHandoff.current;
+      if (target) {
+        // The first GET can fail or be superseded by a poll or revision reload.
+        // Let the first winning snapshot settle the successful POST's handoff.
+        pendingHandoff.current = null;
+        const final = payload.stages.at(-1);
+        if (task.currentStageId === target && final?.id === target && isAutoClosingFinalAgent(task, final, final)) {
+          setHandoffStageId(target);
+          setSummary("");
+          setError(null);
+        } else {
+          setError(task.status === "done" || task.workflowState === "completed" ? null : message("handoffNotConfirmed"));
+        }
+      } else setHandoffStageId((stageId) => stageId === task.currentStageId ? stageId : null);
+      setData(payload);
+      inboxRef.current?.writeCache(requestedId, payload);
+      inboxRef.current?.onFresh(requestedId);
+      if (!held) setWorkspaceHold(false);
+      return true;
+    } catch (err: unknown) {
+      if (controller.signal.aborted) return false;
+      if (fetchSeq.current === seq) {
+        inboxRef.current?.onFreshFailed?.(requestedId);
+        if (pendingHandoff.current) setError(message("stateReloadFailed"));
+        else if (showError) setError(errorText(err));
+      }
+      return false;
+    }
+  }, [taskId]);
+
+  useLayoutEffect(() => {
+    const root = embedRef.current;
+    const dock = dockRef.current;
+    const bridge = inboxRef.current;
+    if (!root || !dock || !bridge || bridge.wide) {
+      root?.style.removeProperty("--inbox-dock-height");
+      return;
+    }
+    const apply = () => {
+      const height = Math.ceil(dock.getBoundingClientRect().height);
+      root.style.setProperty("--inbox-dock-height", `${height}px`);
+    };
+    apply();
+    window.addEventListener("resize", apply);
+    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", apply);
+    const observer = new ResizeObserver(apply);
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", apply);
+    };
+  }, [inbox?.wide, data, rejectDraft, closeDraft]);
+
+  useEffect(() => {
+    void refreshDetail(true);
+    return () => {
+      refreshAbort.current?.abort();
+      fetchSeq.current += 1;
+    };
+  }, [refreshDetail, revision]);
+
+  useLayoutEffect(() => {
+    if (loadedFor.current === taskId) return;
+    const switching = loadedFor.current !== null;
+    loadedFor.current = taskId;
+    if (switching) {
+      setError(null);
+      setTab("activity");
+      setSummary("");
+      setHandoffStageId(null);
+      pendingHandoff.current = null;
+      setRejectDraft(null);
+      setTargetStageId("");
+      setCloseDraft(null);
+      setAttachTarget(null);
+      setPosting(false);
+      inboxRef.current?.resetScroll();
+    }
+    const cached = inboxRef.current?.readCache(taskId) ?? null;
+    if (cached?.task.id === taskId) setData(cached);
+    else if (switching) setData(null);
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!inbox) return;
+    inbox.onBindLeaveGuard((action) => {
+      const draft = draftRef.current;
+      if (draft && draft !== "stale" && draft.reason.trim()) setPendingLeave(() => action);
+      else action();
+    });
+    return () => inbox.onBindLeaveGuard((action) => action());
+  }, [rejectDraft, inbox]);
+
+  const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
+  const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
+    || data?.task.workflowState === "waiting_dependencies";
+  useEffect(() => {
+    if (!dynamic) return;
+    const timer = window.setInterval(() => {
+      void refreshDetail(false);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [dynamic, refreshDetail]);
+
+  useEffect(() => {
+    if (!data || focusedOnce.current) return;
+    focusedOnce.current = true;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return;
+    backRef.current?.focus();
+  }, [data]);
+
+  useEffect(() => {
+    if (!data) return;
+    const currentStage = data.stages.find((stage) => stage.id === data.task.currentStageId) ?? null;
+    const targets = currentStage ? data.stages.filter((stage) => stage.position <= currentStage.position) : [];
+    setTargetStageId((selected) => (targets.some((stage) => stage.id === selected) ? selected : (targets[0]?.id ?? "")));
+  }, [data]);
+
+  const workflow = usePending();
+  const closeOperation = usePending();
+  const checkOperation = usePending();
+  async function checkItem(itemKey: string, checked: boolean, expectedRevision: number) {
+    if (!checkOperation.begin()) return;
+    try {
+      await api.request(`/api/tasks/${encodeURIComponent(taskId)}/acceptance-checks/${encodeURIComponent(itemKey)}`, {
+        method: "PUT", body: JSON.stringify({ checked, expectedRevision }),
+      });
+      if (!await refreshDetail(false)) notify(message("stateReloadFailed"));
+    } catch (err) {
+      notify(errorText(err));
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409) && !await refreshDetail(false)) {
+        notify(message("stateReloadFailed"));
+      }
+    } finally { checkOperation.end(); }
+  }
+  async function submitClose(reason: string) {
+    if (!closeDraft || !closeOperation.begin()) return;
+    pendingHandoff.current = null;
+    setError(null);
+    try {
+      const result = await api.request<CloseTaskResult>(`/api/tasks/${encodeURIComponent(closeDraft.task.id)}/close`, {
+        method: "POST", body: JSON.stringify({ reason, expectedRunId: closeDraft.task.currentRunId }),
+      });
+      fetchSeq.current += 1;
+      setData((payload) => payload?.task.id === result.task.id ? {
+        ...payload, task: result.task, acceptanceAction: null, currentWorkspace: null, closePreview: result,
+        runs: payload.runs.map((run) => result.canceledRunIds.includes(run.id) ? { ...run, status: "canceled", finishedAt: result.task.closedAt } : run),
+      } : payload);
+      setCloseDraft(null);
+      notify(message("taskClosedNotice"));
+      await refreshDetail(false);
+      onChanged();
+      await settleInboxAction("close", true, result.task.id, result.task.title);
+    } catch (err) {
+      const closed = closeDraft.task;
+      setCloseDraft(null);
+      const previous = errorText(err);
+      const conflict = err instanceof ApiError && err.status === 409;
+      if (err instanceof ApiError && err.status === 409) {
+        const next = message(await refreshDetail(false) ? "stateReloaded" : "stateReloadFailed");
+        setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
+      } else setError(previous);
+      if (conflict) await settleInboxAction("close", false, closed.id, closed.title);
+    } finally { closeOperation.end(); }
+  }
+  async function resetRejectCount() {
+    if (!data || !workflow.begin()) return;
+    pendingHandoff.current = null;
+    setError(null);
+    try {
+      await api.request(`/api/tasks/${data.task.id}/reject-count/reset`, { method: "POST", body: "{}" });
+      notify(message("sendBackCountReset"));
+      await refreshDetail(false);
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally { workflow.end(); }
+  }
+  async function act(path: string, body?: unknown, handoffTarget?: string) {
+    if (!workflow.begin()) return;
+    setPosting(true);
+    suppressWorkspace.current = true;
+    setWorkspaceHold(true);
+    fetchSeq.current += 1;
+    setError(null);
+    setHandoffStageId(null);
+    pendingHandoff.current = null;
+    let conflict: ApiError | null = null;
+    const action = path.split("/").pop() ?? "";
+    const stages = data?.stages ?? [];
+    const current = data ? stages.find((stage) => stage.id === data.task.currentStageId) ?? null : null;
+    const autoClosing = data ? isAutoClosingFinalAgent(data.task, current, stages.at(-1)) : false;
+    try {
+      await api.request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+      if (handoffTarget) pendingHandoff.current = handoffTarget;
+      else notify(message(action === "approve" && autoClosing
+        ? "manualStageCompletionSubmitted" : workflowNotices[action] ?? "actionSubmitted"));
+      setRejectDraft(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        conflict = err;
+        if (action === "reject" && (err.code === "stale_reject_context" || err.code === "stale_run" || err.code === "not_current")) {
+          setRejectDraft("stale");
+        }
+      } else setError(errorText(err));
+    } finally { setPosting(false); }
+    suppressWorkspace.current = false;
+    const refreshed = await refreshDetail(false);
+    if (conflict) {
+      const previous = conflict.displayText;
+      const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
+      setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
+    }
+    workflow.end();
+    if (!conflict) onChanged();
+    const actedId = data?.task.id;
+    const actedTitle = data?.task.title ?? "";
+    if (actedId) await settleInboxAction(action, !conflict, actedId, actedTitle);
+  }
+
+  async function settleInboxAction(action: string, ok: boolean, actedId: string, actedTitle: string) {
+    const bridge = inboxRef.current;
+    if (!bridge || !INBOX_LEAVING_ACTIONS[action]) return;
+    let leftInbox: boolean;
+    try {
+      const body = await api.request<{ items: InboxItemDto[] }>("/api/inbox");
+      leftInbox = !body.items.some((item) => item.taskId === actedId);
+    } catch {
+      leftInbox = false;
+    }
+    bridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox });
+  }
+
+  return {
+    data,
+    error,
+    tab,
+    setTab,
+    posting,
+    summary,
+    setSummary,
+    handoffStageId,
+    rejectDraft,
+    setRejectDraft,
+    targetStageId,
+    setTargetStageId,
+    idempotencyKey,
+    embedRef,
+    dockRef,
+    pendingLeave,
+    setPendingLeave,
+    workspaceHold,
+    backRef,
+    closeRef,
+    closeDraft,
+    setCloseDraft,
+    attachTarget,
+    setAttachTarget,
+    workflow,
+    closeOperation,
+    checkOperation,
+    refreshDetail,
+    checkItem,
+    submitClose,
+    resetRejectCount,
+    act,
+    settleInboxAction,
+  };
+}

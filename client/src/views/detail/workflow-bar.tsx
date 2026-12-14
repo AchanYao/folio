@@ -1,0 +1,264 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { AcceptanceAction, ProjectDto, TaskDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
+import { Button } from "@/components/ui/button";
+import { ConstraintField, Field } from "@/components/ui/field";
+import { useTranslator } from "@/lib/language";
+import type { MessageKey } from "@/lib/messages";
+import type { RejectDraft } from "./types";
+import { firstTemplateStage } from "./workflow-rules";
+
+export function WorkflowBar({
+  task,
+  stageCount,
+  unbound,
+  templates,
+  templatesReady,
+  projectDefaultTemplateId,
+  project,
+  stages,
+  primary,
+  stageId,
+  approval,
+  acceptance,
+  autoClosing,
+  handoffTarget,
+  showReject,
+  rejectPlain,
+  paseoUnreachable,
+  outageDescription,
+  summary,
+  onSummary,
+  rejectDraft,
+  onRejectOpen,
+  onRejectClose,
+  prior,
+  targetStageId,
+  onTarget,
+  onReason,
+  onAct,
+  onIdleAttach,
+}: {
+  task: TaskDto;
+  stageCount: number;
+  unbound: boolean;
+  templates: WorkflowTemplateDto[];
+  templatesReady: boolean;
+  projectDefaultTemplateId: string | null;
+  project: ProjectDto | undefined;
+  stages: TaskStageDto[];
+  primary: MessageKey | null;
+  stageId: string | null;
+  approval: Extract<AcceptanceAction, { kind: "approve_final_stage" }> | null;
+  acceptance: Extract<AcceptanceAction, { kind: "accept_task" }> | null;
+  autoClosing: boolean;
+  handoffTarget?: string;
+  showReject: boolean;
+  rejectPlain: boolean;
+  paseoUnreachable: boolean;
+  outageDescription: string;
+  summary: string;
+  onSummary: (value: string) => void;
+  rejectDraft: RejectDraft | null;
+  onRejectOpen: () => void;
+  onRejectClose: () => void;
+  prior: TaskStageDto[];
+  targetStageId: string;
+  onTarget: (value: string) => void;
+  onReason: (value: string) => void;
+  onAct: (path: string, body?: unknown, handoffTarget?: string) => Promise<void>;
+  onIdleAttach?: (templateId: string, worktree: { worktreeEnabled: boolean | null; worktreeBase: string | null }) => void;
+}) {
+  const t = useTranslator();
+  const [interventionOpen, setInterventionOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualSummary, setManualSummary] = useState("");
+  const [templateChoice, setTemplateChoice] = useState<string | null>(null);
+  const [worktreeMode, setWorktreeMode] = useState(taskWorktreeMode(task.worktreeEnabled));
+  const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
+  const interventionId = useId();
+  const manualRef = useRef<HTMLButtonElement>(null);
+  const rejectRef = useRef<HTMLButtonElement>(null);
+  const state = task.workflowState;
+  const templateIds = new Set(templates.map((item) => item.id));
+  const preferredTemplateId = task.templateId && templateIds.has(task.templateId) ? task.templateId
+    : !task.templateId && projectDefaultTemplateId && templateIds.has(projectDefaultTemplateId) ? projectDefaultTemplateId
+    : "";
+  const selectedTemplateId = templateChoice ?? preferredTemplateId;
+  const deletedPreference = templatesReady && Boolean(task.templateId) && !templateIds.has(task.templateId!);
+  const [candidateIndex, setCandidateIndex] = useState<number | null>(null);
+  const candidateStage = prior.find((stage) => stage.id === targetStageId);
+  const candidateChoices = candidateStage && candidateStage.id === task.currentStageId && candidateStage.kind === "agent"
+    ? candidateStage.modelCandidates : [];
+  const chosenCandidate = candidateIndex !== null && candidateChoices[candidateIndex] ? candidateIndex : null;
+  const draftOpen = Boolean(rejectDraft);
+  const draftRunId = rejectDraft?.expectedRunId;
+  const worktreeBody = taskWorktreePayload(worktreeMode, worktreeBase);
+  const worktreeFields = (
+    <TaskWorktreeFields
+      project={project}
+      templates={templates}
+      templateId={unbound ? selectedTemplateId : task.templateId ?? ""}
+      stages={unbound ? undefined : stages}
+      mode={worktreeMode}
+      base={worktreeBase}
+      onMode={setWorktreeMode}
+      onBase={setWorktreeBase}
+    />
+  );
+  useEffect(() => { setCandidateIndex(null); }, [draftOpen, draftRunId]);
+  useEffect(() => {
+    setWorktreeMode(taskWorktreeMode(task.worktreeEnabled));
+    setWorktreeBase(task.worktreeBase ?? "");
+  }, [task.id, task.worktreeEnabled, task.worktreeBase]);
+  useEffect(() => {
+    // The timeout banner can open the shared send-back draft directly.
+    if (rejectDraft) setInterventionOpen(true);
+  }, [rejectDraft]);
+  return (
+    <section className="section">
+      {unbound ? (
+        <div className="form-grid start-workflow">
+          {deletedPreference && !templateIds.has(selectedTemplateId) ? <p className="note bad" role="status">{t("templatePreferenceDeleted")}</p> : null}
+          <Field label={t("workflowTemplate")}>
+            <select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
+              <option value="">{t("selectWorkflowTemplate")}</option>
+              {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
+              {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
+            </select>
+          </Field>
+          <div className="detail-actions">
+            <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
+              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId, ...worktreeBody })}>{t("startWorkflow")}</Button>
+            {onIdleAttach && firstTemplateStage(templates, selectedTemplateId)?.kind === "agent" ? <Button type="button" variant="outline" disabled={!templatesReady || !templateIds.has(selectedTemplateId)} onClick={() => onIdleAttach(selectedTemplateId, worktreeBody)}>{t("linkFreeSessionToStage")}</Button> : null}
+          </div>
+          {worktreeFields}
+        </div>
+      ) : state === "idle" && stageCount > 0 ? (
+        <div className="form-grid start-workflow">
+          <div className="detail-actions bound-start">
+            <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/start`, worktreeBody)}>{t("startWorkflow")}</Button>
+          </div>
+          {worktreeFields}
+        </div>
+      ) : null}
+      {paseoUnreachable ? (
+        <div className="detail-actions unavailable-actions" role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
+          {autoClosing ? <Button type="button" variant="outline" disabled>{t("workflowIntervention")}</Button> : <>
+            <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
+            <Button type="button" variant="outline" disabled>{t("accept")}</Button>
+            <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
+          </>}
+        </div>
+      ) : autoClosing ? (approval || showReject) && (
+        <>
+          <Button type="button" variant="outline" aria-expanded={interventionOpen} aria-controls={interventionId} onClick={() => {
+            if (interventionOpen) {
+              setManualOpen(false);
+              setManualSummary("");
+              if (rejectDraft) onRejectClose();
+            }
+            setInterventionOpen(!interventionOpen);
+          }}>{t("workflowIntervention")}</Button>
+          {interventionOpen && <div id={interventionId} className="workflow-intervention">
+            <div className="detail-actions">
+              {approval && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
+                if (rejectDraft) onRejectClose();
+                setManualOpen(!manualOpen);
+              }}>{t("manualStageCompletion")}</Button>}
+              {showReject && <Button ref={rejectRef} type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={() => {
+                setManualOpen(false);
+                if (rejectDraft) onRejectClose();
+                else onRejectOpen();
+              }}>{t("sendBack")}</Button>}
+            </div>
+            {approval && manualOpen && <form className="form-grid" onSubmit={(event) => {
+              event.preventDefault();
+              void onAct(`/api/tasks/${task.id}/stages/${approval.stageId}/approve`, { summary: manualSummary, expectedRunId: approval.expectedRunId });
+            }}>
+              <p>{t("manualStageCompletionHelp")}</p>
+              <Field label={t("manualDeliveryNote")}>
+                <textarea rows={2} className="workflow-summary" value={manualSummary} onChange={(event) => setManualSummary(event.target.value)} />
+              </Field>
+              <div className="detail-actions">
+                <Button type="button" variant="outline" onClick={() => {
+                  setManualOpen(false);
+                  setManualSummary("");
+                  manualRef.current?.focus();
+                }}>{t("cancel")}</Button>
+                <Button type="submit">{t("confirmManualStageCompletion")}</Button>
+              </div>
+            </form>}
+          </div>}
+        </>
+      ) : (primary || showReject) ? (
+        <div className="form-grid">
+          {primary ? (
+            <Field label={t("deliveryOrAcceptanceNote")}>
+              <textarea rows={2} className="workflow-summary" value={summary} onChange={(event) => onSummary(event.target.value)} />
+            </Field>
+          ) : null}
+          <div className="detail-actions">
+            {primary && stageId ? (
+              <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
+                summary,
+                expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
+              }, primary === "approveAdvance" ? handoffTarget : undefined)}>{t(primary)}</Button>
+            ) : null}
+            {showReject ? (
+              <Button type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={rejectDraft ? onRejectClose : onRejectOpen}>{t("sendBack")}</Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {!paseoUnreachable && showReject && rejectDraft && (!autoClosing || interventionOpen) ? (
+        <form className="form-grid reject-form" onSubmit={(event) => {
+          event.preventDefault();
+          const effectiveTarget = prior.find((stage) => stage.id === targetStageId)?.id;
+          if (!effectiveTarget) return;
+          void onAct(`/api/tasks/${rejectDraft.taskId}/stages/${rejectDraft.stageId}/reject`, {
+            targetStageId: effectiveTarget,
+            reason: rejectDraft.reason,
+            expectedRunId: rejectDraft.expectedRunId,
+            expectedUnreconciled: rejectDraft.expectedUnreconciled,
+            ...(chosenCandidate === null ? {} : { candidateIndex: chosenCandidate }),
+          });
+        }}>
+          <Field label={t("sendBackTo")}>
+            <select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => {
+              onTarget(event.target.value);
+              setCandidateIndex(null);
+            }}>
+              {prior.map((stage) => <option key={stage.id} value={stage.id}>{stage.position + 1}. {stage.name}</option>)}
+            </select>
+          </Field>
+          {candidateChoices.length > 1 ? (
+            <Field label={t("stageTimeoutCandidate")}>
+              <select value={chosenCandidate ?? ""} onChange={(event) => setCandidateIndex(event.target.value === "" ? null : Number(event.target.value))}>
+                {candidateChoices.map((candidate, index) => (
+                  <option key={`${candidate.provider}-${index}`} value={index === 0 ? "" : index}>
+                    {index === 0 ? t("stageTimeoutCandidateDefault", candidate.provider) : t("stageTimeoutCandidateOption", index + 1, candidate.provider)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+          <ConstraintField label={t("sendBackReason")}><textarea required value={rejectDraft.reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
+          <div className="detail-actions">
+            <Button type="button" variant="outline" onClick={() => { onRejectClose(); rejectRef.current?.focus(); }}>{t("cancel")}</Button>
+            <Button type="submit" variant="danger">{t("confirmSendBack")}</Button>
+          </div>
+        </form>
+      ) : null}
+      {!paseoUnreachable && (acceptance || rejectPlain) ? (
+        <div className="detail-actions">
+          {acceptance ? <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/accept`, { expectedRunId: acceptance.expectedRunId })}>{t("acceptTask")}</Button> : null}
+          {rejectPlain ? <Button type="button" variant="outline" onClick={() => {
+            const note = window.prompt(t("explainWhatIsStillMissing"));
+            if (note) void onAct(`/api/tasks/${task.id}/reject`, { note });
+          }}>{t("returnForChanges")}</Button> : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}

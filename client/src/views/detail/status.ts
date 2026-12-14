@@ -43,7 +43,7 @@ function errorReason(raw: string): MessageKey | null {
   return null;
 }
 
-type Decision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
+export type DetailDecision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
 export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, permissionPending = false, language, t, slotWait = null }: {
   task: TaskDto;
@@ -61,9 +61,9 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   slotWait?: SlotWaitDto | null;
   /** Same-endpoint pending permission while the workflow has not yet flipped to blocked. */
   permissionPending?: boolean;
-}): Decision {
+}): DetailDecision {
   const state = task.workflowState;
-  const action = (label: MessageKey, detail: MessageKey, next?: string): Decision => ({ label: t(label), detail: t(detail), next });
+  const action = (label: MessageKey, detail: MessageKey, next?: string): DetailDecision => ({ label: t(label), detail: t(detail), next });
   const sendBackLabel = stageCount ? "sendBack" : "returnForChanges";
   const available = primary && sendBack ? `${t(primary)} / ${t(sendBackLabel)}` : primary ? t(primary) : sendBack ? t(sendBackLabel) : null;
   const intervention = finalAgent && (finalAgent.canComplete || sendBack) ? t("detailWorkflowIntervention") : undefined;

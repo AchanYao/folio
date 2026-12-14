@@ -26,6 +26,8 @@ it("keeps localized interface literals in the message dictionary", () => {
     "features/overview/overview-workspace.tsx",
     "features/board/use-board-tasks.ts",
     "features/create/create-dialog.tsx",
+    "views/detail/detail-view.ts",
+    "views/detail/use-task-detail.ts",
     ...readdirSync(new URL("views/detail/", root)).filter((name) => name.endsWith(".tsx")).map((name) => `views/detail/${name}`),
   ];
   const unexpected: string[] = [];
