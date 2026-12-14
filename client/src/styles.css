@@ -1208,7 +1208,6 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
   .rail-footer { display: none; }
   .manage-menu .nav-btn { width: 100%; justify-content: space-between; padding: 6px 12px; font-size: 14px; }
   .manage-menu .nav-label { flex-direction: row; gap: 8px; font-size: inherit; }
-  .manage-menu .count { position: static; }
   .nav-btn {
     width: auto;
     flex: 1;

@@ -1,7 +1,7 @@
 import { display, message, translate, wrapMessage, type DisplayText } from "@/lib/messages";
 import { ChineseManagementBody, LanguageProvider, LanguageSelect, useLanguage, useTranslator } from "@/lib/language";
 import { Feedback, ResourceError, notify } from "@/components/ui/feedback";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Clock, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Search, Server, Settings as SettingsIcon, Settings2, X } from "lucide-react";
@@ -648,7 +648,6 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   useEffect(() => {
     void notifyStageTimeouts(inbox);
   }, [inbox]);
-  const liveCount = useMemo(() => connections.filter((item) => item.freshness === "live").length, [connections]);
   const searchQuery = query.trim();
   const searchReady = searchPhase === "ready" && searchFor.length > 0 && searchFor === searchQuery && searchFor === debouncedQuery.trim();
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
@@ -866,7 +865,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     }
   }
 
-  const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} count={id === "agents" ? liveCount || undefined : undefined} onClick={() => { setManageOpen(false); go(id); }} />);
+  const managementLinks = management.map(([id, label, Icon]) => <NavButton key={id} current={view === id} label={t(label)} icon={<Icon size={16} aria-hidden="true" />} onClick={() => { setManageOpen(false); go(id); }} />);
   const sidebarAction = t(sidebarCollapsed ? "expandSidebar" : "collapseSidebar");
   const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
   const inboxPanelOpen = inboxSession !== null || caughtUp;
