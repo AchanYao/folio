@@ -2,6 +2,7 @@ import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogge
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
+import { catalogRootKey } from "@shared/catalog-root.js";
 import { HttpError } from "../errors.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
@@ -908,7 +909,7 @@ export function dedupeCatalogProjects(projects: RankedProject[]): CatalogProject
     if (!rootPath) return;
     const name = project.name.trim() || baseName(rootPath);
     const score = nameClarity(name, rootPath, project.custom === true);
-    const key = rootPath.replace(/\\/g, "/").replace(/\/+$/, "") || rootPath;
+    const key = catalogRootKey(rootPath);
     const current = best.get(key);
     if (current && (score < current.score || (score === current.score && index > current.index))) return;
     best.set(key, {

@@ -864,6 +864,14 @@ img { max-width: 100%; height: auto; }
 .field select, .field input:not([type="checkbox"]):not([type="radio"]), .field textarea { width: 100%; max-width: 100%; min-width: 0; }
 .note, .field-hint { overflow-wrap: anywhere; }
 .form-grid { display: grid; gap: 10px; }
+.catalog-projects { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.catalog-projects legend { font-size: 12px; font-weight: 600; padding: 0; }
+.catalog-project-name, .catalog-project-root { display: block; min-width: 0; overflow-wrap: anywhere; }
+.catalog-project-root { color: hsl(var(--muted-foreground)); font-size: 12px; }
+@media (max-width: 960px), (any-pointer: coarse) {
+  .catalog-projects .choice { min-height: 44px; }
+  .catalog-import { min-height: 44px; }
+}
 .form-grid button,
 .login-card > button { justify-self: start; width: fit-content; max-width: 100%; }
 .form-narrow { max-width: 640px; }

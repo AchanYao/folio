@@ -911,8 +911,13 @@ function CreateDialog({
   const [worktreeBase, setWorktreeBase] = useState("");
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [taskWorktreeBase, setTaskWorktreeBase] = useState("");
-  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
+  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText; loading?: boolean }>({ connectionId: "", projects: [] });
   const catalogSeq = useRef(0);
+  const catalogConnection = useRef("");
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [selectedCatalogId, setSelectedCatalogId] = useState("");
+  const catalogRadio = useId();
+  const importHint = useId();
   const opened = useRef<string | null>(null);
   const creating = useRef(false);
 
@@ -924,14 +929,17 @@ function CreateDialog({
 
   useEffect(() => {
     const requested = projectConnection;
+    const switched = catalogConnection.current !== requested;
+    catalogConnection.current = requested;
     const ticket = catalogSeq.current + 1;
     catalogSeq.current = ticket;
-    setDefaultCwd("");
+    setSelectedCatalogId("");
+    if (switched) setDefaultCwd("");
     if (!requested) {
       setCwdCatalog({ connectionId: "", projects: [] });
       return;
     }
-    setCwdCatalog({ connectionId: requested, projects: [] });
+    setCwdCatalog({ connectionId: requested, projects: [], loading: true });
     api.request<{ projects?: CatalogProject[]; workspaces?: Array<{ id?: string; cwd: string; title?: string | null }> }>(`/api/connections/${requested}/catalog`).then((payload) => {
       if (ticket !== catalogSeq.current) return;
       setCwdCatalog({ connectionId: requested, projects: catalogProjects(payload) });
@@ -939,9 +947,11 @@ function CreateDialog({
       if (ticket !== catalogSeq.current) return;
       setCwdCatalog({ connectionId: requested, projects: [], error: errorText(err) });
     });
-  }, [projectConnection]);
-  const cwdProjects = cwdCatalog.connectionId === projectConnection ? cwdCatalog.projects : [];
+  }, [projectConnection, catalogAttempt]);
+  const catalogLoading = Boolean(projectConnection && cwdCatalog.connectionId === projectConnection && cwdCatalog.loading);
+  const cwdProjects = cwdCatalog.connectionId === projectConnection && !catalogLoading ? cwdCatalog.projects : [];
   const catalogError = cwdCatalog.connectionId === projectConnection ? cwdCatalog.error : undefined;
+  const selectedCatalog = cwdProjects.find((item) => item.id === selectedCatalogId) ?? null;
 
   useEffect(() => {
     if (kind !== "task") {
@@ -1051,6 +1061,60 @@ function CreateDialog({
     }
   }
 
+  function chooseCatalog(id: string) {
+    if (creating.current) return;
+    setError(null);
+    if (!id) {
+      const current = cwdProjects.find((item) => item.id === selectedCatalogId);
+      setSelectedCatalogId("");
+      if (current && defaultCwd === current.rootPath) setDefaultCwd("");
+      return;
+    }
+    const project = cwdProjects.find((item) => item.id === id);
+    if (!project) return;
+    setSelectedCatalogId(project.id);
+    setDefaultCwd(project.rootPath);
+  }
+
+  async function importSelected() {
+    const project = selectedCatalog;
+    if (submitting || creating.current || !project || !projectConnection || cwdCatalog.connectionId !== projectConnection) return;
+    const name = project.name.trim();
+    const root = project.rootPath.trim();
+    if (!name) {
+      setError(message("importNameMissing"));
+      return;
+    }
+    if (name.length > 80) {
+      setError(message("importNameTooLong"));
+      return;
+    }
+    if (!root || root.length > 2000) {
+      setError(message("importPathTooLong"));
+      return;
+    }
+    creating.current = true;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const { project: created } = await api.request<{ project: ProjectDto }>("/api/projects", {
+        method: "POST",
+        body: JSON.stringify({
+          importPaseo: true,
+          name,
+          defaultConnectionId: projectConnection,
+          defaultCwd: root,
+        }),
+      });
+      onCreated({ project: created });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      creating.current = false;
+      setSubmitting(false);
+    }
+  }
+
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")} onCloseAutoFocus={onCloseAutoFocus}>
       <form className="form-grid" onSubmit={submit}>
@@ -1072,24 +1136,40 @@ function CreateDialog({
                 {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </Field>
-            <Field label={t("linkAPaseoProject")} hint={t("optional")}>
-              <select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
-                const id = event.target.value;
-                if (!id) {
-                  if (cwdProjects.some((item) => item.rootPath === defaultCwd)) setDefaultCwd("");
-                  return;
-                }
-                const project = cwdProjects.find((item) => item.id === id);
-                if (project) setDefaultCwd(project.rootPath);
-              }}>
-                <option value="">{t("doNotLink")}</option>
-                {cwdProjects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
-              </select>
-            </Field>
+            <fieldset className="catalog-projects">
+              <legend>{t("linkAPaseoProject")}</legend>
+              {!projectConnection ? <p className="tiny">{t("importNoHost")}</p> : <p id={importHint} className="tiny">{t("importPaseoHint")}</p>}
+              {projectConnection && catalogError ? (
+                <>
+                  <p className="note bad" role="alert">{display(catalogError, language)}</p>
+                  <Button type="button" variant="outline" onClick={() => setCatalogAttempt((value) => value + 1)}>{t("retry")}</Button>
+                </>
+              ) : null}
+              {catalogLoading ? <p className="tiny" role="status">{t("importCatalogLoading")}</p> : null}
+              {projectConnection && !catalogError && !catalogLoading && cwdProjects.length === 0 ? <p className="tiny" role="status">{t("importNoProjects")}</p> : null}
+              {cwdProjects.length > 0 ? (
+                <>
+                  <label className="choice">
+                    <input type="radio" name={catalogRadio} checked={!selectedCatalog} onChange={() => chooseCatalog("")} />
+                    <span>{t("doNotLink")}</span>
+                  </label>
+                  {cwdProjects.map((item) => (
+                    <label className="choice" key={item.id}>
+                      <input type="radio" name={catalogRadio} checked={selectedCatalog?.id === item.id} onChange={() => chooseCatalog(item.id)} />
+                      <span>
+                        <span className="catalog-project-name">{item.name}</span>
+                        <span className="catalog-project-root">{item.rootPath}</span>
+                      </span>
+                    </label>
+                  ))}
+                  {selectedCatalog ? null : <p className="tiny">{t("importChooseFirst")}</p>}
+                  <Button type="button" className="catalog-import" disabled={!selectedCatalog || submitting} aria-describedby={importHint} onClick={() => void importSelected()}>{t("importPaseoProject")}</Button>
+                </>
+              ) : null}
+            </fieldset>
             <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
               <input name="defaultCwd" value={defaultCwd} onChange={(event) => setDefaultCwd(event.target.value)} />
             </Field>
-            {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
             <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => setWorktreeEnabled(event.target.checked)} />{t("worktreeEnabledLabel")}</label>
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
             <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>

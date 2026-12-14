@@ -3,6 +3,7 @@ import path from "node:path";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { displayNameIssue } from "@shared/human-identity.js";
+import { catalogRootKey } from "@shared/catalog-root.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type TaskStatus } from "@shared/types.js";
 import type { AgentViewDto, TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
@@ -184,6 +185,49 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
     const now = new Date().toISOString();
+    if (body.importPaseo !== undefined && typeof body.importPaseo !== "boolean") {
+      throw new HttpError(400, "bad_field", "导入标记需要是布尔值。", undefined, "The import flag must be true or false.");
+    }
+    if (body.importPaseo === true) {
+      // The catalog supplies the name, host, and root. Other fields stay at the
+      // normal create defaults so a half-filled manual draft is neither applied nor overwritten.
+      const connectionId = projectRef(opts.store, body.defaultConnectionId, "connection");
+      if (!connectionId) {
+        throw new HttpError(400, "import_connection_required", "导入需要选择宿主机。", undefined, "Choose a host to import.");
+      }
+      const name = text(body.name, "项目名", 1, 80);
+      const cwd = text(body.defaultCwd, "默认目录", 1, 2000);
+      const row = opts.store.transaction(() => {
+        const key = catalogRootKey(cwd);
+        const taken = opts.store.listProjects().some((item) => item.default_connection_id === connectionId && catalogRootKey(item.default_cwd) === key);
+        if (taken) {
+          throw new HttpError(
+            409,
+            "project_root_taken",
+            "这台宿主机上已有使用该根目录的项目，没有新增或覆盖。",
+            undefined,
+            "This host already has a project with that root directory. Nothing was added or overwritten.",
+          );
+        }
+        const created = {
+          id: newId("prj"),
+          name,
+          summary: "",
+          default_template_id: null,
+          default_connection_id: connectionId,
+          default_cwd: cwd,
+          max_concurrency: 0,
+          scheduling_policy: "continue_current" as const,
+          worktree_base: null,
+          worktree_enabled: 1,
+          created_at: now,
+          updated_at: now,
+        };
+        opts.store.insertProject(created);
+        return created;
+      });
+      return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
+    }
     const row = {
       id: newId("prj"),
       name: text(body.name, "项目名", 1, 80),
