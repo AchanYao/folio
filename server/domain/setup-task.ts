@@ -7,7 +7,7 @@ import { HttpError } from "../errors.js";
 import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
 import { isTempWorktreePath } from "./ports/paseo-helpers.js";
 import type { StageEnvGap } from "../stage-env.js";
-import type { WorkflowActor } from "./workflow.js";
+import type { WorkflowActor } from "./workflow/rules.js";
 import { buildTaskRow } from "./tasks/factory.js";
 
 type SetupTaskOutcome = {

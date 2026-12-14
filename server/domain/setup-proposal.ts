@@ -16,7 +16,7 @@ import { HttpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
-import { humanAcceptanceAction, type WorkflowActor } from "./workflow.js";
+import { humanAcceptanceAction, type WorkflowActor } from "./workflow/rules.js";
 import {
   maxRejectsOf,
   parseCatalogConnectionId,

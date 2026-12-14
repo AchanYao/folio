@@ -8,9 +8,7 @@
       "server/scheduling-settings.ts"
     ],
     [
-      "server/domain/attach-session.ts",
       "server/domain/events.ts",
-      "server/domain/setup-task.ts",
       "server/domain/workflow.ts"
     ]
   ],
@@ -27,7 +25,7 @@
     "server/app.ts": 1117,
     "server/db.ts": 2998,
     "server/domain/setup-proposal.ts": 907,
-    "server/domain/workflow.ts": 5823,
+    "server/domain/workflow.ts": 5547,
     "server/paseo/bridge.ts": 1415,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102

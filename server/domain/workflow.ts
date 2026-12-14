@@ -4,7 +4,7 @@ import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { AcceptanceAction, AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
+import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
@@ -23,6 +23,25 @@ import type { NormalizedAgent } from "@shared/types.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
+import {
+  assertSetupProposalSettled,
+  computeStageWakeAt,
+  CREATE_RETRY_EXHAUSTED,
+  isBlockSatisfied,
+  observedPermissions,
+  OPEN_RUN_STATUS,
+  ownUnreachableRun,
+  resolveWorkflowClose,
+  stageLimitOf,
+  TERMINAL_RUN_STATUS,
+  UNRECONCILED_SPAWN_KIND,
+  UNRECONCILED_UNKNOWN_OUTCOME_BODY,
+  UNRECONCILED_UNSUPPORTED_BODY,
+  workflowAlreadyDone,
+  workflowCloseBlocked,
+  workspaceLost,
+  type WorkflowActor,
+} from "./workflow/rules.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "./child-tasks.js";
 import { buildWaitRows, parseStageWaitBody, waitResumeText } from "./stage-waits.js";
 import { openUsageRange, reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
@@ -33,40 +52,7 @@ import { customStartActivity, remapTemplatePatchOps, type StartCustomization } f
 import { stageEnvMissingText, type StageEnvGap } from "../stage-env.js";
 import { ensureSetupTaskEnvironment } from "./setup-task.js";
 
-const OPEN_RUN_STATUS: Record<string, true> = {
-  starting: true,
-  running: true,
-  waiting_human: true,
-  waiting_timer: true,
-  awaiting_delivery: true,
-};
-const ADVANCEABLE_CLOSE: Record<string, true> = {
-  running: true,
-  waiting_human: true,
-  waiting_timer: true,
-  awaiting_delivery: true,
-};
-
-function stageLimitOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_stage_id" | "max_concurrency" | "concurrency_key">): StageConcurrencyFields {
-  return {
-    kind: stage.kind,
-    id: stage.id,
-    sourceStageId: stage.source_stage_id,
-    maxConcurrency: stage.max_concurrency,
-    concurrencyKey: stage.concurrency_key,
-  };
-}
-const TERMINAL_RUN_STATUS: Record<string, true> = {
-  delivered: true,
-  rejected: true,
-  error: true,
-  canceled: true,
-};
-export const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
 const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
-export const UNRECONCILED_UNSUPPORTED_BODY = "宿主不支持创建账本核查，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
-export const UNRECONCILED_UNKNOWN_OUTCOME_BODY = "远端创建结果未知，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
-export const CREATE_RETRY_EXHAUSTED = "创建在途多次断连，远端确认仍未受理，已停止自动重试。";
 const MAX_CREATE_RETRIES = 2;
 const DEFAULT_CREATE_CONFIRM_DELAYS_MS = [3_000, 10_000];
 const IN_PROGRESS_PHASES: Record<string, true> = {
@@ -100,21 +86,6 @@ type WorkspacePlacement =
   | { mode: "unverified"; error: string; unreachable: boolean }
   | { mode: "fail"; error: string; workspaceInvalid?: true };
 
-function workspaceLost(reason: string): boolean {
-  return /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason);
-}
-
-function setupProposalStillOpen(store: DeskStore, taskId: string): boolean {
-  const status = store.latestSetupProposal(taskId)?.status;
-  return status === "pending_confirmation" || status === "partial_failed" || status === "applying";
-}
-
-function assertSetupProposalSettled(store: DeskStore, taskId: string): void {
-  if (!setupProposalStillOpen(store, taskId)) return;
-  throw new HttpError(409, "setup_proposal_open", "初始化方案还没处理完，不能用普通验收跳过创建。", undefined,
-    "A setup proposal is still open, so the normal accept action cannot skip creation.");
-}
-
 function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string, recordCreation = true) {
   if (placement.mode !== "reuse" && recordCreation) return { workspace_creation_nonce: nonce, cwd };
   if (placement.mode !== "reuse") return { workspace_creation_nonce: null, cwd };
@@ -122,15 +93,6 @@ function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, n
     && run.connection_id === placement.connectionId && (run.paseo_endpoint_generation ?? 0) === placement.endpointGeneration;
   return { workspace_creation_nonce: null, workspace_creation_cwd: retainsOrigin ? workspaceOriginCwd(run) : null };
 }
-
-export type WorkflowActor = {
-  kind: "human" | "agent" | "system";
-  name: string;
-  stageRunId?: string;
-  tokenId?: string;
-  allowHumanStage?: boolean;
-  allowWorkflowAdmin?: boolean;
-};
 
 type RunResult = WaitReceipt;
 type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string };
@@ -191,164 +153,6 @@ type DeliveryFollowUp = {
   launch: { run: StageRunRow; token: string } | null;
   dueDelayRunId: string | null;
 };
-
-type WorkflowClose =
-  | { kind: "ready"; stage: TaskStageRow; run: StageRunRow | null }
-  | { kind: "stages_open" | "workflow_blocked" };
-
-export function canAcceptUnstagedTask(task: TaskRow): boolean {
-  return task.status === "awaiting_review";
-}
-
-export function humanAcceptanceAction(
-  store: DeskStore,
-  task: TaskRow,
-  stages: readonly TaskStageRow[],
-  currentRun: StageRunRow | null,
-): AcceptanceAction | null {
-  if (isTaskClosed(task)) return null;
-  if (setupProposalStillOpen(store, task.id)) return null;
-  if (stages.length === 0) {
-    return canAcceptUnstagedTask(task) ? { kind: "accept_task", stageId: null, expectedRunId: null } : null;
-  }
-  if (workflowAlreadyDone(task)) return null;
-  const close = resolveWorkflowClose(store, task, stages, { currentRun });
-  if (close.kind !== "ready") return null;
-  return close.run
-    ? { kind: "approve_final_stage", stageId: close.stage.id, expectedRunId: close.run.id }
-    : { kind: "accept_task", stageId: close.stage.id, expectedRunId: task.current_run_id ?? null };
-}
-
-function workflowAlreadyDone(task: TaskRow): boolean {
-  return task.status === "done" || task.workflow_state === "completed";
-}
-
-function resolveWorkflowClose(
-  store: DeskStore,
-  task: TaskRow,
-  stages: readonly TaskStageRow[],
-  input: { currentRun?: StageRunRow | null; stageRunId?: string; actor?: WorkflowActor },
-): WorkflowClose {
-  const last = stages.at(-1);
-  if (!last || stages.slice(0, -1).some((stage) => stage.status !== "delivered" && stage.status !== "skipped")) {
-    return { kind: "stages_open" };
-  }
-  // 末段交付后，历史任务可能保留旧运行指针。只有结单同时交付时才要求指针指向开放运行。
-  if (last.status === "delivered") {
-    if (workflowCloseBlocked(store, task)) return { kind: "workflow_blocked" };
-    return { kind: "ready", stage: last, run: null };
-  }
-  if (!task.current_run_id || task.current_stage_id !== last.id) return { kind: "stages_open" };
-  const run = input.currentRun === undefined ? store.getStageRun(task.current_run_id) : input.currentRun;
-  if (
-    !run
-    || run.id !== task.current_run_id
-    || run.task_id !== task.id
-    || run.task_stage_id !== last.id
-    || OPEN_RUN_STATUS[run.status] !== true
-    || (input.stageRunId !== undefined && input.stageRunId !== run.id)
-  ) {
-    return { kind: "stages_open" };
-  }
-  const ownOutageDelivery = ownUnreachableRun(run, input.actor) && !store.humanBlockMarked(task.id);
-  if (!ownOutageDelivery && workflowCloseBlocked(store, task, run)) return { kind: "workflow_blocked" };
-  if (!ownOutageDelivery && ADVANCEABLE_CLOSE[task.workflow_state] !== true) return { kind: "stages_open" };
-  return { kind: "ready", stage: last, run };
-}
-
-function workflowCloseBlocked(store: DeskStore, task: TaskRow, openRun?: StageRunRow): boolean {
-  return Boolean(openRun?.paseo_unreachable_at) || task.status === "blocked"
-    || task.workflow_state === "blocked"
-    || task.workflow_state === "failed"
-    || (openRun !== undefined && observedPermissions(store, openRun).length > 0);
-}
-
-function ownUnreachableRun(run: StageRunRow, actor?: WorkflowActor): boolean {
-  return Boolean(run.paseo_unreachable_at && actor?.kind === "agent" && actor.stageRunId === run.id && actor.tokenId && !actor.allowWorkflowAdmin);
-}
-
-export function observedPermissions(store: DeskStore, run: StageRunRow): string[] {
-  if (!run.connection_id || !run.paseo_agent_id) return [];
-  if (!sameEndpoint(run, store.getConnection(run.connection_id))) return [];
-  const row = store.getObservation(run.connection_id, run.paseo_agent_id);
-  if (!row) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.payload_json);
-  } catch {
-    return [];
-  }
-  if (!parsed || typeof parsed !== "object") return [];
-  if (!("pendingPermissions" in parsed)) return [];
-  const permissions = parsed.pendingPermissions;
-  if (!Array.isArray(permissions)) return [];
-  const titles: string[] = [];
-  for (const item of permissions) {
-    if (!item || typeof item !== "object") continue;
-    const title = "title" in item && typeof item.title === "string" ? item.title : "";
-    titles.push(title);
-  }
-  return titles;
-}
-
-type StageWakeInput = {
-  delay_seconds: number | null;
-  wait_until: string | null;
-  wait_until_time: string | null;
-  wait_timezone: string | null;
-};
-
-export function computeStageWakeAt(stage: StageWakeInput, nowDate: Date): string {
-  if (stage.delay_seconds != null) return new Date(nowDate.getTime() + stage.delay_seconds * 1000).toISOString();
-  if (stage.wait_until) return new Date(stage.wait_until).toISOString();
-  if (stage.wait_until_time) return nextDailyInstant(stage.wait_until_time, stage.wait_timezone || "Asia/Shanghai", nowDate).toISOString();
-  throw new Error("定时阶段缺少等待配置。");
-}
-
-export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
-  if (link.relation !== "blocks") return true;
-  const source = store.getTask(link.source_task_id);
-  if (!source) return true;
-  if (source.status === "done") return true;
-  if (!link.unlock_stage_id) return false;
-  const stage = store.getActiveTaskStage(link.unlock_stage_id);
-  return stage?.task_id === source.id && stage.status === "delivered";
-}
-
-export function closedUpstreamTasks(store: DeskStore, taskId: string): TaskRow[] {
-  const sources = new Map<string, TaskRow>();
-  for (const link of store.listTaskLinks(taskId)) {
-    if (link.target_task_id !== taskId || isBlockSatisfied(store, link)) continue;
-    const source = store.getTask(link.source_task_id);
-    if (source && isTaskClosed(source)) sources.set(source.id, source);
-  }
-  return [...sources.values()];
-}
-
-export function blocksWouldCycle(store: DeskStore, sourceId: string, targetId: string, ignoreLinkId?: string): boolean {
-  const next = new Map<string, string[]>();
-  const add = (from: string, to: string) => {
-    const list = next.get(from) ?? [];
-    list.push(to);
-    next.set(from, list);
-  };
-  for (const link of store.listBlockLinks()) {
-    if (link.id === ignoreLinkId) continue;
-    add(link.source_task_id, link.target_task_id);
-  }
-  for (const edge of store.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
-  add(sourceId, targetId);
-  const seen = new Set<string>();
-  const stack = [targetId];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (!id || seen.has(id)) continue;
-    if (id === sourceId) return true;
-    seen.add(id);
-    for (const child of next.get(id) ?? []) stack.push(child);
-  }
-  return false;
-}
 
 export class WorkflowEngine {
   private stopped = false;
@@ -5662,86 +5466,6 @@ function matchSpawn(agents: NormalizedAgent[], run: StageRunRow, pending: Pendin
   if (run.spawn_nonce) return agents.find((agent) => agent.labels?.["folio.spawn_nonce"] === run.spawn_nonce) ?? null;
   if (pending) return null;
   return agents.find((agent) => agent.labels?.["folio.run_id"] === run.id) ?? null;
-}
-
-type CivilDate = { year: number; month: number; day: number };
-
-function nextDailyInstant(hhmm: string, timeZone: string, now: Date): Date {
-  const match = /^(\d{2}):(\d{2})$/.exec(hhmm);
-  if (!match) throw new Error("每日时刻必须是 HH:mm。");
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  let cursor = civilDate(now, timeZone);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const hits = wallClockInstants(cursor, hour, minute, timeZone);
-    const next = hits.find((instant) => instant.getTime() > now.getTime());
-    if (next) return next;
-    cursor = addCivilDays(cursor, 1);
-  }
-  throw new Error("找不到下一个定时时刻。");
-}
-
-function civilDate(instant: Date, timeZone: string): CivilDate {
-  const parts = zonedParts(instant, timeZone);
-  return { year: parts.year, month: parts.month, day: parts.day };
-}
-
-function addCivilDays(date: CivilDate, days: number): CivilDate {
-  const next = new Date(Date.UTC(date.year, date.month - 1, date.day + days));
-  return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
-}
-
-function wallClockInstants(date: CivilDate, hour: number, minute: number, timeZone: string): Date[] {
-  const start = Date.UTC(date.year, date.month - 1, date.day - 1, 0, 0, 0);
-  const end = Date.UTC(date.year, date.month - 1, date.day + 2, 0, 0, 0);
-  const offsets = new Set<number>();
-  for (let ms = start; ms <= end; ms += 30 * 60 * 1000) offsets.add(zoneOffsetMs(new Date(ms), timeZone));
-  const found = new Set<number>();
-  for (const offset of offsets) {
-    const utc = Date.UTC(date.year, date.month - 1, date.day, hour, minute, 0) - offset;
-    if (matchesWall(utc, date, hour, minute, timeZone)) found.add(utc);
-  }
-  return [...found].sort((left, right) => left - right).map((ms) => new Date(ms));
-}
-
-function matchesWall(ms: number, date: CivilDate, hour: number, minute: number, timeZone: string): boolean {
-  const parts = zonedParts(new Date(ms), timeZone);
-  return parts.year === date.year && parts.month === date.month && parts.day === date.day && parts.hour === hour && parts.minute === minute && parts.second === 0;
-}
-
-function zoneOffsetMs(instant: Date, timeZone: string): number {
-  const parts = zonedParts(instant, timeZone);
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
-  return asUtc - instant.getTime();
-}
-
-function zonedParts(instant: Date, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const formatted = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(instant);
-  const map: Record<string, string> = {};
-  for (const part of formatted) {
-    if (part.type !== "literal") map[part.type] = part.value;
-  }
-  let year = Number(map.year);
-  let month = Number(map.month);
-  let day = Number(map.day);
-  let hour = Number(map.hour);
-  if (hour === 24) {
-    hour = 0;
-    const next = addCivilDays({ year, month, day }, 1);
-    year = next.year;
-    month = next.month;
-    day = next.day;
-  }
-  return { year, month, day, hour, minute: Number(map.minute), second: Number(map.second) };
 }
 
 function branchOffWorktree(branch: string, base: string | null | undefined): { mode: "branch-off"; newBranch: string; base?: string } {

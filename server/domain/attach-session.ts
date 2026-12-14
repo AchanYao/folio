@@ -8,7 +8,7 @@ import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
-import { isBlockSatisfied, type WorkflowActor } from "./workflow.js";
+import { isBlockSatisfied, type WorkflowActor } from "./workflow/rules.js";
 
 const OPEN_STATUS: Record<string, true> = {
   starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true,
