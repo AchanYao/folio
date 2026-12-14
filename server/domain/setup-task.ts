@@ -5,7 +5,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore, ProjectRow, TaskRow, TaskStageRow, WorkflowStageInput } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
-import type { CatalogProject } from "../paseo/official.js";
+import type { CatalogProject } from "./ports/paseo.js";
 import { isTempWorktreePath } from "../paseo/official.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { WorkflowActor } from "./workflow.js";

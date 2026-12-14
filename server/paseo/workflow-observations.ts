@@ -1,27 +1,26 @@
 import type { NormalizedAgent } from "@shared/types.js";
+import type {
+  CommandOutcome,
+  ObservationAnswer,
+  ObservationTarget,
+  ObservationTicket,
+  WaitReceipt,
+  WorkflowConnectionState,
+  WorkflowObservation,
+} from "../domain/ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
-import type { PaseoBridge, WorkflowConnectionState } from "./bridge.js";
+import type { PaseoBridge } from "./bridge.js";
 import { commandFailureKind } from "./explain.js";
-import type { PromptTurn, WaitReceipt } from "./official.js";
+import type { PromptTurn } from "./official.js";
 
-export type ObservationTarget = {
-  runId: string;
-  connectionId: string;
-  agentId: string;
-  candidateIndex: number;
-  turnGeneration: number;
+export type {
+  CommandOutcome,
+  ObservationAnswer,
+  ObservationTarget,
+  ObservationTicket,
+  WorkflowConnectionState,
+  WorkflowObservation,
 };
-
-export type ObservationTicket = ObservationTarget & { generation: number; check: number };
-type Failure = { ok: false; reason: string; unreachable: boolean };
-type Answer<T> = { ok: true; value: T } | Failure;
-export type CommandOutcome<T> = { kind: "accepted"; value: T } | { kind: "rejected" | "not_sent" | "unknown"; reason: string };
-export type WorkflowObservation =
-  | { kind: "connection"; connectionId: string; generation: number; state: WorkflowConnectionState }
-  | { kind: "directory"; connectionId: string; generation: number; agents: NormalizedAgent[]; first: boolean }
-  | { kind: "wait"; ticket: ObservationTicket; serial: number; answer: Answer<WaitReceipt> }
-  | { kind: "check"; ticket: ObservationTicket; answer: Answer<NormalizedAgent | null>; finish?: WaitReceipt }
-  | { kind: "retry"; runId: string };
 
 type Link = WorkflowConnectionState & { generation: number };
 type Check = { ticket: ObservationTicket; inFlight: boolean };
@@ -160,15 +159,15 @@ export class WorkflowObservations {
     return Boolean(next && next.check > ticket.check && this.current(next));
   }
 
-  async directory(connectionId: string): Promise<Answer<NormalizedAgent[]>> {
+  async directory(connectionId: string): Promise<ObservationAnswer<NormalizedAgent[]>> {
     return this.readCurrent(connectionId, () => this.bridge.listAgentsLive(connectionId));
   }
 
-  async inspect(connectionId: string, agentId: string): Promise<Answer<NormalizedAgent | null>> {
+  async inspect(connectionId: string, agentId: string): Promise<ObservationAnswer<NormalizedAgent | null>> {
     return this.readCurrent(connectionId, () => this.bridge.inspectLive(connectionId, agentId));
   }
 
-  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<Answer<string | null>> {
+  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<ObservationAnswer<string | null>> {
     return this.readCurrent(connectionId, () => this.bridge.matchPromptTurn(connectionId, agentId, messageId, expected, endpointGeneration));
   }
 
@@ -176,7 +175,7 @@ export class WorkflowObservations {
     return this.readCurrent(connectionId, () => this.bridge.openingPrompt(connectionId, snapshot, endpointGeneration));
   }
 
-  private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<Answer<T>> {
+  private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<ObservationAnswer<T>> {
     const { generation } = this.link(connectionId);
     if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。", unreachable: true };
     const answer = await this.read(call);
@@ -184,7 +183,7 @@ export class WorkflowObservations {
       : { ok: false, reason: "查证期间连接已变化。", unreachable: !this.ready(connectionId) };
   }
 
-  private async read<T>(call: () => Promise<T>): Promise<Answer<T>> {
+  private async read<T>(call: () => Promise<T>): Promise<ObservationAnswer<T>> {
     try {
       return { ok: true, value: await call() };
     } catch (error) {

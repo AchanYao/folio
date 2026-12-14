@@ -1,9 +1,20 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
-import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
+import type { NormalizedAgent, RunStatus } from "@shared/types.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { HttpError } from "../errors.js";
+import type {
+  CatalogProject,
+  CreateAgentOptions,
+  CreatedAgent,
+  CreationLedgerSnapshot,
+  CreationPhase,
+  FinalActivity,
+  HistoryAgentRecord,
+  ProviderSwitchCall,
+  WaitReceipt,
+} from "../domain/ports/paseo.js";
 import { commandFailureKind, explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits, type TimelineMessage } from "./history-excerpt.js";
@@ -23,6 +34,16 @@ import {
   type ScheduleRunRaw,
   type ScheduleUpdateInput,
 } from "./schedule-session.js";
+
+export type {
+  CatalogProject,
+  CreateAgentOptions,
+  CreatedAgent,
+  CreationLedgerSnapshot,
+  HistoryAgentRecord,
+  ProviderSwitchCall,
+  WaitReceipt,
+};
 
 /**
  * Official-client adapter. Agent, catalog, and turn calls go through the public
@@ -91,50 +112,11 @@ export class IncompleteArchiveDirectory extends Error {
   }
 }
 
-type HistoryProject = { projectName: string | null; rootPath: string | null };
-
-export type HistoryAgentRecord = { agent: NormalizedAgent; project: HistoryProject | null };
-
 export type HistoryAgentListing = { agents: HistoryAgentRecord[]; truncated: boolean };
 
 export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage[]; truncated: boolean };
 
 export type { TimelineExcerptLimits, TimelineMessage };
-
-/** One waitForFinish receipt. finalActivity is the snapshot taken beside the end event, not the event's identity. */
-type FinalActivity = {
-  status: string;
-  turnId: string | null;
-  permissions: number;
-};
-
-export type WaitReceipt = {
-  status: RunStatus;
-  error: string | null;
-  lastMessage: string | null;
-  turnId?: string | null;
-  finalActivity?: FinalActivity | null;
-  lastUsage?: AgentUsageDto;
-  usageUpdatedAt?: string;
-  usageScopeKey?: string | null;
-};
-
-export type CreateAgentOptions = {
-  provider: string;
-  cwd: string;
-  title: string;
-  prompt: string;
-  modeId?: string | null;
-  thinkingOptionId?: string | null;
-  systemPrompt?: string;
-  mcpServers?: Record<string, unknown>;
-  toolPolicy?: unknown;
-  env?: Record<string, string>;
-  idempotencyKey?: string;
-  labels?: Record<string, string>;
-  worktree?: { mode: "branch-off"; newBranch: string; base?: string };
-  workspaceId?: string;
-};
 
 type BranchDetail = {
   name: string;
@@ -149,27 +131,6 @@ export type BranchSuggestions = {
   branches: string[];
   branchDetails?: BranchDetail[];
   error: string | null;
-};
-
-export type CreatedAgent = {
-  agentId: string;
-  title: string | null;
-  status: string;
-  workspaceId: string | null;
-  cwd: string | null;
-};
-
-type CreationPhase = "accepted" | "workspace_ready" | "agent_ready" | "prompt_started" | "completed" | "failed";
-
-export type CreationLedgerSnapshot = {
-  kind: "agent";
-  idempotencyKey: string;
-  revision: number;
-  phase: CreationPhase;
-  workspaceId: string | null;
-  agentId: string | null;
-  error: string | null;
-  outcomeUnknown: boolean;
 };
 
 export type CreationInspectResult =
@@ -190,17 +151,6 @@ export type SwitchAgentProviderOptions = {
   messageId: string;
 };
 
-/** Host reply. A thrown error is transport: not sent, or sent with an unknown outcome. */
-export type ProviderSwitchCall = {
-  accepted: true;
-  agent: NormalizedAgent | null;
-  deliveryStatus: "queued" | null;
-} | {
-  accepted: false;
-  reason: string;
-  agent: NormalizedAgent | null;
-};
-
 export type PaseoCatalog = {
   providers: Array<{
     id: string;
@@ -215,13 +165,6 @@ export type PaseoCatalog = {
   workspaces: Array<{ id: string; cwd: string; title: string | null }>;
   /** Real Paseo projects. Absent only on older in-process fakes; redactCatalog fills it. */
   projects?: CatalogProject[];
-};
-
-export type CatalogProject = {
-  id: string;
-  name: string;
-  rootPath: string;
-  kind?: string;
 };
 
 export type OpenConfig = {

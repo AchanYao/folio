@@ -283,6 +283,41 @@ describe("architecture ratchet", () => {
     expect(repeatedRun.stderr).toContain("出现 2 次，基线允许 1 次");
   });
 
+  it("allows a paseo adapter to depend on a domain port and still blocks the other directions", () => {
+    const allowed = fixture(
+      {
+        "server/domain/ports/paseo.ts": "export type CatalogProject = { id: string };\n",
+        "server/paseo/official.ts": "import type { CatalogProject } from \"../domain/ports/paseo.js\";\n",
+      },
+      baseline(),
+    );
+    const allowedRun = run(allowed.root, allowed.baselinePath);
+    expect(allowedRun.status).toBe(0);
+    expect(allowedRun.stderr).toBe("");
+
+    const intoDomain = fixture(
+      {
+        "server/domain/core.ts": "export {}\n",
+        "server/paseo/bridge.ts": "import \"../domain/core.js\";\n",
+      },
+      baseline(),
+    );
+    const intoDomainRun = run(intoDomain.root, intoDomain.baselinePath);
+    expect(intoDomainRun.status).toBe(1);
+    expect(intoDomainRun.stderr).toContain("cross:paseoToDomain: server/paseo/bridge.ts -> server/domain/core.ts 出现 1 次，基线允许 0 次");
+
+    const portOut = fixture(
+      {
+        "server/domain/ports/paseo.ts": "import \"../../paseo/official.js\";\n",
+        "server/paseo/official.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const portOutRun = run(portOut.root, portOut.baselinePath);
+    expect(portOutRun.status).toBe(1);
+    expect(portOutRun.stderr).toContain("cross:domainToPaseo: server/domain/ports/paseo.ts -> server/paseo/official.ts 出现 1 次，基线允许 0 次");
+  });
+
   it("blocks longer legacy files and new files over 800 lines, including an equal-count swap", () => {
     const longer = fixture(
       { "server/big.ts": lines(802) },

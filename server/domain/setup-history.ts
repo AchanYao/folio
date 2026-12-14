@@ -3,7 +3,7 @@ import type { ConnectionRow, DeskStore, TaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
 import type { PaseoBridge } from "../paseo/bridge.js";
-import type { HistoryAgentRecord } from "../paseo/official.js";
+import type { HistoryAgentRecord } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
 import { hostAllowed, parseSetupScope, type SetupHistoryScope } from "./setup-scope.js";
 

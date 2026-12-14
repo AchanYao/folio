@@ -218,6 +218,10 @@ function isDomain(file) {
   return file.startsWith("server/domain/");
 }
 
+function isDomainPort(file) {
+  return file.startsWith("server/domain/ports/");
+}
+
 function isPaseo(file) {
   return file.startsWith("server/paseo/");
 }
@@ -233,7 +237,8 @@ export function classifyEdges(texts, edges) {
     const present = edge.to === "server/present.ts";
     if (isDomain(edge.from) && isPaseo(edge.to)) domainToPaseo.push(edge);
     if (isDomain(edge.from) && (present || route)) domainToApiPresent.push(edge);
-    if (isPaseo(edge.from) && isDomain(edge.to)) paseoToDomain.push(edge);
+    // Adapters implement domain/ports. Any other paseo -> domain edge stays illegal.
+    if (isPaseo(edge.from) && isDomain(edge.to) && !isDomainPort(edge.to)) paseoToDomain.push(edge);
     if (isServiceFile(edge.from, texts.get(edge.from) ?? "") && route) serviceToRouteModule.push(edge);
   }
   return { domainToPaseo, domainToApiPresent, serviceToRouteModule, paseoToDomain };

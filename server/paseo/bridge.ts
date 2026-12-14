@@ -11,6 +11,9 @@ import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentL
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
+import type { WorkflowConnectionState } from "../domain/ports/paseo.js";
+
+export type { WorkflowConnectionState };
 
 type AgentView = NormalizedAgent & {
   snapshot: SnapshotFreshness;
@@ -38,19 +41,6 @@ type ConnectionRuntimeView = {
   lastError: ExplainedError | null;
   compatWarning: string | null;
   agents: AgentView[];
-};
-
-/**
- * Strict connection observation for the workflow layer. `ready` means this
- * bridge currently holds a connected session and a published snapshot for the
- * same watch generation and endpoint generation. A snapshot from an older
- * generation can never flap a new generation ready.
- */
-export type WorkflowConnectionState = {
-  phase: string;
-  ready: boolean;
-  reason: string | null;
-  retryAttempt: number;
 };
 
 type Runtime = {

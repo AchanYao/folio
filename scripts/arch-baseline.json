@@ -23,9 +23,7 @@
       "server/domain/dispatch.ts -> server/paseo/bridge.ts",
       "server/domain/dispatch.ts -> server/paseo/explain.ts",
       "server/domain/setup-history.ts -> server/paseo/bridge.ts",
-      "server/domain/setup-history.ts -> server/paseo/official.ts",
       "server/domain/setup-task.ts -> server/paseo/bridge.ts",
-      "server/domain/setup-task.ts -> server/paseo/official.ts",
       "server/domain/setup-task.ts -> server/paseo/official.ts",
       "server/domain/stage-stop.ts -> server/paseo/endpoint-generation.ts",
       "server/domain/workflow-archive.ts -> server/paseo/bridge.ts",
@@ -53,8 +51,8 @@
     "server/db.ts": 2998,
     "server/domain/setup-proposal.ts": 907,
     "server/domain/workflow.ts": 5826,
-    "server/paseo/bridge.ts": 1427,
-    "server/paseo/official.ts": 1134,
+    "server/paseo/bridge.ts": 1417,
+    "server/paseo/official.ts": 1077,
     "shared/types.ts": 1102
   }
 }
