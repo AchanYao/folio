@@ -1,8 +1,8 @@
 import { diffPortableTemplates, summarizePortable } from "@shared/template-diff.js";
 import { exportTemplateShare, type TemplateImportPreview } from "@shared/template-share.js";
-import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
-import { presentTemplate } from "./present.js";
+import type { DeskStore } from "../../store/index.js";
+import { HttpError } from "../../errors.js";
+import { presentTemplate } from "../present.js";
 
 export function importPreviewResponse(store: DeskStore, preview: TemplateImportPreview, targetId: string) {
   const summary = summarizePortable(preview.template);

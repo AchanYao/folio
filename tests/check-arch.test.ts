@@ -381,6 +381,40 @@ describe("architecture ratchet", () => {
       "cross:serviceToRouteModule: server/service.ts -> server/api/human/tasks.ts 出现 1 次，基线允许 0 次",
     );
 
+    // The DTO presenters and the agent API are route layer too, not just human routes.
+    const domainPresent = fixture(
+      {
+        "server/domain/core.ts": "import \"../api/present.js\";\n",
+        "server/api/present.ts": "export const presented = 1;\n",
+      },
+      baseline(),
+    );
+    expect(run(domainPresent.root, domainPresent.baselinePath).stderr).toContain(
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/present.ts 出现 1 次，基线允许 0 次",
+    );
+
+    const domainAgentMcp = fixture(
+      {
+        "server/domain/core.ts": "import \"../api/agent/mcp.js\";\n",
+        "server/api/agent/mcp.ts": "export function mountAgentMcp() {}\n",
+      },
+      baseline(),
+    );
+    expect(run(domainAgentMcp.root, domainAgentMcp.baselinePath).stderr).toContain(
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/agent/mcp.ts 出现 1 次，基线允许 0 次",
+    );
+
+    const serviceAgentOps = fixture(
+      {
+        "server/service.ts": "import \"./api/agent/ops.js\";\n",
+        "server/api/agent/ops.ts": "export const readTaskContext = 1;\n",
+      },
+      baseline(),
+    );
+    expect(run(serviceAgentOps.root, serviceAgentOps.baselinePath).stderr).toContain(
+      "cross:serviceToRouteModule: server/service.ts -> server/api/agent/ops.ts 出现 1 次，基线允许 0 次",
+    );
+
     const legal = fixture(
       {
         "server/app.ts": "import \"./api/human/tasks.js\";\nimport \"./api/human/links.js\";\n",

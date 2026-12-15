@@ -24,16 +24,16 @@ import type {
 import { TASK_STATUSES } from "@shared/types.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore } from "./store/index.js";
-import type { EventSourceRow, ExternalEventRow } from "./store/events.js";
-import type { TaskStageRow } from "./store/workflow.js";
-import { isUnreconciledRun, type StageRunRow } from "./store/stage-runs.js";
-import type { WorkflowStageRow, WorkflowTemplateRow } from "./store/templates.js";
-import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "./store/tasks.js";
-import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "./store/collaboration.js";
-import type { TokenRow } from "./store/auth.js";
+import type { DeskStore } from "../store/index.js";
+import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import { isUnreconciledRun, type StageRunRow } from "../store/stage-runs.js";
+import type { WorkflowStageRow, WorkflowTemplateRow } from "../store/templates.js";
+import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
+import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../store/collaboration.js";
+import type { TokenRow } from "../store/auth.js";
 
-import { stageRunUsage } from "./domain/task-cost.js";
+import { stageRunUsage } from "../domain/task-cost.js";
 
 export function presentTask(row: TaskRow): TaskDto {
   return {

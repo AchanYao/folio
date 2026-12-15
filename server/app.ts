@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { Hono } from "hono";
 import { FOLIO_LANGUAGE_HEADER, SUGGESTED_DAEMON_URL } from "@shared/types.js";
-import { mountAgentApi } from "./agent-api.js";
+import { mountAgentApi } from "./api/agent/rest.js";
 import { mountHumanAttachmentsApi } from "./api/human/attachments.js";
 import { mountHumanAuthApi } from "./api/human/auth.js";
 import { mountHumanCommentsApi } from "./api/human/comments.js";

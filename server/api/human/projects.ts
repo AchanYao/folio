@@ -1,12 +1,12 @@
 import type { Hono } from "hono";
 import { catalogRootKey } from "@shared/catalog-root.js";
-import type { AdminOptions } from "../../agent-admin.js";
-import { updateProject } from "../../agent-admin.js";
+import type { AdminOptions } from "../agent/admin.js";
+import { updateProject } from "../agent/admin.js";
 import { newId } from "../../crypto.js";
 import { assertProjectDeletable } from "../../default-project.js";
 import { HttpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { presentProject } from "../../present.js";
+import { presentProject } from "../present.js";
 import { parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { schedulePendingAttachmentDeleteDrain } from "../../storage/attachments.js";
 import type { DeskStore } from "../../store/index.js";

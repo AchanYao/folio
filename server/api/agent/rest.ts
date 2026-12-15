@@ -1,8 +1,8 @@
 import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import type { TaskStatus } from "@shared/types.js";
-import { summarizeTaskCost } from "./domain/task-cost.js";
-import type { DeskAgentActor, FolioActor, FolioVariables } from "./actors.js";
+import { summarizeTaskCost } from "../../domain/task-cost.js";
+import type { DeskAgentActor, FolioActor, FolioVariables } from "../../actors.js";
 import {
   approveTaskStage,
   createLink,
@@ -20,16 +20,16 @@ import {
   updateProject,
   updateTemplate,
   type AdminOptions,
-} from "./agent-admin.js";
-import { deleteTask, startTask, updateTask } from "./domain/tasks/service.js";
-import { mountAgentMcp } from "./agent-mcp.js";
-import { mountModelSwitchRoutes } from "./api/shared/model-switch.js";
-import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
-import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
-import { responseFinished } from "./response-finished.js";
-import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
-import { listTemplateAudits, templateAuditLimit } from "./admin-audit.js";
-import { agentTemplateAudit, auditOriginOf } from "./template-change.js";
+} from "./admin.js";
+import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js";
+import { mountAgentMcp } from "./mcp.js";
+import { mountModelSwitchRoutes } from "../shared/model-switch.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "../../task-event-http.js";
+import { responseFinished } from "../../response-finished.js";
+import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
+import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
+import { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 import {
   addEvidenceForActor,
   addTaskComment,
@@ -40,21 +40,21 @@ import {
   readTaskComments,
   readTaskContext,
   requireTaskAccess,
-} from "./agent-ops.js";
-import { hashToken, newId } from "./crypto.js";
-import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
-import { text } from "./http/validate.js";
-import { readExplained } from "./paseo/explain.js";
-import { readJsonObject } from "./http-body.js";
-import { mountEventRoutes, type EventApiOptions } from "./api/shared/events.js";
-import { buildInbox } from "./domain/inbox.js";
-import { buildChecklist, listEvidence } from "./domain/acceptance.js";
-import { assertTaskNotClosed } from "./domain/task-closure.js";
-import { migrateTaskTemplate, previewTaskTemplateMigration } from "./domain/template-migration.js";
-import { presentSetupProposal, setupContext, submitSetupProposal } from "./domain/setup-proposal.js";
-import { listSetupHistory, readSetupHistorySession } from "./domain/setup-history.js";
-import { createOrReuseSetupTask } from "./domain/setup-task.js";
+} from "./ops.js";
+import { hashToken, newId } from "../../crypto.js";
+import type { DeskStore } from "../../store/index.js";
+import { HttpError } from "../../errors.js";
+import { text } from "../../http/validate.js";
+import { readExplained } from "../../paseo/explain.js";
+import { readJsonObject } from "../../http-body.js";
+import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
+import { buildInbox } from "../../domain/inbox.js";
+import { buildChecklist, listEvidence } from "../../domain/acceptance.js";
+import { assertTaskNotClosed } from "../../domain/task-closure.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
+import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
+import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
+import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import {
   presentActivity,
   presentArtifact,
@@ -70,11 +70,11 @@ import {
   presentTaskLink,
   presentTaskStage,
   presentTemplate,
-} from "./present.js";
-import type { ConnectionSecrets } from "./secrets.js";
+} from "../present.js";
+import type { ConnectionSecrets } from "../../secrets.js";
 import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/types.js";
-import { parseStreamingUpload } from "./storage/multipart.js";
-import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "./storage/task-attachments.js";
+import { parseStreamingUpload } from "../../storage/multipart.js";
+import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";
 
 type AgentApiOptions = AdminOptions & EventApiOptions & {
   secrets: ConnectionSecrets;

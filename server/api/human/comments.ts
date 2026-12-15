@@ -9,7 +9,7 @@ import { HttpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import { text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
-import { presentComment } from "../../present.js";
+import { presentComment } from "../present.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import type { DeskStore } from "../../store/index.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";

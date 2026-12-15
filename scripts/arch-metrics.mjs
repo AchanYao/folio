@@ -22,7 +22,8 @@
 // Route modules are every server/api/** module plus top-level server files that
 // export mount* or server/app.ts. Service files are the other top-level server
 // files except the composition roots main.ts and open.ts. domain → api/present
-// counts domain imports of server/present.ts or a route module.
+// counts domain imports of any route module (the human API, the agent API, and
+// the DTO presenters under server/api/present.ts).
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -206,8 +207,9 @@ function isTopServer(file) {
   return file.startsWith("server/") && !file.slice("server/".length).includes("/");
 }
 
-// The human API layer lives under server/api/**; every module there is route layer,
-// including context/helper files, so domain and service code cannot reach into it.
+// The human and agent API layers plus the DTO presenters live under server/api/**;
+// every module there is route layer, including context/helper files, so domain and
+// service code cannot reach into it.
 function isRouteModule(file, text) {
   if (file.startsWith("server/api/")) return true;
   return isTopServer(file) && (file === "server/app.ts" || /export\s+function\s+mount[A-Za-z0-9_]*/.test(text));

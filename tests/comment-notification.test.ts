@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { CommentDto, NormalizedAgent } from "../shared/types.js";
 import { DeskStore } from "../server/store/index.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
-import { presentComment } from "../server/present.js";
+import { presentComment } from "../server/api/present.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 const desks: (OpenedDesk & { root: string })[] = [];

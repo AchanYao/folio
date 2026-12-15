@@ -5,7 +5,7 @@ import type { DeskStore } from "../store/index.js";
 import type { ScheduleRunImportTask } from "../store/schedule-imports.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
-import { presentTask } from "../present.js";
+import { presentTask } from "../api/present.js";
 import type { PaseoBridge } from "./bridge.js";
 import { redactScheduleText } from "./schedule-view.js";
 import {

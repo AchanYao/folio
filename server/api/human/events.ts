@@ -11,7 +11,7 @@ import {
 import { HttpError } from "../../errors.js";
 import { getEventAdapter } from "../../events/adapters.js";
 import { MAX_HOOK_BYTES, readBoundedBody } from "../../http-body.js";
-import { presentExternalEventIngest } from "../../present.js";
+import { presentExternalEventIngest } from "../present.js";
 import { requireHuman, type AppEnv } from "./context.js";
 import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
 

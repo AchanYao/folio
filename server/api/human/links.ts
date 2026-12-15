@@ -6,7 +6,7 @@ import { blocksWouldCycle, isBlockSatisfied } from "../../domain/workflow/rules.
 import type { WorkflowEngine } from "../../domain/workflow.js";
 import { HttpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { presentTaskLink } from "../../present.js";
+import { presentTaskLink } from "../present.js";
 import type { DeskStore } from "../../store/index.js";
 import type { TaskLinkRow } from "../../store/tasks.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";

@@ -20,14 +20,14 @@ import { HttpError } from "../../errors.js";
 import { readBoundedBody, readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
-import { presentTemplate } from "../../present.js";
+import { presentTemplate } from "../present.js";
 import type { DeskStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate, type WorkflowTemplateRow } from "../../store/templates.js";
 import { auditOriginOf, templateChangeAudit } from "../../template-change.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "../../template-deletion.js";
 import { decodeShareBody, wantsYaml } from "../../template-document.js";
 import { previewTemplateImport } from "../../template-share-parse.js";
-import { importPreviewResponse } from "../../template-share-preview.js";
+import { importPreviewResponse } from "./template-share-preview.js";
 import { bindPortableStages } from "../../template-stage-bind.js";
 import { readStrictBody, requireHuman, type AppEnv } from "./context.js";
 

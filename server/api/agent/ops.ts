@@ -1,21 +1,21 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { FolioActor } from "./actors.js";
-import { newId } from "./crypto.js";
-import type { DeskStore } from "./store/index.js";
-import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "./store/stage-runs.js";
-import type { TaskRow } from "./store/tasks.js";
-import type { CommentRow } from "./store/collaboration.js";
-import { rejectLimitGuidance } from "./domain/reject-guidance.js";
-import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
-import { setupProposalSummary } from "./domain/setup-proposal.js";
-import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "./domain/task-history.js";
-import type { WorkflowEngine } from "./domain/workflow.js";
-import { HttpError } from "./errors.js";
-import { optionalRequiredText, text } from "./http/validate.js";
-import { assertTaskNotClosed } from "./domain/task-closure.js";
-import { summarizeTaskCost } from "./domain/task-cost.js";
-import { publishComment } from "./events/bus.js";
-import { redactSensitiveText } from "./redact.js";
+import type { FolioActor } from "../../actors.js";
+import { newId } from "../../crypto.js";
+import type { DeskStore } from "../../store/index.js";
+import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import type { CommentRow } from "../../store/collaboration.js";
+import { rejectLimitGuidance } from "../../domain/reject-guidance.js";
+import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "../../domain/acceptance.js";
+import { setupProposalSummary } from "../../domain/setup-proposal.js";
+import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
+import type { WorkflowEngine } from "../../domain/workflow.js";
+import { HttpError } from "../../errors.js";
+import { optionalRequiredText, text } from "../../http/validate.js";
+import { assertTaskNotClosed } from "../../domain/task-closure.js";
+import { summarizeTaskCost } from "../../domain/task-cost.js";
+import { publishComment } from "../../events/bus.js";
+import { redactSensitiveText } from "../../redact.js";
 import {
   presentArtifact,
   presentAttachment,
@@ -24,8 +24,8 @@ import {
   presentTask,
   presentTaskLink,
   presentTaskStage,
-} from "./present.js";
-import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
+} from "../present.js";
+import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 
 const OPEN_RUN: Record<string, true> = {
   running: true,

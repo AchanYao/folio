@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import type { Hono } from "hono";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { HttpError } from "../../errors.js";
-import { presentAttachment } from "../../present.js";
+import { presentAttachment } from "../present.js";
 import { drainPendingAttachmentDeletes, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";

@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import { hashToken, newId, newToken } from "../../crypto.js";
 import { HttpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { presentToken } from "../../present.js";
+import { presentToken } from "../present.js";
 import type { DeskStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
 

@@ -9,7 +9,7 @@ import { HttpError } from "../../errors.js";
 import { parseRoutingRules } from "../../events/rules.js";
 import { readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
-import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "../../present.js";
+import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "../present.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { DeskStore } from "../../store/index.js";
 import type { EventSourceRow } from "../../store/events.js";

@@ -1,0 +1,179 @@
+import type { Hono } from "hono";
+import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
+import { MAX_JSON_BYTES } from "@shared/types.js";
+import type { FolioActor, FolioVariables } from "../../actors.js";
+import type { AdminOptions } from "./admin.js";
+import { callTool } from "./mcp-handlers.js";
+import { toolSchema } from "./mcp-schemas.js";
+import { HttpError } from "../../errors.js";
+import { responseFinished } from "../../response-finished.js";
+import { readBoundedBody } from "../../http-body.js";
+import type { ConnectionSecrets } from "../../secrets.js";
+import type { DeskStore } from "../../store/index.js";
+
+const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
+const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
+const SETUP_SET: Record<string, true> = Object.fromEntries(SETUP_TOOLS.map((name) => [name, true]));
+
+function runSpawnListed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const run = store.runs.getStageRun(actor.stageRunId);
+  const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
+  return stage?.allow_agent_spawn_tasks === 1 && stage.task_id === actor.taskId;
+}
+
+function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.tasks.getTask(actor.taskId);
+  const run = store.runs.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
+  if (!stage) return false;
+  return store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position);
+}
+
+function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.tasks.getTask(actor.taskId);
+  const run = store.runs.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  if (task.status === "done" || task.workflow_state === "completed") return false;
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_task === 1);
+}
+
+function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.tasks.getTask(actor.taskId);
+  const run = store.runs.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_future_stages === 1);
+}
+
+function runSetupProposalAllowed(store: DeskStore, actor: FolioActor): boolean {
+  if (actor.kind !== "run") return false;
+  const task = store.tasks.getTask(actor.taskId);
+  const run = store.runs.getStageRun(actor.stageRunId);
+  if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
+  const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
+  if (!open) return false;
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
+  return Boolean(stage && stage.task_id === task.id && stage.allow_agent_submit_setup_proposal === 1);
+}
+
+export function mountAgentMcp<E extends { Variables: FolioVariables }>(
+  app: Hono<E>,
+  opts: AdminOptions & { secrets: ConnectionSecrets },
+): void {
+  app.post("/api/agent/v1/mcp", async (c) => {
+    const actor = c.get("folioActor");
+    let message: JsonRpcRequest;
+    try {
+      const raw = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "JSON 请求体超过大小限制。");
+      message = JSON.parse(raw.length === 0 ? "" : raw.toString("utf8")) as JsonRpcRequest;
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "请求体不是 JSON。" } }, 400);
+    }
+    if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+      return c.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32600, message: "非法的 JSON-RPC。" } }, 400);
+    }
+    if (message.id === undefined) return c.body(null, 202);
+    const id = message.id ?? null;
+    try {
+      if (message.method === "initialize") {
+        const params = asRecord(message.params);
+        const requested = params?.protocolVersion;
+        const protocolVersion = requested === "2025-03-26" || requested === "2024-11-05" ? requested : "2025-03-26";
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: "0.1.0" } },
+        });
+      }
+      if (message.method === "ping" || message.method === "notifications/initialized") {
+        return c.json({ jsonrpc: "2.0", id, result: {} });
+      }
+      if (message.method === "tools/list") {
+        const runReject = runRejectListed(opts.store, actor);
+        const runEdit = runEditTaskAllowed(opts.store, actor);
+        const runSpawn = runSpawnListed(opts.store, actor);
+        const runFuture = runFutureStagesAllowed(opts.store, actor);
+        const runSetup = runSetupProposalAllowed(opts.store, actor);
+        const names = actor.kind === "agent"
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...ADMIN_TOOLS]
+          : [
+              ...STAGE_TOOLS,
+              ...(runSpawn ? ["spawn_child_tasks" as const] : []),
+              ...(runSetup ? [...SETUP_TOOLS] : []),
+              ...(runReject ? ["reject_stage" as const] : []),
+              ...(runEdit ? ["update_task" as const] : []),
+              ...(runFuture ? ["patch_task_workflow" as const] : []),
+            ];
+        const requireTaskId = actor.kind !== "run";
+        return c.json({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            tools: names.map((name) => toolSchema(
+              name,
+              requireTaskId,
+              runReject && name === "reject_stage" ? "run-reject" : runEdit && name === "update_task" ? "run-edit" : "default",
+            )),
+          },
+        });
+      }
+      if (message.method === "tools/call") {
+        const params = asRecord(message.params);
+        const name = typeof params?.name === "string" ? params.name : "";
+        const args = asRecord(params?.arguments) ?? {};
+        if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "缺少工具名。" } });
+        if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", "当前阶段不允许创建子任务。") });
+        }
+        if (SETUP_SET[name] && actor.kind === "run" && !runSetupProposalAllowed(opts.store, actor)) {
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。") });
+        }
+        const runRejectCall = name === "reject_stage" && actor.kind === "run";
+        const runEditCall = name === "update_task" && actor.kind === "run";
+        const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
+        const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks";
+        const allowed = STAGE_SET[name] === true
+          || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"))
+          || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
+          || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
+        if (!known) {
+          return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
+        }
+        if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
+        const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
+        return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+      }
+      return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "方法不存在" } });
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, error.message) });
+      }
+      console.error("[folio]", error instanceof Error ? error.name : "error");
+      return c.json({ jsonrpc: "2.0", id, result: toolError(500, "internal", "调用失败。") });
+    }
+  });
+}
+
+function toolError(status: number, code: string, message: string) {
+  return { content: [{ type: "text", text: JSON.stringify({ status, code, message }) }], isError: true };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+type JsonRpcRequest = { jsonrpc?: string; id?: number | string | null; method?: string; params?: unknown };

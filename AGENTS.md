@@ -14,7 +14,7 @@ Global engineering rules live in `~/.omp/agent/AGENTS.md`; this file covers repo
 Directory map:
 
 - `shared/` — Cross-layer types, status/workflow enums, dispatch/liveness/workspace-isolation pure helpers (`@shared/*`).
-- `server/` — Composition root (`main.ts`, `open.ts`), Hono human API (`app.ts`, `workflow-api.ts`, `events-api.ts`, `schedules-api.ts`), Agent REST & Streamable HTTP MCP (`agent-api.ts`, `agent-admin.ts`, `agent-ops.ts`, `agent-mcp.ts`), SQLite store & migrations (`store/index.ts`, `store/migrations/`), DTO presenters (`present.ts`), secrets/redaction/URL guards (`secrets.ts`, `redact.ts`, `url.ts`, `crypto.ts`).
+- `server/` — Composition root (`main.ts`, `open.ts`, `app.ts`), HTTP API (`api/human/*` human routes, `api/agent/*` agent REST + admin/ops helpers + Streamable HTTP MCP split into `mcp.ts` / `mcp-handlers.ts` / `mcp-schemas.ts`, `api/present.ts` DTO presenters, `api/shared/*` shared mountable routes), SQLite store & migrations (`store/index.ts`, `store/migrations/`), secrets/redaction/URL guards (`secrets.ts`, `redact.ts`, `url.ts`, `crypto.ts`).
 - `server/domain/` — Core state machines and business logic (`workflow.ts`, `dispatch.ts`, `events.ts`, `inbox.ts`, `task-history.ts`).
 - `server/paseo/` — Paseo SDK adapter (`official.ts`), live bridge & observation state (`bridge.ts`), schedule proxy (`schedule-session.ts`, `schedule-view.ts`), endpoint validation & error explanation (`target.ts`, `explain.ts`, `normalize.ts`, `current-workspace.ts`, `web-url.ts`).
 - `server/storage/` — Attachment storage backends (`attachments.ts`) and streaming multipart parser (`multipart.ts`).

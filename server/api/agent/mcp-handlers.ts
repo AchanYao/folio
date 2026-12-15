@@ -1,0 +1,342 @@
+import type { FolioActor } from "../../actors.js";
+import {
+  approveTaskStage,
+  createLink,
+  createProject,
+  createTaskAndMaybeStart,
+  createTemplate,
+  deleteTemplate,
+  filteredTasks,
+  patchTaskForActor,
+  rejectTaskStage,
+  updateProject,
+  updateTemplate,
+  agentTemplateAudit,
+  auditOriginOf,
+  type AdminOptions,
+} from "./admin.js";
+import { startTask, updateTask } from "../../domain/tasks/service.js";
+import {
+  addEvidenceForActor,
+  addTaskComment,
+  deliverForActor,
+  linkedTaskContext,
+  readStageRuns,
+  readTaskComments,
+  readTaskContext,
+  requireTaskAccess,
+} from "./ops.js";
+import { assertToolArgs } from "./mcp-schemas.js";
+import { ingestFromBody } from "../../domain/events.js";
+import { buildInbox } from "../../domain/inbox.js";
+import { assertTaskNotClosed } from "../../domain/task-closure.js";
+import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
+import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
+import { drainTaskProjects } from "../../domain/stage-slot.js";
+import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
+import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
+import { createOrReuseSetupTask } from "../../domain/setup-task.js";
+import { HttpError } from "../../errors.js";
+import { requiredText } from "../../http/validate.js";
+import {
+  presentArtifact,
+  presentCloseTaskResult,
+  presentComment,
+  presentExternalEvent,
+  presentExternalEventIngest,
+  presentProject,
+  presentRunTaskContentUpdate,
+  presentTask,
+  presentTaskLink,
+  presentTaskStage,
+  presentTemplate,
+} from "../present.js";
+import type { ConnectionSecrets } from "../../secrets.js";
+import { newId } from "../../crypto.js";
+import type { DeskStore } from "../../store/index.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
+import {
+  diagnoseModelSwitch,
+  listModelSwitchEvents,
+  readModelSwitchConfig,
+  saveModelSwitchConfig,
+} from "../../model-switch.js";
+
+export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>, deliveryResponse?: Promise<boolean>): Promise<unknown> {
+  if (name === "reject_stage" && actor.kind === "run") {
+    taskIdOf(actor, args);
+    await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
+    const task = opts.store.tasks.getTask(actor.taskId);
+    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    return { task: presentTask(task) };
+  }
+  if (name === "update_task" && actor.kind === "run") {
+    taskIdOf(actor, args);
+    const body = { ...args };
+    delete body.taskId;
+    return presentRunTaskContentUpdate(await opts.engine.updateTaskContentByRun(actor, body));
+  }
+  assertToolArgs(name, args, actor.kind !== "run");
+  if (name === "get_task_context") return readTaskContext(opts.store, actor, taskIdOf(actor, args), args);
+  if (name === "get_task_comments") {
+    return readTaskComments(opts.store, actor, taskIdOf(actor, args), {
+      commentId: args.commentId,
+      limit: args.limit,
+      beforeId: args.beforeId,
+      full: args.full,
+    });
+  }
+  if (name === "get_stage_runs") {
+    return readStageRuns(opts.store, actor, taskIdOf(actor, args), {
+      runId: args.runId,
+      limit: args.limit,
+      beforeId: args.beforeId,
+      full: args.full,
+    });
+  }
+  if (name === "get_linked_task") {
+    const linkedTaskId = requiredText(args.linkedTaskId, "关联任务");
+    return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
+  }
+  if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) };
+  if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
+  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
+  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
+  if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
+  if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);
+  if (name === "patch_task_workflow" && actor.kind === "run") {
+    const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
+  if (name === "get_setup_context" || name === "submit_setup_proposal") {
+    const taskId = taskIdOf(actor, args);
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    if (name === "get_setup_context") {
+      return setupContext(opts.store, taskId, (connectionId) => {
+        try {
+          return opts.bridge.viewOne(connectionId).connection;
+        } catch {
+          return "unknown";
+        }
+      });
+    }
+    const row = submitSetupProposal(opts.store, taskId, args, {
+      type: "agent",
+      name: actor.name,
+      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+    }, secrets);
+    return { setupProposal: presentSetupProposal(opts.store, row) };
+  }
+  if (name === "list_setup_history" || name === "read_setup_history_session") {
+    const taskId = taskIdOf(actor, args);
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
+    return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
+  }
+  if (actor.kind !== "agent") {
+    throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+  }
+  if (name === "get_inbox") return { items: buildInbox(opts.store) };
+  if (name === "list_projects") return { projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) };
+  if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
+  if (name === "update_project") {
+    const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
+    return { project: presentProject(opts.store, await updateProject(opts, requiredText(projectKey, "项目"), args)) };
+  }
+  if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
+  if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
+  if (name === "create_setup_task") {
+    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+    const language = args.language === undefined || args.language === null || args.language === "" ? "zh-CN" : args.language;
+    if (language !== "zh-CN" && language !== "en") throw new HttpError(400, "bad_field", "language 只能是 zh-CN 或 en。");
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
+    return { ...outcome, task: presentTask(outcome.task) };
+  }
+  if (name === "list_templates") return { templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
+  if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"))) };
+  if (name === "update_template") {
+    if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
+      throw new HttpError(400, "bad_field", "migrateTasks 须为布尔值。", undefined, "migrateTasks must be a boolean.");
+    }
+    const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp"))));
+    if (args.migrateTasks === false) return { template };
+    const migration = migrateTemplateTasks(opts.store, template.id, actor);
+    await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
+    return { template, migration };
+  }
+  if (name === "delete_template") {
+    const deleted = deleteTemplate(opts.store, templateDeleteId(args), {
+      actorType: "agent",
+      actorName: actor.name,
+      actorTokenId: actor.tokenId,
+      entry: "mcp",
+    });
+    return { ok: true, ...deleted };
+  }
+  if (name === "list_tasks") {
+    return {
+      tasks: filteredTasks(opts.store, {
+        projectId: optional(args.projectId),
+        status: optional(args.status),
+        q: optional(args.q),
+        priority: optional(args.priority),
+      }).map(presentTask),
+    };
+  }
+  if (name === "create_task") {
+    const created = await createTaskAndMaybeStart(opts, actor, args);
+    return {
+      task: presentTask(created.task),
+      started: created.started,
+      ...(created.startError ? { startError: created.startError } : {}),
+    };
+  }
+  if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId)) };
+  if (name === "get_model_switch_config") return { config: readModelSwitchConfig(opts.store) };
+  if (name === "update_model_switch_config") {
+    return {
+      config: saveModelSwitchConfig(opts.store, versionArg(args.version), args, new Date().toISOString(), {
+        actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "mcp",
+      }),
+    };
+  }
+  if (name === "test_model_switch") return { decision: diagnoseModelSwitch(opts.store, args, opts.bridge.knownSecrets()) };
+  if (name === "list_model_switch_events") {
+    return {
+      events: listModelSwitchEvents(opts.store, {
+        outcome: optional(args.outcome) ?? "",
+        taskId: optional(args.taskId) ?? "",
+        limit: typeof args.limit === "number" ? args.limit : undefined,
+      }),
+    };
+  }
+  if (name === "preview_task_template_migration") {
+    return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope);
+  }
+  if (name === "migrate_task_template") {
+    const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor, args.scope);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
+  if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
+  if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, taskIdOf(actor, args), args, { allowCustom: true })) };
+  if (name === "patch_task_workflow") {
+    const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
+    await opts.engine.drainWaitingSlots(result.task.project_id);
+    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+  }
+  if (name === "approve_stage") {
+    return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };
+  }
+  if (name === "reject_stage") {
+    return { task: presentTask(await rejectTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };
+  }
+  if (name === "reset_reject_count") {
+    return { task: presentTask(opts.engine.resetRejectCount(taskIdOf(actor, args), { kind: "agent", name: actor.name }, args.reason)) };
+  }
+  if (name === "link_tasks") {
+    const row = await createLink(opts, actor, taskIdOf(actor, args), args);
+    return { link: presentTaskLink(opts.store, row, row.source_task_id) };
+  }
+  if (name === "list_connections") return { connections: opts.bridge.view() };
+  if (name === "ingest_external_event") return presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
+  if (name === "list_external_events") {
+    const status = optional(args.status);
+    if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
+      throw new HttpError(400, "bad_status", "不认识的事件状态。");
+    }
+    const events = opts.store.events.listExternalEvents({
+      sourceId: optional(args.sourceId),
+      status,
+      limit: typeof args.limit === "number" ? args.limit : 50,
+    }).map(presentExternalEvent);
+    return { events };
+  }
+  if (name === "list_task_events") {
+    const types = typeof args.types === "string" ? args.types.split(",").map((item) => item.trim()).filter(Boolean) : undefined;
+    return opts.store.workflow.listTaskEvents({
+      taskId: typeof args.taskId === "string" && args.taskId.trim() ? args.taskId.trim() : undefined,
+      types,
+      afterSeq: typeof args.afterSeq === "number" && Number.isInteger(args.afterSeq) && args.afterSeq >= 0 ? args.afterSeq : 0,
+      limit: typeof args.limit === "number" && Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit)) : 50,
+    });
+  }
+  if (name === "cancel_stage_wait") {
+    const expected = args.expectedRunId;
+    return opts.engine.cancelStageWait(requiredText(args.taskId, "任务"), workflowActor(actor), typeof expected === "string" || expected === null ? expected : undefined);
+  }
+  throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+}
+
+function workflowActor(actor: FolioActor) {
+  if (actor.kind === "run") return { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
+  return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
+}
+
+function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+  return store.transaction(() => {
+    const task = requireTaskAccess(store, taskId, actor);
+    if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    assertTaskNotClosed(task);
+    const row = {
+      id: newId("art"),
+      task_id: task.id,
+      label: requiredText(body.label, "产物名称"),
+      href: hrefOf(body.href),
+      created_by: actor.name,
+      created_at: new Date().toISOString(),
+    };
+    store.collaboration.insertArtifact(row);
+    return { artifact: presentArtifact(row) };
+  });
+}
+
+function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
+  const requested = args.taskId;
+  if (actor.kind === "run") {
+    if (requested === undefined || requested === null || requested === "") return actor.taskId;
+    if (typeof requested !== "string" || requested.trim() !== actor.taskId) {
+      throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    }
+    return actor.taskId;
+  }
+  return requiredText(requested, "任务");
+}
+
+function templateDeleteId(args: Record<string, unknown>): string {
+  if (args.id !== undefined && args.id !== null && typeof args.id !== "string") {
+    throw new HttpError(400, "bad_field", "id类型不对。");
+  }
+  if (args.templateId !== undefined && args.templateId !== null && typeof args.templateId !== "string") {
+    throw new HttpError(400, "bad_field", "templateId类型不对。");
+  }
+  const id = typeof args.id === "string" ? args.id.trim() : "";
+  const templateId = typeof args.templateId === "string" ? args.templateId.trim() : "";
+  if (id && templateId && id !== templateId) throw new HttpError(400, "bad_field", "id 与 templateId 不一致。");
+  const chosen = id || templateId;
+  if (!chosen) throw new HttpError(400, "bad_field", "模板不能为空。");
+  return chosen;
+}
+
+function versionArg(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "bad_field", "配置版本必须是非负整数。");
+  }
+  return value;
+}
+
+function optional(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function hrefOf(value: unknown): string {
+  const href = requiredText(value, "链接");
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+  return href;
+}

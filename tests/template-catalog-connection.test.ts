@@ -10,7 +10,7 @@ import { STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
-import { presentTemplate } from "../server/present.js";
+import { presentTemplate } from "../server/api/present.js";
 import { fixturePassphrase, authed, bindRunToken, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];

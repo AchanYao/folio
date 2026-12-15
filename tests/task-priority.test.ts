@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import { presentTask } from "../server/present.js";
+import { presentTask } from "../server/api/present.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 import type { OpenedDesk } from "../server/open.js";
 

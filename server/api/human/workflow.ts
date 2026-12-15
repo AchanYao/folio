@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
-import type { AdminOptions } from "../../agent-admin.js";
+import type { AdminOptions } from "../agent/admin.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { startTask } from "../../domain/tasks/service.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
@@ -12,7 +12,7 @@ import { HttpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { requiredRunId, text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
-import { presentTask, presentTaskStage } from "../../present.js";
+import { presentTask, presentTaskStage } from "../present.js";
 import { readBody, readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
 import { linkStages } from "./links.js";
 

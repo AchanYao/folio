@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { DeskStore } from "../server/store/index.js";
 import { ingestFromBody } from "../server/domain/events.js";
 import { onFolioEvent } from "../server/events/bus.js";
-import { presentTask } from "../server/present.js";
+import { presentTask } from "../server/api/present.js";
 import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const cleanups: Array<() => Promise<void>> = [];
