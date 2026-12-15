@@ -18,9 +18,80 @@ Folio 以 [MIT](LICENSE) 许可发布，版权归 Folio contributors。
 ## 改动范围
 
 - 改工作流、Paseo、MCP、附件或验收前，先核对对应测试与 [AGENTS.md](AGENTS.md) 中的行为约束。
-- 调整界面后检查桌面和窄屏。文案沿用现有界面的简短中文。
+- 调整界面后检查桌面和窄屏。文案沿用现有界面的简短中文。布局脚本的触发和跑法见下方「布局检查」。
 - 测试放在 `tests/`。需要 DOM 的文件在首行写 `// @vitest-environment happy-dom`。
 - 不要放宽已有断言来迁就改动。测试里的主机名用 `example` 域名，不要写真实部署域名或绝对家目录。
+
+## 布局检查
+
+`scripts/` 里有 7 个布局检查。它们不在 `npm run check` 里。CI 只跑 `npm ci` 和 `npm run check`，也不跑这些脚本。Playwright 不是本仓库依赖，不要把它写进 `package.json` 或锁文件。
+
+评估结论：不提供 `check:layout` 或其他 npm 入口，也不接入 CI。这 7 个脚本要 5 套互不兼容的隔离预览，还要调用方自己的 Playwright 模块路径；验收和模板编辑会改库。合成一条命令要同时管这 5 套数据和两个浏览器引擎，比按改动单跑更容易跑错库，也进不了主检查。界面改完只跑受影响的那一个。脚本若因界面演进失败，记下断言再决定改界面还是改脚本；不要为了变绿把它们接进 CI。
+
+改这些区域时跑对应脚本。最后一个参数是可选截图目录，不需要就省略。地址必须是 `http://127.0.0.1:<端口>/`。
+
+- 任务详情的验收证据和核对清单：`scripts/check-acceptance-layout.mjs`（Chromium；可选 `PLAYWRIGHT_CHROME_CHANNEL`）
+- 详情「附件与产物」：`scripts/check-attachment-layout.mjs`（Chromium）
+- 顶栏搜索框的图标、占位和清除按钮：`scripts/check-search-layout.mjs`（Chromium）
+- 顶栏搜索浮层打开后，语言、主题、GitHub 和操作按钮仍可点：`scripts/check-topbar-search-popover.mjs`（Chromium 和 WebKit）。[docs/ui-review-checklist.md](docs/ui-review-checklist.md) 也指向这个脚本
+- 任务看板的列、已结单预览、筛选和返回焦点：`scripts/check-board-layout.mjs`（Chromium 和 WebKit）
+- 任务列表的状态胶囊和窄屏列：`scripts/check-task-list-layout.mjs`（Chromium 和 WebKit）
+- 流程模板编辑器，并顺带看详情流水线、`/events`、`/schedules`、`/hosts`：`scripts/check-template-editor.mjs`（WebKit）
+
+准备：先 `npm run build`。脚本打的是生产预览，不是 `npm run dev`。自己安装 Playwright，并下好上面列出的浏览器。模块目录（含 `index.mjs` 的那一层）作为参数传入。不要在本仓库执行会改 `package.json` 或 `package-lock.json` 的安装。数据目录放在仓库外。跑完停掉预览并删掉临时目录。
+
+附件和搜索框可以先后打同一份无口令语言预览。模板编辑会创建并修改模板，必须另建一份同样的种子，不要和只读脚本共用。
+
+```bash
+DESK_DATA_DIR=<仓库外空目录> npx tsx scripts/seed-language-preview.ts
+DESK_DATA_DIR=<同一目录> DESK_PORT=<空闲端口> npm start
+node scripts/check-attachment-layout.mjs http://127.0.0.1:<端口>/ <Playwright 模块目录>
+node scripts/check-search-layout.mjs http://127.0.0.1:<端口>/ <Playwright 模块目录>
+```
+
+```bash
+DESK_DATA_DIR=<另一仓库外空目录> npx tsx scripts/seed-language-preview.ts
+DESK_DATA_DIR=<另一目录> DESK_PORT=<空闲端口> npm start
+node scripts/check-template-editor.mjs http://127.0.0.1:<端口>/ <Playwright 模块目录>
+```
+
+模板脚本要求这份库没有口令，并且存在名为「目录夹具」的连接。`seed-language-preview.ts` 会准备好。
+
+验收证据会登录并改库。种子库本来没有口令。`folio passphrase set` 会删掉旧的 `owner-passphrase.txt`，所以要在设置之后把同一临时口令写回该文件；脚本只读这个文件，不要把口令写进仓库或 issue。
+
+```bash
+FOLIO_PREVIEW_EVIDENCE=1 DESK_DATA_DIR=<仓库外空目录> npx tsx scripts/seed-language-preview.ts
+printf '%s\n' '<临时口令>' | npx folio passphrase set --data-dir <同一目录> --stdin
+printf '%s\n' '<临时口令>' > <同一目录>/owner-passphrase.txt
+DESK_DATA_DIR=<同一目录> DESK_PORT=<空闲端口> npm start
+node scripts/check-acceptance-layout.mjs http://127.0.0.1:<端口>/ <同一目录> <Playwright 模块目录>
+```
+
+看板种子要求目录已经存在、为空，且在仓库外。
+
+```bash
+mkdir <仓库外空目录>
+DESK_DATA_DIR=<仓库外空目录> npx tsx scripts/seed-board-preview.ts
+DESK_DATA_DIR=<同一目录> DESK_PORT=<空闲端口> npm start
+node scripts/check-board-layout.mjs http://127.0.0.1:<端口>/ <Playwright 模块目录>
+```
+
+任务列表的目录最后一级必须叫 `demo`。口令是示例库的 `demo-owner`。
+
+```bash
+mkdir -p <仓库外>/demo
+DESK_DATA_DIR=<仓库外>/demo npx tsx scripts/seed-task-list-preview.ts
+DESK_DEMO=1 DESK_DATA_DIR=<仓库外>/demo DESK_PORT=<空闲端口> npm start
+node scripts/check-task-list-layout.mjs http://127.0.0.1:<端口>/ <Playwright 模块目录>
+```
+
+顶栏搜索浮层不用种子脚本。`DESK_DEMO=1` 启动时会在数据目录写入 `owner-passphrase.txt`（口令仍是 `demo-owner`）。路径里要有一级名为 `demo` 的目录。
+
+```bash
+mkdir -p <仓库外>/demo
+DESK_DEMO=1 DESK_DATA_DIR=<仓库外>/demo DESK_PORT=<空闲端口> npm start
+node scripts/check-topbar-search-popover.mjs http://127.0.0.1:<端口>/ <仓库外>/demo/owner-passphrase.txt <Playwright 模块目录>
+```
 
 ## 提交说明
 
