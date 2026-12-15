@@ -292,7 +292,7 @@ describe("task history and stage context", () => {
     } finally { vi.useRealTimers(); }
     expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({ task: { description, acceptanceCriteria }, currentStage: { promptTemplate: prompt } });
     expect(JSON.parse(await read(admin, ""))).toMatchObject({ task: { description, acceptanceCriteria } });
-    desk.store.revokeRunTokens(currentRun.id, timestamp);
+    desk.store.auth.revokeRunTokens(currentRun.id, timestamp);
     expect((await agentJson(desk, runToken, "GET", `${base}/context`)).status).toBe(401);
     expect((await call(runToken, "get_linked_task", { linkedTaskId: peer, mode: "full" })).status).toBe(401);
   });
@@ -918,7 +918,7 @@ describe("task history and stage context", () => {
     await commentGate.pulled;
     await runGate.pulled;
     await contextGate.pulled;
-    expect(desk.store.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
+    expect(desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
 
     await desk.engine.deliverStage(taskId, runId, {
       kind: "agent",
@@ -935,7 +935,7 @@ describe("task history and stage context", () => {
     });
     expect(desk.store.getStageRun(runId)?.delivery_summary).toBe(secretSummary);
     expect(desk.store.getComment("cmt_after_auth")?.body).toBe(secretComment);
-    const tokenRow = desk.store.listRunTokens(runId).find((row) => row.token_hash === hashToken(token));
+    const tokenRow = desk.store.auth.listRunTokens(runId).find((row) => row.token_hash === hashToken(token));
     expect(tokenRow?.revoked_at).toBeTruthy();
 
     commentGate.release();

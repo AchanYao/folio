@@ -1066,7 +1066,7 @@ describe("inject folio mcp", () => {
     const original = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!);
     expect(original?.connection_id).toBe(connectionA);
     await desk.engine.close();
-    desk.store.revokeRunTokens(original?.id ?? "", new Date().toISOString());
+    desk.store.auth.revokeRunTokens(original?.id ?? "", new Date().toISOString());
     desk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(original?.id);
     expect((await json(desk, auth, "PATCH", `/api/projects/${project}`, { defaultConnectionId: connectionB })).status).toBe(200);
     expect(desk.store.getProject(project)?.default_connection_id).toBe(connectionB);

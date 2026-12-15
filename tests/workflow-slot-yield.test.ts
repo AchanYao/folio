@@ -208,8 +208,8 @@ describe("unreconciled starting slot release", () => {
 
     const freshA = desk.store.getStageRun(runA.id)!;
     expect(freshA).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
-    expect(desk.store.activeRunTokens(runA.id)).toHaveLength(1);
-    expect(desk.store.listRunTokens(runA.id).every((r) => r.revoked_at === null)).toBe(true);
+    expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
+    expect(desk.store.auth.listRunTokens(runA.id).every((r) => r.revoked_at === null)).toBe(true);
     expect(session.creates).toHaveLength(2); // A + B, no duplicate create for A
     expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
@@ -503,8 +503,8 @@ describe("unreconciled starting slot release", () => {
 
     expect(desk.store.getStageRun(runA.id)).toMatchObject({ status: "running", paseo_agent_id: "agt_late_a", unreconciled_nonce: null });
     expect(desk.store.getStageRun(runB.id)?.status).toBe("running");
-    expect(desk.store.activeRunTokens(runA.id)).toHaveLength(1);
-    expect(desk.store.activeRunTokens(runB.id)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
     expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
@@ -553,7 +553,7 @@ describe("unreconciled starting slot release", () => {
     await desk.engine.rejectStage(taskA, firstRun.task_stage_id, { kind: "human", name: "Owner" }, { reason: "返工", expectedRunId: firstRun.id });
     const retryRun = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
     const msgId = sendSpy.mock.calls[0]![2].messageId;
-    expect(desk.store.activeRunTokens(retryRun.id)).toHaveLength(0);
+    expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(0);
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
@@ -575,8 +575,8 @@ describe("unreconciled starting slot release", () => {
 
     expect(desk.store.getStageRun(retryRun.id)).toMatchObject({ status: "running", paseo_agent_id: agentIdA, unreconciled_nonce: null });
     expect(desk.store.getStageRun(runB.id)?.status).toBe("running");
-    expect(desk.store.activeRunTokens(retryRun.id)).toHaveLength(1);
-    expect(desk.store.activeRunTokens(runB.id)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
     expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
@@ -676,7 +676,7 @@ describe("unreconciled starting slot release", () => {
       status: "starting",
       unreconciled_nonce: runA.spawn_nonce,
     });
-    expect(desk.store.activeRunTokens(runA.id)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
     expect(desk.store.countRunningTasks(proj2.id)).toBe(1);
   });
 });

@@ -39,7 +39,7 @@ try {
     created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   };
-  desk.store.insertSession(webSession);
+  desk.store.auth.insertSession(webSession);
   const auth = { cookie: `folio_session=${webSession.id}`, csrf: webSession.csrf };
   const tasks: TaskDetailFixtures = await seedTaskDetail(desk, auth);
   const attachment = new FormData();

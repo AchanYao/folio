@@ -247,7 +247,7 @@ function snapshot(fixture: Fixture) {
   const task = fixture.desk.store.getTask(fixture.taskId)!;
   // Keep the run under test even after the task releases current_run_id on completion.
   const run = fixture.desk.store.getStageRun(fixture.runId);
-  const tokenRow = fixture.desk.store.listRunTokens(fixture.runId)
+  const tokenRow = fixture.desk.store.auth.listRunTokens(fixture.runId)
     .find((row) => row.token_hash === hashToken(fixture.token));
   return {
     task: [task.status, task.workflow_state] as const,
@@ -257,7 +257,7 @@ function snapshot(fixture: Fixture) {
     blocker: run?.paseo_unreachable_at ?? null,
     blockerReason: run?.paseo_unreachable_reason ?? null,
     slots: fixture.desk.store.countRunningTasks(task.project_id),
-    tokens: run ? fixture.desk.store.activeRunTokens(run.id).length : 0,
+    tokens: run ? fixture.desk.store.auth.activeRunTokens(run.id).length : 0,
     originalRevoked: tokenRow?.revoked_at ?? null,
     creates: fixture.desk.session.creates.length,
     waits: fixture.desk.session.pendingWaitCount(),
@@ -367,7 +367,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   expect(closed.status).toBe(200);
   expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
     hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false } });
-  expect(desk.store.activeRunTokens(runId)).toEqual([]);
+  expect(desk.store.auth.activeRunTokens(runId)).toEqual([]);
   expect(desk.store.countRunningTasks(projectId, nextId)).toBe(0);
   await until(() => desk.session.creates.length === 2);
   ack.resolve();
@@ -384,7 +384,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   await reopened.engine.start();
   expect(reopened.store.getTask(taskId)).toMatchObject({ status: "closed", workflow_state: "closed", close_reason: "Not needed" });
   expect(reopened.store.listStageRuns(taskId)).toMatchObject([{ id: runId, status: "canceled" }]);
-  expect(reopened.store.activeRunTokens(runId)).toEqual([]);
+  expect(reopened.store.auth.activeRunTokens(runId)).toEqual([]);
   expect(reopened.session.creates).toEqual([]);
   expect(buildInbox(reopened.store).some((item) => item.taskId === taskId)).toBe(false);
 });
@@ -1591,7 +1591,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, originalRevoked: expect.any(String), creates: 2, slots: 1 });
     const replacement = desk.store.getTask(prepared.taskId)!.current_run_id!;
     expect(replacement).not.toBe(run.id);
-    expect(desk.store.activeRunTokens(replacement)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(replacement)).toHaveLength(1);
     expect(desk.store.getTask(prepared.taskId)?.auto_reject_count).toBe(1);
     expect(desk.store.getStageRun(replacement)).toMatchObject({ attempt: 2, status: "running" });
 
@@ -1636,7 +1636,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(2);
     expect(new Set(session.creates.map((item) => item.options.idempotencyKey)).size).toBe(3);
     expect(snapshot(fixture).originalRevoked).toEqual(expect.any(String));
-    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(fixture.runId)).toHaveLength(1);
   });
 
   it("keeps the retry count across restart, retires the previous token, and stops after the cap", async () => {
@@ -1648,7 +1648,7 @@ describe("Paseo workflow transport recovery", () => {
     const firstToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     const secondToken = session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
     expect(secondToken).not.toBe(firstToken);
-    expect(desk.store.listRunTokens(fixture.runId).find((row) => row.token_hash === hashToken(firstToken))?.revoked_at).toBeTruthy();
+    expect(desk.store.auth.listRunTokens(fixture.runId).find((row) => row.token_hash === hashToken(firstToken))?.revoked_at).toBeTruthy();
     const dataDir = path.join(desk.root, "desk");
     opened.splice(opened.findIndex((item) => item.root === desk.root), 1);
     await desk.close();
@@ -1665,8 +1665,8 @@ describe("Paseo workflow transport recovery", () => {
     expect(run.error).toContain("创建在途多次断连");
     expect(next.creates).toHaveLength(1);
     expect(next.creates[0]?.options.env?.FOLIO_TOKEN).not.toBe(secondToken);
-    expect(restarted.store.activeRunTokens(fixture.runId)).toHaveLength(0);
-    expect(restarted.store.listRunTokens(fixture.runId).every((row) => row.revoked_at)).toBe(true);
+    expect(restarted.store.auth.activeRunTokens(fixture.runId)).toHaveLength(0);
+    expect(restarted.store.auth.listRunTokens(fixture.runId).every((row) => row.revoked_at)).toBe(true);
     const stale = await restarted.app.request(`http://localhost/api/agent/v1/tasks/${fixture.taskId}/deliver`, {
       method: "POST",
       headers: { authorization: `Bearer ${secondToken}`, "content-type": "application/json" },
@@ -1888,7 +1888,7 @@ describe("Paseo workflow transport recovery", () => {
       create_retry_count: 2,
     });
     expect(desk.store.getStageRun(fixture.runId)?.error).toContain("已停止自动重试");
-    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(0);
+    expect(desk.store.auth.activeRunTokens(fixture.runId)).toHaveLength(0);
     expect(desk.store.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
     expect(desk.store.countRunningTasks(fixture.projectId)).toBe(0);
     const inbox = await json(desk, fixture.auth, "GET", "/api/inbox");
@@ -1924,7 +1924,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(desk.store.getStageRun(fixture.runId)?.create_retry_count).toBe(1);
     expect(switched[0]?.options.idempotencyKey).not.toBe(switched[1]?.options.idempotencyKey);
     expect(switched[0]?.options.env?.FOLIO_TOKEN).not.toBe(switched[1]?.options.env?.FOLIO_TOKEN);
-    expect(desk.store.activeRunTokens(fixture.runId)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(fixture.runId)).toHaveLength(1);
   });
 
   it("rearms live checks when a retry lands offline, then recovers the same run once the connection is ready", async () => {

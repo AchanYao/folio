@@ -76,7 +76,7 @@ it("binds an idle session to the template's first agent stage without sending or
     status: "awaiting_delivery", paseo_agent_id: "free-1", workspace_created_by_folio: 0, external_session: 1,
     paseo_runtime_collected: 0, agent_token_id: null, spawn_nonce: null,
   });
-  expect(f.store.listRunTokens(run.id)).toEqual([]);
+  expect(f.store.auth.listRunTokens(run.id)).toEqual([]);
   expect(f.store.getTask(created.id)).toMatchObject({ workflow_state: "awaiting_delivery", current_stage_id: stages[0]!.id, status: "in_progress" });
   const admin = (await (await f.request("POST", "/api/tokens", { name: "上下文" })).json()).secret as string;
   const context = await f.app.request(`http://localhost/api/agent/v1/tasks/${created.id}/context?mode=stage`, { headers: { authorization: `Bearer ${admin}` } });
@@ -299,7 +299,7 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
   bindTaskSnapshot(f.store, manualTask.id, manualTemplate.id);
   await f.engine.startWorkflow(manualTask.id, human);
   const manualRun = f.store.getStageRun(f.store.getTask(manualTask.id)!.current_run_id!)!;
-  await f.engine.deliverStage(manualTask.id, manualRun.id, { kind: "agent", name: "Agent", stageRunId: manualRun.id, tokenId: f.store.activeRunTokens(manualRun.id)[0]?.id }, { summary: "等人工放行" });
+  await f.engine.deliverStage(manualTask.id, manualRun.id, { kind: "agent", name: "Agent", stageRunId: manualRun.id, tokenId: f.store.auth.activeRunTokens(manualRun.id)[0]?.id }, { summary: "等人工放行" });
   expect(f.store.getTask(manualTask.id)?.workflow_state).toBe("waiting_human");
   const held = await f.attach(manualTask.id, { connectionId: f.connectionId, agentId: "free-1" });
   expect(held.status).toBe(409);
@@ -351,7 +351,7 @@ it("rejects a workspace that does not match and reuses a compliant owner workspa
   f.session.createdWorkspaceId = "ws_A";
   await f.engine.startWorkflow(owned.id, human);
   const ownerRun = f.store.getStageRun(f.store.getTask(owned.id)!.current_run_id!)!;
-  await f.engine.deliverStage(owned.id, ownerRun.id, { kind: "agent", name: "Agent", stageRunId: ownerRun.id, tokenId: f.store.activeRunTokens(ownerRun.id)[0]?.id }, { summary: "组长完成" });
+  await f.engine.deliverStage(owned.id, ownerRun.id, { kind: "agent", name: "Agent", stageRunId: ownerRun.id, tokenId: f.store.auth.activeRunTokens(ownerRun.id)[0]?.id }, { summary: "组长完成" });
   await f.bridge.drain();
   expect(f.store.listStageRuns(owned.id).some((run) => OPEN_RUN_STATUS_LIKE(run.status))).toBe(false);
   const follower = f.store.listTaskStages(owned.id)[1]!;

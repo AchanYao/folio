@@ -314,12 +314,12 @@ describe("current paseo workspace", () => {
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startTask(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const parkedRun = (await load(desk, auth, taskId)).task.currentRunId ?? "";
-    const parkedTokens = desk.store.activeRunTokens(parkedRun).map((row) => row.id);
+    const parkedTokens = desk.store.auth.activeRunTokens(parkedRun).map((row) => row.id);
     expect(parkedTokens).toHaveLength(1);
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
     expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
-    expect(desk.store.activeRunTokens(parkedRun).map((row) => row.id)).toEqual(parkedTokens);
+    expect(desk.store.auth.activeRunTokens(parkedRun).map((row) => row.id)).toEqual(parkedTokens);
     expect((await load(desk, auth, taskId)).currentWorkspace?.workspaceId).toBe("ws_1");
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_retry";

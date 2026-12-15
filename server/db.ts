@@ -22,6 +22,7 @@ import type {
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "./crypto.js";
 import { SCHEDULING_SETTING_KEY } from "./scheduling-settings.js";
+import { AuthStore } from "./store/auth.js";
 import { runMigrations } from "./store/migrations/index.js";
 import {
   listTaskEventRows,
@@ -163,24 +164,6 @@ export type ConnectionRow = {
   endpoint_generation: number;
   created_at: string;
   updated_at: string;
-};
-
-export type TokenRow = {
-  id: string;
-  name: string;
-  token_hash: string;
-  token_prefix: string;
-  scope: "admin";
-  can_approve_human_stages: 1;
-  created_at: string;
-  revoked_at: string | null;
-};
-
-type SessionRow = {
-  id: string;
-  csrf: string;
-  created_at: string;
-  expires_at: string;
 };
 
 export type AssociationRow = {
@@ -380,16 +363,6 @@ export function isUnreconciledRun(run: StageRunRow | null): boolean {
   return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
 }
 
-type RunTokenRow = {
-  id: string;
-  stage_run_id: string;
-  task_id: string;
-  token_hash: string;
-  actor_name: string;
-  created_at: string;
-  revoked_at: string | null;
-};
-
 export type CommentRow = {
   id: string;
   task_id: string;
@@ -586,6 +559,7 @@ type TaskInsert = {
 
 export class DeskStore {
   readonly db: Database.Database;
+  readonly auth: AuthStore;
   private knownSecretSource: () => readonly string[] = () => [];
   private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[] }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
@@ -597,6 +571,7 @@ export class DeskStore {
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("busy_timeout = 3000");
     runMigrations(this.db, { schedulingSettingKey: SCHEDULING_SETTING_KEY });
+    this.auth = new AuthStore(this.db);
   }
 
   close(): void {
@@ -1258,55 +1233,6 @@ export class DeskStore {
     this.db.prepare("DELETE FROM connection_model_catalogs WHERE connection_id = ?").run(connectionId);
   }
 
-  listTokens(): TokenRow[] {
-    return this.db.prepare("SELECT * FROM agent_tokens ORDER BY created_at DESC").all() as TokenRow[];
-  }
-
-  insertToken(row: TokenRow): void {
-    this.db
-      .prepare(
-        `INSERT INTO agent_tokens(
-          id, name, token_hash, token_prefix, scope, can_approve_human_stages, created_at, revoked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        row.id,
-        row.name,
-        row.token_hash,
-        row.token_prefix,
-        row.scope,
-        row.can_approve_human_stages,
-        row.created_at,
-        row.revoked_at,
-      );
-  }
-
-  revokeToken(id: string, revokedAt: string): void {
-    this.db.prepare("UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(revokedAt, id);
-  }
-
-  findTokenByHash(hash: string): TokenRow | null {
-    return (
-      (this.db.prepare("SELECT * FROM agent_tokens WHERE token_hash = ? AND revoked_at IS NULL").get(hash) as
-        | TokenRow
-        | undefined) ?? null
-    );
-  }
-
-  insertSession(row: SessionRow): void {
-    this.db
-      .prepare("INSERT INTO sessions(id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?)")
-      .run(row.id, row.csrf, row.created_at, row.expires_at);
-  }
-
-  getSession(id: string): SessionRow | null {
-    return (this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined) ?? null;
-  }
-
-  deleteSession(id: string): void {
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
-  }
-
   listAssociations(taskId: string): AssociationRow[] {
     return this.db
       .prepare("SELECT * FROM associations WHERE task_id = ? ORDER BY created_at DESC")
@@ -1958,30 +1884,6 @@ export class DeskStore {
       );
   }
 
-  insertRunToken(row: RunTokenRow): void {
-    this.db
-      .prepare(
-        "INSERT INTO run_tokens(id, stage_run_id, task_id, token_hash, actor_name, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(row.id, row.stage_run_id, row.task_id, row.token_hash, row.actor_name, row.created_at, row.revoked_at);
-  }
-
-  findRunTokenByHash(hash: string): RunTokenRow | null {
-    return (
-      (this.db.prepare("SELECT * FROM run_tokens WHERE token_hash = ? AND revoked_at IS NULL").get(hash) as RunTokenRow | undefined) ??
-      null
-    );
-  }
-
-  getRunToken(id: string): RunTokenRow | null {
-    return (this.db.prepare("SELECT * FROM run_tokens WHERE id = ?").get(id) as RunTokenRow | undefined) ?? null;
-  }
-
-  rebindRevokedRunToken(id: string, run: StageRunRow, actorName: string): boolean {
-    return this.db.prepare(`UPDATE run_tokens SET stage_run_id = ?, actor_name = ?, revoked_at = NULL
-      WHERE id = ? AND task_id = ? AND revoked_at IS NOT NULL`).run(run.id, actorName, id, run.task_id).changes === 1;
-  }
-
   findTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null {
     return (
       (this.db
@@ -1992,14 +1894,6 @@ export class DeskStore {
         )
         .get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null
     );
-  }
-
-  listRunTokens(stageRunId: string): RunTokenRow[] {
-    return this.db.prepare("SELECT * FROM run_tokens WHERE stage_run_id = ? ORDER BY created_at ASC").all(stageRunId) as RunTokenRow[];
-  }
-
-  revokeRunToken(id: string, revokedAt: string): void {
-    this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE id = ?").run(revokedAt, id);
   }
 
   listComments(taskId: string): CommentRow[] {
@@ -2495,22 +2389,6 @@ export class DeskStore {
         next.timeout_escalation_count ?? 0,
         id,
       );
-  }
-
-  revokeRunTokens(stageRunId: string, revokedAt: string): void {
-    this.db
-      .prepare("UPDATE run_tokens SET revoked_at = ? WHERE stage_run_id = ? AND revoked_at IS NULL")
-      .run(revokedAt, stageRunId);
-  }
-
-  revokeTaskRunTokens(taskId: string, revokedAt: string): void {
-    this.db.prepare("UPDATE run_tokens SET revoked_at = ? WHERE task_id = ? AND revoked_at IS NULL").run(revokedAt, taskId);
-  }
-
-  activeRunTokens(stageRunId: string): RunTokenRow[] {
-    return this.db
-      .prepare("SELECT * FROM run_tokens WHERE stage_run_id = ? AND revoked_at IS NULL ORDER BY created_at ASC")
-      .all(stageRunId) as RunTokenRow[];
   }
 
   listStageRunsByStatus(statuses: StageRunRow["status"][]): StageRunRow[] {

@@ -606,7 +606,7 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
   const run = store.getStageRun(stageRunId);
   if (!run) throw new Error(`missing stage run ${stageRunId}`);
   const token = `folio_run_${randomBytes(24).toString("base64url")}`;
-  store.insertRunToken({
+  store.auth.insertRunToken({
     id: newId("rtok"),
     stage_run_id: run.id,
     task_id: run.task_id,

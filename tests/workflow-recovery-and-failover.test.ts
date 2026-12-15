@@ -83,7 +83,7 @@ describe("workflow recovery and failover", () => {
         await until(() => buildInbox(missingDesk.store).some((item) => item.taskId === missingTask && item.reason === "needs_check"));
         expect(blank.creates).toHaveLength(0);
         expect(missingDesk.store.getStageRun(missingRun.id)?.status).toBe("starting");
-        expect(missingDesk.store.findRunTokenByHash(hashToken(missingToken))?.revoked_at ?? null).toBeNull();
+        expect(missingDesk.store.auth.findRunTokenByHash(hashToken(missingToken))?.revoked_at ?? null).toBeNull();
         await blankEngine.rejectStage(missingTask, missingRun.task_stage_id, { kind: "human", name: "人" }, {
           reason: "确认远端未启动，打回当前阶段",
           expectedRunId: missingRun.id,
@@ -199,7 +199,7 @@ describe("workflow recovery and failover", () => {
       const newer: StageRunRow = { ...older, id: newerId, attempt: older.attempt + 1, started_at: "2099-01-01T00:00:00.000Z", paseo_agent_id: null };
       desk.store.insertStageRun(newer);
       const newerToken = newId("rtok");
-      desk.store.insertRunToken({
+      desk.store.auth.insertRunToken({
         id: newerToken,
         stage_run_id: newerId,
         task_id: taskId,
@@ -398,7 +398,7 @@ describe("workflow recovery and failover", () => {
         await new Promise((resolve) => setTimeout(resolve, 40));
         expect(broken.creates).toHaveLength(1);
         expect(brokenDesk.store.getStageRun(brokenRun?.id ?? "")?.status).toBe("starting");
-        expect(brokenDesk.store.findRunTokenByHash(hashToken(brokenToken))?.revoked_at).toBeNull();
+        expect(brokenDesk.store.auth.findRunTokenByHash(hashToken(brokenToken))?.revoked_at).toBeNull();
       } finally {
         await brokenEngine.close();
       }
@@ -911,9 +911,9 @@ describe("workflow recovery and failover", () => {
         expect(JSON.parse(run?.fallback_history_json ?? "[]")).toEqual([
           expect.objectContaining({ fromProvider: "omp/first", toProvider: "codex/second", mode: "respawn" }),
         ]);
-        expect(desk.store.activeRunTokens(runId)).toHaveLength(1);
-        expect(desk.store.findRunTokenByHash(hashToken(oldToken))).toBeNull();
-        expect(desk.store.findRunTokenByHash(hashToken(newToken))?.revoked_at ?? null).toBeNull();
+        expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
+        expect(desk.store.auth.findRunTokenByHash(hashToken(oldToken))).toBeNull();
+        expect(desk.store.auth.findRunTokenByHash(hashToken(newToken))?.revoked_at ?? null).toBeNull();
         const delivered = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
           method: "POST",
           headers: { authorization: `Bearer ${newToken}`, "content-type": "application/json" },
@@ -1222,8 +1222,8 @@ describe("workflow recovery and failover", () => {
         expect(hidden.desk.store.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
-        expect(hidden.desk.store.activeRunTokens(hidden.runId)).toHaveLength(1);
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
+        expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(1);
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -1265,8 +1265,8 @@ describe("workflow recovery and failover", () => {
         expect(hidden.requests).toHaveLength(1);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toContain("\"targetCandidateIndex\":1");
-        expect(hidden.desk.store.activeRunTokens(hidden.runId)).toHaveLength(1);
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
+        expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(1);
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         hidden.session.listAgents = list;
         hidden.session.emitAgents();
         await until(() => hidden.desk.store.getStageRun(hidden.runId)?.status === "running" && hidden.desk.store.getStageRun(hidden.runId)?.candidate_index === 1);
@@ -1274,7 +1274,7 @@ describe("workflow recovery and failover", () => {
         expect(hidden.desk.store.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

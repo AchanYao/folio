@@ -393,7 +393,7 @@ describe("workspace isolation save and runtime", () => {
     const taskId = await makeTask(desk, auth, project, "重建换端点", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
-    const originalTokens = desk.store.activeRunTokens(runId).map((row) => row.id);
+    const originalTokens = desk.store.auth.activeRunTokens(runId).map((row) => row.id);
     expect(originalTokens).toHaveLength(1);
     await retarget(desk, auth, connectionId);
     // 端点变了不等于已经终结：已经在跑的运行保留原样，等恢复后查证。
@@ -402,7 +402,7 @@ describe("workspace isolation save and runtime", () => {
     expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
     expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", error: null, candidate_index: 0 });
     expect(desk.store.getStageRun(runId)?.paseo_unreachable_at).toBeTruthy();
-    expect(desk.store.activeRunTokens(runId).map((row) => row.id)).toEqual(originalTokens);
+    expect(desk.store.auth.activeRunTokens(runId).map((row) => row.id)).toEqual(originalTokens);
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
   });

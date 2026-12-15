@@ -180,7 +180,7 @@ function protectedStage(runs: StageRunRow[], stageId: string): boolean {
 }
 
 function assertOpenRun(store: DeskStore, taskId: string, stageRunId: string, tokenId: string): void {
-  const token = store.getRunToken(tokenId);
+  const token = store.auth.getRunToken(tokenId);
   const task = store.getTask(taskId);
   const run = store.getStageRun(stageRunId);
   const open = run != null && OPEN_RUNS[run.status] === true;

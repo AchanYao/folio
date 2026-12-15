@@ -388,7 +388,7 @@ describe("workflow schema upgrade", () => {
           updated_at: now,
           auto_reject_parked: 0,
         });
-        desk.store.insertRunToken({
+        desk.store.auth.insertRunToken({
           id: "rtok_up",
           stage_run_id: "run_up",
           task_id: taskId,
@@ -423,7 +423,7 @@ describe("workflow schema upgrade", () => {
         desk.store.db.prepare("DELETE FROM stage_runs WHERE id = 'run_up'").run();
         expect(desk.store.getComment("cmt_up")?.stage_run_id).toBeNull();
         expect(desk.store.getAttachment("att_up")?.stage_run_id).toBeNull();
-        expect(desk.store.listRunTokens("run_up")).toEqual([]);
+        expect(desk.store.auth.listRunTokens("run_up")).toEqual([]);
         desk.store.deleteTask(taskId);
         expect(desk.store.getComment("cmt_up")).toBeNull();
         expect(desk.store.getAttachment("att_up")).toBeNull();

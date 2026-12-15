@@ -38,8 +38,8 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
   const admin = await issueToken(desk, auth);
 
   const revoked = await runningTask(desk, admin, projectId, templateId, "吊销");
-  const revokedRow = desk.store.findRunTokenByHash(hashToken(revoked.token))!;
-  desk.store.revokeRunToken(revokedRow.id, "2026-12-13T00:00:00.000Z");
+  const revokedRow = desk.store.auth.findRunTokenByHash(hashToken(revoked.token))!;
+  desk.store.auth.revokeRunToken(revokedRow.id, "2026-12-13T00:00:00.000Z");
   const revokedBefore = fingerprint(desk, revoked.id);
   const revokedRest = await agent(desk, revoked.token, "POST", `/api/agent/v1/tasks/${revoked.id}/workflow/patch`, patchBody(revoked, "吊销后"));
   expect(revokedRest.status).toBe(401);
@@ -51,7 +51,7 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
 
   const closed = await runningTask(desk, admin, projectId, templateId, "运行已结束");
   desk.store.db.prepare("UPDATE stage_runs SET status = 'error' WHERE id = ?").run(closed.runId);
-  expect(desk.store.findRunTokenByHash(hashToken(closed.token))?.revoked_at).toBeNull();
+  expect(desk.store.auth.findRunTokenByHash(hashToken(closed.token))?.revoked_at).toBeNull();
   expect(desk.store.getTask(closed.id)?.current_run_id).toBe(closed.runId);
   const closedBefore = fingerprint(desk, closed.id);
   const closedRest = await agent(desk, closed.token, "POST", `/api/agent/v1/tasks/${closed.id}/workflow/patch`, patchBody(closed, "运行已结束"));
@@ -64,7 +64,7 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
 
   const moved = await runningTask(desk, admin, projectId, templateId, "不再是当前运行");
   desk.store.db.prepare("UPDATE tasks SET current_run_id = NULL WHERE id = ?").run(moved.id);
-  expect(desk.store.findRunTokenByHash(hashToken(moved.token))?.revoked_at).toBeNull();
+  expect(desk.store.auth.findRunTokenByHash(hashToken(moved.token))?.revoked_at).toBeNull();
   const movedBefore = fingerprint(desk, moved.id);
   const movedRest = await agent(desk, moved.token, "POST", `/api/agent/v1/tasks/${moved.id}/workflow/patch`, patchBody(moved, "运行已换"));
   expect(movedRest.status).toBe(401);

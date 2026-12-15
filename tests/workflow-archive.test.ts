@@ -279,7 +279,7 @@ describe("workflow Paseo archive policy", () => {
     expect(response.status).toBe(200);
     expect(f.run(id)).toMatchObject({ status: "error", error: message, workspace_restore_suggested: 1,
       paseo_session_failure: "invalid_workspace", paseo_unreachable_at: null });
-    expect(f.store.activeRunTokens(f.run(id).id)).toHaveLength(0);
+    expect(f.store.auth.activeRunTokens(f.run(id).id)).toHaveLength(0);
     expect(f.store.countRunningTasks(f.store.getTask(id)!.project_id)).toBe(0);
   });
 
@@ -691,7 +691,7 @@ describe("workflow Paseo archive policy", () => {
       }), { outgoing });
       expect(response.status).toBe(200);
       expect(await response.text()).toContain("completed");
-      expect(f.store.activeRunTokens(run.id)).toEqual([]);
+      expect(f.store.auth.activeRunTokens(run.id)).toEqual([]);
       await setImmediate();
       expect(f.session.archivedAgents).toEqual([]);
       expect(f.session.archivedWorkspaces).toEqual([]);

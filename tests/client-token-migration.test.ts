@@ -208,7 +208,7 @@ function legacyState(desk: OpenedDesk) {
     };
   };
   return {
-    tokens: desk.store.listTokens().map((row) => ({ ...row })).sort((a, b) => a.id.localeCompare(b.id)),
+    tokens: desk.store.auth.listTokens().map((row) => ({ ...row })).sort((a, b) => a.id.localeCompare(b.id)),
     tasks: ["tsk_legacy_owner", "tsk_legacy_closed", "tsk_legacy_peer"].map(task),
     comments: desk.store.listComments("tsk_legacy_owner")
       .filter((row) => row.id === "cmt_legacy")
@@ -252,7 +252,7 @@ describe("client token migration", () => {
 
     // Exact row metadata survives the rebuild; every migrated token is a saved admin
     // that may manage human-only stages, regardless of its old worker/admin scope.
-    const byId = Object.fromEntries(first.store.listTokens().map((row) => [row.id, { ...row }]));
+    const byId = Object.fromEntries(first.store.auth.listTokens().map((row) => [row.id, { ...row }]));
     expect(byId).toEqual({
       tok_legacy_worker_live: {
         id: "tok_legacy_worker_live",
@@ -295,10 +295,10 @@ describe("client token migration", () => {
         revoked_at: "2019-06-02T00:00:00.000Z",
       },
     });
-    expect(first.store.findTokenByHash(hashToken(LEGACY.workerLive))?.id).toBe("tok_legacy_worker_live");
-    expect(first.store.findTokenByHash(hashToken(LEGACY.adminLive))?.id).toBe("tok_legacy_admin_live");
-    expect(first.store.findTokenByHash(hashToken(LEGACY.workerRevoked))).toBeNull();
-    expect(first.store.findTokenByHash(hashToken(LEGACY.adminRevoked))).toBeNull();
+    expect(first.store.auth.findTokenByHash(hashToken(LEGACY.workerLive))?.id).toBe("tok_legacy_worker_live");
+    expect(first.store.auth.findTokenByHash(hashToken(LEGACY.adminLive))?.id).toBe("tok_legacy_admin_live");
+    expect(first.store.auth.findTokenByHash(hashToken(LEGACY.workerRevoked))).toBeNull();
+    expect(first.store.auth.findTokenByHash(hashToken(LEGACY.adminRevoked))).toBeNull();
 
     // The legacy owner is now a human owner, blank names were filled from the
     // identity before it was dropped, and prior authors are untouched.
@@ -464,7 +464,7 @@ describe("client token migration", () => {
 
     const desk = openLegacyDesk(root);
     opened.push({ root, close: desk.close });
-    expect(desk.store.listTokens()).toEqual([{
+    expect(desk.store.auth.listTokens()).toEqual([{
       id: "tok_pre_scope",
       name: "早期客户端",
       token_hash: hashToken(secret),
@@ -486,6 +486,6 @@ describe("client token migration", () => {
     opened.push({ root, close: reopened.close });
     expect((await rpc(reopened, secret, 2, "tools/list", {})).status).toBe(200);
     expect(reopened.store.db.pragma("foreign_key_check")).toEqual([]);
-    expect(reopened.store.listTokens()[0]).toMatchObject({ id: "tok_pre_scope", scope: "admin", can_approve_human_stages: 1 });
+    expect(reopened.store.auth.listTokens()[0]).toMatchObject({ id: "tok_pre_scope", scope: "admin", can_approve_human_stages: 1 });
   }, 30_000);
 });

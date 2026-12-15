@@ -319,7 +319,7 @@ describe("agent mcp and admin", () => {
       await expect(directAttachment(stageEnv, home, [linked, "attachments", image.id])).rejects.toThrow(/^HTTP 403/);
       await expect(directAttachment(stageEnv, home, [own, "linked", secondHop, "attachments", other.id])).rejects.toThrow(/^HTTP 403/);
       for (const identity of ["invalid-fixture-token", token]) {
-        if (identity === token) desk.store.revokeRunTokens(run, new Date().toISOString());
+        if (identity === token) desk.store.auth.revokeRunTokens(run, new Date().toISOString());
         await expect(directAttachment({ ...stageEnv, ...filePair, FOLIO_TOKEN: identity }, home, downloadNote)).rejects.toThrow(/^HTTP 401(?: [a-z_]+)?$/);
       }
       expect(hits - start).toBe(4);
@@ -584,7 +584,7 @@ describe("agent mcp and admin", () => {
     }
     expect(desk.store.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
     expect(desk.store.getStageRun(run)?.status).toBe("running");
-    expect(desk.store.activeRunTokens(run)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(run)).toHaveLength(1);
     expect(session.creates).toHaveLength(1);
   });
 
@@ -755,7 +755,7 @@ describe("agent mcp and admin", () => {
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const detail = await load(desk, auth, taskId);
     const secret = `folio_run_${"h".repeat(24)}`;
-    desk.store.insertRunToken({
+    desk.store.auth.insertRunToken({
       id: "rtok_human_test",
       stage_run_id: detail.runs[0]!.id,
       task_id: taskId,
@@ -1230,7 +1230,7 @@ describe("agent mcp and admin", () => {
     const offlineRun = desk.store.getStageRun(desk.store.getTask(offlineBody.task.id)?.current_run_id ?? "");
     expect(offlineRun?.status).toBe("starting");
     expect(offlineRun?.paseo_unreachable_at ?? null).toBeTruthy();
-    expect(desk.store.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);
 
     // A definitive remote rejection still reports an autoStart failure and keeps the created task.
     session.failCreate = new Error("远端拒绝创建代理");

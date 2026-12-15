@@ -91,14 +91,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (!match?.[1]) throw new HttpError(401, "agent_auth", "代理接口需要 Bearer 令牌。浏览器会话不能代替它。");
     const raw = match[1].trim();
     if (raw.startsWith("folio_run_")) {
-      const run = opts.store.findRunTokenByHash(hashToken(raw));
+      const run = opts.store.auth.findRunTokenByHash(hashToken(raw));
       if (!run) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
       assertStageRunCurrent(opts.store, run.task_id, run.stage_run_id, run.id);
       c.set("folioActor", { kind: "run", taskId: run.task_id, stageRunId: run.stage_run_id, tokenId: run.id, name: run.actor_name });
       await next();
       return;
     }
-    const token = opts.store.findTokenByHash(hashToken(raw));
+    const token = opts.store.auth.findTokenByHash(hashToken(raw));
     if (!token) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
     c.set("folioActor", {
       kind: "agent",

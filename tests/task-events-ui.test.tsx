@@ -278,7 +278,7 @@ function sessionFor(desk: Awaited<ReturnType<typeof boot>>): { cookie: string; c
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");
-  desk.store.insertSession({
+  desk.store.auth.insertSession({
     id: sessionId,
     csrf,
     created_at: new Date(now).toISOString(),

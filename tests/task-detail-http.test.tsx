@@ -53,7 +53,7 @@ async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedDesk, au
   fake.holdWaits = true;
   const opened = desk = await boot({ session: fake });
   const session = { id: newId("ses"), csrf: newId("csrf"), created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60_000).toISOString() };
-  opened.store.insertSession(session);
+  opened.store.auth.insertSession(session);
   const auth = { cookie: `folio_session=${session.id}`, csrf: session.csrf };
   const tasks = await (seed ?? seedTaskDetail)(opened, auth) as T;
   // Materialize the adapter's lazy headers/body as a happy-dom Request before Hono routes it.

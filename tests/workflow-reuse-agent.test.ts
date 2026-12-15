@@ -434,7 +434,7 @@ it.each(["offline", "inspect-error", "unknown-status", "not-sent"])("does not cr
   expect(f.session.creates).toHaveLength(1);
   expect(f.session.sends).toHaveLength(0);
   expect((await f.mcp("get_task_context")).status).toBe(401);
-  if (kind === "not-sent") expect(f.store.activeRunTokens(f.current().id)).toEqual([]);
+  if (kind === "not-sent") expect(f.store.auth.activeRunTokens(f.current().id)).toEqual([]);
   f.remote({ status: "idle" });
   if (kind === "offline") await f.bridge.watch(f.connectionId);
   await f.engine.reconcileAfterConnect();

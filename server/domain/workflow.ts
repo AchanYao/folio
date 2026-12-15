@@ -461,7 +461,7 @@ export class WorkflowEngine {
           paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null,
         });
       }
-      this.store.revokeTaskRunTokens(taskId, now);
+      this.store.auth.revokeTaskRunTokens(taskId, now);
       this.store.cancelActiveStageWaits(taskId, now);
       const stage = task.current_stage_id ? this.store.getActiveTaskStage(task.current_stage_id) : null;
       if (stage?.status === "active") this.store.updateTaskStage(stage.id, { status: "skipped", updated_at: now });
@@ -534,7 +534,7 @@ export class WorkflowEngine {
       const { stage: last, run: candidate } = close;
       if (candidate) {
         if (actor.tokenId) {
-          const token = this.store.getRunToken(actor.tokenId);
+          const token = this.store.auth.getRunToken(actor.tokenId);
           if (!token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== candidate.id) {
             throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
           }
@@ -569,7 +569,7 @@ export class WorkflowEngine {
         });
         emitted.stage = { stageRunId: candidate.id, summary };
       }
-      this.store.revokeTaskRunTokens(taskId, now);
+      this.store.auth.revokeTaskRunTokens(taskId, now);
       this.store.updateTask(taskId, {
         status: "done",
         completed_at: now,
@@ -718,7 +718,7 @@ export class WorkflowEngine {
       this.store.cancelActiveStageWaits(taskId, now);
       if (run) {
         this.captureCachedUsage(run);
-        this.store.revokeRunTokens(run.id, now);
+        this.store.auth.revokeRunTokens(run.id, now);
         this.store.updateStageRun(run.id, {
           status: "rejected",
           delivery_summary: reason,
@@ -767,7 +767,7 @@ export class WorkflowEngine {
     const task = this.requireTask(actor.taskId);
     const run = this.store.getStageRun(actor.stageRunId);
     const stage = run ? this.store.getTaskStage(run.task_stage_id) : null;
-    const tokenRow = this.store.getRunToken(actor.tokenId);
+    const tokenRow = this.store.auth.getRunToken(actor.tokenId);
     if (
       !run || !stage || !tokenRow
       || tokenRow.revoked_at !== null
@@ -787,7 +787,7 @@ export class WorkflowEngine {
       const freshTask = this.store.getTask(task.id);
       const freshRun = this.store.getStageRun(run.id);
       const freshStage = freshRun ? this.store.getTaskStage(freshRun.task_stage_id) : null;
-      const freshToken = this.store.getRunToken(actor.tokenId);
+      const freshToken = this.store.auth.getRunToken(actor.tokenId);
       if (
         !freshTask || !freshRun || !freshStage || !freshToken
         || freshToken.revoked_at !== null
@@ -811,7 +811,7 @@ export class WorkflowEngine {
           body: `${limitMessage}。本次未打回。原因：${reason}`,
           created_at: now,
         };
-        this.store.revokeRunTokens(freshRun.id, now);
+        this.store.auth.revokeRunTokens(freshRun.id, now);
         this.store.updateStageRun(freshRun.id, { status: "waiting_human", auto_reject_parked: 1, updated_at: now });
         this.advanceTurnGeneration(freshRun.id);
         // 看板上的人工受阻只改 status。触顶停靠不能把它盖成待验收，否则批准会直接结单。
@@ -836,7 +836,7 @@ export class WorkflowEngine {
         body: reason,
         created_at: now,
       };
-      this.store.revokeRunTokens(freshRun.id, now);
+      this.store.auth.revokeRunTokens(freshRun.id, now);
       this.store.updateStageRun(freshRun.id, {
         status: "rejected",
         delivery_summary: reason,
@@ -1049,7 +1049,7 @@ export class WorkflowEngine {
             const now = this.stamp();
             const unmet = this.unmetBlocks(task.id);
             if (unmet.length > 0) {
-              this.store.revokeRunTokens(run.id, now);
+              this.store.auth.revokeRunTokens(run.id, now);
               this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
               this.advanceTurnGeneration(run.id);
               this.forgetRun(run.id);
@@ -1065,7 +1065,7 @@ export class WorkflowEngine {
             });
             // A run row can be reserved by delivery before it has a slot to run.
             this.store.updateStageRun(run.id, { started_at: now, updated_at: now });
-            this.store.revokeRunTokens(run.id, now);
+            this.store.auth.revokeRunTokens(run.id, now);
             return { mode: "spawn" as const, taskId: task.id, run: { ...run, started_at: now, updated_at: now }, token: this.issueToken(run, stage, now) };
           }
           return { mode: "launch" as const, taskId: next.id };
@@ -1349,7 +1349,7 @@ export class WorkflowEngine {
         throw new HttpError(409, "not_active", "只有正在运行的代理阶段可以等待。", undefined, "Only a running agent stage can wait.");
       }
       if (actor.stageRunId) {
-        const token = actor.tokenId ? this.store.getRunToken(actor.tokenId) : null;
+        const token = actor.tokenId ? this.store.auth.getRunToken(actor.tokenId) : null;
         if (!token || token.revoked_at || token.stage_run_id !== run.id || token.task_id !== task.id || actor.stageRunId !== run.id) {
           throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
         }
@@ -1367,7 +1367,7 @@ export class WorkflowEngine {
       if (built.already) return { waited: false, status: "already_satisfied", remoteStopped: false, triggers: built.triggers };
       this.store.insertStageWait(built.wait, built.conditions);
       this.captureCachedUsage(run);
-      this.store.revokeRunTokens(run.id, now);
+      this.store.auth.revokeRunTokens(run.id, now);
       this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0 });
       this.store.updateTask(task.id, {
         workflow_state: "waiting_dependencies",
@@ -1451,7 +1451,7 @@ export class WorkflowEngine {
         throw new HttpError(409, "not_active", "只有正在运行的代理阶段可以创建子任务。", undefined, "Only a running agent stage can create child tasks.");
       }
       if (actor.stageRunId) {
-        const token = actor.tokenId ? this.store.getRunToken(actor.tokenId) : null;
+        const token = actor.tokenId ? this.store.auth.getRunToken(actor.tokenId) : null;
         if (!token || token.revoked_at || token.stage_run_id !== run.id || token.task_id !== task.id || actor.stageRunId !== run.id) {
           throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
         }
@@ -1773,7 +1773,7 @@ export class WorkflowEngine {
         throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
       }
       if (actor.tokenId) {
-        const token = this.store.getRunToken(actor.tokenId);
+        const token = this.store.auth.getRunToken(actor.tokenId);
         if (!token || token.revoked_at !== null || token.task_id !== task.id || token.stage_run_id !== freshRun.id) {
           throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
         }
@@ -1796,7 +1796,7 @@ export class WorkflowEngine {
         auto_reject_parked: 0,
         reuse_baseline_json: null,
       });
-      this.store.revokeRunTokens(freshRun.id, now);
+      this.store.auth.revokeRunTokens(freshRun.id, now);
       this.store.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
       this.activity(task.id, actor, "stage_delivered", `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
       this.store.appendTaskEvent({
@@ -2274,7 +2274,7 @@ export class WorkflowEngine {
         return;
       }
       const token = deferred ?? this.store.transaction(() => {
-        this.store.revokeRunTokens(run.id, this.stamp());
+        this.store.auth.revokeRunTokens(run.id, this.stamp());
         return this.issueToken(run, stage, this.stamp());
       });
       this.deferredTokens.set(run.id, token);
@@ -2295,7 +2295,7 @@ export class WorkflowEngine {
     }
     const pending = parsePendingSwitch(fresh.pending_switch_json);
     const remote = matchSpawn(answer.value, fresh, pending);
-    const tokens = this.store.activeRunTokens(fresh.id);
+    const tokens = this.store.auth.activeRunTokens(fresh.id);
     const tokenOk = pending ? tokens.some((row) => row.id === pending.newTokenId) : tokens.length > 0;
     if (remote) {
       if (tokenOk) this.adoptMatchedStart(fresh, remote);
@@ -2330,7 +2330,7 @@ export class WorkflowEngine {
       if (!fresh || !freshTask || !freshStage || !project) return null;
       if (fresh.status !== "starting" || freshTask.current_run_id !== fresh.id) return null;
       const now = this.stamp();
-      this.store.revokeRunTokens(fresh.id, now);
+      this.store.auth.revokeRunTokens(fresh.id, now);
       this.store.updateStageRun(fresh.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
       this.advanceTurnGeneration(fresh.id);
       this.forgetRun(fresh.id);
@@ -2386,7 +2386,7 @@ export class WorkflowEngine {
       const connection = current.connection_id ? this.store.getConnection(current.connection_id) : null;
       if (!sameEndpoint(current, connection)) return false;
       const switchPlan = parsePendingSwitch(current.pending_switch_json);
-      const tokens = this.store.activeRunTokens(current.id);
+      const tokens = this.store.auth.activeRunTokens(current.id);
       const tokenOk = switchPlan ? tokens.some((row) => row.id === switchPlan.newTokenId) : tokens.length > 0;
       if (!tokenOk) return false;
       const recoveredHandoff = switchPlan && !current.handoff_json ? this.handoffFromPendingSwitch(current, switchPlan, now) : null;
@@ -2408,7 +2408,7 @@ export class WorkflowEngine {
           errorExcerpt: switchReason,
         }, now, this.bridge.knownSecrets());
         for (const row of tokens) {
-          if (row.id !== switchPlan.newTokenId) this.store.revokeRunToken(row.id, now);
+          if (row.id !== switchPlan.newTokenId) this.store.auth.revokeRunToken(row.id, now);
         }
       }
       const snapshot = found ?? this.bridge.cachedAgent(connection.id, agentId);
@@ -2887,17 +2887,17 @@ export class WorkflowEngine {
         const retryCount = current.create_retry_count ?? 0;
         if (countRetry && retryCount >= MAX_CREATE_RETRIES) return false;
         if (countRetry) {
-          this.store.revokeRunTokens(current.id, now);
+          this.store.auth.revokeRunTokens(current.id, now);
           this.deferredTokens.delete(run.id);
           token = this.issueToken(current, stage, now);
         } else {
           token = this.deferredTokens.get(run.id) ?? "";
           if (!token) {
-            this.store.revokeRunToken(plan.newTokenId, now);
+            this.store.auth.revokeRunToken(plan.newTokenId, now);
             token = this.issueToken(current, stage, now);
           }
         }
-        const tokenRow = this.store.findRunTokenByHash(hashToken(token));
+        const tokenRow = this.store.auth.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
         const recoveredHandoff = current.handoff_json ? null : this.handoffFromPendingSwitch(current, plan, now);
         frozenPrompt = this.store.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
@@ -3042,7 +3042,7 @@ export class WorkflowEngine {
       const retryCount = current.create_retry_count ?? 0;
       if (countRetry) {
         if (current.spawn_nonce !== fresh.spawn_nonce || retryCount >= MAX_CREATE_RETRIES) return null;
-        this.store.revokeRunTokens(current.id, armedAt);
+        this.store.auth.revokeRunTokens(current.id, armedAt);
         this.deferredTokens.delete(fresh.id);
         token = this.issueToken(current, stage, armedAt);
       } else if (current.spawn_nonce) return null;
@@ -3156,9 +3156,9 @@ export class WorkflowEngine {
     let originalTokenId: string | null = null;
     if (inject) {
       // Older Folio runs did not record the credential identity. Only adopt an unambiguous original.
-      const legacy = candidate.agent_token_id ? [] : this.store.listRunTokens(candidate.id);
+      const legacy = candidate.agent_token_id ? [] : this.store.auth.listRunTokens(candidate.id);
       originalTokenId = candidate.agent_token_id ?? (legacy.length === 1 ? legacy[0]!.id : null);
-      const original = originalTokenId ? this.store.getRunToken(originalTokenId) : null;
+      const original = originalTokenId ? this.store.auth.getRunToken(originalTokenId) : null;
       const tokenRun = original && this.store.getStageRun(original.stage_run_id);
       if (!original || original.revoked_at === null || original.task_id !== task.id || !tokenRun
         || !history.stageIds.includes(tokenRun.task_stage_id)) return skip("没有可转绑的原阶段令牌");
@@ -3226,7 +3226,7 @@ export class WorkflowEngine {
       if (waitResume) prompt = `${prompt}\n\n${waitResume}`;
       // The old turn has the same bearer as its successor. Reserve its token ID,
       // but grant no access until the host acknowledgement or reconciliation.
-      this.store.revokeRunTokens(run.id, now);
+      this.store.auth.revokeRunTokens(run.id, now);
       const plan = fallback ? parsePendingSwitch(this.store.getStageRun(run.id)?.pending_switch_json ?? null) : null;
       this.store.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
         spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId,
@@ -3260,7 +3260,7 @@ export class WorkflowEngine {
     const unsent = outcome.kind === "not_sent";
     this.store.transaction(() => {
       const stamp = this.stamp();
-      this.store.revokeRunTokens(run.id, stamp);
+      this.store.auth.revokeRunTokens(run.id, stamp);
       if (!unsent && !fallback) token = this.issueToken(run, stage, stamp);
       this.store.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null, updated_at: stamp });
       this.store.clearPendingStagePrompt(run.id);
@@ -3300,7 +3300,7 @@ export class WorkflowEngine {
       if (!current || current.status !== "running" || current.candidate_index !== run.candidate_index
         || current.paseo_agent_id !== run.paseo_agent_id || !this.runIsCurrent(current.id, "running", current.candidate_index)) return false;
       this.captureCachedUsage(current);
-      this.store.revokeRunTokens(current.id, now);
+      this.store.auth.revokeRunTokens(current.id, now);
       const sameConnection = connectionId === current.connection_id;
       this.store.updateStageRun(current.id, {
         status: "starting",
@@ -3413,7 +3413,7 @@ export class WorkflowEngine {
       // Delivery identifies the Agent to bind, but a policy change in flight can
       // forbid reactivating its bearer. Keep the token ID as history, not access.
       if (run.agent_token_id && sameEndpoint(run, connection) && connection.inject_folio_mcp === 1
-        && !this.store.rebindRevokedRunToken(run.agent_token_id, run, `${stage?.name ?? run.task_stage_id} #${run.attempt}`)) return false;
+        && !this.store.auth.rebindRevokedRunToken(run.agent_token_id, run, `${stage?.name ?? run.task_stage_id} #${run.attempt}`)) return false;
       if (online) this.clearUnreachable(run, "原代理已收到本轮任务。");
       else this.markUnreachable(run, "续跑回执跨连接代，等待查证。");
       const pending = parsePendingSwitch(run.pending_switch_json);
@@ -3914,9 +3914,9 @@ export class WorkflowEngine {
       const armed = this.store.transaction(() => {
         if (!still("running")) return false;
         this.captureCachedUsage(run);
-        this.store.revokeRunTokens(run.id, now);
+        this.store.auth.revokeRunTokens(run.id, now);
         token = this.issueToken(run, stage, now);
-        const tokenRow = this.store.findRunTokenByHash(hashToken(token));
+        const tokenRow = this.store.auth.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
         frozenPrompt = this.store.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.store.updateStageRun(run.id, {
@@ -4492,7 +4492,7 @@ export class WorkflowEngine {
     this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
       paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, finished_at: now, updated_at: now });
     this.advanceTurnGeneration(current.id);
-    this.store.revokeRunTokens(current.id, now);
+    this.store.auth.revokeRunTokens(current.id, now);
     this.store.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
     this.forgetRun(current.id);
     this.activity(current.task_id, { kind: "system", name: "Folio" }, "stage_failed", safe);
@@ -4653,7 +4653,7 @@ export class WorkflowEngine {
       });
       return;
     }
-    this.store.revokeRunTokens(fresh.id, now);
+    this.store.auth.revokeRunTokens(fresh.id, now);
     const token = this.issueToken(fresh, stage, now);
     this.store.updateStageRun(fresh.id, {
       spawn_nonce: null,
@@ -4784,7 +4784,7 @@ export class WorkflowEngine {
   }
 
   private assertRunCanEditContent(actor: { taskId: string; stageRunId: string; tokenId: string }): { task: TaskRow; run: StageRunRow; stage: TaskStageRow } {
-    const token = this.store.getRunToken(actor.tokenId);
+    const token = this.store.auth.getRunToken(actor.tokenId);
     const task = this.store.getTask(actor.taskId);
     const run = this.store.getStageRun(actor.stageRunId);
     const open = run != null && OPEN_RUN_STATUS[run.status] === true;
@@ -4814,7 +4814,7 @@ export class WorkflowEngine {
 
   private issueToken(run: StageRunRow, stage: TaskStageRow, now: string): string {
     const token = `folio_run_${randomBytes(24).toString("base64url")}`;
-    this.store.insertRunToken({
+    this.store.auth.insertRunToken({
       id: newId("rtok"),
       stage_run_id: run.id,
       task_id: run.task_id,
@@ -5040,7 +5040,7 @@ export class WorkflowEngine {
       const fresh = this.store.getTask(task.id);
       if (!fresh) return;
       this.cancelOpenRuns(task.id, now);
-      this.store.revokeTaskRunTokens(task.id, now);
+      this.store.auth.revokeTaskRunTokens(task.id, now);
       // 换到满槽项目会取消当前运行。看板上的人工受阻要留到人自己改状态，否则新运行交付会直接结单。
       const humanHeld = this.humanBlockHeld(fresh);
       this.store.updateTask(task.id, {
@@ -5072,10 +5072,10 @@ export class WorkflowEngine {
     for (const run of this.openRuns(taskId)) {
       this.store.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
       this.advanceTurnGeneration(run.id);
-      this.store.revokeRunTokens(run.id, now);
+      this.store.auth.revokeRunTokens(run.id, now);
       this.forgetRun(run.id);
     }
-    this.store.revokeTaskRunTokens(taskId, now);
+    this.store.auth.revokeTaskRunTokens(taskId, now);
   }
 
   private openRuns(taskId: string): StageRunRow[] {

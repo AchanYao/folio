@@ -367,7 +367,7 @@ describe("template create draft", () => {
     const auth = { cookie: "", csrf: newId("csrf") };
     const sessionId = newId("ses");
     auth.cookie = `folio_session=${sessionId}`;
-    desk.store.insertSession({
+    desk.store.auth.insertSession({
       id: sessionId,
       csrf: auth.csrf,
       created_at: new Date(now).toISOString(),
@@ -551,7 +551,7 @@ function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");
-  desk.store.insertSession({
+  desk.store.auth.insertSession({
     id: sessionId,
     csrf,
     created_at: new Date(now).toISOString(),

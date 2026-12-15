@@ -3,7 +3,7 @@ import type { DeskStore } from "../db.js";
 import { HttpError } from "../errors.js";
 
 export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
-  const token = tokenId ? store.getRunToken(tokenId) : null;
+  const token = tokenId ? store.auth.getRunToken(tokenId) : null;
   const task = store.getTask(taskId);
   const run = store.getStageRun(stageRunId);
   const open = run != null && isOpenStageRunStatus(run.status);

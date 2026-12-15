@@ -383,7 +383,7 @@ describe("unified agent stage", () => {
     expect(desk.store.countRunningTasks(project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
-    expect(desk.store.activeRunTokens(runId)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
     expect(desk.store.getStageRun(runId)?.last_message ?? null).toBeNull();
     expect(desk.store.getStageRun(runId)?.error ?? null).toBeNull();
 
@@ -430,7 +430,7 @@ describe("unified agent stage", () => {
     expect(desk.store.countRunningTasks(project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
-    expect(desk.store.activeRunTokens(runId)).toHaveLength(1);
+    expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
     expect(desk.store.getStageRun(runId)?.last_message ?? null).toBeNull();
     expect(desk.store.getStageRun(runId)?.error ?? null).toBeNull();
 
@@ -523,7 +523,7 @@ describe("unified agent stage", () => {
     failedSession.releaseWait({ status: "idle", error: null, lastMessage: "停" });
     await until(async () => (await load(failedDesk, failedAuth, failedTask)).task.workflowState === "awaiting_delivery");
     const failedRun = failedDesk.store.getTask(failedTask)?.current_run_id ?? "";
-    const failedTokens = failedDesk.store.activeRunTokens(failedRun).map((row) => row.id);
+    const failedTokens = failedDesk.store.auth.activeRunTokens(failedRun).map((row) => row.id);
     expect(failedTokens).toHaveLength(1);
     const failedAgent = failedSession.agents[0];
     if (!failedAgent) throw new Error("missing agent");
@@ -542,7 +542,7 @@ describe("unified agent stage", () => {
     const exhaustedError = failedDesk.store.getStageRun(failedRun)?.error ?? "";
     expect(exhaustedError).toContain("429 insufficient_quota");
     expect(exhaustedError).toContain("没有可切换的目标模型");
-    expect(failedDesk.store.activeRunTokens(failedRun).map((row) => row.id)).toEqual(failedTokens);
+    expect(failedDesk.store.auth.activeRunTokens(failedRun).map((row) => row.id)).toEqual(failedTokens);
 
     const permissionSession = new FakeSession();
     permissionSession.holdWaits = true;
@@ -598,7 +598,7 @@ describe("unified agent stage", () => {
     if (!reviewRun || !reviewStage) throw new Error("missing review");
     desk.store.db.prepare("UPDATE tasks SET auto_reject_count = 2, max_rejects = 1 WHERE id = ?").run(taskId);
     desk.store.db.prepare("UPDATE task_stages SET default_reject_position = 0 WHERE id = ?").run(reviewStage.id);
-    const token = desk.store.activeRunTokens(reviewRun.id)[0];
+    const token = desk.store.auth.activeRunTokens(reviewRun.id)[0];
     if (!token) throw new Error("missing review token");
     const creates = session.creates.length;
     await expect(desk.engine.rejectByRunToken(

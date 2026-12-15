@@ -135,7 +135,7 @@ describe("scheduling policy storage", () => {
     opened.push({ root, close: () => desk.close() });
     const columns = desk.store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "scheduling_policy")).toBe(false);
-    expect(desk.store.listTokens().every((token) => token.scope === "admin")).toBe(true);
+    expect(desk.store.auth.listTokens().every((token) => token.scope === "admin")).toBe(true);
     for (const token of [workerLive, adminLive]) {
       const patched = await agentJson(desk, token, "PATCH", "/api/agent/v1/projects/prj_old", { name: "改过" });
       expect(patched.status).toBe(200);

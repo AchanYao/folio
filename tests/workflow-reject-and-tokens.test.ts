@@ -827,7 +827,7 @@ describe("workflow reject and tokens", () => {
         await until(() => buildInbox(hidden.desk.store).some((item) => item.taskId === hidden.taskId && item.reason === "needs_check"));
         expect(hidden.requests).toHaveLength(1);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("starting");
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(originalToken))?.revoked_at ?? null).toBeNull();
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(originalToken))?.revoked_at ?? null).toBeNull();
         const current = hidden.desk.store.getStageRun(hidden.runId)!;
         await engine.rejectStage(hidden.taskId, current.task_stage_id, { kind: "human", name: "验收人" }, {
           reason: "核实远端后打回重做",
@@ -852,10 +852,10 @@ describe("workflow reject and tokens", () => {
         expect(hidden.desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe(hidden.hiddenId);
         expect(hidden.desk.store.getStageRun(replacement)?.candidate_index).toBe(0);
         expect(hidden.desk.store.getStageRun(replacement)?.spawn_nonce).toBe(nonce);
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(originalToken))).toBeNull();
-        expect(hidden.desk.store.activeRunTokens(hidden.runId)).toHaveLength(0);
-        expect(hidden.desk.store.activeRunTokens(replacement)).toHaveLength(1);
-        expect(hidden.desk.store.findRunTokenByHash(hashToken(latest?.env?.FOLIO_TOKEN ?? ""))?.revoked_at ?? null).toBeNull();
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(originalToken))).toBeNull();
+        expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(0);
+        expect(hidden.desk.store.auth.activeRunTokens(replacement)).toHaveLength(1);
+        expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(latest?.env?.FOLIO_TOKEN ?? ""))?.revoked_at ?? null).toBeNull();
         const stale = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
           headers: { authorization: `Bearer ${originalToken}`, "content-type": "application/json" },
@@ -989,7 +989,7 @@ describe("workflow reject and tokens", () => {
       expect(await errorCode(denied)).toBe("bad_field");
       expect(session.creates).toHaveLength(before);
       expect(desk.store.getStageRun(runId)?.status).toBe("starting");
-      expect(desk.store.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
+      expect(desk.store.auth.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
       const stale = await json(desk, auth, "POST", route, {
         reason: "旧运行需要重做",
         expectedRunId: `${runId}x`,
@@ -997,7 +997,7 @@ describe("workflow reject and tokens", () => {
       expect(stale.status).toBe(409);
       expect(await errorCode(stale)).toBe("stale_run");
       expect(session.creates).toHaveLength(before);
-      expect(desk.store.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
+      expect(desk.store.auth.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
       const rejected = await json(desk, auth, "POST", route, {
         reason: "确认远端未启动，打回重做",
         expectedRunId: runId,

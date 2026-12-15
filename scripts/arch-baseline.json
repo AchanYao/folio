@@ -22,7 +22,7 @@
     "client/src/views/templates.tsx": 1536,
     "server/agent-mcp.ts": 973,
     "server/app.ts": 1117,
-    "server/db.ts": 2998,
+    "server/db.ts": 2870,
     "server/domain/setup-proposal.ts": 907,
     "server/domain/workflow.ts": 5547,
     "server/paseo/bridge.ts": 1415,

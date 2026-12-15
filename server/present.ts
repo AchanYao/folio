@@ -39,10 +39,10 @@ import type {
   TaskStageRow,
   EventSourceRow,
   ExternalEventRow,
-  TokenRow,
   WorkflowStageRow,
   WorkflowTemplateRow,
 } from "./db.js";
+import type { TokenRow } from "./store/auth.js";
 import { isUnreconciledRun } from "./db.js";
 import { stageRunUsage } from "./domain/task-cost.js";
 

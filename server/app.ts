@@ -6,7 +6,7 @@ import { displayNameIssue } from "@shared/human-identity.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type AgentViewDto, type TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import { isUnreconciledRun, type DeskStore, type TaskRow, type TokenRow } from "./db.js";
+import { isUnreconciledRun, type DeskStore, type TaskRow } from "./db.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
@@ -143,7 +143,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (session) {
       assertOrigin(c);
       assertCsrf(c, session.csrf);
-      opts.store.deleteSession(session.id);
+      opts.store.auth.deleteSession(session.id);
     }
     deleteCookie(c, COOKIE, { path: "/" });
     return c.json({ ok: true });
@@ -532,7 +532,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/tokens", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ tokens: opts.store.listTokens().map(presentToken) });
+    return c.json({ tokens: opts.store.auth.listTokens().map(presentToken) });
   });
 
   app.post("/api/tokens", async (c) => {
@@ -546,24 +546,24 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       throw new HttpError(400, "bad_field", "客户端令牌必须能够代过纯人工阶段。");
     }
     const token = newToken();
-    const row: TokenRow = {
+    const row = {
       id: newId("tok"),
       name,
       token_hash: hashToken(token),
       token_prefix: token.slice(0, 12),
-      scope: "admin",
-      can_approve_human_stages: 1,
+      scope: "admin" as const,
+      can_approve_human_stages: 1 as const,
       created_at: new Date().toISOString(),
       revoked_at: null,
     };
-    opts.store.insertToken(row);
+    opts.store.auth.insertToken(row);
     c.header("Cache-Control", "no-store");
     return c.json({ token: presentToken(row), secret: token }, 201);
   });
 
   app.delete("/api/tokens/:id", (c) => {
     requireHuman(c, opts.store);
-    opts.store.revokeToken(c.req.param("id"), new Date().toISOString());
+    opts.store.auth.revokeToken(c.req.param("id"), new Date().toISOString());
     return c.json({ ok: true });
   });
 
@@ -975,7 +975,7 @@ function createSession(store: DeskStore) {
     created_at: now.toISOString(),
     expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
   };
-  store.insertSession(session);
+  store.auth.insertSession(session);
   return session;
 }
 
@@ -986,10 +986,10 @@ function setSessionCookie(c: Context, sessionId: string): void {
 function readSession(c: Context, store: DeskStore) {
   const id = getCookie(c, COOKIE);
   if (!id) return null;
-  const session = store.getSession(id);
+  const session = store.auth.getSession(id);
   if (!session) return null;
   if (Date.parse(session.expires_at) < Date.now()) {
-    store.deleteSession(session.id);
+    store.auth.deleteSession(session.id);
     return null;
   }
   return session;

@@ -290,7 +290,7 @@ it("creates a replacement when the previous agent is gone or has no rebindable t
   const keptToken = bearerOf(other.session, 1);
   await deliverAndReject(other);
   other.store.updateStageRun(keptRun, { agent_token_id: null, updated_at: new Date().toISOString() });
-  other.store.insertRunToken({
+  other.store.auth.insertRunToken({
     id: "rtok_ambiguous", stage_run_id: keptRun, task_id: other.id, token_hash: "c".repeat(64),
     actor_name: "extra", created_at: new Date().toISOString(), revoked_at: new Date().toISOString(),
   });

@@ -67,7 +67,7 @@ describe("delay stage migration", () => {
     expect(store.getTaskStage("tstg_old")?.prompt_template).toBe("留下");
     expect(store.getStageRun("run_old")?.status).toBe("running");
     expect(store.getComment("cmt_old")?.stage_run_id).toBe("run_old");
-    expect(store.listRunTokens("run_old")).toHaveLength(1);
+    expect(store.auth.listRunTokens("run_old")).toHaveLength(1);
     expect(store.getTaskLink("lnk_old")?.unlock_stage_id).toBe("tstg_old");
     for (const name of ["workflow_stages", "task_stages", "stage_runs"]) {
       const row = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) as { sql: string };
@@ -416,7 +416,7 @@ describe("delay stage engine", () => {
     const delayRun = detail.runs.find((run) => run.status === "waiting_timer");
     expect(delayRun).toBeTruthy();
     const raw = "folio_run_delay_should_fail";
-    desk.store.insertRunToken({
+    desk.store.auth.insertRunToken({
       id: "rtok_delay",
       stage_run_id: delayRun!.id,
       task_id: taskId,
@@ -432,7 +432,7 @@ describe("delay stage engine", () => {
     });
     expect(denied.status).toBe(403);
     expect((await load(desk, auth, taskId)).task.workflowState).toBe("waiting_timer");
-    expect(desk.store.listRunTokens(delayRun!.id)[0]?.revoked_at).toBeNull();
+    expect(desk.store.auth.listRunTokens(delayRun!.id)[0]?.revoked_at).toBeNull();
 
     const adminToken = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
     const admin = ((await adminToken.json()) as { secret: string }).secret;

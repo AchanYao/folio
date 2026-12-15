@@ -266,7 +266,7 @@ function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");
-  desk.store.insertSession({
+  desk.store.auth.insertSession({
     id: sessionId,
     csrf,
     created_at: new Date(now).toISOString(),

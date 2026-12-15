@@ -34,7 +34,7 @@ describe("workflow engine", () => {
       task: [task.status, task.workflow_state],
       run: [run.status, run.error],
       slots: desk.store.countRunningTasks(task.project_id),
-      tokenRevokedAt: desk.store.findRunTokenByHash(hashToken(originalToken))?.revoked_at,
+      tokenRevokedAt: desk.store.auth.findRunTokenByHash(hashToken(originalToken))?.revoked_at,
       creates: session.creates.length,
       remote: session.agents[0]?.status,
     }).toEqual({ task: ["blocked", "blocked"], run: ["running", null], slots: 1, tokenRevokedAt: null, creates: 1, remote: "running" });

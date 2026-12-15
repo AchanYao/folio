@@ -301,7 +301,7 @@ describe("agent edit task content", () => {
     expect(desk.store.getTask(taskId)?.updated_at).toBe(unchangedAt);
     expect(desk.store.listComments(taskId)).toHaveLength(0);
 
-    desk.store.revokeRunTokens(runId, new Date().toISOString());
+    desk.store.auth.revokeRunTokens(runId, new Date().toISOString());
     const revoked = await mcpResponse(desk, token, "tools/call", { name: "update_task", arguments: { title: "吊销后", reason: "晚了" } });
     expect(revoked.status).toBe(401);
   });
