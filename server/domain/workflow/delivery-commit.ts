@@ -7,7 +7,16 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { CreationFlow } from "./creation.js";
-import { ownUnreachableRun, workflowCloseBlocked, type StageMaterial, type WorkflowActor } from "./rules.js";
+import {
+  assertPaseoAction,
+  ownUnreachableRun,
+  requireTask,
+  resolveWorkflowClose,
+  workflowAlreadyDone,
+  workflowCloseBlocked,
+  type StageMaterial,
+  type WorkflowActor,
+} from "./rules.js";
 
 // One delivery, one write. commit() lands the whole transition — run delivered,
 // tokens revoked, stage delivered, next stage materialized or the task parked —
@@ -33,6 +42,7 @@ export type DeliveryCommitHost = {
   forgetRun(runId: string): void;
   advanceTurnGeneration(runId: string): void;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string): void;
+  recordActivity(taskId: string, actor: WorkflowActor, kind: string, body: string, at: string): string;
   materializeStage(
     task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: WorkflowActor, now: string, queueWithoutRun: boolean,
   ): StageMaterial | null;
@@ -40,7 +50,16 @@ export type DeliveryCommitHost = {
   evaluateBlockedDependents(taskId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
   drainWaitingSlots(projectId: string): Promise<void>;
+  settleLaunchingExternalEvents(taskId: string, outcome: "started"): void;
   stamp(): string;
+};
+
+export type CompleteWorkflowInput = {
+  summary?: string;
+  stageRunId?: string;
+  expectedRunId?: string | null;
+  followUp?: "await" | "background";
+  responseFinished?: Promise<boolean>;
 };
 
 export type DeliveryCommitDeps = {
@@ -146,6 +165,121 @@ export class DeliveryCommit {
         dueDelayRunId,
       };
     });
+  }
+
+  // The trailing close: a workflow task whose last non-human stage finished goes
+  // straight to done/completed, and an explicit human acceptance lands here too.
+  // Every terminal write, the token revocation and the stage event are one
+  // transaction; archive, dependents and slots run after it commits.
+  async completeWorkflowTask(
+    taskId: string,
+    actor: WorkflowActor,
+    input: CompleteWorkflowInput,
+  ): Promise<void> {
+    const { store, archive, host } = this.deps;
+    const task = requireTask(store, taskId);
+    assertTaskNotClosed(task);
+    if (!store.workflow.taskHasStages(taskId)) throw new HttpError(400, "no_stages", "任务没有流程阶段。");
+    const now = host.stamp();
+    const emitted: { stage: { stageRunId: string; summary: string } | null } = { stage: null };
+    const completionId = store.transaction(() => {
+      const freshTask = store.tasks.getTask(taskId);
+      if (!freshTask) throw new HttpError(404, "not_found", "任务不存在。");
+      assertTaskNotClosed(freshTask);
+      if (workflowAlreadyDone(freshTask)) {
+        throw new HttpError(409, "already_done", "任务已经验收。");
+      }
+      if (input.expectedRunId !== undefined && (freshTask.current_run_id ?? null) !== input.expectedRunId) {
+        throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+      }
+      assertPaseoAction(freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null, actor);
+      const close = resolveWorkflowClose(store, freshTask, store.workflow.listTaskStages(taskId), { stageRunId: input.stageRunId, actor });
+      if (close.kind !== "ready") {
+        if (close.kind === "workflow_blocked") {
+          throw new HttpError(409, "workflow_blocked", "任务受阻或已失败，不能结单。");
+        }
+        throw new HttpError(409, "stages_open", "还有未完成的阶段，不能验收。");
+      }
+      const { stage: last, run: candidate } = close;
+      if (candidate) {
+        if (actor.tokenId) {
+          const token = store.auth.getRunToken(actor.tokenId);
+          if (!token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== candidate.id) {
+            throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+          }
+        }
+        host.assertCanDeliver(candidate, actor);
+        const humanSummary = actor.kind === "human" || last.kind === "human_only";
+        const raw = (input.summary ?? "").trim();
+        const summary = humanSummary ? (raw || "验收通过") : raw;
+        host.captureCachedUsage(candidate);
+        store.runs.updateStageRun(candidate.id, {
+          status: "delivered",
+          error: null,
+          delivery_summary: summary,
+          delivered_by: actor.name,
+          finished_at: now,
+          updated_at: now,
+          auto_reject_parked: 0,
+          reuse_baseline_json: null,
+        });
+        host.advanceTurnGeneration(candidate.id);
+        store.workflow.updateTaskStage(last.id, { status: "delivered", updated_at: now });
+        host.forgetRun(candidate.id);
+        host.activity(taskId, actor, "stage_delivered", `${last.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
+        store.workflow.appendTaskEvent({
+          type: "stage.delivered",
+          taskId,
+          projectId: freshTask.project_id,
+          stageId: last.id,
+          stageRunId: candidate.id,
+          at: now,
+          payload: { stageName: last.name, summary },
+        });
+        emitted.stage = { stageRunId: candidate.id, summary };
+      }
+      store.auth.revokeTaskRunTokens(taskId, now);
+      store.tasks.updateTask(taskId, {
+        status: "done",
+        completed_at: now,
+        workflow_state: "completed",
+        current_stage_id: last.id,
+        current_run_id: null,
+        auto_reject_count: 0,
+        auto_reject_source_stage_id: null,
+        updated_at: now,
+      });
+      const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && last.kind === "human_only");
+      const id = host.recordActivity(taskId, actor, "accepted", humanClose ? `${actor.name} 验收通过。` : `${actor.name} 完成最后阶段，流程已完成。`, now);
+      store.workflow.appendTaskEvent({
+        type: "workflow.completed",
+        taskId,
+        projectId: freshTask.project_id,
+        stageId: last.id,
+        stageRunId: null,
+        at: now,
+        payload: {},
+      });
+      host.settleLaunchingExternalEvents(taskId, "started");
+      return id;
+    });
+    if (emitted.stage) {
+      emitFolioEvent({ type: "stage_delivered", taskId, stageRunId: emitted.stage.stageRunId, at: now, payload: { summary: emitted.stage.summary } });
+    }
+    emitFolioEvent({ type: "workflow.completed", taskId, at: now });
+    archive.enqueue(taskId, emitted.stage?.stageRunId ?? null, completionId, input.responseFinished);
+    const followUp = async () => {
+      await host.evaluateBlockedDependents(taskId);
+      await host.flushReadyWaits();
+      await host.drainWaitingSlots(task.project_id);
+    };
+    if (input.followUp === "background") {
+      void followUp().catch((error: unknown) => {
+        console.error("[folio] timer", error instanceof Error ? error.name : "error");
+      });
+      return;
+    }
+    await followUp();
   }
 
   async settle(follow: DeliveryFollowUp, awaitRemote: boolean, responseFinished?: Promise<boolean>): Promise<void> {

@@ -9,7 +9,7 @@ import { rejectLimitGuidance } from "../../domain/reject-guidance.js";
 import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "../../domain/acceptance.js";
 import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";

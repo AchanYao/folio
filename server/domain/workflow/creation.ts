@@ -610,10 +610,6 @@ export class CreationFlow {
     return this.workspace.resolveSharedWorkspace(task, stage, run);
   }
 
-  schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void {
-    this.workspace.schedulePlainFallback(run, workspaceId, reason);
-  }
-
   agentOptions(
     stage: TaskStageRow,
     run: StageRunRow,

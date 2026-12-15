@@ -4,7 +4,7 @@ import type { NormalizedAgent } from "@shared/types.js";
 import type { DeskStore } from "../server/store/index.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login } from "./helpers.js";
 

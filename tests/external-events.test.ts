@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeskStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
-import type { WorkflowEngine } from "../server/domain/workflow.js";
+import type { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { onFolioEvent } from "../server/events/bus.js";

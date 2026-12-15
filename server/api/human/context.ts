@@ -3,7 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { humanName } from "../../human-name.js";

@@ -10,7 +10,7 @@ import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
-import { WorkflowEngine } from "./domain/workflow.js";
+import { WorkflowEngine } from "./domain/workflow/engine.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
 import { loadOpenConfig, readProcessEnv } from "./config.js";

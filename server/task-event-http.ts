@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { DeskStore } from "./store/index.js";
-import type { WorkflowEngine } from "./domain/workflow.js";
+import type { WorkflowEngine } from "./domain/workflow/engine.js";
 import { EventQueryError, formatTaskEventSse, parseEventCursor, parseEventLimit, parseEventTypes, type TaskEventDto, type TaskEventFilter } from "./domain/task-events.js";
 import { HttpError } from "./errors.js";
 import type { FolioActor } from "./actors.js";

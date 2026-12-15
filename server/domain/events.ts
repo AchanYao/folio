@@ -11,9 +11,14 @@ import { redactSensitiveText } from "../redact.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
-import type { WorkflowEngine } from "./workflow.js";
+import { classifyStart, type ExternalStartStatus } from "./workflow/rules.js";
 
-type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
+// The only engine action an external event takes. Naming it here keeps this module
+// out of the workflow engine's dependency graph: the engine starts workflows, and
+// this is the whole surface it offers events.
+export type WorkflowStarter = {
+  startWorkflow(taskId: string, actor: { kind: "system"; name: string }): Promise<void>;
+};
 
 export type { InboundEventInput };
 export { sourceNamespace };
@@ -24,7 +29,7 @@ export type IngestResult = {
   task: TaskRow | null;
 };
 
-export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngine, input: InboundEventInput): Promise<IngestResult> {
+export async function ingestExternalEvent(store: DeskStore, engine: WorkflowStarter, input: InboundEventInput): Promise<IngestResult> {
   const plan = planInboundEvent(store, input);
   if (plan.kind === "dedup" && plan.existing) return duplicated(store, plan.existing);
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
@@ -120,7 +125,7 @@ export function dryRunExternalEvent(store: DeskStore, body: Record<string, unkno
   return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft));
 }
 
-export async function ingestFromBody(store: DeskStore, engine: WorkflowEngine, body: Record<string, unknown>): Promise<IngestResult> {
+export async function ingestFromBody(store: DeskStore, engine: WorkflowStarter, body: Record<string, unknown>): Promise<IngestResult> {
   return ingestExternalEvent(store, engine, inboundFromBody(store, body));
 }
 
@@ -267,24 +272,6 @@ function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<
   });
   store.events.setExternalEventStart(claim.eventId, startStatus, error, JSON.stringify(summary));
   store.collaboration.updateActivityBody(claim.activityId, summary.summaryText);
-}
-
-export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
-  const task = store.tasks.getTask(taskId);
-  if (!task) return { status: "failed", error: "任务没有写上。" };
-  if (task.status === "closed" || task.workflow_state === "closed") return { status: "failed", error: "任务已关闭。" };
-  if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") {
-    return { status: "queued", error: null };
-  }
-  if (task.workflow_state === "failed") {
-    const run = store.runs.listStageRuns(taskId).at(-1);
-    return { status: "failed", error: redactSensitiveText(run?.error ?? "流程没有启动。") };
-  }
-  const current = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
-  if (current && current.kind === "agent" && current.status === "starting") {
-    return { status: "launching", error: null };
-  }
-  return { status: "started", error: null };
 }
 
 function requireEvent(store: DeskStore, id: string): ExternalEventRow {

@@ -5,7 +5,7 @@ import { stringifyTemplateShare } from "@shared/template-yaml.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
 import { newId } from "../../crypto.js";
 import { drainTaskProjects } from "../../domain/stage-slot.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "../../domain/template-batch-migration.js";
 import {
   maxRejectsOf,

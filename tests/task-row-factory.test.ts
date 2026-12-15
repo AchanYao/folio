@@ -7,7 +7,7 @@ import { STANDARD_TEMPLATE_ID, type WorkflowStageInput } from "../server/store/t
 import { insertSpawnedChildren } from "../server/domain/child-tasks.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
-import type { WorkflowEngine } from "../server/domain/workflow.js";
+import type { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
 const STAMP = "2026-08-15T03:04:05.000Z";

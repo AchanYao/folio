@@ -8,7 +8,7 @@ import { type StageRunRow } from "../server/store/stage-runs.js";
 import { type OpenedDesk, openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait, type CreateAgentOptions } from "../server/paseo/official.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 

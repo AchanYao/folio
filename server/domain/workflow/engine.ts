@@ -1,0 +1,623 @@
+import { selectPendingStage } from "@shared/pending-stage.js";
+import type { CloseTaskResult } from "@shared/types.js";
+import { newId } from "../../crypto.js";
+import { HttpError } from "../../errors.js";
+import type { DeskStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import type { StartWorktree } from "../../project-fields.js";
+import { stageEnvMissingText } from "../../stage-env.js";
+import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
+import type { WorkflowPaseoPort } from "../ports/paseo.js";
+import { ensureSetupTaskEnvironment } from "../setup-task.js";
+import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
+import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
+import { WorkflowArchive } from "../workflow-archive.js";
+import { WorkflowObservations } from "../workflow-observations.js";
+import { applyWorkflowPatch, tryCompileWorkflowPatch } from "../workflow-patch.js";
+import { AgentReuseFlow } from "./agent-reuse.js";
+import { Closure } from "./closure.js";
+import { CreationFlow } from "./creation.js";
+import { DeliveryCommit } from "./delivery-commit.js";
+import type { EngineCore, WorkflowFlows } from "./engine-core.js";
+import { buildHosts, type Hosts } from "./hosts.js";
+import { ModelSwitchFlow } from "./model-switch-flow.js";
+import { parsePendingSwitch } from "./model-switch-state.js";
+import { ObservationsCommit } from "./observations-commit.js";
+import { Rejections } from "./rejections.js";
+import {
+  assertCanDeliver,
+  assertExpectedRun,
+  assertSetupProposalSettled,
+  assertStageRunAligned,
+  markWaiting,
+  OPEN_RUN_STATUS,
+  requireTask,
+  RETARGETED_RUN,
+  runOnCurrentEndpoint,
+  stageEnvGaps,
+  unmetBlocks,
+  workflowAlreadyDone,
+  type WorkflowActor,
+} from "./rules.js";
+import { Scheduling } from "./scheduling.js";
+import { StageControls } from "./stage-controls.js";
+import { TaskContent } from "./task-content.js";
+import { Timers } from "./timers.js";
+
+const TIMER: WorkflowActor = { kind: "system", name: "定时器" };
+
+// WorkflowEngine is a facade. It owns the process-local coordination every
+// collaborator shares (launch lock, turn generation, per-run chain, startup
+// reconcile, ready-task list) and the request-shaped entry points. Everything a
+// step actually does lives in a collaborator under this directory; the engine only
+// opens the transaction and hands the prepared result to the next step.
+
+export class WorkflowEngine {
+  private stopped = false;
+  private closed = false;
+  private started = false;
+  private readonly launching = new Set<string>();
+  private readonly turnGeneration = new Map<string, number>();
+  private readonly missingStartProbes = new Map<string, number>();
+  private readonly chains = new Map<string, Promise<void>>();
+  private readonly deferredTokens = new Map<string, string>();
+  private readonly observations: WorkflowObservations;
+  private readonly clock: () => Date;
+  private readonly directoryRetryMs: number;
+  private readonly archive: WorkflowArchive;
+  private readonly readyTaskIds: string[] = [];
+  private readonly flows = {} as WorkflowFlows;
+  private readonly hosts: Hosts;
+
+  constructor(
+    private store: DeskStore,
+    private bridge: WorkflowPaseoPort,
+    agentBaseUrl: string,
+    private waitTimeoutMs = 10 * 60 * 1000,
+    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[] },
+  ) {
+    this.clock = options?.now ?? (() => new Date());
+    this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
+    const directoryRetryMs = options?.directoryRetryMs ?? 25;
+    this.directoryRetryMs = directoryRetryMs;
+    this.observations = new WorkflowObservations(bridge, (event) => this.flows.observationsCommit.onObservation(event));
+    this.hosts = buildHosts({
+      store,
+      core: this.core(),
+      flows: () => this.flows,
+      knownSecrets: () => bridge.knownSecrets(),
+      archive: this.archive,
+    });
+
+    this.flows.modelSwitch = new ModelSwitchFlow({
+      store,
+      bridge,
+      observations: this.observations,
+      stamp: () => this.stamp(),
+      host: this.hosts.switch,
+    });
+    this.flows.agentReuse = new AgentReuseFlow({
+      store,
+      bridge,
+      observations: this.observations,
+      stamp: () => this.stamp(),
+      directoryRetryMs,
+      host: this.hosts.reuse,
+    });
+    this.flows.creation = new CreationFlow({
+      store,
+      bridge,
+      observations: this.observations,
+      agentBaseUrl,
+      directoryRetryMs,
+      missingStartRetries: options?.missingStartRetries,
+      createConfirmDelaysMs: options?.createConfirmDelaysMs,
+      host: this.hosts.creation,
+    });
+    this.flows.observationsCommit = new ObservationsCommit({
+      store,
+      bridge,
+      observations: this.observations,
+      modelSwitch: this.flows.modelSwitch,
+      creation: this.flows.creation,
+      waitTimeoutMs: this.waitTimeoutMs,
+      directoryRetryMs,
+      host: this.hosts.observations,
+    });
+    this.flows.delivery = new DeliveryCommit({
+      store,
+      archive: this.archive,
+      creation: this.flows.creation,
+      host: this.hosts.delivery,
+    });
+    this.flows.scheduling = new Scheduling({ store, host: this.hosts.scheduling });
+    this.flows.timers = new Timers({
+      store,
+      clock: this.clock,
+      timerPollMs: options?.timerPollMs ?? 15_000,
+      host: this.hosts.timers,
+    });
+    this.flows.rejections = new Rejections({ store, host: this.hosts.rejections });
+    this.flows.stageControls = new StageControls({ store, host: this.hosts.stageControls });
+    this.flows.content = new TaskContent({ store, host: this.hosts.content });
+    this.flows.closure = new Closure({ store, host: this.hosts.closure });
+
+    this.store.setKnownSecrets(() => this.bridge.knownSecrets());
+    this.store.onCommit((batch) => {
+      for (const taskId of batch.readyTaskIds) {
+        if (!this.readyTaskIds.includes(taskId)) this.readyTaskIds.push(taskId);
+      }
+    });
+  }
+
+  // The primitives collaborators are allowed to reach. Each one is either state
+  // this class alone may mutate or a decision that has to be serialized across
+  // every collaborator; the flows they call are read lazily so a host built before
+  // its collaborators exist still sees them after the constructor returns.
+  private core(): EngineCore {
+    return {
+      stopped: () => this.stopped,
+      stamp: () => this.stamp(),
+      now: () => this.now(),
+      isLaunching: (runId) => this.launching.has(runId),
+      lockRun: (runId) => {
+        this.launching.add(runId);
+      },
+      unlockRun: (runId) => {
+        this.launching.delete(runId);
+      },
+      withLaunchLock: (runId, fn) => this.withLaunchLock(runId, fn),
+      exclusive: (runId, fn) => this.exclusive(runId, fn),
+      reconcileRun: (runId) => this.reconcileRun(runId),
+      reportReconcile: (error) => this.reportReconcile(error),
+      turnGenerationOf: (runId) => this.turnGenerationOf(runId),
+      advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
+      runStillOpen: (runId, status, candidateIndex, generation) => this.runStillOpen(runId, status, candidateIndex, generation),
+      runIsCurrent: (runId, status, candidateIndex) => this.runIsCurrent(runId, status, candidateIndex),
+      forgetRun: (runId) => this.forgetRun(runId),
+      hasPendingAgentArchive: (runId) => this.archive.hasPendingAgentArchive(runId),
+      deferredToken: (runId) => this.deferredTokens.get(runId),
+      setDeferredToken: (runId, token) => {
+        this.deferredTokens.set(runId, token);
+      },
+      clearDeferredToken: (runId) => {
+        this.deferredTokens.delete(runId);
+      },
+      incrementMissingStartProbe: (runId) => {
+        const seen = (this.missingStartProbes.get(runId) ?? 0) + 1;
+        this.missingStartProbes.set(runId, seen);
+        return seen;
+      },
+      clearMissingStartProbes: (runId) => {
+        this.missingStartProbes.delete(runId);
+      },
+      flushReadyWaits: () => this.flushReadyWaits(),
+      deliverDueDelay: (taskId, runId, responseFinished) =>
+        this.deliverStage(taskId, runId, TIMER, { summary: "定时等待已到期", responseFinished }),
+      startWorkflow: (taskId, actor, options) => this.startWorkflow(taskId, actor, options),
+    };
+  }
+
+  isRunLaunching(runId: string): boolean {
+    return this.launching.has(runId);
+  }
+
+  hasPendingAgentArchive(runId: string): boolean {
+    return this.archive.hasPendingAgentArchive(runId);
+  }
+
+  async start(): Promise<void> {
+    if (this.started || this.closed) return;
+    this.started = true;
+    await this.reconcileAfterConnect();
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.stopped = true;
+    this.observations.close();
+    this.deferredTokens.clear();
+    this.archive.close();
+    this.missingStartProbes.clear();
+    this.flows.creation.clearConfirms();
+    await this.flows.timers.close();
+  }
+
+  private now(): Date {
+    return this.clock();
+  }
+
+  private stamp(): string {
+    return this.now().toISOString();
+  }
+
+  private freezeWorktree(task: TaskRow, worktree: StartWorktree | undefined): void {
+    const project = this.store.tasks.getProject(task.project_id);
+    const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
+    const enabled = !specified
+      ? (task.worktree_enabled !== null ? task.worktree_enabled : (project?.worktree_enabled ?? 1))
+      : worktree.enabled == null
+        ? (project?.worktree_enabled ?? 1)
+        : worktree.enabled;
+    const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
+    this.store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: this.stamp() });
+  }
+
+  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null }): Promise<void> {
+    if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
+      throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
+    }
+    await ensureSetupTaskEnvironment(this.store, this.bridge, taskId);
+    const prepared = this.store.transaction(() => {
+      const task = requireTask(this.store, taskId);
+      assertTaskNotClosed(task);
+      if (workflowAlreadyDone(task)) {
+        throw new HttpError(409, "already_done", "任务已经验收。", undefined, "This task is already complete.");
+      }
+      const hasSnapshot = this.store.workflow.taskHasStages(taskId);
+      const override = options?.templateId;
+      const custom = options?.custom ?? null;
+      if (custom && hasSnapshot) {
+        throw new HttpError(409, "already_bound", "任务已绑定流程，不能在启动时再定制阶段。", undefined,
+          "This task already has a workflow snapshot and cannot be customized at start.");
+      }
+      if (hasSnapshot && override && override !== task.template_id) {
+        throw new HttpError(409, "already_bound", "任务已绑定流程，不能通过启动更换模板。", undefined,
+          "This task already has a workflow snapshot and cannot switch templates at start.");
+      }
+      if (task.workflow_state === "failed") {
+        throw new HttpError(409, "send_back_required", "阶段运行已失败，请打回重做。");
+      }
+      if (task.workflow_state !== "idle") {
+        throw new HttpError(409, "workflow_busy", "流程已经启动。", undefined, "The workflow has already started.");
+      }
+      this.freezeWorktree(task, options?.worktree);
+      if (!hasSnapshot) {
+        this.bindStartingWorkflow(task, actor, override, custom);
+      }
+      const unmet = unmetBlocks(this.store, taskId);
+      if (unmet.length > 0) {
+        markWaiting(this.store, task, unmet, this.stamp(), task.current_stage_id ?? undefined);
+        return null;
+      }
+      const stage = selectPendingStage(task.current_stage_id, this.store.workflow.listTaskStages(taskId));
+      if (stage?.kind === "agent" && !this.flows.agentReuse.reusesExistingWorkspace(task, stage)) {
+        const project = this.store.tasks.getProject(task.project_id);
+        if (project) {
+          const gaps = stageEnvGaps(stage, project);
+          if (gaps.length > 0) {
+            const copy = stageEnvMissingText(gaps);
+            throw new HttpError(400, "stage_env_missing", copy.zh, undefined, copy.en);
+          }
+        }
+      }
+      return stage ? this.flows.scheduling.prepareStageInTx(taskId, stage.id, actor) : null;
+    });
+    await this.flows.scheduling.settleStageEntry(taskId, prepared, options?.deferRemote);
+    await this.flushReadyWaits();
+  }
+
+  private bindStartingWorkflow(task: TaskRow, actor: WorkflowActor, override: string | null | undefined, custom: StartCustomization | null): void {
+    const stamp = this.stamp();
+    const actorType = actor.kind === "human" ? "human" : actor.kind === "system" ? "system" : "agent";
+    if (custom?.mode === "stages") {
+      this.store.workflow.insertCustomTaskStages(task.id, custom.stages, stamp);
+      this.store.tasks.updateTask(task.id, { ...custom.policy, template_id: null, updated_at: stamp });
+      this.store.collaboration.insertActivity({
+        id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp,
+        body: customStartActivity({ mode: "stages", stageCount: this.store.workflow.listTaskStages(task.id).length, reason: custom.reason }),
+      });
+      return;
+    }
+    const templateId = override || task.template_id || this.store.tasks.getProject(task.project_id)?.default_template_id;
+    if (!templateId) {
+      throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
+    }
+    this.store.workflow.bindTaskTemplate(task.id, templateId, stamp);
+    if (custom?.mode !== "patches") return;
+    const template = this.store.templates.getWorkflowTemplate(templateId);
+    const map = new Map(this.store.workflow.listTaskStages(task.id).flatMap((stage) => stage.source_stage_id ? [[stage.source_stage_id, stage.id] as const] : []));
+    const ops = remapTemplatePatchOps(custom.ops, map);
+    const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
+    if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
+    const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
+    const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
+    this.store.tasks.updateTask(task.id, { template_id: null, updated_at: stamp });
+    if (!applied.changed) {
+      this.store.collaboration.insertActivity({
+        id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp, body,
+      });
+    }
+  }
+
+  async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {
+    if (actor.kind !== "human") {
+      throw new HttpError(403, "forbidden", "只有登录的人可以把游离会话关联到阶段。", undefined,
+        "Only a signed-in person can link an unmanaged session to a stage.");
+    }
+    const keys = [`attach-agent:${input.connectionId}:${input.agentId}`, `attach-task:${taskId}`].sort();
+    const run = (index: number): Promise<AttachSessionResult> => index >= keys.length
+      ? performAttachExternalSession(this.attachContext(), taskId, actor, input)
+      : this.exclusive(keys[index]!, () => run(index + 1));
+    return run(0);
+  }
+
+  private attachContext(): AttachContext {
+    return {
+      store: this.store,
+      ready: (connectionId) => this.observations.ready(connectionId),
+      inspect: (connectionId, agentId) => this.observations.inspect(connectionId, agentId),
+      stamp: () => this.stamp(),
+    };
+  }
+
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; responseFinished?: Promise<boolean> }): Promise<void> {
+    const task = requireTask(this.store, taskId);
+    assertTaskNotClosed(task);
+    const run = this.store.runs.getStageRun(stageRunId);
+    if (!run || run.task_id !== taskId) throw new HttpError(404, "not_found", "阶段运行不存在。");
+    if (task.current_run_id && task.current_run_id !== run.id) {
+      throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
+    }
+    assertCanDeliver(run, actor);
+    const stage = this.store.workflow.getTaskStage(run.task_stage_id);
+    if (!stage) throw new HttpError(404, "not_found", "阶段不存在。");
+    const stages = this.store.workflow.listTaskStages(taskId);
+    const next = stages.find((item) => item.position > stage.position);
+    const passesHumanGate = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
+    const canAutoComplete = !next && (passesHumanGate || stage.kind === "delay" || stage.auto_advance === 1);
+    if (canAutoComplete) {
+      await this.flows.delivery.completeWorkflowTask(taskId, actor, { ...input, stageRunId: run.id });
+      return;
+    }
+    const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
+    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim());
+    await this.flows.delivery.settle(follow, true, input.responseFinished);
+  }
+
+  closePreview(task: TaskRow, runs?: StageRunRow[]): Pick<CloseTaskResult, "remoteNotice" | "blockedDependents"> {
+    return this.flows.closure.closePreview(task, runs);
+  }
+
+  async closeTask(taskId: string, actor: WorkflowActor, input: Record<string, unknown>): Promise<Omit<CloseTaskResult, "task"> & { task: TaskRow }> {
+    return this.flows.closure.closeTask(taskId, actor, input);
+  }
+
+  async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
+    if (actor.kind !== "human") throw new HttpError(403, "human_accept_required", "验收只能由人完成。");
+    assertSetupProposalSettled(this.store, taskId);
+    await this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
+  }
+
+  async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; expectedRunId?: string | null }): Promise<void> {
+    const task = requireTask(this.store, taskId);
+    assertTaskNotClosed(task);
+    assertSetupProposalSettled(this.store, taskId);
+    assertExpectedRun(task, input.expectedRunId);
+    const stage = this.store.workflow.getActiveTaskStage(stageId);
+    if (!stage || stage.task_id !== taskId) throw new HttpError(404, "not_found", "阶段不存在。");
+    const next = this.store.workflow.listTaskStages(taskId).find((item) => item.position > stage.position);
+    if (stage.status === "delivered" && next) {
+      if (next.status === "pending" && task.current_stage_id === stage.id) {
+        await this.flows.scheduling.enterStage(taskId, next.id, actor);
+        await this.flushReadyWaits();
+      }
+      return;
+    }
+    assertStageRunAligned(this.store, task, stage.id);
+    const run = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
+    if (!run || run.task_stage_id !== stageId || OPEN_RUN_STATUS[run.status] !== true) {
+      throw new HttpError(409, "not_active", "这个阶段当前没有可通过的运行。");
+    }
+    if (run.kind === "human_only" && actor.kind !== "human" && actor.allowHumanStage !== true) {
+      throw new HttpError(403, "forbidden", "这个令牌不能代过纯人工阶段。");
+    }
+    await this.deliverStage(taskId, run.id, actor, input);
+  }
+
+  async reconcileAfterConnect(): Promise<void> {
+    this.flows.timers.arm();
+    this.store.transaction(() => this.store.workflow.refreshStageWaitStates(this.stamp()));
+    await this.flows.timers.processDueTimers();
+    this.flows.timers.settleLaunchingEvents();
+    await this.flows.timers.resumePendingExternalStarts();
+    for (const run of this.store.runs.listStageRunsByStatus(["starting", "running"])) {
+      if (this.stopped) return;
+      if (this.flows.observationsCommit.isTracked(run.id)) continue;
+      await this.reconcileRun(run.id);
+    }
+    this.flows.timers.settleLaunchingEvents();
+    if (this.stopped) return;
+    for (const task of this.store.tasks.listTasksByWorkflowState("waiting_dependencies")) {
+      if (this.stopped) return;
+      try {
+        await this.flows.scheduling.wake(task.id);
+      } catch (error: unknown) {
+        // 结单已经落库。启动恢复不是那次调用栈，一张下游拒绝结单不能让 start() 拒绝，也不能停掉其余下游和随后的槽位清理。
+        const detail = error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error";
+        console.error("[folio] wake", detail);
+      }
+    }
+    const slotProjects = new Set(this.store.tasks.listTasksByWorkflowState("waiting_slot").map((task) => task.project_id));
+    for (const projectId of slotProjects) {
+      if (this.stopped) return;
+      await this.flows.scheduling.drainWaitingSlots(projectId);
+    }
+    await this.flushReadyWaits();
+  }
+
+  async processDueTimers(nowDate?: Date): Promise<void> {
+    return this.flows.timers.processDueTimers(nowDate);
+  }
+
+  async declareStageWait(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.flows.stageControls.declareStageWait(taskId, actor, body);
+  }
+
+  async cancelStageWait(taskId: string, actor: WorkflowActor, expectedRunId: string | null | undefined): Promise<Record<string, unknown>> {
+    return this.flows.stageControls.cancelStageWait(taskId, actor, expectedRunId);
+  }
+
+  async spawnChildTasks(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<{ taskIds: string[] }> {
+    return this.flows.stageControls.spawnChildTasks(taskId, actor, body);
+  }
+
+  async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {
+    return this.flows.timers.snoozeTimeout(taskId, stageId, actor, input);
+  }
+
+  async rejectStage(taskId: string, targetStageId: string, actor: WorkflowActor, input: { reason: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number }): Promise<void> {
+    return this.flows.rejections.rejectStage(taskId, targetStageId, actor, input);
+  }
+
+  async rejectByRunToken(
+    actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
+    input: { reason: unknown; targetStageId?: unknown },
+  ): Promise<void> {
+    return this.flows.rejections.rejectByRunToken(actor, input);
+  }
+
+  resetRejectCount(taskId: string, actor: WorkflowActor, inputReason?: unknown): TaskRow {
+    return this.flows.rejections.resetRejectCount(taskId, actor, inputReason);
+  }
+
+  async updateTaskContentByRun(
+    actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
+    body: Record<string, unknown>,
+  ): Promise<{ task: TaskRow; changedFields: string[]; revisionCommentId: string }> {
+    return this.flows.content.updateTaskContentByRun(actor, body);
+  }
+
+  async evaluateBlockedDependents(sourceTaskId: string): Promise<void> {
+    return this.flows.scheduling.evaluateBlockedDependents(sourceTaskId);
+  }
+
+  dependentTaskIds(sourceTaskId: string): string[] {
+    return this.flows.scheduling.dependentTaskIds(sourceTaskId);
+  }
+
+  async wakeTasks(taskIds: string[]): Promise<void> {
+    return this.flows.scheduling.wakeTasks(taskIds);
+  }
+
+  async drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void> {
+    return this.flows.scheduling.drainWaitingSlots(projectId, options);
+  }
+
+  async noteConcurrency(projectId: string, before: number, after: number): Promise<void> {
+    return this.flows.scheduling.noteConcurrency(projectId, before, after);
+  }
+
+  async noteProjectMove(taskId: string, fromProjectId: string, toProjectId: string): Promise<void> {
+    return this.flows.scheduling.noteProjectMove(taskId, fromProjectId, toProjectId);
+  }
+
+  private async flushReadyWaits(): Promise<void> {
+    for (;;) {
+      const ids = this.readyTaskIds.splice(0);
+      if (ids.length === 0) return;
+      await this.flows.scheduling.wakeTasks(ids);
+    }
+  }
+
+  private turnGenerationOf(runId: string): number {
+    return this.turnGeneration.get(runId) ?? 0;
+  }
+
+  private advanceTurnGeneration(runId: string): void {
+    this.turnGeneration.set(runId, this.turnGenerationOf(runId) + 1);
+  }
+
+  private reportReconcile(error: unknown): void {
+    console.error("[folio] workflow reconcile", error instanceof Error ? error.name : "error");
+  }
+
+  private runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean {
+    const run = this.store.runs.getStageRun(runId);
+    const task = run ? this.store.tasks.getTask(run.task_id) : null;
+    return Boolean(run && task && !isTaskClosed(task) && task.current_run_id === run.id && run.status === status && run.candidate_index === candidateIndex);
+  }
+
+  private runStillOpen(runId: string, status: StageRunRow["status"], candidateIndex: number, generation: number): boolean {
+    if (this.turnGenerationOf(runId) !== generation) return false;
+    const run = this.store.runs.getStageRun(runId);
+    if (!run || run.auto_reject_parked === 1 || run.status !== status || run.candidate_index !== candidateIndex) return false;
+    const task = this.store.tasks.getTask(run.task_id);
+    return task?.current_run_id === run.id;
+  }
+
+  private forgetRun(runId: string): void {
+    this.flows.observationsCommit.forgetRun(runId);
+    this.observations.forget(runId);
+    this.deferredTokens.delete(runId);
+    this.missingStartProbes.delete(runId);
+    this.flows.creation.clearConfirm(runId);
+  }
+
+  private exclusive<T>(runId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.chains.get(runId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.chains.set(runId, settled);
+    void settled.then(() => {
+      if (this.chains.get(runId) === settled) this.chains.delete(runId);
+    });
+    return next;
+  }
+
+  private async withLaunchLock<T>(runId: string, fn: () => Promise<T>): Promise<T | undefined> {
+    if (this.launching.has(runId)) return undefined;
+    this.launching.add(runId);
+    try {
+      return await fn();
+    } finally {
+      this.launching.delete(runId);
+    }
+  }
+
+  private async reconcileRun(runId: string): Promise<void> {
+    if (this.stopped || this.launching.has(runId)) return;
+    // Startup scans await other runs; a retry may have dispatched this run meanwhile.
+    const run = this.flows.observationsCommit.observedRun(runId);
+    if (!run) return;
+    const connectionId = run.connection_id;
+    if (!connectionId || !this.observations.ready(connectionId)) {
+      this.flows.observationsCommit.markUnreachable(run, "连接尚未就绪。");
+      if (run.status === "starting" || run.status === "running") this.observations.retry(run.id, this.directoryRetryMs);
+      return;
+    }
+    if ((run.paseo_agent_id || run.paseo_workspace_id || run.spawn_nonce) && !runOnCurrentEndpoint(this.store, run)) {
+      this.flows.observationsCommit.markUnreachable(run, RETARGETED_RUN);
+      return;
+    }
+    const pendingContinue = parsePendingSwitch(run.pending_switch_json);
+    if (pendingContinue?.transport === "continue" && pendingContinue.phase === "intent" && run.paseo_agent_id) {
+      // Hold the run lock across the host call. A directory check from this same
+      // reconnect must not settle the armed switch before that call returns.
+      await this.exclusive(run.id, async () => {
+        const fresh = this.store.runs.getStageRun(run.id);
+        const pending = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
+        if (!fresh || fresh.status !== "running" || !fresh.paseo_agent_id || !fresh.connection_id
+          || pending?.transport !== "continue" || pending.phase !== "intent" || !runOnCurrentEndpoint(this.store, fresh)) return;
+        await this.flows.modelSwitch.resumeProviderContinue(fresh, pending, () => {
+          const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
+          if (current.status !== "running" || !runOnCurrentEndpoint(this.store, current)) {
+            if (current.status === "running") this.flows.observationsCommit.markUnreachable(current, RETARGETED_RUN);
+            return false;
+          }
+          return Boolean(current.connection_id && this.observations.ready(current.connection_id));
+        });
+      });
+      return;
+    }
+    const target = this.flows.observationsCommit.observationTarget(run);
+    if (target) await this.flows.observationsCommit.requestLiveCheck(target);
+    else if (run.status === "starting") await this.flows.creation.recoverStarting(run, connectionId);
+    else this.flows.observationsCommit.markUnreachable(run, "当前运行缺少可用于查证的代理标识。");
+  }
+}

@@ -8,7 +8,7 @@ import { hashToken } from "../server/crypto.js";
 import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { extendedTools, tools as cliTools } from "../cli/mcp-tools.js";

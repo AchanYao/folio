@@ -7,7 +7,7 @@ import { type OpenedDesk, openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { CreateAgentOptions } from "../server/paseo/official.js";
 import { createAttachmentStorage, type AttachmentStorage } from "../server/storage/attachments.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 

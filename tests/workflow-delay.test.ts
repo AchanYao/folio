@@ -6,7 +6,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import { DeskStore } from "../server/store/index.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { computeStageWakeAt } from "../server/domain/workflow/rules.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";

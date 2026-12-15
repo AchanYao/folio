@@ -4,7 +4,7 @@ import { newId } from "../../crypto.js";
 import { type DeskStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { blocksWouldCycle } from "../../domain/workflow/rules.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";

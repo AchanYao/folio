@@ -1,10 +1,14 @@
+import { randomBytes } from "node:crypto";
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
-import type { AcceptanceAction } from "@shared/types.js";
+import type { AcceptanceAction, ModelCandidate } from "@shared/types.js";
+import { hashToken, newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
-import type { TaskLinkRow, TaskRow } from "../../store/tasks.js";
+import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import { HttpError } from "../../errors.js";
+import { redactSensitiveText } from "../../redact.js";
+import type { StageEnvGap } from "../../stage-env.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import { isTaskClosed } from "../task-closure.js";
 
@@ -321,4 +325,210 @@ function zonedParts(instant: Date, timeZone: string): { year: number; month: num
     day = next.day;
   }
   return { year, month, day, hour, minute: Number(map.minute), second: Number(map.second) };
+}
+
+// ---------------------------------------------------------------------------
+// Pure reads and guards. These used to be private engine methods even though they
+// only touch the store and the step results handed to them. They live here so the
+// engine and every collaborator share one copy instead of a closure per host.
+
+export type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
+
+export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
+  const task = store.tasks.getTask(taskId);
+  if (!task) return { status: "failed", error: "任务没有写上。" };
+  if (task.status === "closed" || task.workflow_state === "closed") return { status: "failed", error: "任务已关闭。" };
+  if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") {
+    return { status: "queued", error: null };
+  }
+  if (task.workflow_state === "failed") {
+    const run = store.runs.listStageRuns(taskId).at(-1);
+    return { status: "failed", error: redactSensitiveText(run?.error ?? "流程没有启动。") };
+  }
+  const current = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  if (current && current.kind === "agent" && current.status === "starting") {
+    return { status: "launching", error: null };
+  }
+  return { status: "started", error: null };
+}
+
+export function candidates(stage: TaskStageRow): ModelCandidate[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stage.model_candidates_json);
+  } catch {
+    parsed = [];
+  }
+  const list = Array.isArray(parsed)
+    ? parsed.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+        if (typeof record.provider !== "string" || record.provider.trim() === "") return [];
+        return [{
+          provider: record.provider.trim(),
+          modeId: typeof record.modeId === "string" ? record.modeId : null,
+          thinkingOptionId: typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
+        }];
+      })
+    : [];
+  const unique = uniqueCandidates(list);
+  if (unique.length > 0) return unique;
+  if (!stage.provider) return [];
+  return [{ provider: stage.provider, modeId: stage.mode_id, thinkingOptionId: stage.thinking_option_id }];
+}
+
+function uniqueCandidates(list: ModelCandidate[]): ModelCandidate[] {
+  const seen: Record<string, true> = {};
+  const unique: ModelCandidate[] = [];
+  for (const item of list) {
+    const key = `${item.provider}\0${item.modeId ?? ""}\0${item.thinkingOptionId ?? ""}`;
+    if (seen[key]) continue;
+    seen[key] = true;
+    unique.push(item);
+  }
+  return unique;
+}
+
+export function stageEnvGaps(stage: TaskStageRow, project: ProjectRow): StageEnvGap[] {
+  const gaps: StageEnvGap[] = [];
+  if (!(stage.connection_id ?? project.default_connection_id ?? "").trim()) gaps.push("connection");
+  if (!(stage.cwd || project.default_cwd || "").trim()) gaps.push("cwd");
+  if (candidates(stage).length === 0) gaps.push("model");
+  return gaps;
+}
+
+export function assertExpectedRun(task: TaskRow, expectedRunId: string | null | undefined): void {
+  if (expectedRunId === undefined) {
+    throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+  }
+  const expected = expectedRunId === "" || expectedRunId === "none" ? null : expectedRunId;
+  if ((task.current_run_id ?? null) !== expected) {
+    throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+  }
+}
+
+export function assertStageRunAligned(store: DeskStore, task: TaskRow, stageId: string): void {
+  if (!task.current_run_id) return;
+  const run = store.runs.getStageRun(task.current_run_id);
+  if (!run || run.task_stage_id !== stageId) throw new HttpError(409, "not_current", "当前阶段和开放运行不一致。");
+}
+
+export function humanBlockHeld(store: DeskStore, task: TaskRow): boolean {
+  if (task.status !== "blocked") return false;
+  // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才会延续到打回重做或 start。
+  if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
+  return store.collaboration.humanBlockMarked(task.id);
+}
+
+export function runOnCurrentEndpoint(store: DeskStore, run: StageRunRow): boolean {
+  return sameEndpoint(run, run.connection_id ? store.connections.getConnection(run.connection_id) : null);
+}
+
+export function issueToken(store: DeskStore, run: StageRunRow, stage: TaskStageRow, now: string): string {
+  const token = `folio_run_${randomBytes(24).toString("base64url")}`;
+  store.auth.insertRunToken({
+    id: newId("rtok"),
+    stage_run_id: run.id,
+    task_id: run.task_id,
+    token_hash: hashToken(token),
+    actor_name: `${stage.name} #${run.attempt}`,
+    created_at: now,
+    revoked_at: null,
+  });
+  return token;
+}
+
+export function openRuns(store: DeskStore, taskId: string): StageRunRow[] {
+  return store.runs.listStageRuns(taskId).filter((run) => OPEN_RUN_STATUS[run.status] === true);
+}
+
+export function unmetBlocks(store: DeskStore, taskId: string): TaskLinkRow[] {
+  return store.tasks.listBlockLinks().filter((link) => link.target_task_id === taskId && !isBlockSatisfied(store, link));
+}
+
+export function markWaiting(
+  store: DeskStore,
+  task: TaskRow,
+  links: TaskLinkRow[],
+  now: string,
+  stageId?: string,
+  rejectionJson?: string | null,
+): void {
+  const detail = links
+    .map((link) => {
+      const source = store.tasks.getTask(link.source_task_id);
+      const stage = link.unlock_stage_id ? store.workflow.getTaskStage(link.unlock_stage_id) : null;
+      return `${source?.title ?? link.source_task_id}${stage ? ` 的${stage.name}` : "完成"}`;
+    })
+    .join("、");
+  const held = humanBlockHeld(store, task);
+  const waitingStatus = task.status === "done" ? "backlog" : held ? "blocked" : stageId ? "in_progress" : task.status;
+  store.tasks.updateTask(task.id, {
+    workflow_state: "waiting_dependencies",
+    status: waitingStatus,
+    ...(stageId ? { current_stage_id: stageId, current_run_id: null } : {}),
+    ...(rejectionJson !== undefined ? { pending_stage_rejection_json: rejectionJson } : {}),
+    updated_at: now,
+  });
+  recordActivity(store, task.id, { kind: "system", name: "Folio" }, "waiting_dependencies", `等待上游：${detail}`, now);
+}
+
+export function requireTask(store: DeskStore, taskId: string): TaskRow {
+  const task = store.tasks.getTask(taskId);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return task;
+}
+
+export function recordActivity(
+  store: DeskStore,
+  taskId: string,
+  actor: WorkflowActor,
+  kind: string,
+  body: string,
+  at: string,
+  id = newId("act"),
+): string {
+  store.collaboration.insertActivity({
+    id,
+    task_id: taskId,
+    actor_type: actor.kind,
+    actor_name: actor.name,
+    kind,
+    body,
+    created_at: at,
+  });
+  return id;
+}
+
+export function assertCanDeliver(run: StageRunRow, actor: WorkflowActor): void {
+  if (OPEN_RUN_STATUS[run.status] !== true) throw new HttpError(409, "not_active", "这个阶段运行不能再交付。");
+  assertPaseoAction(run, actor);
+  if (actor.kind === "system") {
+    if (run.kind !== "delay" || run.status !== "waiting_timer") {
+      throw new HttpError(403, "forbidden", "定时器只能交付到期的定时阶段。");
+    }
+    return;
+  }
+  if (actor.kind === "agent") {
+    if (actor.stageRunId && actor.stageRunId !== run.id) {
+      throw new HttpError(403, "forbidden", "代理只能交付自己的阶段运行。");
+    }
+    if (!actor.stageRunId && actor.allowWorkflowAdmin !== true) {
+      throw new HttpError(403, "forbidden", "代理只能交付自己的阶段运行。");
+    }
+    if (run.kind === "delay" && actor.allowWorkflowAdmin !== true) {
+      throw new HttpError(403, "forbidden", "代理不能交付定时等待阶段。");
+    }
+    if (run.kind === "human_only" && actor.allowHumanStage !== true) {
+      throw new HttpError(403, "forbidden", "代理不能交付纯人工阶段。");
+    }
+    return;
+  }
+  if (actor.kind !== "human") throw new HttpError(403, "forbidden", "不能交付这个阶段。");
+}
+
+export function assertPaseoAction(run: StageRunRow | null, actor: WorkflowActor): void {
+  if (run?.paseo_unreachable_at && !ownUnreachableRun(run, actor)) {
+    throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
+  }
 }

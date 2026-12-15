@@ -2,12 +2,7 @@
   "version": 1,
   "baseCommit": "13d81fbd431f4207fae414ebdd4c259886c79ae5",
   "maxFileLines": 800,
-  "cycles": [
-    [
-      "server/domain/events.ts",
-      "server/domain/workflow.ts"
-    ]
-  ],
+  "cycles": [],
   "crossLayerEdges": {
     "domainToPaseo": [],
     "domainToApiPresent": [],
@@ -16,7 +11,6 @@
   },
   "over800": {
     "server/domain/setup-proposal.ts": 901,
-    "server/domain/workflow.ts": 2356,
     "server/paseo/bridge.ts": 1414,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102

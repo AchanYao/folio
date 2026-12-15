@@ -8,7 +8,7 @@ import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
-import type { WorkflowEngine } from "./workflow.js";
+import type { WorkflowEngine } from "./workflow/engine.js";
 
 type SkippedReason = Extract<CommentNotificationResult, { status: "skipped" }>["reason"];
 function skipped(reason: SkippedReason): CommentNotificationResult {

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildInbox } from "../server/domain/inbox.js";
-import { WorkflowEngine } from "../server/domain/workflow.js";
+import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { authed, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 

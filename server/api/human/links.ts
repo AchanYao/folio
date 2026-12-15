@@ -3,7 +3,7 @@ import type { LinkStageDto, TaskLinkDto } from "@shared/types.js";
 import { newId } from "../../crypto.js";
 import { isTaskLinkDuplicate, relationOf, unlockOf } from "../../domain/task-links.js";
 import { blocksWouldCycle, isBlockSatisfied } from "../../domain/workflow/rules.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentTaskLink } from "../present.js";

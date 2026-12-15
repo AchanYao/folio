@@ -1,0 +1,322 @@
+import { rejectHardLimit } from "@shared/reject-policy.js";
+import type { ModelCandidate } from "@shared/types.js";
+import { newId } from "../../crypto.js";
+import { HttpError } from "../../errors.js";
+import { publishComment } from "../../events/bus.js";
+import type { CommentRow } from "../../store/collaboration.js";
+import type { DeskStore } from "../../store/index.js";
+import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import type { TaskStageRow } from "../../store/workflow.js";
+import { assertTaskNotClosed } from "../task-closure.js";
+import {
+  assertExpectedRun,
+  assertPaseoAction,
+  assertStageRunAligned,
+  candidates,
+  OPEN_RUN_STATUS,
+  requireTask,
+  type StageMaterial,
+  type WorkflowActor,
+  workflowAlreadyDone,
+} from "./rules.js";
+
+// Send-back. The human path and the stage-token path share one shape: validate the
+// pointed run, write the rejection comment, reset the stages from the target, and
+// re-materialize that stage inside the same transaction. Only the hard-limit park
+// differs. Re-materialization is delegated because admission lives in scheduling.
+
+export type RejectionsHost = {
+  stamp(): string;
+  isLaunching(runId: string): boolean;
+  candidates(stage: TaskStageRow): ModelCandidate[];
+  humanBlockHeld(task: TaskRow): boolean;
+  activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void;
+  captureCachedUsage(run: StageRunRow): void;
+  advanceTurnGeneration(runId: string): void;
+  forgetRun(runId: string): void;
+  prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor, options?: { rejectionJson?: string }): StageMaterial | null;
+  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string): Promise<void>;
+  flushReadyWaits(): Promise<void>;
+  drainWaitingSlots(projectId: string): Promise<void>;
+};
+
+export type RejectionsDeps = { store: DeskStore; host: RejectionsHost };
+
+export class Rejections {
+  constructor(private readonly deps: RejectionsDeps) {}
+
+  private get store(): DeskStore {
+    return this.deps.store;
+  }
+
+  private get host(): RejectionsHost {
+    return this.deps.host;
+  }
+
+  async rejectStage(
+    taskId: string,
+    targetStageId: string,
+    actor: WorkflowActor,
+    input: { reason: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number },
+  ): Promise<void> {
+    if (actor.kind !== "human" && actor.allowWorkflowAdmin !== true) {
+      throw new HttpError(403, "forbidden", "只有人可以打回阶段。");
+    }
+    const store = this.store;
+    const task = requireTask(store, taskId);
+    assertTaskNotClosed(task);
+    assertExpectedRun(task, input.expectedRunId);
+    const target = store.workflow.getActiveTaskStage(targetStageId);
+    if (!target || target.task_id !== taskId) throw new HttpError(400, "bad_stage", "打回目标阶段不存在。");
+    const current = task.current_stage_id ? store.workflow.getTaskStage(task.current_stage_id) : null;
+    if (!current) throw new HttpError(409, "no_stage", "任务还没有进入阶段。");
+    assertStageRunAligned(store, task, current.id);
+    if (target.position > current.position) throw new HttpError(400, "bad_stage", "只能打回到当前或更早的阶段。");
+    const reason = input.reason.trim();
+    if (!reason) throw new HttpError(400, "bad_field", "打回原因不能为空。");
+    const pointed = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+    assertPaseoAction(pointed, actor);
+    const run = pointed && pointed.task_stage_id === current.id && OPEN_RUN_STATUS[pointed.status] === true ? pointed : null;
+    const now = this.host.stamp();
+    const comment = {
+      id: newId("cmt"),
+      task_id: taskId,
+      stage_run_id: run?.id ?? null,
+      actor_type: actor.kind === "agent" ? "agent" as const : "human" as const,
+      actor_name: actor.name,
+      body: reason,
+      created_at: now,
+    };
+    const prepared = store.transaction(() => {
+      const freshTask = store.tasks.getTask(taskId);
+      const freshTarget = store.workflow.getActiveTaskStage(target.id);
+      if (!freshTask || !freshTarget || freshTarget.task_id !== taskId) return null;
+      assertTaskNotClosed(freshTask);
+      assertExpectedRun(freshTask, input.expectedRunId);
+      const freshRun = freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null;
+      assertPaseoAction(freshRun, actor);
+      const index = input.candidateIndex;
+      const selected = index === undefined ? undefined : candidates(freshTarget)[index];
+      if (index !== undefined && (actor.kind !== "human" || freshTask.current_stage_id !== freshTarget.id || freshTarget.kind !== "agent"
+        || !Number.isInteger(index) || index < 0 || !selected)) {
+        throw new HttpError(400, "bad_field", "candidateIndex 必须指向当前代理阶段的候选模型。");
+      }
+      if (freshRun?.status === "starting" && this.host.isLaunching(freshRun.id)) {
+        throw new HttpError(409, "already_starting", "当前阶段正在启动代理，请等待创建完成或目录对账后再打回。");
+      }
+      // Directory adoption can change what the operator verified without changing the run id.
+      if (input.expectedUnreconciled !== undefined && isUnreconciledRun(freshRun) !== input.expectedUnreconciled) {
+        throw new HttpError(409, "stale_reject_context", "代理的对账状态已变化，请根据当前状态重新决定是否打回。");
+      }
+      store.workflow.cancelActiveStageWaits(taskId, now);
+      if (run) {
+        this.host.captureCachedUsage(run);
+        store.auth.revokeRunTokens(run.id, now);
+        store.runs.updateStageRun(run.id, {
+          status: "rejected",
+          delivery_summary: reason,
+          finished_at: now,
+          updated_at: now,
+          auto_reject_parked: 0,
+        });
+        this.host.advanceTurnGeneration(run.id);
+      }
+      store.collaboration.insertComment(comment);
+      store.tasks.resetAcceptanceChecks(taskId);
+      const candidateNote = selected && index !== undefined ? `（指定候选模型 ${selected.provider}，第 ${index + 1} 项）` : "";
+      this.host.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}${candidateNote}`, now);
+      store.workflow.appendTaskEvent({
+        type: "stage.rejected",
+        taskId,
+        projectId: freshTask.project_id,
+        stageId: current.id,
+        stageRunId: run?.id ?? null,
+        at: now,
+        payload: { stageName: current.name, targetStageId: freshTarget.id, targetStageName: freshTarget.name, reason },
+      });
+      store.workflow.resetTaskStagesFrom(taskId, target.position, now);
+      const reopening = workflowAlreadyDone(freshTask);
+      store.tasks.updateTask(taskId, {
+        auto_reject_count: reopening ? 1 : freshTask.auto_reject_count + 1,
+        ...(reopening ? { status: "in_progress" as const } : {}),
+        updated_at: now,
+      });
+      return this.host.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current, index) });
+    });
+    publishComment(comment);
+    if (run) this.host.forgetRun(run.id);
+    if (prepared?.kind === "agent") await this.host.spawnAgent(prepared.run, prepared.token);
+    if (prepared?.kind === "delay" && prepared.run.wake_at && prepared.run.wake_at <= this.host.stamp()) {
+      await this.host.deliverDueDelay(prepared.run.task_id, prepared.run.id);
+    }
+    await this.host.flushReadyWaits();
+    await this.host.drainWaitingSlots(task.project_id);
+  }
+
+  async rejectByRunToken(
+    actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
+    input: { reason: unknown; targetStageId?: unknown },
+  ): Promise<void> {
+    const store = this.store;
+    const task = requireTask(store, actor.taskId);
+    const run = store.runs.getStageRun(actor.stageRunId);
+    const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
+    const tokenRow = store.auth.getRunToken(actor.tokenId);
+    if (
+      !run || !stage || !tokenRow
+      || tokenRow.revoked_at !== null
+      || tokenRow.stage_run_id !== run.id
+      || tokenRow.task_id !== task.id
+      || run.task_id !== task.id
+      || task.current_run_id !== run.id
+    ) {
+      throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    }
+    if (OPEN_RUN_STATUS[run.status] !== true) throw new HttpError(409, "not_active", "这次运行已经结束。");
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (!reason) throw new HttpError(400, "bad_field", "打回原因不能为空。");
+    if (reason.length > 4000) throw new HttpError(400, "bad_field", "打回原因太长。");
+    const now = this.host.stamp();
+    const outcome = store.transaction(() => {
+      const freshTask = store.tasks.getTask(task.id);
+      const freshRun = store.runs.getStageRun(run.id);
+      const freshStage = freshRun ? store.workflow.getTaskStage(freshRun.task_stage_id) : null;
+      const freshToken = store.auth.getRunToken(actor.tokenId);
+      if (
+        !freshTask || !freshRun || !freshStage || !freshToken
+        || freshToken.revoked_at !== null
+        || freshTask.current_run_id !== freshRun.id
+        || freshRun.task_id !== task.id
+        || freshStage.task_id !== task.id
+      ) {
+        throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
+      }
+      if (OPEN_RUN_STATUS[freshRun.status] !== true) throw new HttpError(409, "not_active", "这次运行已经结束。");
+      const target = resolveAgentRejectTarget(freshStage, store.workflow.listTaskStages(task.id), input.targetStageId);
+      const hardLimit = rejectHardLimit(freshTask.max_rejects);
+      if (freshTask.auto_reject_count >= hardLimit) {
+        const limitMessage = `自动打回已达硬上限（${freshTask.auto_reject_count}/${hardLimit}）`;
+        const parked = {
+          id: newId("cmt"),
+          task_id: task.id,
+          stage_run_id: freshRun.id,
+          actor_type: "system" as const,
+          actor_name: "Folio",
+          body: `${limitMessage}。本次未打回。原因：${reason}`,
+          created_at: now,
+        };
+        store.auth.revokeRunTokens(freshRun.id, now);
+        store.runs.updateStageRun(freshRun.id, { status: "waiting_human", auto_reject_parked: 1, updated_at: now });
+        this.host.advanceTurnGeneration(freshRun.id);
+        // 看板上的人工受阻只改 status。触顶停靠不能把它盖成待验收，否则批准会直接结单。
+        const humanHeld = this.host.humanBlockHeld(freshTask);
+        store.tasks.updateTask(task.id, {
+          workflow_state: "waiting_human",
+          ...(humanHeld ? {} : { status: "awaiting_review" as const }),
+          current_stage_id: freshStage.id,
+          updated_at: now,
+        });
+        store.collaboration.insertComment(parked);
+        this.host.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}：${reason}`);
+        return { kind: "parked" as const, comment: parked, prepared: null };
+      }
+      store.workflow.cancelActiveStageWaits(task.id, now);
+      const comment = {
+        id: newId("cmt"),
+        task_id: task.id,
+        stage_run_id: freshRun.id,
+        actor_type: "agent" as const,
+        actor_name: actor.name,
+        body: reason,
+        created_at: now,
+      };
+      store.auth.revokeRunTokens(freshRun.id, now);
+      store.runs.updateStageRun(freshRun.id, {
+        status: "rejected",
+        delivery_summary: reason,
+        finished_at: now,
+        updated_at: now,
+        auto_reject_parked: 0,
+      });
+      this.host.advanceTurnGeneration(freshRun.id);
+      store.collaboration.insertComment(comment);
+      store.tasks.resetAcceptanceChecks(task.id);
+      this.host.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`, now);
+      store.workflow.appendTaskEvent({
+        type: "stage.rejected",
+        taskId: task.id,
+        projectId: freshTask.project_id,
+        stageId: freshStage.id,
+        stageRunId: freshRun.id,
+        at: now,
+        payload: { stageName: freshStage.name, targetStageId: target.id, targetStageName: target.name, reason },
+      });
+      store.tasks.updateTask(task.id, {
+        auto_reject_count: freshTask.auto_reject_count + 1,
+        updated_at: now,
+      });
+      store.workflow.resetTaskStagesFrom(task.id, target.position, now);
+      const prepared = this.host.prepareStageInTx(task.id, target.id, { kind: "agent", name: actor.name, stageRunId: freshRun.id, tokenId: actor.tokenId }, {
+        rejectionJson: stageRejectionJson(comment, freshStage),
+      });
+      return { kind: "rejected" as const, comment, prepared };
+    });
+    publishComment(outcome.comment);
+    this.host.forgetRun(run.id);
+    if (outcome.kind === "rejected" && outcome.prepared?.kind === "agent") await this.host.spawnAgent(outcome.prepared.run, outcome.prepared.token);
+    if (outcome.kind === "rejected" && outcome.prepared?.kind === "delay" && outcome.prepared.run.wake_at && outcome.prepared.run.wake_at <= this.host.stamp()) {
+      await this.host.deliverDueDelay(outcome.prepared.run.task_id, outcome.prepared.run.id);
+    }
+    await this.host.flushReadyWaits();
+    await this.host.drainWaitingSlots(task.project_id);
+    if (outcome.kind === "parked") throw new HttpError(409, "auto_reject_limit", "自动打回已达硬上限，任务已交给人工。当前令牌已失效。");
+  }
+
+  resetRejectCount(taskId: string, actor: WorkflowActor, inputReason?: unknown): TaskRow {
+    const store = this.store;
+    if (inputReason !== undefined && (typeof inputReason !== "string" || inputReason.length > 4000)) {
+      throw new HttpError(400, "bad_field", "重置原因须为不超过 4000 字符的文字。");
+    }
+    const reason = inputReason?.trim();
+    return store.transaction(() => {
+      const task = requireTask(store, taskId);
+      assertTaskNotClosed(task);
+      store.tasks.updateTask(task.id, { auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: this.host.stamp() });
+      if (task.auto_reject_count > 0) {
+        this.host.activity(task.id, actor, "reject_count_reset", `已重置打回次数（${task.auto_reject_count} → 0）。${reason ? `原因：${reason}` : ""}`);
+      }
+      return requireTask(store, taskId);
+    });
+  }
+}
+
+function resolveAgentRejectTarget(stage: TaskStageRow, stages: TaskStageRow[], raw: unknown): TaskStageRow {
+  const omitted = raw === undefined || raw === null || raw === "";
+  if (!omitted) {
+    if (typeof raw !== "string") throw new HttpError(400, "bad_stage", "打回目标阶段不存在。");
+    const target = stages.find((item) => item.id === raw.trim());
+    if (!target || target.task_id !== stage.task_id) throw new HttpError(400, "bad_stage", "打回目标阶段不存在。");
+    if (target.position >= stage.position) throw new HttpError(400, "bad_stage", "只能打回到更早的阶段。");
+    return target;
+  }
+  if (stage.default_reject_position == null) throw new HttpError(400, "reject_target_required", "没有默认打回目标，必须指定更早的阶段。");
+  const target = stages.find((item) => item.position === stage.default_reject_position);
+  if (!target || target.position >= stage.position) throw new HttpError(400, "bad_stage", "只能打回到更早的阶段。");
+  return target;
+}
+
+function stageRejectionJson(comment: CommentRow & { actor_type: StageRejection["actorType"] }, sourceStage: TaskStageRow, candidateIndex?: number): string {
+  return JSON.stringify({
+    commentId: comment.id,
+    sourceRunId: comment.stage_run_id,
+    sourceStageId: sourceStage.id,
+    sourceStageName: sourceStage.name,
+    actorType: comment.actor_type,
+    actorName: comment.actor_name,
+    reason: comment.body,
+    at: comment.created_at,
+    ...(candidateIndex === undefined ? {} : { candidateIndex }),
+  } satisfies StageRejection);
+}

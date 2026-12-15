@@ -4,7 +4,7 @@ import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { newId } from "../../crypto.js";
 import { notifyCommentStages, pendingCommentReceipt } from "../../domain/comment-notification.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import { text } from "../../http/validate.js";

@@ -4,7 +4,7 @@ import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
 import { newId } from "../../crypto.js";
 import { dryRunExternalEvent, ingestFromBody } from "../../domain/events.js";
-import type { WorkflowEngine } from "../../domain/workflow.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { parseRoutingRules } from "../../events/rules.js";
 import { readJsonObject } from "../../http-body.js";
