@@ -1,26 +1,32 @@
-// Read-only architecture ratchet. Exit 0 when client/server/shared/cli stay
-// inside scripts/arch-baseline.json; exit 1 otherwise. There is no flag to
-// rewrite the baseline: raising a ceiling would let a new violation replace
-// an old one, which is the failure this gate exists to catch.
+// Read-only architecture gate. Exit 0 when client/server/shared/cli satisfy the
+// final-state rules; exit 1 otherwise. There is no flag to rewrite the baseline:
+// cycles and cross-layer edges are hard zero, and the three remaining oversized
+// files are capped exceptions that may only shrink.
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
+  HELPER_NAMES,
   classifyEdges,
+  duplicateHelpers,
   importEdges,
   isSource,
   lineCount,
   loadTexts,
   stronglyConnected,
+  stripForIdentifiers,
 } from "./arch-metrics.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRoot = path.resolve(scriptDir, "..");
 const defaultBaseline = path.join(scriptDir, "arch-baseline.json");
 const MAX_FILE_LINES = 800;
+const MAX_OVER800_EXCEPTIONS = 3;
 const CROSS_KEYS = ["domainToPaseo", "domainToApiPresent", "serviceToRouteModule", "paseoToDomain"];
+const ALLOWED_HELPER_FILE = "server/http/validate.ts";
+const ALLOWED_ENV_FILES = new Set(["server/config.ts", "server/windows-native.ts"]);
 
 export function checkArchitecture(root, baselinePath) {
   const violations = [];
@@ -31,10 +37,12 @@ export function checkArchitecture(root, baselinePath) {
   const sourceFiles = [...texts.keys()].filter(isSource).sort();
   const { edges } = importEdges(texts, sourceFiles);
   checkLayers(edges, violations);
-  const cycles = stronglyConnected(sourceFiles, edges).map((item) => item.members);
-  checkCycles(cycles, baseline.cycles, violations, notes);
-  checkCross(classifyEdges(texts, edges), baseline.crossLayerEdges, violations, notes);
+  checkCycles(stronglyConnected(sourceFiles, edges), violations);
+  checkCross(classifyEdges(texts, edges), violations);
   checkLengths(texts, sourceFiles, baseline.over800, violations, notes);
+  checkHelpers(texts, sourceFiles, violations);
+  checkProcessEnv(texts, sourceFiles, violations);
+  checkAgentsIndex(root, violations);
   return { ok: violations.length === 0, violations, notes };
 }
 
@@ -60,14 +68,18 @@ function readBaseline(baselinePath, violations) {
   const problems = [];
   if (!data || typeof data !== "object" || Array.isArray(data)) problems.push("基线必须是 JSON 对象");
   else {
-    if (data.version !== 1) problems.push("version 必须为 1");
+    if (data.version !== 2) problems.push("version 必须为 2");
+    if (Object.hasOwn(data, "cycles")) {
+      problems.push("已废弃字段 cycles 不得出现在基线中（循环依赖必须为 0）");
+    }
+    if (Object.hasOwn(data, "crossLayerEdges")) {
+      problems.push("已废弃字段 crossLayerEdges 不得出现在基线中（跨层依赖必须为 0）");
+    }
     if (typeof data.baseCommit !== "string" || !/^[0-9a-f]{40}$/.test(data.baseCommit)) {
       problems.push("baseCommit 必须是 40 位十六进制提交号");
     }
     if (data.maxFileLines !== MAX_FILE_LINES) problems.push(`maxFileLines 必须为 ${MAX_FILE_LINES}`);
-    if (!validCycles(data.cycles)) problems.push("cycles 必须是成员不少于 2 的字符串数组列表");
-    if (!validCross(data.crossLayerEdges)) problems.push("crossLayerEdges 必须包含四类 \"from -> to\" 列表");
-    if (!validOver(data.over800)) problems.push("over800 的每一项必须是大于 800 的整数");
+    checkOver800Baseline(data.over800, problems);
   }
   if (problems.length > 0) {
     for (const problem of problems) violations.push(`baseline: ${problem}`);
@@ -76,22 +88,30 @@ function readBaseline(baselinePath, violations) {
   return data;
 }
 
-function validCycles(value) {
-  return Array.isArray(value) && value.every((cycle) => (
-    Array.isArray(cycle) && cycle.length >= 2 && cycle.every((member) => typeof member === "string" && member.length > 0)
-  ));
-}
-
-function validCross(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return CROSS_KEYS.every((key) => (
-    Array.isArray(value[key]) && value[key].every((item) => typeof item === "string" && item.includes(" -> "))
-  ));
-}
-
-function validOver(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.values(value).every((lines) => Number.isInteger(lines) && lines > MAX_FILE_LINES);
+function checkOver800Baseline(value, problems) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    problems.push("over800 必须是受控例外映射");
+    return;
+  }
+  const entries = Object.entries(value);
+  if (entries.length > MAX_OVER800_EXCEPTIONS) {
+    problems.push(`over800 受控例外最多 ${MAX_OVER800_EXCEPTIONS} 个，当前 ${entries.length} 个`);
+  }
+  for (const [file, entry] of entries) {
+    if (!file || file.startsWith("/") || file.split("/").includes("..")) {
+      problems.push(`over800 文件路径非法: ${file}`);
+    }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`over800 "${file}" 必须是 { maxLines, reason } 对象`);
+      continue;
+    }
+    if (!Number.isInteger(entry.maxLines) || entry.maxLines <= MAX_FILE_LINES) {
+      problems.push(`over800 "${file}" 的 maxLines 必须是大于 ${MAX_FILE_LINES} 的整数`);
+    }
+    if (typeof entry.reason !== "string" || entry.reason.trim().length === 0) {
+      problems.push(`over800 "${file}" 必须写明非空 reason`);
+    }
+  }
 }
 
 function layerName(file) {
@@ -115,15 +135,9 @@ function checkLayers(edges, violations) {
   }
 }
 
-function checkCycles(current, baseline, violations, notes) {
-  if (current.length > baseline.length) {
-    violations.push(`cycle: 当前环数量 ${current.length} 超过基线 ${baseline.length}`);
-  } else if (current.length < baseline.length) {
-    notes.push(`可收紧 cycles: ${baseline.length} → ${current.length}`);
-  }
-  for (const cycle of current) {
-    const covered = baseline.some((allowed) => cycle.every((member) => allowed.includes(member)));
-    if (!covered) violations.push(`cycle: [${cycle.join(", ")}] 不是任何基线环的子集`);
+function checkCycles(cycles, violations) {
+  for (const cycle of cycles) {
+    violations.push(`cycle: [${cycle.members.join(", ")}] 存在循环依赖，必须为 0 环`);
   }
 }
 
@@ -133,35 +147,146 @@ function pairCounts(pairs) {
   return counts;
 }
 
-function checkCross(layers, baseline, violations, notes) {
+function checkCross(layers, violations) {
   for (const key of CROSS_KEYS) {
-    const current = pairCounts(layers[key].map((edge) => `${edge.from} -> ${edge.to}`));
-    const allowed = pairCounts(baseline[key]);
-    const names = [...new Set([...allowed.keys(), ...current.keys()])].sort((a, b) => a.localeCompare(b));
+    const edges = layers[key];
+    if (edges.length === 0) continue;
+    const counts = pairCounts(edges.map((edge) => `${edge.from} -> ${edge.to}`));
+    const names = [...counts.keys()].sort((a, b) => a.localeCompare(b));
     for (const name of names) {
-      const have = current.get(name) ?? 0;
-      const cap = allowed.get(name) ?? 0;
-      if (have > cap) {
-        const places = layers[key]
-          .filter((edge) => `${edge.from} -> ${edge.to}` === name)
-          .map((edge) => `${edge.from}:${edge.line} 引用 ${edge.specifier}`)
-          .join("；");
-        violations.push(`cross:${key}: ${name} 出现 ${have} 次，基线允许 ${cap} 次（${places}）`);
-      } else if (have < cap) notes.push(`可收紧 ${key}: ${name} ${cap} → ${have}`);
+      const places = edges
+        .filter((edge) => `${edge.from} -> ${edge.to}` === name)
+        .map((edge) => `${edge.from}:${edge.line} 引用 ${edge.specifier}`)
+        .join("；");
+      violations.push(`cross:${key}: ${name} 出现 ${counts.get(name)} 次，只允许 0 次（${places}）`);
     }
   }
 }
 
 function checkLengths(texts, sourceFiles, over800, violations, notes) {
+  const seen = new Set();
   for (const file of sourceFiles) {
     const lines = lineCount(texts.get(file));
     if (Object.hasOwn(over800, file)) {
-      const cap = over800[file];
-      if (lines > cap) violations.push(`over800: ${file} 为 ${lines} 行，超过基线上限 ${cap}`);
-      else if (lines < cap) notes.push(`可收紧 over800: ${file} ${cap} → ${lines}`);
+      seen.add(file);
+      const cap = over800[file].maxLines;
+      if (lines > cap) {
+        violations.push(`over800: ${file} 为 ${lines} 行，超过受控例外上限 ${cap}`);
+      } else if (lines <= MAX_FILE_LINES) {
+        notes.push(`可移除 over800: ${file} 已降至 ${lines} 行`);
+      } else if (lines < cap) {
+        notes.push(`可收紧 over800: ${file} ${cap} → ${lines}`);
+      }
     } else if (lines > MAX_FILE_LINES) {
-      violations.push(`over800: ${file} 为 ${lines} 行，超过 ${MAX_FILE_LINES} 且不在基线中`);
+      violations.push(`over800: ${file} 为 ${lines} 行，超过 ${MAX_FILE_LINES} 且不在基线例外中`);
     }
+  }
+  for (const file of Object.keys(over800).sort()) {
+    if (!seen.has(file)) notes.push(`可移除 over800: ${file} 不存在于源码集`);
+  }
+}
+
+function lineNumber(text, index) {
+  return text.slice(0, index).split("\n").length;
+}
+
+function checkHelpers(texts, sourceFiles, violations) {
+  const helpers = duplicateHelpers(texts, sourceFiles);
+  for (const name of HELPER_NAMES) {
+    for (const item of helpers[name] ?? []) {
+      if (item.file === ALLOWED_HELPER_FILE) continue;
+      violations.push(
+        `helper: ${item.file}:${item.line} 定义了本地校验原语 ${name}，只允许在 ${ALLOWED_HELPER_FILE} 中定义`,
+      );
+    }
+  }
+}
+
+function checkProcessEnv(texts, sourceFiles, violations) {
+  for (const file of sourceFiles) {
+    if (!file.startsWith("server/") || ALLOWED_ENV_FILES.has(file)) continue;
+    const stripped = stripForIdentifiers(texts.get(file));
+    const lines = new Set();
+    for (const match of stripped.matchAll(/\bprocess\.env\b/g)) {
+      lines.add(lineNumber(stripped, match.index));
+    }
+    for (const line of [...lines].sort((a, b) => a - b)) {
+      violations.push(
+        `env: ${file}:${line} 直接读取 process.env，只允许在 server/config.ts 或 server/windows-native.ts 中读取`,
+      );
+    }
+  }
+}
+
+function checkAgentsIndex(root, violations) {
+  const agentsPath = path.join(root, "AGENTS.md");
+  let raw;
+  try {
+    if (!statSync(agentsPath, { throwIfNoEntry: false })?.isFile()) {
+      violations.push("docs: 找不到 AGENTS.md");
+      return;
+    }
+    raw = readFileSync(agentsPath, "utf8");
+  } catch (error) {
+    violations.push(`docs: 无法读取 AGENTS.md (${error.message})`);
+    return;
+  }
+  const heading = raw.match(/^## Where to Edit[^\n]*$/m);
+  if (!heading || heading.index === undefined) {
+    violations.push('docs: AGENTS.md 缺少 "## Where to Edit" 章节');
+    return;
+  }
+  const rest = raw.slice(heading.index + heading[0].length);
+  const nextHeading = rest.match(/^## /m);
+  const section = nextHeading ? rest.slice(0, nextHeading.index) : rest;
+  let parsed = 0;
+  for (const match of section.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)/g)) {
+    const target = match[1].trim().replace(/^<|>$/g, "");
+    if (!target || target.startsWith("#") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(target)) continue;
+    const repoPath = target.split("#")[0].split("?")[0];
+    if (!repoPath) continue;
+    parsed += 1;
+    checkDocPath(root, repoPath, false, `链接 ${target}`, violations);
+  }
+  for (const line of section.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|")) continue;
+    const cells = trimmed.split("|");
+    if (cells.length < 4) continue;
+    const second = cells[2];
+    if (/^[\s:-]+$/.test(second)) continue;
+    for (const match of second.matchAll(/`([^`]+)`/g)) {
+      const target = match[1].trim();
+      if (!target) continue;
+      parsed += 1;
+      checkDocPath(root, target, target.endsWith("/"), `索引表路径 ${target}`, violations);
+    }
+  }
+  if (parsed === 0) violations.push("docs: AGENTS.md 索引表未解析到任何仓库路径");
+}
+
+function checkDocPath(root, target, expectDir, label, violations) {
+  if (target.startsWith("/") || /^[A-Za-z]:[\\/]/.test(target)) {
+    violations.push(`docs: AGENTS.md ${label} 必须是仓库内相对路径`);
+    return;
+  }
+  if (target.replace(/\\/g, "/").split("/").includes("..")) {
+    violations.push(`docs: AGENTS.md ${label} 不得包含路径穿越 ..`);
+    return;
+  }
+  const abs = path.resolve(root, target);
+  const rel = path.relative(root, abs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    violations.push(`docs: AGENTS.md ${label} 超出仓库根目录`);
+    return;
+  }
+  const stat = statSync(abs, { throwIfNoEntry: false });
+  if (!stat) {
+    violations.push(`docs: AGENTS.md ${label} 不存在`);
+    return;
+  }
+  if (expectDir && !stat.isDirectory()) {
+    violations.push(`docs: AGENTS.md ${label} 必须指向目录`);
   }
 }
 

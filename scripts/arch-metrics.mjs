@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 const CODE_EXT = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 const SOURCE_ROOTS = ["client", "server", "shared", "cli"];
 const SOURCE_CONFIGS = ["vite.config.ts", "vitest.config.ts"];
-const HELPER_NAMES = ["text", "requiredRunId", "parseStatus", "optionalId", "optionalText", "stringList"];
+export const HELPER_NAMES = ["text", "requiredRunId", "parseStatus", "optionalId", "optionalText", "stringList"];
 const COMPOSITION = new Set(["server/main.ts", "server/open.ts"]);
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -100,7 +100,7 @@ function isNamedTest(file) {
   return isTestCode(file) && (base.endsWith(".test.ts") || base.endsWith(".test.tsx"));
 }
 
-function stripForIdentifiers(text) {
+export function stripForIdentifiers(text) {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
     .replace(/(^|[^:\\])\/\/.*$/gm, (_match, lead) => lead)
@@ -253,14 +253,15 @@ function publicEdge(edge) {
   return { from: edge.from, to: edge.to, line: edge.line, specifier: edge.specifier };
 }
 
-function duplicateHelpers(texts, sourceFiles) {
+export function duplicateHelpers(texts, sourceFiles) {
   const helpers = Object.fromEntries(HELPER_NAMES.map((name) => [name, []]));
-  const pattern = new RegExp(`(?:^|\\n)\\s*(?:export\\s+)?(?:async\\s+)?function\\s+(${HELPER_NAMES.join("|")})\\s*\\(`, "g");
+  const pattern = new RegExp(`(?:^|\\n)(?:export\\s+)?(?:async\\s+)?function\\s+(${HELPER_NAMES.join("|")})\\s*\\(`, "g");
   for (const file of sourceFiles) {
     const text = texts.get(file);
+    const stripped = stripForIdentifiers(text);
     pattern.lastIndex = 0;
     let match;
-    while ((match = pattern.exec(text))) {
+    while ((match = pattern.exec(stripped))) {
       const keyword = match.index + match[0].search(/function\s+/);
       helpers[match[1]].push({
         file,

@@ -1,17 +1,19 @@
 {
-  "version": 1,
-  "baseCommit": "13d81fbd431f4207fae414ebdd4c259886c79ae5",
+  "version": 2,
+  "baseCommit": "fb6470c85d058bc0bfdef883817032755bc9c8be",
   "maxFileLines": 800,
-  "cycles": [],
-  "crossLayerEdges": {
-    "domainToPaseo": [],
-    "domainToApiPresent": [],
-    "serviceToRouteModule": [],
-    "paseoToDomain": []
-  },
   "over800": {
-    "server/domain/setup-proposal.ts": 901,
-    "server/paseo/bridge.ts": 1414,
-    "server/paseo/official.ts": 1036
+    "server/paseo/bridge.ts": {
+      "maxLines": 1406,
+      "reason": "Paseo 多宿主机连接池、重连状态机、活跃度推导与日程/历史门面共享同一组连接不变量"
+    },
+    "server/paseo/official.ts": {
+      "maxLines": 1036,
+      "reason": "唯一允许导入 @getpaseo/client 内部 daemon-client 的官方 SDK 适配边界"
+    },
+    "server/domain/setup-proposal.ts": {
+      "maxLines": 891,
+      "reason": "初始化提案校验、绑定推导、预览渲染与事务落库共享同一组提案不变量"
+    }
   }
 }

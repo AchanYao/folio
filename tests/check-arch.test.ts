@@ -3,32 +3,29 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
 import { afterEach, describe, expect, it } from "vitest";
 
 interface ArchitectureBaseline {
   version: number;
   baseCommit: string;
   maxFileLines: number;
-  cycles: string[][];
-  crossLayerEdges: {
-    domainToPaseo: string[];
-    domainToApiPresent: string[];
-    serviceToRouteModule: string[];
-    paseoToDomain: string[];
-  };
-  over800: Record<string, number>;
+  over800: Record<string, { maxLines: number; reason: string }>;
 }
+
+type BaselineDocument = ArchitectureBaseline & Record<string, unknown>;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(repoRoot, "scripts/check-arch.mjs");
+const helperNames = ["text", "requiredRunId", "parseStatus", "optionalId", "optionalText", "stringList"];
 const dirs: string[] = [];
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("architecture ratchet", () => {
-  it("passes a clean tree and a strictly smaller tree", () => {
+describe("architecture final-state gate", () => {
+  it("passes a clean tree and reports tighten/remove notes for legacy exceptions", () => {
     const clean = fixture({ "shared/types.ts": "export {}\n" }, baseline());
     const cleanRun = run(clean.root, clean.baselinePath);
     expect(cleanRun.status).toBe(0);
@@ -37,20 +34,22 @@ describe("architecture ratchet", () => {
 
     const smaller = fixture(
       {
-        "server/a.ts": "export {}\n",
-        "server/b.ts": "export {}\n",
-        "server/domain/core.ts": "export {}\n",
-        "server/paseo/bridge.ts": "export {}\n",
-        "server/big.ts": lines(801),
+        "server/tight.ts": lines(801),
+        "server/shrunk.ts": lines(800),
       },
       baseline({
-        cycles: [["server/a.ts", "server/b.ts"]],
-        crossLayerEdges: { domainToPaseo: ["server/domain/core.ts -> server/paseo/bridge.ts"] },
-        over800: { "server/big.ts": 900 },
+        over800: {
+          "server/tight.ts": exception(900),
+          "server/shrunk.ts": exception(900),
+          "server/gone.ts": exception(900),
+        },
       }),
     );
     const smallerRun = run(smaller.root, smaller.baselinePath);
     expect(smallerRun.status).toBe(0);
+    expect(smallerRun.stdout).toContain("可收紧 over800: server/tight.ts 900 → 801");
+    expect(smallerRun.stdout).toContain("可移除 over800: server/shrunk.ts 已降至 800 行");
+    expect(smallerRun.stdout).toContain("可移除 over800: server/gone.ts 不存在于源码集");
     expect(smallerRun.stderr).toBe("");
   });
 
@@ -108,76 +107,37 @@ describe("architecture ratchet", () => {
     }
   });
 
-  it("blocks new, replacement, expanded, and merged cycles but allows a shrink", () => {
-    const grown = fixture(
+  it("blocks any dependency cycle with zero tolerance", () => {
+    const pair = fixture(
       {
         "server/a.ts": "import \"./b.js\";\n",
         "server/b.ts": "import \"./a.js\";\n",
-        "server/c.ts": "import \"./d.js\";\n",
-        "server/d.ts": "import \"./c.js\";\n",
       },
-      baseline({ cycles: [["server/a.ts", "server/b.ts"]] }),
+      baseline(),
     );
-    const grownRun = run(grown.root, grown.baselinePath);
-    expect(grownRun.status).toBe(1);
-    expect(grownRun.stderr).toContain("当前环数量 2 超过基线 1");
-    expect(grownRun.stderr).toContain("server/c.ts");
+    const pairRun = run(pair.root, pair.baselinePath);
+    expect(pairRun.status).toBe(1);
+    expect(pairRun.stderr).toContain("cycle: [server/a.ts, server/b.ts]");
+    expect(pairRun.stderr).toContain("必须为 0 环");
 
-    const replaced = fixture(
-      {
-        "server/c.ts": "import \"./d.js\";\n",
-        "server/d.ts": "import \"./c.js\";\n",
-      },
-      baseline({ cycles: [["server/a.ts", "server/b.ts"]] }),
-    );
-    const replacedRun = run(replaced.root, replaced.baselinePath);
-    expect(replacedRun.status).toBe(1);
-    expect(replacedRun.stderr).toContain("server/c.ts, server/d.ts");
-    expect(replacedRun.stderr).toContain("不是任何基线环的子集");
-
-    const expanded = fixture(
+    const ring = fixture(
       {
         "server/a.ts": "import \"./b.js\";\n",
         "server/b.ts": "import \"./c.js\";\n",
         "server/c.ts": "import \"./a.js\";\n",
       },
-      baseline({ cycles: [["server/a.ts", "server/b.ts"]] }),
+      baseline(),
     );
-    const expandedRun = run(expanded.root, expanded.baselinePath);
-    expect(expandedRun.status).toBe(1);
-    expect(expandedRun.stderr).toContain("server/a.ts, server/b.ts, server/c.ts");
-
-    const merged = fixture(
-      {
-        "server/a.ts": "import \"./b.js\";\n",
-        "server/b.ts": "import \"./c.js\";\n",
-        "server/c.ts": "import \"./d.js\";\n",
-        "server/d.ts": "import \"./a.js\";\n",
-      },
-      baseline({ cycles: [["server/a.ts", "server/b.ts"], ["server/c.ts", "server/d.ts"]] }),
-    );
-    const mergedRun = run(merged.root, merged.baselinePath);
-    expect(mergedRun.status).toBe(1);
-    expect(mergedRun.stderr).toContain("server/a.ts, server/b.ts, server/c.ts, server/d.ts");
-
-    const shrunk = fixture(
-      {
-        "server/a.ts": "import \"./b.js\";\n",
-        "server/b.ts": "export {}\n",
-      },
-      baseline({ cycles: [["server/a.ts", "server/b.ts", "server/c.ts"]] }),
-    );
-    expect(run(shrunk.root, shrunk.baselinePath).status).toBe(0);
+    const ringRun = run(ring.root, ring.baselinePath);
+    expect(ringRun.status).toBe(1);
+    expect(ringRun.stderr).toContain("server/a.ts, server/b.ts, server/c.ts");
   });
 
-  it("blocks new and replacement cross-layer edges and ignores line movement", () => {
+  it("blocks all four cross-layer edges with file:line and no baseline exemption", () => {
     const cases: Array<{
       key: "domainToPaseo" | "domainToApiPresent" | "serviceToRouteModule" | "paseoToDomain";
       edge: string;
       files: Record<string, string>;
-      moved: Record<string, string>;
-      replacementEdge: string;
-      replacementFiles: Record<string, string>;
     }> = [
       {
         key: "domainToPaseo" as const,
@@ -185,15 +145,6 @@ describe("architecture ratchet", () => {
         files: {
           "server/domain/core.ts": "import \"../paseo/bridge.js\";\n",
           "server/paseo/bridge.ts": "export {}\n",
-        },
-        moved: {
-          "server/domain/core.ts": "\nimport \"../paseo/bridge.js\";\n",
-          "server/paseo/bridge.ts": "export {}\n",
-        },
-        replacementEdge: "server/domain/core.ts -> server/paseo/next.ts",
-        replacementFiles: {
-          "server/domain/core.ts": "import \"../paseo/next.js\";\n",
-          "server/paseo/next.ts": "export {}\n",
         },
       },
       {
@@ -203,15 +154,6 @@ describe("architecture ratchet", () => {
           "server/domain/core.ts": "import \"../app.js\";\n",
           "server/app.ts": "export {}\n",
         },
-        moved: {
-          "server/domain/core.ts": "\nimport \"../app.js\";\n",
-          "server/app.ts": "export {}\n",
-        },
-        replacementEdge: "server/domain/core.ts -> server/present.ts",
-        replacementFiles: {
-          "server/domain/core.ts": "import \"../present.js\";\n",
-          "server/present.ts": "export {}\n",
-        },
       },
       {
         key: "serviceToRouteModule" as const,
@@ -219,15 +161,6 @@ describe("architecture ratchet", () => {
         files: {
           "server/worker.ts": "import \"./app.js\";\n",
           "server/app.ts": "export function mountApp() {}\n",
-        },
-        moved: {
-          "server/worker.ts": "\nimport \"./app.js\";\n",
-          "server/app.ts": "export function mountApp() {}\n",
-        },
-        replacementEdge: "server/worker.ts -> server/http.ts",
-        replacementFiles: {
-          "server/worker.ts": "import \"./http.js\";\n",
-          "server/http.ts": "export function mountHttp() {}\n",
         },
       },
       {
@@ -237,15 +170,6 @@ describe("architecture ratchet", () => {
           "server/paseo/bridge.ts": "import \"../domain/core.js\";\n",
           "server/domain/core.ts": "export {}\n",
         },
-        moved: {
-          "server/paseo/bridge.ts": "\nimport \"../domain/core.js\";\n",
-          "server/domain/core.ts": "export {}\n",
-        },
-        replacementEdge: "server/paseo/bridge.ts -> server/domain/other.ts",
-        replacementFiles: {
-          "server/paseo/bridge.ts": "import \"../domain/other.js\";\n",
-          "server/domain/other.ts": "export {}\n",
-        },
       },
     ];
 
@@ -253,22 +177,8 @@ describe("architecture ratchet", () => {
       const added = fixture(sample.files, baseline());
       const addedRun = run(added.root, added.baselinePath);
       expect(addedRun.status).toBe(1);
-      expect(addedRun.stderr).toContain(`cross:${sample.key}: ${sample.edge} 出现 1 次，基线允许 0 次`);
+      expect(addedRun.stderr).toContain(`cross:${sample.key}: ${sample.edge} 出现 1 次，只允许 0 次`);
       expect(addedRun.stderr).toContain(`${sample.edge.split(" -> ")[0]}:1`);
-
-      const swapped = fixture(
-        sample.replacementFiles,
-        baseline({ crossLayerEdges: { [sample.key]: [sample.edge] } }),
-      );
-      const swappedRun = run(swapped.root, swapped.baselinePath);
-      expect(swappedRun.status).toBe(1);
-      expect(swappedRun.stderr).toContain(`${sample.replacementEdge} 出现 1 次，基线允许 0 次`);
-
-      const moved = fixture(
-        sample.moved,
-        baseline({ crossLayerEdges: { [sample.key]: [sample.edge] } }),
-      );
-      expect(run(moved.root, moved.baselinePath).status).toBe(0);
     }
 
     const repeated = fixture(
@@ -276,11 +186,13 @@ describe("architecture ratchet", () => {
         "server/domain/core.ts": "import \"../paseo/bridge.js\";\nimport \"../paseo/bridge.js\";\n",
         "server/paseo/bridge.ts": "export {}\n",
       },
-      baseline({ crossLayerEdges: { domainToPaseo: ["server/domain/core.ts -> server/paseo/bridge.ts"] } }),
+      baseline(),
     );
     const repeatedRun = run(repeated.root, repeated.baselinePath);
     expect(repeatedRun.status).toBe(1);
-    expect(repeatedRun.stderr).toContain("出现 2 次，基线允许 1 次");
+    expect(repeatedRun.stderr).toContain("出现 2 次，只允许 0 次");
+    expect(repeatedRun.stderr).toContain("server/domain/core.ts:1");
+    expect(repeatedRun.stderr).toContain("server/domain/core.ts:2");
   });
 
   it("allows a paseo adapter to depend on a domain port and still blocks the other directions", () => {
@@ -304,7 +216,7 @@ describe("architecture ratchet", () => {
     );
     const intoDomainRun = run(intoDomain.root, intoDomain.baselinePath);
     expect(intoDomainRun.status).toBe(1);
-    expect(intoDomainRun.stderr).toContain("cross:paseoToDomain: server/paseo/bridge.ts -> server/domain/core.ts 出现 1 次，基线允许 0 次");
+    expect(intoDomainRun.stderr).toContain("cross:paseoToDomain: server/paseo/bridge.ts -> server/domain/core.ts 出现 1 次，只允许 0 次");
 
     const portOut = fixture(
       {
@@ -315,31 +227,242 @@ describe("architecture ratchet", () => {
     );
     const portOutRun = run(portOut.root, portOut.baselinePath);
     expect(portOutRun.status).toBe(1);
-    expect(portOutRun.stderr).toContain("cross:domainToPaseo: server/domain/ports/paseo.ts -> server/paseo/official.ts 出现 1 次，基线允许 0 次");
+    expect(portOutRun.stderr).toContain("cross:domainToPaseo: server/domain/ports/paseo.ts -> server/paseo/official.ts 出现 1 次，只允许 0 次");
   });
 
-  it("blocks longer legacy files and new files over 800 lines, including an equal-count swap", () => {
-    const longer = fixture(
-      { "server/big.ts": lines(802) },
-      baseline({ over800: { "server/big.ts": 801 } }),
-    );
-    const longerRun = run(longer.root, longer.baselinePath);
-    expect(longerRun.status).toBe(1);
-    expect(longerRun.stderr).toContain("over800: server/big.ts 为 802 行，超过基线上限 801");
-
+  it("blocks new files over 800 lines and legacy exceptions over their capped maxLines", () => {
     const swapped = fixture(
       { "server/other.ts": lines(801) },
-      baseline({ over800: { "server/big.ts": 900 } }),
+      baseline({ over800: { "server/big.ts": exception(900) } }),
     );
     const swappedRun = run(swapped.root, swapped.baselinePath);
     expect(swappedRun.status).toBe(1);
-    expect(swappedRun.stderr).toContain("over800: server/other.ts 为 801 行，超过 800 且不在基线中");
+    expect(swappedRun.stderr).toContain("over800: server/other.ts 为 801 行，超过 800 且不在基线例外中");
 
     const exact = fixture(
       { "server/big.ts": lines(801), "server/edge.ts": lines(800) },
-      baseline({ over800: { "server/big.ts": 801 } }),
+      baseline({ over800: { "server/big.ts": exception(801) } }),
     );
     expect(run(exact.root, exact.baselinePath).status).toBe(0);
+
+    const longer = fixture(
+      { "server/big.ts": lines(802) },
+      baseline({ over800: { "server/big.ts": exception(801) } }),
+    );
+    const longerRun = run(longer.root, longer.baselinePath);
+    expect(longerRun.status).toBe(1);
+    expect(longerRun.stderr).toContain("over800: server/big.ts 为 802 行，超过受控例外上限 801");
+  });
+
+  it("rejects more than three over800 exceptions and invalid exception entries", () => {
+    const tooMany = fixture(
+      {},
+      baseline({
+        over800: {
+          "server/a.ts": exception(801),
+          "server/b.ts": exception(801),
+          "server/c.ts": exception(801),
+          "server/d.ts": exception(801),
+        },
+      }),
+    );
+    const tooManyRun = run(tooMany.root, tooMany.baselinePath);
+    expect(tooManyRun.status).toBe(1);
+    expect(tooManyRun.stderr).toContain("over800 受控例外最多 3 个，当前 4 个");
+
+    const noReason = fixture({}, baseline({ over800: { "server/big.ts": { maxLines: 900 } } }));
+    const noReasonRun = run(noReason.root, noReason.baselinePath);
+    expect(noReasonRun.status).toBe(1);
+    expect(noReasonRun.stderr).toContain('over800 "server/big.ts" 必须写明非空 reason');
+
+    const blankReason = fixture({}, baseline({ over800: { "server/big.ts": { maxLines: 900, reason: "  " } } }));
+    expect(run(blankReason.root, blankReason.baselinePath).stderr).toContain("必须写明非空 reason");
+
+    const lowCap = fixture(
+      { "server/big.ts": lines(801) },
+      baseline({ over800: { "server/big.ts": { maxLines: 800, reason: "x" } } }),
+    );
+    const lowCapRun = run(lowCap.root, lowCap.baselinePath);
+    expect(lowCapRun.status).toBe(1);
+    expect(lowCapRun.stderr).toContain("maxLines 必须是大于 800 的整数");
+  });
+
+  it("blocks local validation helper copies outside server/http/validate.ts", () => {
+    for (const name of helperNames) {
+      const copy = fixture(
+        { "server/dup.ts": `export function ${name}() {\n  return 1;\n}\n` },
+        baseline(),
+      );
+      const copyRun = run(copy.root, copy.baselinePath);
+      expect(copyRun.status).toBe(1);
+      expect(copyRun.stderr).toContain(`helper: server/dup.ts:1`);
+      expect(copyRun.stderr).toContain(`本地校验原语 ${name}`);
+    }
+
+    const centralized = fixture(
+      {
+        "server/http/validate.ts": helperNames
+          .map((name) => `export function ${name}() {\n  return 1;\n}\n`)
+          .join(""),
+      },
+      baseline(),
+    );
+    expect(run(centralized.root, centralized.baselinePath).status).toBe(0);
+
+    const decoys = fixture(
+      {
+        "server/notes.ts": [
+          "// function text() {}",
+          "/* function requiredRunId() {} */",
+          "export const sample = \"function parseStatus() {}\";",
+        ].join("\n") + "\n",
+      },
+      baseline(),
+    );
+    expect(run(decoys.root, decoys.baselinePath).status).toBe(0);
+  });
+
+  it("blocks process.env outside server/config.ts and server/windows-native.ts", () => {
+    const leak = fixture(
+      {
+        "server/leak.ts": "export const ok = 1;\nexport const leaked = process.env.FOLIO_TOKEN;\n",
+      },
+      baseline(),
+    );
+    const leakRun = run(leak.root, leak.baselinePath);
+    expect(leakRun.status).toBe(1);
+    expect(leakRun.stderr).toContain("env: server/leak.ts:2");
+    expect(leakRun.stderr).toContain("process.env");
+
+    const allowed = fixture(
+      {
+        "server/config.ts": "export const root = process.env.FOLIO_HOME;\n",
+        "server/windows-native.ts": "export const root = process.env.SystemRoot;\n",
+        "server/notes.ts": "// process.env in a comment\nexport const sample = \"process.env\";\n",
+        "cli/main.ts": "export const value = process.env.FOLIO_TOKEN;\n",
+      },
+      baseline(),
+    );
+    const allowedRun = run(allowed.root, allowed.baselinePath);
+    expect(allowedRun.status).toBe(0);
+    expect(allowedRun.stderr).toBe("");
+  });
+
+  it("rejects missing or invalid AGENTS.md index paths", () => {
+    const missing = fixture({ "shared/types.ts": "export {}\n" }, baseline());
+    rmSync(path.join(missing.root, "AGENTS.md"));
+    const missingRun = run(missing.root, missing.baselinePath);
+    expect(missingRun.status).toBe(1);
+    expect(missingRun.stderr).toContain("docs: 找不到 AGENTS.md");
+
+    const noSection = fixture(
+      {
+        "AGENTS.md": "# AGENTS\n\n## Layout\n\nNo index here.\n",
+        "shared/types.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const noSectionRun = run(noSection.root, noSection.baselinePath);
+    expect(noSectionRun.status).toBe(1);
+    expect(noSectionRun.stderr).toContain('缺少 "## Where to Edit" 章节');
+
+    const brokenLink = fixture(
+      {
+        "AGENTS.md": [
+          "# AGENTS",
+          "## Where to Edit",
+          "Start from [workflow](server/domain/workflow/README.md).",
+          "| 改动 | 先改这些路径 |",
+          "| --- | --- |",
+          "| 任务 | `shared/types.ts` |",
+        ].join("\n") + "\n",
+        "shared/types.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const brokenLinkRun = run(brokenLink.root, brokenLink.baselinePath);
+    expect(brokenLinkRun.status).toBe(1);
+    expect(brokenLinkRun.stderr).toContain("docs: AGENTS.md 链接 server/domain/workflow/README.md 不存在");
+
+    const brokenTable = fixture(
+      {
+        "AGENTS.md": [
+          "## Where to Edit",
+          "| 改动 | 先改这些路径 |",
+          "| --- | --- |",
+          "| 任务 | `server/missing.ts` |",
+        ].join("\n") + "\n",
+      },
+      baseline(),
+    );
+    const brokenTableRun = run(brokenTable.root, brokenTable.baselinePath);
+    expect(brokenTableRun.status).toBe(1);
+    expect(brokenTableRun.stderr).toContain("docs: AGENTS.md 索引表路径 server/missing.ts 不存在");
+
+    const trailingSlashOnFile = fixture(
+      {
+        "AGENTS.md": [
+          "## Where to Edit",
+          "| 改动 | 先改这些路径 |",
+          "| --- | --- |",
+          "| 任务 | `shared/types.ts/` |",
+        ].join("\n") + "\n",
+        "shared/types.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const trailingRun = run(trailingSlashOnFile.root, trailingSlashOnFile.baselinePath);
+    expect(trailingRun.status).toBe(1);
+    expect(trailingRun.stderr).toContain("必须指向目录");
+
+    const traversal = fixture(
+      {
+        "AGENTS.md": [
+          "## Where to Edit",
+          "| 改动 | 先改这些路径 |",
+          "| --- | --- |",
+          "| 任务 | `../escape.ts` |",
+        ].join("\n") + "\n",
+      },
+      baseline(),
+    );
+    const traversalRun = run(traversal.root, traversal.baselinePath);
+    expect(traversalRun.status).toBe(1);
+    expect(traversalRun.stderr).toContain("不得包含路径穿越");
+
+    const empty = fixture(
+      { "AGENTS.md": "## Where to Edit\n\nNo paths at all.\n" },
+      baseline(),
+    );
+    const emptyRun = run(empty.root, empty.baselinePath);
+    expect(emptyRun.status).toBe(1);
+    expect(emptyRun.stderr).toContain("docs: AGENTS.md 索引表未解析到任何仓库路径");
+  });
+
+  it("accepts AGENTS.md index paths and links that exist inside the section only", () => {
+    const valid = fixture(
+      {
+        "AGENTS.md": [
+          "# AGENTS",
+          "## Where to Edit (改 X 去哪里)",
+          "Start from [workflow](server/domain/workflow/README.md) and [store](server/store/README.md).",
+          "| 改动 | 先改这些路径 |",
+          "| --- | --- |",
+          "| 工作流 | `server/domain/workflow/engine.ts` |",
+          "| 存储 | `server/store/`, `shared/types.ts` |",
+          "## Other",
+          "Broken outside section: [nope](does/not/exist.md)",
+        ].join("\n") + "\n",
+        "server/domain/workflow/README.md": "# workflow\n",
+        "server/domain/workflow/engine.ts": "export {}\n",
+        "server/store/README.md": "# store\n",
+        "shared/types.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const validRun = run(valid.root, valid.baselinePath);
+    expect(validRun.status).toBe(0);
+    expect(validRun.stderr).toBe("");
   });
 
   it("treats every server/api module as route layer", () => {
@@ -353,7 +476,7 @@ describe("architecture ratchet", () => {
     const domainRun = run(domainImport.root, domainImport.baselinePath);
     expect(domainRun.status).toBe(1);
     expect(domainRun.stderr).toContain(
-      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/tasks.ts 出现 1 次，基线允许 0 次",
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/tasks.ts 出现 1 次，只允许 0 次",
     );
 
     // Helper modules under server/api/ export no mount*; the prefix decides, not the name.
@@ -365,7 +488,7 @@ describe("architecture ratchet", () => {
       baseline(),
     );
     expect(run(domainHelper.root, domainHelper.baselinePath).stderr).toContain(
-      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/context.ts 出现 1 次，基线允许 0 次",
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/context.ts 出现 1 次，只允许 0 次",
     );
 
     const serviceImport = fixture(
@@ -378,7 +501,7 @@ describe("architecture ratchet", () => {
     const serviceRun = run(serviceImport.root, serviceImport.baselinePath);
     expect(serviceRun.status).toBe(1);
     expect(serviceRun.stderr).toContain(
-      "cross:serviceToRouteModule: server/service.ts -> server/api/human/tasks.ts 出现 1 次，基线允许 0 次",
+      "cross:serviceToRouteModule: server/service.ts -> server/api/human/tasks.ts 出现 1 次，只允许 0 次",
     );
 
     // The DTO presenters and the agent API are route layer too, not just human routes.
@@ -390,7 +513,7 @@ describe("architecture ratchet", () => {
       baseline(),
     );
     expect(run(domainPresent.root, domainPresent.baselinePath).stderr).toContain(
-      "cross:domainToApiPresent: server/domain/core.ts -> server/api/present.ts 出现 1 次，基线允许 0 次",
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/present.ts 出现 1 次，只允许 0 次",
     );
 
     const domainAgentMcp = fixture(
@@ -401,7 +524,7 @@ describe("architecture ratchet", () => {
       baseline(),
     );
     expect(run(domainAgentMcp.root, domainAgentMcp.baselinePath).stderr).toContain(
-      "cross:domainToApiPresent: server/domain/core.ts -> server/api/agent/mcp.ts 出现 1 次，基线允许 0 次",
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/agent/mcp.ts 出现 1 次，只允许 0 次",
     );
 
     const serviceAgentOps = fixture(
@@ -412,7 +535,7 @@ describe("architecture ratchet", () => {
       baseline(),
     );
     expect(run(serviceAgentOps.root, serviceAgentOps.baselinePath).stderr).toContain(
-      "cross:serviceToRouteModule: server/service.ts -> server/api/agent/ops.ts 出现 1 次，基线允许 0 次",
+      "cross:serviceToRouteModule: server/service.ts -> server/api/agent/ops.ts 出现 1 次，只允许 0 次",
     );
 
     const legal = fixture(
@@ -436,6 +559,7 @@ describe("architecture ratchet", () => {
         "shared/types.ts": "import \"../server/app.js\";\n",
         "server/app.ts": "export {}\n",
         "server/new.ts": lines(801),
+        "server/leak.ts": "export const leaked = process.env.FOLIO_TOKEN;\n",
       },
       baseline(),
     );
@@ -443,9 +567,10 @@ describe("architecture ratchet", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("shared 只能依赖 shared");
     expect(result.stderr).toContain("server/new.ts 为 801 行");
+    expect(result.stderr).toContain("env: server/leak.ts:1");
   });
 
-  it("rejects a missing, corrupt, or illegal baseline", () => {
+  it("rejects legacy, missing, corrupt, or illegal baselines", () => {
     const tree = fixture({ "shared/types.ts": "export {}\n" }, baseline());
     const missing = run(tree.root, path.join(tree.root, "missing.json"));
     expect(missing.status).toBe(1);
@@ -457,16 +582,77 @@ describe("architecture ratchet", () => {
     expect(corruptRun.status).toBe(1);
     expect(corruptRun.stderr).toContain("baseline: 基线不是合法 JSON");
 
+    const legacy = fixture(
+      { "shared/types.ts": "export {}\n" },
+      baseline({
+        version: 1,
+        extra: {
+          cycles: [],
+          crossLayerEdges: {
+            domainToPaseo: [],
+            domainToApiPresent: [],
+            serviceToRouteModule: [],
+            paseoToDomain: [],
+          },
+        },
+      }),
+    );
+    const legacyRun = run(legacy.root, legacy.baselinePath);
+    expect(legacyRun.status).toBe(1);
+    expect(legacyRun.stderr).toContain("version 必须为 2");
+    expect(legacyRun.stderr).toContain("已废弃字段 cycles");
+    expect(legacyRun.stderr).toContain("已废弃字段 crossLayerEdges");
+
+    const withCycles = fixture(
+      { "shared/types.ts": "export {}\n" },
+      baseline({ extra: { cycles: [["server/a.ts", "server/b.ts"]] } }),
+    );
+    const withCyclesRun = run(withCycles.root, withCycles.baselinePath);
+    expect(withCyclesRun.status).toBe(1);
+    expect(withCyclesRun.stderr).toContain("已废弃字段 cycles");
+
+    const withCross = fixture(
+      { "shared/types.ts": "export {}\n" },
+      baseline({
+        extra: {
+          crossLayerEdges: {
+            domainToPaseo: ["server/domain/core.ts -> server/paseo/bridge.ts"],
+            domainToApiPresent: [],
+            serviceToRouteModule: [],
+            paseoToDomain: [],
+          },
+        },
+      }),
+    );
+    const withCrossRun = run(withCross.root, withCross.baselinePath);
+    expect(withCrossRun.status).toBe(1);
+    expect(withCrossRun.stderr).toContain("已废弃字段 crossLayerEdges");
+
+    const badCommit = fixture({ "shared/types.ts": "export {}\n" }, baseline({ baseCommit: "abc" }));
+    const badCommitRun = run(badCommit.root, badCommit.baselinePath);
+    expect(badCommitRun.status).toBe(1);
+    expect(badCommitRun.stderr).toContain("baseCommit 必须是 40 位十六进制提交号");
+
     const raised = fixture({ "shared/types.ts": "export {}\n" }, baseline({ maxFileLines: 900 }));
     const raisedRun = run(raised.root, raised.baselinePath);
     expect(raisedRun.status).toBe(1);
     expect(raisedRun.stderr).toContain("maxFileLines 必须为 800");
-
-    const lowCap = fixture({ "server/big.ts": lines(801) }, baseline({ over800: { "server/big.ts": 800 } }));
-    const lowCapRun = run(lowCap.root, lowCap.baselinePath);
-    expect(lowCapRun.status).toBe(1);
-    expect(lowCapRun.stderr).toContain("over800 的每一项必须是大于 800 的整数");
   });
+
+  it("keeps eslint aligned on server process.env reads", async () => {
+    const eslint = new ESLint();
+    const [leak] = await eslint.lintText("export const leaked = process.env.FOLIO_TOKEN;\n", {
+      filePath: path.join(repoRoot, "server", "__arch_probe__.ts"),
+    });
+    expect(leak.messages.some((message) => message.ruleId === "no-restricted-properties")).toBe(true);
+
+    for (const allowed of ["config.ts", "windows-native.ts"]) {
+      const [result] = await eslint.lintText("export const value = process.env.FOLIO_HOME;\n", {
+        filePath: path.join(repoRoot, "server", allowed),
+      });
+      expect(result.messages.some((message) => message.ruleId === "no-restricted-properties")).toBe(false);
+    }
+  }, 20_000);
 
   it("stays quiet when the module is imported", () => {
     const result = spawnSync(
@@ -484,10 +670,24 @@ function run(root: string, baselinePath: string) {
   return spawnSync(process.execPath, [script, "--root", root, "--baseline", baselinePath], { encoding: "utf8" });
 }
 
-function fixture(files: Record<string, string>, document: ArchitectureBaseline) {
+function fixture(files: Record<string, string>, document: BaselineDocument) {
   const root = mkdtempSync(path.join(tmpdir(), "folio-arch-"));
   dirs.push(root);
-  for (const [rel, text] of Object.entries(files)) {
+  const allFiles: Record<string, string> = { ...files };
+  if (!Object.hasOwn(allFiles, "AGENTS.md")) {
+    const anchor = Object.keys(files)[0] ?? "AGENTS.md";
+    allFiles["AGENTS.md"] = [
+      "## Where to Edit (改 X 去哪里)",
+      "",
+      `Start from the module README: [guide](${anchor}).`,
+      "",
+      "| 改动 | 先改这些路径 |",
+      "| --- | --- |",
+      `| 示例 | \`${anchor}\` |`,
+      "",
+    ].join("\n");
+  }
+  for (const [rel, text] of Object.entries(allFiles)) {
     const full = path.join(root, rel);
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, text);
@@ -501,24 +701,22 @@ function lines(count: number) {
   return Array.from({ length: count }, () => "x").join("\n");
 }
 
+function exception(maxLines: number, reason = "存量受控例外"): { maxLines: number; reason: string } {
+  return { maxLines, reason };
+}
+
 function baseline(patch: {
-  cycles?: string[][];
-  crossLayerEdges?: Partial<Record<"domainToPaseo" | "domainToApiPresent" | "serviceToRouteModule" | "paseoToDomain", string[]>>;
-  over800?: Record<string, number>;
+  version?: number;
+  baseCommit?: string;
   maxFileLines?: number;
-} = {}): ArchitectureBaseline {
+  over800?: Record<string, unknown>;
+  extra?: Record<string, unknown>;
+} = {}): BaselineDocument {
   return {
-    version: 1,
-    baseCommit: "0".repeat(40),
+    version: patch.version ?? 2,
+    baseCommit: patch.baseCommit ?? "0".repeat(40),
     maxFileLines: patch.maxFileLines ?? 800,
-    cycles: patch.cycles ?? [],
-    crossLayerEdges: {
-      domainToPaseo: [],
-      domainToApiPresent: [],
-      serviceToRouteModule: [],
-      paseoToDomain: [],
-      ...patch.crossLayerEdges,
-    },
-    over800: patch.over800 ?? {},
+    over800: (patch.over800 ?? {}) as ArchitectureBaseline["over800"],
+    ...patch.extra,
   };
 }
