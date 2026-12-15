@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
-import { callTool, extendedTools } from "../cli/mcp-tools.js";
+import { callTool } from "../cli/mcp-tools.js";
 import type { OpenedFolio } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
@@ -467,10 +467,6 @@ describe("task template migration API", () => {
     expect(migrated.stages.map((stage) => stage.name)).toEqual(["新需求"]);
     expect(migrated.stages[0]?.status).toBe("pending");
 
-    expect(extendedTools.map((tool) => tool.name)).toEqual(expect.arrayContaining([
-      "preview_task_template_migration",
-      "migrate_task_template",
-    ]));
     const forwarded: unknown[] = [];
     const fetchImpl: typeof fetch = async (_input, init) => {
       forwarded.push(JSON.parse(String(init?.body ?? "{}")));

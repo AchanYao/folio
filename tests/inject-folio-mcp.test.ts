@@ -11,7 +11,7 @@ import { openFolio } from "../server/open.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
-import { extendedTools, tools as cliTools } from "../cli/mcp-tools.js";
+import { tools as cliTools } from "../cli/mcp-tools.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -1167,7 +1167,7 @@ describe("inject folio mcp", () => {
         expect(tool.inputSchema).not.toHaveProperty("not");
       }
     }
-    for (const tool of [...cliTools, ...extendedTools]) {
+    for (const tool of cliTools) {
       const schema = tool.inputSchema as { type?: string };
       expect(schema.type).toBe("object");
       expect(schema).not.toHaveProperty("oneOf");
@@ -1181,7 +1181,7 @@ describe("inject folio mcp", () => {
       const names = toolNames((await rpc(desk, token, "tools/list", {})).body);
       expect(names).not.toContain("upload_attachment");
     }
-    expect([...cliTools, ...extendedTools].map((tool) => tool.name)).not.toContain("upload_attachment");
+    expect(cliTools.map((tool) => tool.name)).not.toContain("upload_attachment");
     const failed = await rpc(desk, runToken, "tools/call", {
       name: "upload_attachment",
       arguments: { filename: "both.txt", contentText: "hello", contentBase64: Buffer.from("hello").toString("base64") },

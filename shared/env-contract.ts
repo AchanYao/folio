@@ -91,3 +91,28 @@ export function stageInjectedToken(env: EnvSource): string | undefined {
 export function hasStageContext(env: EnvSource): boolean {
   return trimmedEnv(env, STAGE_CONTEXT_ENV_NAMES) !== undefined;
 }
+
+/** Deprecation warning when the legacy desk CLI / stdio MCP actually reads DESK_URL or DESK_TOKEN. */
+export function legacyCliEnvWarning(env: EnvSource): string | null {
+  if (hasStageContext(env)) return null;
+  return legacyEnvWarningMessage(
+    !truthyEnv(env, ["FOLIO_BASE_URL"]) && truthyEnv(env, ["DESK_URL"]) !== undefined,
+    !truthyEnv(env, ["FOLIO_TOKEN"]) && truthyEnv(env, ["DESK_TOKEN"]) !== undefined,
+  );
+}
+
+/** Deprecation warning when the attachment CLI outside a stage actually reads DESK_URL or DESK_TOKEN. */
+export function legacyAttachmentEnvWarning(env: EnvSource): string | null {
+  if (hasStageContext(env)) return null;
+  return legacyEnvWarningMessage(
+    trimmedEnv(env, ["FOLIO_BASE_URL"]) === undefined && trimmedEnv(env, ["DESK_URL"]) !== undefined,
+    trimmedEnv(env, ["FOLIO_TOKEN"]) === undefined && trimmedEnv(env, ["DESK_TOKEN"]) !== undefined,
+  );
+}
+
+function legacyEnvWarningMessage(base: boolean, token: boolean): string | null {
+  if (!base && !token) return null;
+  const legacy = [base ? "DESK_URL" : "", token ? "DESK_TOKEN" : ""].filter(Boolean).join("、");
+  const modern = [base ? "FOLIO_BASE_URL" : "", token ? "FOLIO_TOKEN" : ""].filter(Boolean).join("、");
+  return `弃用警告（deprecated）：读取了旧环境变量 ${legacy}，请改用 ${modern}（或 ~/.config/folio/config.json）。旧别名至少保留一个版本周期后移除。`;
+}

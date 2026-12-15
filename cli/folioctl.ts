@@ -8,7 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { attachmentEnvBaseUrl, attachmentEnvToken, hasStageContext, stageInjectedBaseUrl, stageInjectedToken, trimmedEnv } from "../shared/env-contract.js";
+import { attachmentEnvBaseUrl, attachmentEnvToken, hasStageContext, legacyAttachmentEnvWarning, stageInjectedBaseUrl, stageInjectedToken, trimmedEnv } from "../shared/env-contract.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -38,7 +38,7 @@ download 流式保存附件。
   --force    省略 -o 时允许覆盖已存在的文件
 
 配置（只认这两处，不读 mcp_servers.json）:
-  环境变量 FOLIO_BASE_URL、FOLIO_TOKEN（也接受 DESK_URL、DESK_TOKEN）
+  环境变量 FOLIO_BASE_URL、FOLIO_TOKEN（也接受已弃用的 DESK_URL、DESK_TOKEN）
   地址和令牌都在环境变量里时，不读配置文件
   缺一项才读 ~/.config/folio/config.json，形如 {"baseUrl":"http://folio.private","token":"..."}
   FOLIO_CONFIG_PATH 可改配置文件路径
@@ -155,6 +155,8 @@ async function loadConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> 
     if (token) return injectedStageConfig(token, deps, secrets);
     return stageFallbackConfig(deps, secrets);
   }
+  const legacyWarning = legacyAttachmentEnvWarning(deps.env);
+  if (legacyWarning) deps.stderr.write(`${legacyWarning}\n`);
   const envBase = attachmentEnvBaseUrl(deps.env);
   const envToken = attachmentEnvToken(deps.env);
   if (envBase && envToken) {

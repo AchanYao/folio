@@ -27,7 +27,7 @@ npm test             # vitest run (file-parallel)
 npm run check:arch   # Architecture gate (scripts/check-arch.mjs)
 npm run check        # check:arch && typecheck && lint && test && build
 npx vitest run tests/<file>.test.ts  # Targeted test run
-npm run desk -- <args>               # Legacy task_worker CLI
+npm run desk -- <args>               # Deprecated legacy CLI
 npm run mcp                          # Stdio MCP adapter
 ```
 
@@ -56,7 +56,7 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
    - Loopback-only by default (`127.0.0.1`, `localhost`, `::1`). `DESK_BIND=0.0.0.0` exits unless `DESK_CONTAINER=1`. Extra `Host` names require explicit `DESK_ALLOWED_HOSTS` (never `*`).
    - Human routes use HttpOnly session cookie (`folio_session`) + in-memory `x-desk-csrf` header + same-host `Origin` check. Never store passphrases, Paseo passwords, or agent tokens in `localStorage` or return secrets in API responses.
    - Agent routes (`/api/agent/v1/*`) use `Authorization: Bearer` only. Never trust `role` or `status` from request bodies.
-   - Three token scopes: `folio_run_` = one open stage run, minimal tool set (`STAGE_TOOLS` in `shared/agent-tools.ts`; no `upload_attachment`, no `add_blocker`, no completion/acceptance); `desk_` (`task_worker`) = assigned tasks only, cannot accept or mark `done`; `desk_` (`admin`) = management REST + MCP, cannot approve `human_only` stages unless issued with `canApproveHumanStages`.
+   - Two token scopes: `folio_run_` = one open stage run, minimal tool set (`STAGE_TOOLS` in `shared/agent-tools.ts`; no `upload_attachment`, no `add_blocker`, no completion/acceptance); `desk_` (`admin`) = management REST + MCP, cannot approve `human_only` stages unless issued with `canApproveHumanStages`. New issuance rejects legacy scopes with `400 bad_scope`.
    - Demo isolation: `DESK_DEMO=1` refuses to start unless `DESK_DATA_DIR` contains a `demo` path segment; never contaminate `data/desk`.
 
 2. **Paseo SDK Boundary**
@@ -102,6 +102,7 @@ Do not rename or drop these external contracts during a refactor:
 - **Agent/CLI env and legacy aliases:** `FOLIO_BASE_URL` / `DESK_URL`, `FOLIO_TOKEN` / `DESK_TOKEN`, `FOLIO_TASK_ID`, `FOLIO_STAGE_RUN_ID`, `FOLIO_AGENT_BASE_URL`, `FOLIO_CONFIG_PATH`, `FOLIO_HOME`, `FOLIO_PASEO_WEB_URL`, `FOLIO_ATTACHMENT_STORAGE`, `FOLIO_S3_BUCKET`, `FOLIO_S3_REGION`, `FOLIO_S3_ACCESS_KEY_ID`, `FOLIO_S3_SECRET_ACCESS_KEY`, `FOLIO_S3_PREFIX`, `FOLIO_S3_FORCE_PATH_STYLE`, `FOLIO_S3_ENDPOINT`, `FOLIO_INSTALL_PASEO`, `FOLIO_SKIP_PASEO_SETUP`, `FOLIO_NPM_COMMAND`.
 - **Data paths:** repo default `data/desk` (`data/demo` in demo mode; CLI default `~/.folio/data`); `desk.sqlite` (`-wal` / `-shm`), `.folio-runtime.sqlite`, `secrets.json`, `attachments` (all inside the data directory).
 - **Agent API:** `/api/agent/v1/*`, including Streamable HTTP MCP at `/api/agent/v1/mcp`. Existing MCP tool names and per-identity visibility stay locked by the contract tests above.
+- **Deprecated legacy entries (keep ≥1 release cycle; remove in a separate task):** `npm run desk`; stdio MCP legacy discovery fallback and the 4 legacy tools; agent CLI `DESK_URL` / `DESK_TOKEN` aliases; `POST /api/agent/v1/tasks/:id/progress` and `/submit`. Not deprecated: `POST /api/agent/v1/tasks/:id/artifacts` and server runtime `DESK_BIND`/`PORT`/`DEV`/`DEMO`/`DATA_DIR`/`CONTAINER`/`ALLOWED_HOSTS`.
 - **SDK pin:** `SDK_PIN` is `0.20.3` for `@getpaseo/client` and `@getpaseo/protocol`.
 
 ## Frontend Guidelines

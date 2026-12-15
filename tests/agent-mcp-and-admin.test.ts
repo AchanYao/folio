@@ -10,7 +10,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
-import { extendedTools, tools } from "../cli/mcp-tools.js";
+import { tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -577,7 +577,7 @@ describe("agent mcp and admin", () => {
     const management = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/retry`, {});
     expect([human.status, management.status]).toEqual([404, 404]);
     expect(toolNames((await rpc(desk, admin, 1, "tools/list", {})).body)).not.toContain("retry_stage");
-    expect([...tools, ...extendedTools].map((tool) => tool.name)).not.toContain("retry_stage");
+    expect(tools.map((tool) => tool.name)).not.toContain("retry_stage");
     for (const token of [admin, stageToken]) {
       const result = await rpc(desk, token, 2, "tools/call", { name: "retry_stage", arguments: { taskId } });
       expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "Unknown tool: retry_stage" } } });

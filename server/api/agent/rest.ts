@@ -360,6 +360,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       });
       record(opts.store, task.id, actor, "progress", note);
     });
+    c.header("Deprecation", "true");
+    c.header("Warning", '299 - "Deprecated: POST /api/agent/v1/tasks/:id/progress is deprecated; use POST /api/agent/v1/tasks/:id/comments and PATCH /api/agent/v1/tasks/:id instead"');
     return c.json({ task: presentTask(opts.store.tasks.getTask(taskId)!) });
   });
 
@@ -404,6 +406,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       opts.store.tasks.updateTask(task.id, { status: "awaiting_review", updated_at: now });
       record(opts.store, task.id, actor, "submitted", note || "提交验收。等待人决定，不是完成。");
     });
+    c.header("Deprecation", "true");
+    c.header("Warning", '299 - "Deprecated: POST /api/agent/v1/tasks/:id/submit is deprecated; use PATCH /api/agent/v1/tasks/:id or POST /api/agent/v1/tasks/:id/deliver for workflow stages instead"');
     return c.json({ task: presentTask(opts.store.tasks.getTask(taskId)!) });
   });
 

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { extendedTools } from "../cli/mcp-tools.js";
 import { FolioStore } from "../server/store/index.js";
 import { STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -287,14 +286,6 @@ describe("template catalog connection", () => {
         description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null",
       });
     }
-    const fallback = Object.fromEntries(extendedTools.map((tool) => [tool.name, tool.inputSchema.properties]));
-    expect(fallback.create_template).toMatchObject({
-      catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" },
-    });
-    expect(fallback.update_template).toMatchObject({
-      catalogConnectionId: { type: "string", description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null" },
-    });
-
     const viaTool = await rpc(desk, admin, 2, "tools/call", {
       name: "create_template",
       arguments: { name: "MCP 新建", stages: [agentStage("开发", 0)] },

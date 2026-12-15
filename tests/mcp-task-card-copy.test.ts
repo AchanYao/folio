@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { extendedTools } from "../cli/mcp-tools.js";
 import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -77,7 +76,6 @@ describe("MCP task card copy", () => {
     expect(comment.inputSchema.properties?.taskId?.type).toBe("string");
 
     for (const tool of [create, update, comment]) assertFlat(tool.inputSchema);
-    expectCliMatches();
   });
 
   it("tells an editing stage agent the same split without widening update_task", async () => {
@@ -101,41 +99,6 @@ describe("MCP task card copy", () => {
     expect(context.rules?.editableFields).toEqual(["title", "description", "acceptanceCriteria"]);
   });
 });
-
-function expectCliMatches(): void {
-  const create = cliTool("create_task");
-  const update = cliTool("update_task");
-  const comment = cliTool("add_comment");
-  expect(create.description).toContain("创建任务，启动时才绑定模板。仅 admin 令牌。");
-  expect(create.description).toContain(TOOL_GUIDE);
-  expect(create.inputSchema.required).toEqual(["title"]);
-  expect(fields(create).description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
-  expect(fields(create).acceptanceCriteria).toEqual({ type: "string", description: ACCEPTANCE_FIELD });
-  expect(fields(create).templateId?.type).toEqual(["string", "null"]);
-  expect(fields(create).priority?.description).toBe("任务优先级：urgent、high、medium、low 或 none。省略为 none");
-
-  expect(update.description).toContain("更新任务。未绑定时可修改模板偏好。仅 admin 令牌。");
-  expect(update.description).toContain(TOOL_GUIDE);
-  expect(update.inputSchema.required).toEqual(["taskId"]);
-  expect(fields(update).description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
-  expect(fields(update).acceptanceCriteria).toEqual({ type: "string", description: ACCEPTANCE_FIELD });
-  expect(fields(update).priority?.description).toBe("任务优先级：urgent、high、medium、low 或 none");
-
-  expect(comment.description).toBe(`给任务追加评论。${COMMENT_GUIDE}`);
-  expect(comment.inputSchema.required).toEqual(["body"]);
-  expect(fields(comment).body).toEqual({ type: "string", description: `评论正文。${COMMENT_GUIDE}` });
-  for (const tool of [create, update, comment]) assertFlat(tool.inputSchema);
-}
-
-function cliTool(name: string): Tool {
-  const tool = extendedTools.find((item) => item.name === name);
-  if (!tool) throw new Error(`missing cli tool ${name}`);
-  return tool as unknown as Tool;
-}
-
-function fields(tool: Tool): Record<string, Field> {
-  return (tool.inputSchema.properties ?? {}) as Record<string, Field>;
-}
 
 function requireTool(tools: Tool[], name: string): Tool {
   const tool = tools.find((item) => item.name === name);

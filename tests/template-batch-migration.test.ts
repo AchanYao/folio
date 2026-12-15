@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
-import { extendedTools } from "../cli/mcp-tools.js";
 import type { OpenedFolio } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
@@ -162,10 +161,6 @@ describe("template batch migration", () => {
     expect(JSON.stringify(schema?.inputSchema)).not.toMatch(/anyOf|oneOf/);
     expect(schema?.description).toMatch(/migrateTasks: false|传 false/);
     expect(schema?.inputSchema.properties?.maxRejects?.description).toMatch(/false 时仅影响新任务/);
-    expect(extendedTools.find((tool) => tool.name === "update_template")?.inputSchema.properties).toMatchObject({
-      migrateTasks: { type: "boolean", description: expect.stringMatching(/省略默认 true/) },
-    });
-
     const kept = await build();
     const keptAdmin = await issueToken(kept.desk, "只保存");
     const keptBefore = captures(kept);

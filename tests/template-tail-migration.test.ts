@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { extendedTools } from "../cli/mcp-tools.js";
 import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -382,7 +381,6 @@ describe("tail template migration", () => {
     const tools = (await listed.json()).result.tools as Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>;
     for (const name of ["preview_task_template_migration", "migrate_task_template"]) {
       expect(tools.find((tool) => tool.name === name)?.inputSchema.properties).not.toHaveProperty("scope");
-      expect(extendedTools.find((tool) => tool.name === name)?.inputSchema.properties).not.toHaveProperty("scope");
     }
     const mcpPreview = await f.app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },

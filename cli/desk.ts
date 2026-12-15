@@ -1,7 +1,11 @@
-import { legacyCliBaseUrl, legacyCliToken } from "../shared/env-contract.js";
+import { legacyCliBaseUrl, legacyCliEnvWarning, legacyCliToken } from "../shared/env-contract.js";
 
 const base = legacyCliBaseUrl(process.env);
 const token = legacyCliToken(process.env);
+
+process.stderr.write("弃用警告（deprecated）：旧命令行 npm run desk 已弃用，将在至少一个版本周期后移除；请改用 HTTP MCP POST /api/agent/v1/mcp 或 /api/agent/v1/* REST。\n");
+const envWarning = legacyCliEnvWarning(process.env);
+if (envWarning) process.stderr.write(`${envWarning}\n`);
 
 if (!token) {
   console.error("请设置 FOLIO_TOKEN 或 DESK_TOKEN。令牌由人在 Folio 里签发，只显示一次，不要写进仓库。");
@@ -39,7 +43,8 @@ try {
   FOLIO_TOKEN=... npm run desk -- tasks artifact --id <task> --label <text> --href <url>
   FOLIO_TOKEN=... npm run desk -- tasks submit --id <task> [--note <text>]
 
-也接受旧变量 DESK_URL / DESK_TOKEN。新注入给 Agent 的是 FOLIO_BASE_URL / FOLIO_TOKEN。
+旧命令 npm run desk 已弃用，将在至少一个版本周期后移除；现代入口是 HTTP MCP POST /api/agent/v1/mcp 或 /api/agent/v1/* REST。
+旧变量 DESK_URL / DESK_TOKEN 已弃用；新注入给 Agent 的是 FOLIO_BASE_URL / FOLIO_TOKEN。
 
 没有把任务标成完成的命令。`);
     process.exit(command ? 1 : 0);

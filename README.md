@@ -83,7 +83,7 @@ Use a streaming HTTP client directly against the configured Folio service. No Fo
 Stream `multipart/form-data` with exactly one nonempty file part named `file`, with its filename and MIME type. Let the client set the multipart boundary. The limit is 25 MiB: expect `201` JSON with `attachment.id` and `attachment.sha256`, `400 bad_file` for an empty file, and `413 too_large` over the limit. For example, Node's `openAsBlob` and `FormData` let `fetch` stream a file-backed part. For downloads, accept a complete `200` and stream raw bytes to a safe destination; discard partial files and verify length or SHA-256 when available.
 
 - **In a stage** (`FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` is nonempty): if `FOLIO_TOKEN` is set, require `FOLIO_BASE_URL` and use that pair only. Otherwise use both `baseUrl` and `token` from personal config, ignoring the stage address and `DESK_*`.
-- **Outside a stage**: choose the address from `FOLIO_BASE_URL` then `DESK_URL`, and token from `FOLIO_TOKEN` then `DESK_TOKEN`. Only read personal config to fill missing values. Use `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`).
+- **Outside a stage**: choose the address from `FOLIO_BASE_URL` then the deprecated `DESK_URL`, and token from `FOLIO_TOKEN` then the deprecated `DESK_TOKEN`. Only read personal config to fill missing values. Use `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json` (`{"baseUrl":"https://your-folio.example","token":"…"}`).
 - If configuration is missing or a request fails, do not read site credentials, browser cookies, or `mcp_servers.json`, guess a local site address, or retry with another identity. Keep tokens out of command arguments and logs; report HTTP status and a redacted error only.
 
 ### Coexisting with another `folio`
@@ -288,8 +288,8 @@ In **Hosts → Tokens**, enter a name to issue a client token (`desk_`). That na
 Only `admin` can call `POST /api/agent/v1/tasks/:id/close` or the MCP tool `close_task`. Supply `reason` and, for workflow tasks, `expectedRunId` (explicit `null` when there is no current run).
 
 ```bash
-export DESK_URL=http://127.0.0.1:47321
-export DESK_TOKEN=desk_...   # do not commit this
+export FOLIO_BASE_URL=http://127.0.0.1:47321
+export FOLIO_TOKEN=desk_...   # do not commit this
 
 npm run desk -- tasks list
 npm run desk -- tasks progress --id tsk_... --note "补了测试" --next "等人看"
@@ -297,11 +297,24 @@ npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://examp
 npm run desk -- tasks submit --id tsk_... --note "请验收"
 ```
 
-The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage token (`folio_run_`) advertises only the tools its stage can call, and `add_artifact` does not require `taskId`. If discovery fails, only external client tokens fall back to the four legacy REST tools.
+`npm run desk` is deprecated and prints a warning on stderr; it will be removed after at least one release cycle. Use HTTP MCP `POST /api/agent/v1/mcp` or the `/api/agent/v1/*` REST routes instead.
+
+The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage token (`folio_run_`) advertises only the tools its stage can call, and `add_artifact` does not require `taskId`. If discovery fails, only external client tokens fall back to the four legacy REST tools, with a one-time deprecation warning on stderr.
 
 ```bash
-DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
+FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 ```
+
+### Deprecated legacy entries
+
+These compatibility entries are deprecated, emit a non-destructive warning (stderr for CLI/MCP, HTTP headers for routes), and will be removed in a separate task after at least one release cycle:
+
+- `npm run desk` — use HTTP MCP `POST /api/agent/v1/mcp` or `/api/agent/v1/*` REST.
+- stdio MCP legacy discovery fallback and the legacy tools `list_my_tasks`, `post_progress`, `add_artifact` (REST fallback only), and `submit_for_review` — use HTTP MCP `POST /api/agent/v1/mcp` with `list_tasks`, `add_comment`, `add_artifact`, and workflow `deliver_stage`.
+- Legacy agent CLI env aliases `DESK_URL` / `DESK_TOKEN` — use `FOLIO_BASE_URL` / `FOLIO_TOKEN` (or `~/.config/folio/config.json` for the attachment CLI).
+- `POST /api/agent/v1/tasks/:id/progress` and `POST /api/agent/v1/tasks/:id/submit` — use `POST /api/agent/v1/tasks/:id/comments` and `PATCH /api/agent/v1/tasks/:id`, or workflow `POST /api/agent/v1/tasks/:id/deliver`. Both return `Deprecation: true` and `Warning` headers.
+
+`POST /api/agent/v1/tasks/:id/artifacts` and the server runtime variables `DESK_BIND`, `DESK_PORT`, `DESK_DEV`, `DESK_DEMO`, `DESK_DATA_DIR`, `DESK_CONTAINER`, `DESK_ALLOWED_HOSTS` are not deprecated.
 
 When Folio MCP injection is enabled for the host, Folio configures the stage Agent to use HTTP MCP with a one-time `folio_run_` token. External clients are not connected by default; for management, configure the client to use a `desk_` admin token against the same `POST /api/agent/v1/mcp` endpoint.
 

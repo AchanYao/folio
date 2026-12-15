@@ -83,7 +83,7 @@ folio stop
 上传用流式 `multipart/form-data`：只发送一个名为 `file` 的非空文件字段，带文件名和 MIME 类型，multipart 边界由客户端生成。上限 25 MiB；成功返回 `201` JSON，含 `attachment.id` 和 `attachment.sha256`；空文件返回 `400 bad_file`，超限返回 `413 too_large`。例如，Node 的 `fetch` 可用 `openAsBlob` 和 `FormData` 流式上传磁盘文件。下载只接受完整的 `200`，将原始字节流写入安全目标；失败时丢弃残留的部分文件，有长度或 SHA-256 时按其校验。
 
 - **阶段环境**（`FOLIO_TASK_ID` 或 `FOLIO_STAGE_RUN_ID` 非空）：有 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`，缺地址即报错；没有令牌时从个人配置成对读取 `baseUrl` 和 `token`，忽略阶段地址和 `DESK_*`。
-- **非阶段环境**：地址依次取 `FOLIO_BASE_URL`、`DESK_URL`，令牌依次取 `FOLIO_TOKEN`、`DESK_TOKEN`。仅有缺项时读个人配置补齐。个人配置为 `FOLIO_CONFIG_PATH` 指定文件或 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）。
+- **非阶段环境**：地址依次取 `FOLIO_BASE_URL`、已弃用的 `DESK_URL`，令牌依次取 `FOLIO_TOKEN`、已弃用的 `DESK_TOKEN`。仅有缺项时读个人配置补齐。个人配置为 `FOLIO_CONFIG_PATH` 指定文件或 `~/.config/folio/config.json`（`{"baseUrl":"https://your-folio.example","token":"…"}`）。
 - 配置缺失或请求失败时，不读取本机站点凭证、浏览器 Cookie 或 `mcp_servers.json`，不猜测本机站点地址，不换身份重试。不要在命令参数和日志中放令牌；只报告 HTTP 状态及脱敏错误。
 
 ### 与另一套 `folio` 共存
@@ -286,8 +286,8 @@ Paseo 释放闲置的 Agent 进程但保留会话时，阶段会等待交付。�
 仅 `admin` 可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`。必须传 `reason`；有流程的任务还必须传 `expectedRunId`（没有当前运行时显式传 `null`）。
 
 ```bash
-export DESK_URL=http://127.0.0.1:47321
-export DESK_TOKEN=desk_...   # 不要写进仓库
+export FOLIO_BASE_URL=http://127.0.0.1:47321
+export FOLIO_TOKEN=desk_...   # 不要写进仓库
 
 npm run desk -- tasks list
 npm run desk -- tasks progress --id tsk_... --note "补了测试" --next "等人看"
@@ -295,11 +295,24 @@ npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://examp
 npm run desk -- tasks submit --id tsk_... --note "请验收"
 ```
 
-标准输入上的 JSON-RPC 适配器公布 Folio 返回的工具表。阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`。工具发现失败时，只有外部客户端令牌会退回原来的四个 REST 工具。
+`npm run desk` 已弃用，运行时向 stderr 输出警告，并将在至少一个版本周期后移除；请改用 HTTP MCP `POST /api/agent/v1/mcp` 或 `/api/agent/v1/*` REST 接口。
+
+标准输入上的 JSON-RPC 适配器公布 Folio 返回的工具表。阶段令牌（`folio_run_`）只公布该阶段能调用的工具，`add_artifact` 不要求 `taskId`。工具发现失败时，只有外部客户端令牌会退回原来的四个 REST 工具，并在 stderr 输出一次性弃用警告。
 
 ```bash
-DESK_URL=http://127.0.0.1:47321 DESK_TOKEN=desk_... npm run mcp
+FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 ```
+
+### 已弃用的遗留兼容入口
+
+以下兼容入口已弃用，会输出非破坏性警告（CLI/MCP 写 stderr，路由返回 HTTP 弃用响应头），并将在至少一个版本周期后由独立任务移除：
+
+- `npm run desk`：改用 HTTP MCP `POST /api/agent/v1/mcp` 或 `/api/agent/v1/*` REST。
+- stdio MCP 的 legacy 发现回退与旧工具 `list_my_tasks`、`post_progress`、`add_artifact`（仅 REST 回退时告警）、`submit_for_review`：改用 HTTP MCP `POST /api/agent/v1/mcp` 的 `list_tasks`、`add_comment`、`add_artifact` 及工作流 `deliver_stage`。
+- Agent CLI 旧环境变量别名 `DESK_URL` / `DESK_TOKEN`：改用 `FOLIO_BASE_URL` / `FOLIO_TOKEN`（附件 CLI 也可用 `~/.config/folio/config.json`）。
+- `POST /api/agent/v1/tasks/:id/progress` 与 `POST /api/agent/v1/tasks/:id/submit`：改用 `POST /api/agent/v1/tasks/:id/comments` 与 `PATCH /api/agent/v1/tasks/:id`，工作流阶段用 `POST /api/agent/v1/tasks/:id/deliver`。两者响应均带 `Deprecation: true` 与 `Warning` 头。
+
+`POST /api/agent/v1/tasks/:id/artifacts` 以及服务端主运行变量 `DESK_BIND`、`DESK_PORT`、`DESK_DEV`、`DESK_DEMO`、`DESK_DATA_DIR`、`DESK_CONTAINER`、`DESK_ALLOWED_HOSTS` 不在弃用范围。
 
 宿主机开启 Folio MCP 注入时，Folio 会为阶段 Agent 配置 HTTP MCP 和一次性的 `folio_run_` 令牌。外部客户端不会默认接入；如需管理，请为客户端配置 `desk_` 管理员令牌，调用同一个 `POST /api/agent/v1/mcp` 端点。
 

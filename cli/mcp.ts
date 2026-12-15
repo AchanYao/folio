@@ -27,7 +27,14 @@ export function encodeReply(payload: string, mode: "frames" | "lines"): string {
   return `Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`;
 }
 
-export async function handleStdioMessage(body: string, reply: (payload: string) => void, active: ToolEnv = toolEnvFromProcess()): Promise<void> {
+let cachedProcessEnv: ToolEnv | undefined;
+
+function processToolEnv(): ToolEnv {
+  cachedProcessEnv ??= toolEnvFromProcess();
+  return cachedProcessEnv;
+}
+
+export async function handleStdioMessage(body: string, reply: (payload: string) => void, active: ToolEnv = processToolEnv()): Promise<void> {
   let message: { id?: number | string; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; protocolVersion?: string } };
   try {
     message = JSON.parse(body) as typeof message;
