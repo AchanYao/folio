@@ -4,7 +4,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
-import { type DeskStore } from "../db.js";
+import { type DeskStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";

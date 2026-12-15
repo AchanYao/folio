@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import {
   CollaborationStore,
   type ActivityRow,

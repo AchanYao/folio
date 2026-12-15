@@ -43,7 +43,7 @@ import { readBoundedBody } from "./http-body.js";
 import { presentArtifact, presentCloseTaskResult, presentComment, presentExternalEvent, presentExternalEventIngest, presentProject, presentRunTaskContentUpdate, presentTask, presentTaskLink, presentTaskStage, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { assertStageRunCurrent } from "./domain/stage-run-guard.js";
 import {

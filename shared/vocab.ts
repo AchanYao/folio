@@ -1,6 +1,6 @@
 /**
  * Core status vocabularies.
- * Array order is copied into SQLite CHECK text by server/db.ts.
+ * Array order is copied into SQLite CHECK text by server/store/migrations/001-base-schema.ts.
  */
 export const TASK_STATUSES = [
   "backlog",

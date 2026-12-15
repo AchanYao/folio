@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DeskStore } from "../server/db.js";
+import type { DeskStore } from "../server/store/index.js";
 import type { TaskStageRow } from "../server/store/workflow.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { TaskRow } from "../server/store/tasks.js";

@@ -1,7 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/types.js";
-import type { DeskStore } from "../server/db.js";
+import type { DeskStore } from "../server/store/index.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
 import { WorkflowEngine } from "../server/domain/workflow.js";

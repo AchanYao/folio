@@ -6,7 +6,7 @@ import { displayNameIssue } from "@shared/human-identity.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type AgentViewDto, type TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { isUnreconciledRun } from "./store/stage-runs.js";
 import type { TaskRow } from "./store/tasks.js";
 import { buildInbox } from "./domain/inbox.js";

@@ -4,7 +4,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
-import type { DeskStore } from "../../db.js";
+import type { DeskStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
 import { HttpError } from "../../errors.js";
 import { text } from "../../http/validate.js";

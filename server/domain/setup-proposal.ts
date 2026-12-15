@@ -11,7 +11,7 @@ import type {
   SetupProposalTemplateView,
 } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { SetupProposalRow } from "../store/setup-proposals.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
 import { HttpError } from "../errors.js";

@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { isolationGroupKey } from "@shared/workspace-isolation.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";

@@ -4,7 +4,7 @@ import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
 import type { FolioVariables, DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import type { EventSourceRow } from "./store/events.js";
 import { dryRunExternalEvent, existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
 import type { WorkflowEngine } from "./domain/workflow.js";

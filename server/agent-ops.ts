@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "./store/stage-runs.js";
 import type { TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";

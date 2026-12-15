@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { AuthStore, type RunTokenRow, type SessionRow, type TokenRow } from "../server/store/auth.js";
 
 const open: DeskStore[] = [];

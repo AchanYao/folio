@@ -1,4 +1,4 @@
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";

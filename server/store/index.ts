@@ -1,22 +1,22 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { AdminAuditStore } from "./store/audit.js";
-import { AuthStore } from "./store/auth.js";
-import { CollaborationStore } from "./store/collaboration.js";
-import { ConnectionsStore } from "./store/connections.js";
-import { EventsStore } from "./store/events.js";
-import { ModelSwitchStore } from "./store/model-switch.js";
-import { ScheduleImportsStore } from "./store/schedule-imports.js";
-import { SCHEDULING_SETTING_KEY, SettingsStore } from "./store/settings.js";
-import { SetupProposalsStore } from "./store/setup-proposals.js";
-import { SharesStore } from "./store/shares.js";
-import { TasksStore } from "./store/tasks.js";
-import { StageRunsStore } from "./store/stage-runs.js";
-import { TemplatesStore } from "./store/templates.js";
-import { WorkflowStore } from "./store/workflow.js";
-import { runMigrations } from "./store/migrations/index.js";
-import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "./domain/task-events.js";
+import { AdminAuditStore } from "./audit.js";
+import { AuthStore } from "./auth.js";
+import { CollaborationStore } from "./collaboration.js";
+import { ConnectionsStore } from "./connections.js";
+import { EventsStore } from "./events.js";
+import { ModelSwitchStore } from "./model-switch.js";
+import { ScheduleImportsStore } from "./schedule-imports.js";
+import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
+import { SetupProposalsStore } from "./setup-proposals.js";
+import { SharesStore } from "./shares.js";
+import { TasksStore } from "./tasks.js";
+import { StageRunsStore } from "./stage-runs.js";
+import { TemplatesStore } from "./templates.js";
+import { WorkflowStore } from "./workflow.js";
+import { runMigrations } from "./migrations/index.js";
+import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
 
 export class DeskStore {
   readonly db: Database.Database;

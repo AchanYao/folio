@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { presentTask } from "../server/present.js";

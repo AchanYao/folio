@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { DeskStore } from "../server/db.js";
+import type { DeskStore } from "../server/store/index.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const STAMP = "2026-08-15T03:04:05.000Z";

@@ -1,6 +1,6 @@
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";

@@ -1,7 +1,7 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, NormalizedAgent, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import { HttpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";

@@ -3,7 +3,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import type { PaseoCatalog } from "../server/domain/ports/paseo.js";

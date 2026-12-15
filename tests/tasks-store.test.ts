@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { TasksStore, type TaskChangeEvent, type TaskInsert } from "../server/store/tasks.js";
 

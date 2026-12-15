@@ -3,7 +3,7 @@ import type {
   FolioLanguage, MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary,
 } from "@shared/types.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
-import { type DeskStore } from "../db.js";
+import { type DeskStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";

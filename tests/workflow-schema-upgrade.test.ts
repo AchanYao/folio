@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import { openDesk } from "../server/open.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";

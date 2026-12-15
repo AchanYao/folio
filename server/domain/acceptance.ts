@@ -1,7 +1,7 @@
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
 import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, type AcceptanceChecklistItemDto, type EvidenceCriteriaRefDto, type EvidencePackDto, type TaskEvidenceDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";

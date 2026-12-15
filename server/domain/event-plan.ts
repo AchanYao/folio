@@ -1,6 +1,6 @@
 import type { RoutingRule } from "@shared/types.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import { HttpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";

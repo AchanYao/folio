@@ -10,7 +10,7 @@ import {
 } from "@shared/model-switch.js";
 import { isModelSwitchOutcome, type AdminAuditEntry, type HumanAgentActorType, type ModelSwitchOutcome } from "@shared/vocab.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { redactSensitiveText } from "./redact.js";
 import type { ModelSwitchEventInput, ModelSwitchEventRow } from "./store/model-switch.js";

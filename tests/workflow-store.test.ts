@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { StageRunsStore, isUnreconciledRun } from "../server/store/stage-runs.js";
 import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } from "../server/store/templates.js";

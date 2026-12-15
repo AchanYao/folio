@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { buildTaskRow } from "./domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";

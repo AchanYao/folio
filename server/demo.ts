@@ -1,7 +1,7 @@
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { newId } from "./crypto.js";
-import { type DeskStore } from "./db.js";
+import { type DeskStore } from "./store/index.js";
 import { seedStandardWorkflowTemplate } from "./store/templates.js";
 import { buildTaskRow } from "./domain/tasks/factory.js";
 

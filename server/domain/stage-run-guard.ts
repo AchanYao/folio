@@ -1,5 +1,5 @@
 import { isOpenStageRunStatus } from "@shared/vocab.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import { HttpError } from "../errors.js";
 
 export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {

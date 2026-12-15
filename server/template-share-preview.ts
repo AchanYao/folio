@@ -1,6 +1,6 @@
 import { diffPortableTemplates, summarizePortable } from "@shared/template-diff.js";
 import { exportTemplateShare, type TemplateImportPreview } from "@shared/template-share.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { presentTemplate } from "./present.js";
 

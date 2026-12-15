@@ -2,7 +2,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
 import { readStageRuns, readTaskContext } from "../server/agent-ops.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindTaskSnapshot, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
 

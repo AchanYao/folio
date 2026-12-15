@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { presentTask } from "../server/present.js";
 
 it("backfills legacy Done tasks from the last accepted activity or updated_at only once", () => {

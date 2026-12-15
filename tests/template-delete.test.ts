@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 

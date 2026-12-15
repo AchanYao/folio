@@ -1,7 +1,7 @@
 import { alreadySent, buildDispatchPrompt, gateDispatch, mapRunResult } from "@shared/dispatch.js";
 import type { DispatchState, NormalizedAgent } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { DispatchRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";

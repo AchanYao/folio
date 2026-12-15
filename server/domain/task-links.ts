@@ -1,5 +1,5 @@
 import { isLinkRelation, type LinkRelation } from "@shared/vocab.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import { HttpError } from "../errors.js";
 import { text } from "../http/validate.js";
 

@@ -42,7 +42,7 @@ import {
   requireTaskAccess,
 } from "./agent-ops.js";
 import { hashToken, newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { text } from "./http/validate.js";
 import { readExplained } from "./paseo/explain.js";

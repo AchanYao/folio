@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { readSchedulingSettings } from "../server/scheduling-settings.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 import type { OpenedDesk } from "../server/open.js";

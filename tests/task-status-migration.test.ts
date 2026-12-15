@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 
 it("moves legacy Ready tasks to Backlog without changing workflow, history, or timestamps", () => {
   const root = mkdtempSync(path.join(tmpdir(), "folio-task-status-"));

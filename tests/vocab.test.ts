@@ -33,7 +33,7 @@ import {
   isWorkflowState,
 } from "@shared/vocab.js";
 
-/** Quote form copied into CHECK(... IN (...)) by server/db.ts. */
+/** Quote form copied into CHECK(... IN (...)) by server/store/migrations/001-base-schema.ts. */
 function checkInList(values: readonly string[]): string {
   return values.map((value) => `'${value}'`).join(", ");
 }

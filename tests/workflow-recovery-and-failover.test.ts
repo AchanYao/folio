@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken, newId } from "../server/crypto.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { type StageRunRow } from "../server/store/stage-runs.js";
 import { type OpenedDesk, openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";

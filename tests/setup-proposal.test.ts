@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "@shared/share-link.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { authed, bindRunToken, boot, cleanup, FakeSession, login } from "./helpers.js";
 import type { OpenedDesk } from "../server/open.js";
 

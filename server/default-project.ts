@@ -1,5 +1,5 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import type { ProjectRow } from "./store/tasks.js";
 import { HttpError } from "./errors.js";
 

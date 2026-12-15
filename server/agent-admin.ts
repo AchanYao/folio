@@ -1,7 +1,7 @@
 import { isTaskStatus } from "@shared/types.js";
 import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import { type DeskStore } from "./db.js";
+import { type DeskStore } from "./store/index.js";
 import { seedStandardWorkflowTemplate } from "./store/templates.js";
 import type { TaskRow } from "./store/tasks.js";
 import type { WorkflowEngine } from "./domain/workflow.js";

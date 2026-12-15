@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import type { NormalizedAgent } from "@shared/types.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
 import { IncompleteArchiveDirectory, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";

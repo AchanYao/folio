@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { DeskStore } from "../server/db.js";
+import type { DeskStore } from "../server/store/index.js";
 import type { WorkflowStageInput } from "../server/store/templates.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 

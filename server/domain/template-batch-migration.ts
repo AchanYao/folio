@@ -3,7 +3,7 @@ import type {
   TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary,
 } from "@shared/types.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import { HttpError } from "../errors.js";
 import { isTaskClosed } from "./task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./template-migration.js";

@@ -1,6 +1,6 @@
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/types.js";
-import type { DeskStore } from "../../db.js";
+import type { DeskStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskLinkRow, TaskRow } from "../../store/tasks.js";

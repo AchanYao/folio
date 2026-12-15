@@ -1,5 +1,5 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";

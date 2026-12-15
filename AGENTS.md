@@ -14,7 +14,7 @@ Global engineering rules live in `~/.omp/agent/AGENTS.md`; this file covers repo
 Directory map:
 
 - `shared/` — Cross-layer types, status/workflow enums, dispatch/liveness/workspace-isolation pure helpers (`@shared/*`).
-- `server/` — Composition root (`main.ts`, `open.ts`), Hono human API (`app.ts`, `workflow-api.ts`, `events-api.ts`, `schedules-api.ts`), Agent REST & Streamable HTTP MCP (`agent-api.ts`, `agent-admin.ts`, `agent-ops.ts`, `agent-mcp.ts`), SQLite store & migrations (`db.ts`), DTO presenters (`present.ts`), secrets/redaction/URL guards (`secrets.ts`, `redact.ts`, `url.ts`, `crypto.ts`).
+- `server/` — Composition root (`main.ts`, `open.ts`), Hono human API (`app.ts`, `workflow-api.ts`, `events-api.ts`, `schedules-api.ts`), Agent REST & Streamable HTTP MCP (`agent-api.ts`, `agent-admin.ts`, `agent-ops.ts`, `agent-mcp.ts`), SQLite store & migrations (`store/index.ts`, `store/migrations/`), DTO presenters (`present.ts`), secrets/redaction/URL guards (`secrets.ts`, `redact.ts`, `url.ts`, `crypto.ts`).
 - `server/domain/` — Core state machines and business logic (`workflow.ts`, `dispatch.ts`, `events.ts`, `inbox.ts`, `task-history.ts`).
 - `server/paseo/` — Paseo SDK adapter (`official.ts`), live bridge & observation state (`bridge.ts`), schedule proxy (`schedule-session.ts`, `schedule-view.ts`), endpoint validation & error explanation (`target.ts`, `explain.ts`, `normalize.ts`, `current-workspace.ts`, `web-url.ts`).
 - `server/storage/` — Attachment storage backends (`attachments.ts`) and streaming multipart parser (`multipart.ts`).
@@ -81,7 +81,7 @@ Check the corresponding tests before modifying workflow, Paseo, MCP, attachment,
    - Inside a stage (`FOLIO_TASK_ID` / `FOLIO_STAGE_RUN_ID` present): if `FOLIO_TOKEN` is set, use only `FOLIO_BASE_URL` + `FOLIO_TOKEN`; otherwise use the personal config pair and ignore the stage address and `DESK_*`. Outside stages, prefer `FOLIO_*` to `DESK_*` and read personal config only to fill missing fields. Never read site credentials, guess a local site, retry with a different token, or log bearer credentials.
 
 5. **Database & Migrations**
-   - `server/db.ts` owns all SQLite schema definitions and idempotent startup migrations. Keep migrations safe for existing databases (preserve/archive user data where specified, use transactions for multi-step mutations).
+   - `server/store/index.ts` owns the SQLite connection, migration trigger, transactions, commit listeners, and sub-store assembly; `server/store/migrations/` owns all schema definitions and idempotent startup migrations. Keep migrations safe for existing databases (preserve/archive user data where specified, use transactions for multi-step mutations).
 
 ## Refactoring Rules
 

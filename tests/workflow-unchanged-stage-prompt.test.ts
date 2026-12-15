@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { openDesk } from "../server/open.js";
 import { authed, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
 

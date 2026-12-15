@@ -2,7 +2,7 @@ import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioLanguage, ModelCandidate } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";

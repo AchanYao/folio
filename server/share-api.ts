@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { SHARE_HEADER } from "@shared/share-link.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import {

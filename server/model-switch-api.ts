@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import { HttpError } from "./errors.js";
 import { readJsonObject } from "./http-body.js";
 import {

@@ -10,7 +10,7 @@ import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.j
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { hashToken, newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { isUnreconciledRun, type ModelRespawnHandoff, type StageRejection, type StageRunRow } from "../store/stage-runs.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";

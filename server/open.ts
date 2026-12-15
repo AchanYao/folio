@@ -4,7 +4,7 @@ import { SDK_PIN } from "@shared/types.js";
 import { createApp, type DeskAppOptions } from "./app.js";
 import { hashSecret } from "./crypto.js";
 import { hasDemoDataSegment } from "./data-dir.js";
-import { DeskStore } from "./db.js";
+import { DeskStore } from "./store/index.js";
 import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
 import { PaseoBridge } from "./paseo/bridge.js";

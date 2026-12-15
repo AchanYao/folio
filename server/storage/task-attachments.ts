@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../db.js";
+import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { AttachmentRow } from "../store/collaboration.js";
 import { HttpError } from "../errors.js";

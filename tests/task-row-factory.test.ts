@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
 import type { OpenedDesk } from "../server/open.js";
-import { type DeskStore } from "../server/db.js";
+import { type DeskStore } from "../server/store/index.js";
 import { STANDARD_TEMPLATE_ID, type WorkflowStageInput } from "../server/store/templates.js";
 import { insertSpawnedChildren } from "../server/domain/child-tasks.js";
 import { ingestExternalEvent } from "../server/domain/events.js";

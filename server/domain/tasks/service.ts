@@ -1,5 +1,5 @@
 import { newId } from "../../crypto.js";
-import type { DeskStore } from "../../db.js";
+import type { DeskStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { resolveTaskProject } from "../../default-project.js";
 import { HttpError } from "../../errors.js";

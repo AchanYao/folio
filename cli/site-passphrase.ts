@@ -5,7 +5,7 @@ import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { hashSecret } from "../server/crypto.js";
 import { hasDemoDataSegment } from "../server/data-dir.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { hasDirectNonLoopbackListener, readSite, requestSiteControl } from "../server/site-instance.js";
 import { isLoopbackListenHost, ownerHashKey, readSitePassphraseStatus, sitePassphraseWarning } from "../server/site-passphrase.js";
 import { resolveListenHost } from "../server/url.js";

@@ -4,7 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
 

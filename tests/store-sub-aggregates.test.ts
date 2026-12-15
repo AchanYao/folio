@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { buildEventRunSummary } from "@shared/event-run-summary.js";
 import { MODEL_SWITCH_EVENT_LIMIT } from "@shared/model-switch.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { AdminAuditStore } from "../server/store/audit.js";
 import { EventsStore, type EventSourceRow, type ExternalEventRow } from "../server/store/events.js";

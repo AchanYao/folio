@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskStore } from "../server/db.js";
+import { DeskStore } from "../server/store/index.js";
 import { WorkflowObservations } from "../server/domain/workflow-observations.js";
 import { WorkflowEngine } from "../server/domain/workflow.js";
 import { isTempWorktreePath } from "../server/domain/ports/paseo-helpers.js";

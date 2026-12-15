@@ -18,7 +18,7 @@ import { previewTemplateImport } from "./template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./db.js";
+import type { DeskStore } from "./store/index.js";
 import type { WorkflowTemplateRow } from "./store/templates.js";
 import type { TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
