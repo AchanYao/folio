@@ -1,4 +1,4 @@
-import type { InboxItemDto } from "@shared/types";
+import type { InboxItemDto } from "@shared/dto/inbox";
 
 export const AUTO_NEXT_ACTION_GUARD_MS = 500;
 export const INBOX_LEAVING_ACTIONS: Record<string, true> = {

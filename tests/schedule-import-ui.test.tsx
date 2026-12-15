@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../client/src/lib/api.js";
 import { Schedules } from "../client/src/views/schedules.js";
-import type { ProjectDto, ScheduleDetailDto, ScheduleRunDto, TaskStatus } from "../shared/types.js";
+import type { ProjectDto } from "../shared/dto/task.js";
+import type { ScheduleDetailDto, ScheduleRunDto } from "../shared/dto/schedules.js";
+import type { TaskStatus } from "../shared/vocab.js";
 
 let root: Root | undefined;
 

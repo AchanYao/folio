@@ -1,4 +1,4 @@
-import type { NormalizedAgent } from "@shared/types.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type {
   CommandOutcome,
   ObservationAnswer,

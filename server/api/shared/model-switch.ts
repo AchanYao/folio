@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import { MAX_JSON_BYTES } from "@shared/types.js";
+import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
 import type { DeskStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "../shared/types.js";
+import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "../shared/stage-timeout.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 

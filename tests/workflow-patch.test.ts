@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/types.js";
+import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
 import { applyWorkflowPatch } from "../server/domain/workflow-patch.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";

@@ -1,7 +1,9 @@
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import type { EventSourceDto, ExternalEventDto, ProjectDto, RoutingRule, WorkflowTemplateDto } from "@shared/types";
+import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events";
+import type { ProjectDto } from "@shared/dto/task";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";

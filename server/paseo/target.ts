@@ -8,7 +8,7 @@ import {
   shouldUseTlsForDefaultHostedRelay,
 } from "@getpaseo/protocol/daemon-endpoints";
 import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
-import type { FolioLanguage } from "@shared/types.js";
+import type { FolioLanguage } from "@shared/dto/common.js";
 import { validateDaemonUrl } from "../url.js";
 
 type ResolvedConnectionFailure = {

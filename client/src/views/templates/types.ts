@@ -1,4 +1,5 @@
-import type { StageKind, WorkflowTemplateDto } from "@shared/types";
+import type { StageKind } from "@shared/vocab";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { RebindHints } from "@shared/template-share";
 import type { CatalogProject } from "@/lib/catalog-projects";
 import type { ModelCatalog } from "@/lib/model-catalog";

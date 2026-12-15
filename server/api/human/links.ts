@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { LinkStageDto, TaskLinkDto } from "@shared/types.js";
+import type { LinkStageDto, TaskLinkDto } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { isTaskLinkDuplicate, relationOf, unlockOf } from "../../domain/task-links.js";
 import { blocksWouldCycle, isBlockSatisfied } from "../../domain/workflow/rules.js";

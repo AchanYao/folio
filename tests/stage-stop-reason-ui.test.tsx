@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { TaskDetail } from "../client/src/views/detail.js";
-import type { AcceptanceAction, ActivityDto, ConnectionDto, StageRunDto, TaskDto, TaskStageDto } from "../shared/types.js";
+import type { AcceptanceAction, TaskDto } from "../shared/dto/task.js";
+import type { ActivityDto } from "../shared/dto/collaboration.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 
 let view: Root | null = null;
 const request = api.request.bind(api);

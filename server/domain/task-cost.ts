@@ -1,5 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { AgentUsageDto, StageRunUsageDto, TaskCostSummaryDto } from "@shared/types.js";
+import type { AgentUsageDto } from "@shared/dto/connection.js";
+import type { StageRunUsageDto } from "@shared/dto/workflow.js";
+import type { TaskCostSummaryDto } from "@shared/dto/task.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 

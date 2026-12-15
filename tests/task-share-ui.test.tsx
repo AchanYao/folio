@@ -8,7 +8,8 @@ import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { TaskDetail } from "../client/src/views/detail.js";
-import type { TaskDto, TaskStageDto, StageRunDto } from "../shared/types.js";
+import type { TaskDto } from "../shared/dto/task.js";
+import type { TaskStageDto, StageRunDto } from "../shared/dto/workflow.js";
 
 let root: Root | undefined;
 const request = api.request.bind(api);

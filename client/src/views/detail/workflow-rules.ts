@@ -1,6 +1,7 @@
 import { selectPendingStage } from "@shared/pending-stage";
 import type { MessageKey } from "@/lib/messages";
-import type { TaskDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { TaskDto } from "@shared/dto/task";
+import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 
 export const APPROVE_STATES: Record<string, true> = {
   waiting_human: true,

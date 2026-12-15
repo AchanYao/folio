@@ -1,5 +1,7 @@
 import { useId } from "react";
-import { EVIDENCE_KINDS, type AcceptanceChecklistItemDto, type ArtifactDto, type AttachmentDto, type EvidenceCriteriaRefDto, type EvidencePackDto, type StageRunDto, type TaskEvidenceDto, type TaskStageDto } from "@shared/types";
+import { EVIDENCE_KINDS } from "@shared/vocab";
+import type { AcceptanceChecklistItemDto, ArtifactDto, AttachmentDto, EvidenceCriteriaRefDto, EvidencePackDto, TaskEvidenceDto } from "@shared/dto/collaboration";
+import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
 

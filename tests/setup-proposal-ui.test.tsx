@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SetupProposalDto } from "../shared/types.js";
+import type { SetupProposalDto } from "../shared/dto/setup.js";
 import { TaskDetail, type InboxDetailBridge } from "../client/src/views/detail.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 

@@ -4,7 +4,8 @@ import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
-import type { ProjectDto, SchedulingPolicy } from "@shared/types";
+import type { ProjectDto } from "@shared/dto/task";
+import type { SchedulingPolicy } from "@shared/vocab";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { INBOX_PREFERENCE_EVENT, readInboxAfterAction, writeInboxAfterAction, type InboxAfterAction } from "@/lib/inbox-preference";
 

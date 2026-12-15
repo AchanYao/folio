@@ -1,27 +1,11 @@
-import type {
-  ActivityDto,
-  ArtifactDto,
-  AssociationDto,
-  AttachmentDto,
-  CommentDto,
-  DispatchDto,
-  ModelCandidate,
-  ModelSwitchEvent,
-  ProjectDto,
-  StageRunDto,
-  TaskDto,
-  TaskLinkDto,
-  TaskStageDto,
-  TaskStatus,
-  EventSourceDto,
-  ExternalEventDto,
-  CloseTaskResult,
-  RoutingRule,
-  TokenDto,
-  WorkflowStageDto,
-  WorkflowTemplateDto,
-} from "@shared/types.js";
-import { TASK_STATUSES } from "@shared/types.js";
+import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto } from "@shared/dto/collaboration.js";
+import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
+import type { ProjectDto, TaskDto, TaskLinkDto, CloseTaskResult } from "@shared/dto/task.js";
+import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
+import type { TaskStatus } from "@shared/vocab.js";
+import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
+import type { TokenDto } from "@shared/dto/common.js";
+import { TASK_STATUSES } from "@shared/vocab.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { DeskStore } from "../store/index.js";

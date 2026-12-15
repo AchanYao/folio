@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
-import { TASK_STATUSES } from "../shared/types.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
 import { DEFAULT_PROJECT_ID } from "../shared/default-project.js";
 
 let root: Root | undefined;

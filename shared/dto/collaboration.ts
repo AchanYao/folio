@@ -1,0 +1,111 @@
+import type { ActorType, AttachmentStorageBackend, CoverageStatus, EvidenceKind, EvidenceStatus, HumanAgentActorType } from "../vocab.js";
+
+export type EvidenceCriteriaRefDto = {
+  /** Key and index at submission time, preserved even when the criteria change. */
+  itemKey: string;
+  index: number;
+  currentItemKey: string | null;
+  status: CoverageStatus;
+  note: string;
+};
+
+export type AcceptanceChecklistItemDto = {
+  itemKey: string;
+  index: number;
+  text: string;
+  checked: boolean;
+  checkedBy: string | null;
+  checkedAt: string | null;
+  latestEvidenceStatus: EvidenceCriteriaRefDto["status"] | null;
+};
+
+export type TaskEvidenceDto = {
+  id: string;
+  taskId: string;
+  taskStageId: string | null;
+  stageName: string | null;
+  stageRunId: string | null;
+  runAttempt: number | null;
+  kind: EvidenceKind;
+  title: string;
+  status: EvidenceStatus;
+  summary: string;
+  command: string | null;
+  commitSha: string | null;
+  filesChanged: string[];
+  criteriaRefs: EvidenceCriteriaRefDto[];
+  artifactIds: string[];
+  attachmentIds: string[];
+  actorType: ActorType;
+  actorName: string;
+  createdAt: string;
+  currentCycle: boolean;
+};
+
+export type EvidencePackDto = {
+  currentCycleSince: string | null;
+  evidences: TaskEvidenceDto[];
+  missingCategories: Exclude<TaskEvidenceDto["kind"], "note">[];
+  hasFailedCheck: boolean;
+  counts: { currentEvidences: number; historicalEvidences: number; deliveries: number; artifacts: number; attachments: number };
+};
+
+export type ArtifactDto = {
+  id: string;
+  taskId: string;
+  label: string;
+  href: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type ActivityDto = {
+  id: string;
+  taskId: string;
+  actorType: ActorType;
+  actorName: string;
+  kind: string;
+  body: string;
+  createdAt: string;
+};
+
+export type CommentNotificationResult =
+  | { status: "sent" }
+  | { status: "unknown"; reason: "unconfirmed" }
+  | { status: "failed"; reason: "rejected" }
+  | { status: "skipped"; reason: "no_agent" | "endpoint_changed" | "archiving" | "offline" | "inspection_failed"
+      | "agent_missing" | "archived" | "permissions" | "agent_closed" | "agent_unknown" | "agent_mismatch"
+      | "task_closed" | "target_changed" };
+
+type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
+
+export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
+
+/** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
+export type CommentMention = { stageId: string; label: string; start: number; end: number };
+
+export type CommentDto = {
+  id: string;
+  taskId: string;
+  stageRunId: string | null;
+  actorType: ActorType;
+  actorName: string;
+  body: string;
+  createdAt: string;
+  notifications?: CommentNotification[];
+  mentions?: CommentMention[];
+};
+
+export type AttachmentDto = {
+  id: string;
+  taskId: string;
+  stageRunId: string | null;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  storageBackend: AttachmentStorageBackend;
+  uploadedByType: HumanAgentActorType;
+  uploadedByName: string;
+  createdAt: string;
+};

@@ -6,7 +6,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import type {} from "remark-parse"; // Augments unified's Data with the parser extension slots.
 import type { Processor } from "unified";
-import type { CommentMention } from "@shared/types";
+import type { CommentMention } from "@shared/dto/collaboration";
 import { useTranslator } from "@/lib/language";
 
 function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {

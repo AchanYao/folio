@@ -1,4 +1,4 @@
-import type { RoutingRule } from "@shared/types.js";
+import type { RoutingRule } from "@shared/dto/events.js";
 import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { httpError } from "../errors.js";
 

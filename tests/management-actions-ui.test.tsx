@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Events } from "../client/src/views/events.js";
 import { Schedules } from "../client/src/views/schedules.js";
-import type { EventSourceDto, HostSchedulesDto, ScheduleDetailDto } from "../shared/types.js";
+import type { EventSourceDto } from "../shared/dto/events.js";
+import type { HostSchedulesDto, ScheduleDetailDto } from "../shared/dto/schedules.js";
 
 let root: Root | undefined;
 

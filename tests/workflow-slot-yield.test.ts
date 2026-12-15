@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { NormalizedAgent } from "@shared/types.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import type { WaitReceipt } from "../server/paseo/official.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";

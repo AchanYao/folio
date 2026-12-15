@@ -1,8 +1,6 @@
-import type {
-  FolioLanguage, TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason,
-  TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary,
-} from "@shared/types.js";
-import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
+import type { FolioLanguage } from "@shared/dto/common.js";
+import type { TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason, TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary } from "@shared/dto/workflow.js";
+import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
 import type { DeskStore } from "../store/index.js";
 import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";

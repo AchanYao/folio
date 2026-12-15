@@ -1,5 +1,5 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { ModelCandidate } from "@shared/types.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";

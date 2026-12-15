@@ -1,4 +1,4 @@
-import type { StageWaitDto } from "@shared/types.js";
+import type { StageWaitDto } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow, StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";

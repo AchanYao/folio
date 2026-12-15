@@ -1,5 +1,6 @@
-import type { ModelCandidate, StageKind } from "@shared/types.js";
-import { normalizeStageModels } from "@shared/types.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
+import type { StageKind } from "@shared/vocab.js";
+import { normalizeStageModels } from "@shared/dto/connection.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { httpError } from "./errors.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";

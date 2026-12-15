@@ -1,4 +1,4 @@
-import type { NormalizedAgent } from "./types.js";
+import type { NormalizedAgent } from "./dto/connection.js";
 
 export type ConnectionPhase =
   | "idle"

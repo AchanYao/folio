@@ -1,4 +1,4 @@
-import { isTaskPriority, type TaskPriority } from "@shared/types.js";
+import { isTaskPriority, type TaskPriority } from "@shared/vocab.js";
 import { httpError, type HttpError } from "./errors.js";
 
 /** Omitted on create becomes `none`. An empty string is not a priority. */

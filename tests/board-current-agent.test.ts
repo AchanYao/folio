@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { TaskCurrentAgentDto, TaskDto } from "../shared/types.js";
+import type { TaskCurrentAgentDto, TaskDto } from "../shared/dto/task.js";
 import { resolveListedCurrentAgents } from "../server/paseo/current-agent.js";
 import type { FakeSession } from "./helpers.js";
 import { buildPaseoAgentUrl } from "../server/paseo/web-url.js";

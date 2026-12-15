@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { AgentViewDto, ConnectionDto, TaskDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { AgentViewDto, ConnectionDto } from "@shared/dto/connection";
+import type { TaskDto } from "@shared/dto/task";
+import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";

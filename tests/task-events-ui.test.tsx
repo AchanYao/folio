@@ -2,7 +2,10 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConnectionDto, InboxItemDto, ProjectDto, TaskStageDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { InboxItemDto } from "@shared/dto/inbox";
+import type { ProjectDto } from "@shared/dto/task";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";

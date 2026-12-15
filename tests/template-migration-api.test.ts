@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FOLIO_LANGUAGE_HEADER } from "../shared/types.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { callTool, extendedTools } from "../cli/mcp-tools.js";
 import type { OpenedDesk } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";

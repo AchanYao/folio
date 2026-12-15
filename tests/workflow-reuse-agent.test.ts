@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import type { NormalizedAgent } from "@shared/types.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { finishFromWait } from "../server/paseo/official.js";
 import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, login, sampleAgent } from "./helpers.js";
 

@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { ModelCatalogProvider, ModelCatalogSnapshot } from "@shared/types.js";
+import type { ModelCatalogProvider, ModelCatalogSnapshot } from "@shared/dto/connection.js";
 
 export type ConnectionRow = {
   id: string;

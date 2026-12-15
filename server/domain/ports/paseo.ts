@@ -1,4 +1,4 @@
-import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
 
 export type HistoryProject = { projectName: string | null; rootPath: string | null };
 

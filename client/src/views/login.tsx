@@ -2,7 +2,7 @@ import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import type { MetaDto } from "@shared/types";
+import type { MetaDto } from "@shared/dto/common";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";

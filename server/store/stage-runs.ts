@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
-import type { PaseoSessionFailure, StageKind, StageRunStatus } from "@shared/types.js";
+import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { StageKind, StageRunStatus } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import type { WorkflowStore } from "./workflow.js";
 

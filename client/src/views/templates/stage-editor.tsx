@@ -1,4 +1,5 @@
-import type { ConnectionDto, StageKind } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { StageKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { catalogProjects } from "@/lib/catalog-projects";

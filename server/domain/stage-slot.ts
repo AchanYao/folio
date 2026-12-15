@@ -1,5 +1,5 @@
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
-import type { SlotWaitDto } from "@shared/types.js";
+import type { SlotWaitDto } from "@shared/dto/workflow.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";

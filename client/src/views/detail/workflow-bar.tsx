@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { AcceptanceAction, ProjectDto, TaskDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { AcceptanceAction, ProjectDto, TaskDto } from "@shared/dto/task";
+import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";

@@ -1,4 +1,4 @@
-import type { InboxItemDto } from "@shared/types";
+import type { InboxItemDto } from "@shared/dto/inbox";
 
 const ENABLED_KEY = "folio.timeoutNotifications.enabled.v1";
 const SEEN_KEY = "folio.timeoutNotifications.seen.v1";

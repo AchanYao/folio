@@ -13,7 +13,7 @@ import {
 } from "../client/src/lib/inbox-session.js";
 import { inboxSelectionFromSearch, inboxSelectionPath } from "../client/src/lib/page-route.js";
 import { readInboxAfterAction, writeInboxAfterAction } from "../client/src/lib/inbox-preference.js";
-import type { InboxItemDto } from "../shared/types.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
 
 function item(taskId: string, extra: Partial<InboxItemDto> = {}): InboxItemDto {
   return {

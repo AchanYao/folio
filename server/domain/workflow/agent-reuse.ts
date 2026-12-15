@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
-import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/types.js";
+import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
 import type { DeskStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";

@@ -13,7 +13,9 @@ import { WorktreeBaseField } from "../client/src/components/worktree-base-field.
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { FilesPanel } from "../client/src/views/detail/files.js";
 import { LinksPanel } from "../client/src/views/detail/links.js";
-import { TASK_STATUSES, type AttachmentDto, type TaskLinkDto } from "../shared/types.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
+import type { AttachmentDto } from "../shared/dto/collaboration.js";
+import type { TaskLinkDto } from "../shared/dto/task.js";
 
 let root: Root | undefined;
 const githubLink = 'a[href="https://github.com/AchanYao/folio"]';

@@ -1,4 +1,5 @@
-import { normalizeStageModels, type ModelCandidate, type WorkflowStageDto, type WorkflowTemplateDto } from "./types.js";
+import { normalizeStageModels, type ModelCandidate } from "./dto/connection.js";
+import type { WorkflowStageDto, WorkflowTemplateDto } from "./dto/workflow.js";
 
 export const TEMPLATE_SHARE_FORMAT = "folio.workflow-template";
 

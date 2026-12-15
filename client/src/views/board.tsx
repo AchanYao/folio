@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { ExternalLink } from "lucide-react";
 import { display, message, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_PRIORITIES, TASK_STATUSES, compareTaskPriority, isTaskStatus, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/types";
+import { TASK_PRIORITIES, TASK_STATUSES, isTaskStatus } from "@shared/vocab";
+import { compareTaskPriority, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";

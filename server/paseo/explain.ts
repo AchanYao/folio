@@ -1,5 +1,5 @@
 import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
-import { SDK_PIN } from "@shared/types.js";
+import { SDK_PIN } from "@shared/dto/common.js";
 import { HttpError } from "../errors.js";
 
 export type ExplainedError = { code: string; message: string; hint: string };

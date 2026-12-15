@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionDto, HostSchedulesDto, ScheduleDetailDto, ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto, ScheduleSummaryDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { HostSchedulesDto, ScheduleDetailDto, ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto, ScheduleSummaryDto } from "@shared/dto/schedules";
 import { notify } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";

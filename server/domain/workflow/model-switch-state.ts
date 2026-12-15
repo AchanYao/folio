@@ -1,5 +1,5 @@
 import type { ModelSwitchDecision, ModelSwitchSource } from "@shared/model-switch.js";
-import type { ModelCandidate, ModelSwitchEvent, ModelSwitchMode, NormalizedAgent } from "@shared/types.js";
+import type { ModelCandidate, ModelSwitchEvent, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";
 import { redactSensitiveText } from "../../redact.js";
 

@@ -2,7 +2,8 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConnectionDto, TaskStageDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { api } from "../client/src/lib/api.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";

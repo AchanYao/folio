@@ -3,7 +3,8 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Schedules } from "../client/src/views/schedules.js";
-import type { AgentViewDto, ConnectionDto, ScheduleDetailDto, ScheduleSummaryDto } from "../shared/types.js";
+import type { AgentViewDto, ConnectionDto } from "../shared/dto/connection.js";
+import type { ScheduleDetailDto, ScheduleSummaryDto } from "../shared/dto/schedules.js";
 
 let root: Root | undefined;
 

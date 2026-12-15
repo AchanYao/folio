@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
-import { TASK_STATUSES } from "../shared/types.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
 
 const storageKey = "folio.onboarding.v1";
 const title = "Renew the library card";

@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
-import { isTaskStatus, isWorkflowState, type TaskCurrentAgentDto } from "@shared/types.js";
+import { isTaskStatus, isWorkflowState } from "@shared/vocab.js";
+import type { TaskCurrentAgentDto } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "../../domain/acceptance.js";
 import { dispatchTask } from "../../domain/dispatch.js";

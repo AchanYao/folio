@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { TaskStatus, WorkflowState } from "../shared/types.js";
+import type { TaskStatus, WorkflowState } from "../shared/vocab.js";
 import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";

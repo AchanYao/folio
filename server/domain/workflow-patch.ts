@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { StageKind, WorkflowPatchSummary } from "@shared/types.js";
+import type { StageKind } from "@shared/vocab.js";
+import type { WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";

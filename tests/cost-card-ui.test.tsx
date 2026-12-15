@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import type { TaskCostSummaryDto } from "@shared/types";
+import type { TaskCostSummaryDto } from "@shared/dto/task";
 import { LanguageProvider, LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
 import { CostCard } from "../client/src/views/detail/cost-card.js";
 

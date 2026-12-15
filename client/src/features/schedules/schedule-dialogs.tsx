@@ -1,4 +1,4 @@
-import type { ProjectDto } from "@shared/types";
+import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { projectOptionText } from "@/lib/project-label";

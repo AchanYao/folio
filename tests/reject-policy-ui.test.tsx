@@ -8,7 +8,7 @@ import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { TaskStageDto } from "../shared/types.js";
+import type { TaskStageDto } from "../shared/dto/workflow.js";
 import { boot, cleanup } from "./helpers.js";
 
 const opened: Array<OpenedDesk & { root: string }> = [];

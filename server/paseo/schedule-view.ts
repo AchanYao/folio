@@ -1,4 +1,4 @@
-import type { ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/types.js";
+import type { ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/dto/schedules.js";
 import { redactSensitiveText } from "../redact.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw, ScheduleTargetRaw } from "./schedule-session.js";
 

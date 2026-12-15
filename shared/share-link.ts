@@ -1,4 +1,4 @@
-import type { StageKind, StageRunStatus, TaskStageStatus, TaskStatus, WorkflowState } from "./types.js";
+import type { StageKind, StageRunStatus, TaskStageStatus, TaskStatus, WorkflowState } from "./vocab.js";
 
 export const SHARE_HEADER = "x-folio-share-token";
 export const SHARE_MIN_MS = 10 * 60 * 1000;

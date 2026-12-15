@@ -1,5 +1,6 @@
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
-import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, type AcceptanceChecklistItemDto, type EvidenceCriteriaRefDto, type EvidencePackDto, type TaskEvidenceDto } from "@shared/types.js";
+import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
+import type { AcceptanceChecklistItemDto, EvidenceCriteriaRefDto, EvidencePackDto, TaskEvidenceDto } from "@shared/dto/collaboration.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";

@@ -10,7 +10,7 @@ import {
   type FaultRule,
   type ModelSwitchConfig,
 } from "../shared/model-switch.js";
-import type { ModelCandidate } from "../shared/types.js";
+import type { ModelCandidate } from "../shared/dto/connection.js";
 
 const balance = "402 Grok Build usage balance exhausted (stopReason=error, model=viate/grok-4.7)";
 const thirdParty = "Third-party quota reached. Please switch to Gemini models.";

@@ -1,4 +1,5 @@
-import type { AgentUsageDto, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
+import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";

@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AcceptanceAction, ActivityDto, DispatchDto, StageRunDto, TaskDto, TaskStageDto } from "@shared/types.js";
+import type { AcceptanceAction, TaskDto } from "@shared/dto/task.js";
+import type { ActivityDto } from "@shared/dto/collaboration.js";
+import type { DispatchDto } from "@shared/dto/connection.js";
+import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { authed, boot, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 

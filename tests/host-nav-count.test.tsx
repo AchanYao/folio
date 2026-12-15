@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ConnectionDto, InboxItemDto } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";

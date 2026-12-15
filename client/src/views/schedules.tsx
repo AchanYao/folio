@@ -1,4 +1,5 @@
-import type { ConnectionDto, ProjectDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/labels";
 import { formatWhen } from "@/lib/format";

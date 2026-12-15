@@ -1,4 +1,5 @@
-import type { DispatchState, NormalizedAgent, RunStatus, TaskStatus } from "./types.js";
+import type { DispatchState, NormalizedAgent, RunStatus } from "./dto/connection.js";
+import type { TaskStatus } from "./vocab.js";
 
 export function gateDispatch(
   agent: Pick<NormalizedAgent, "status" | "activeTurn" | "pendingPermissions">,

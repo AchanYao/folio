@@ -1,0 +1,41 @@
+import type { StageKind, TaskStatus, TimeoutEscalationMode, WorkflowState } from "../vocab.js";
+
+type InboxBlockedDependentDto = {
+  taskId: string;
+  title: string;
+  unlockStageName: string | null;
+};
+
+export type InboxRejectRiskDto = {
+  count: number;
+  softLimit: number;
+  hardLimit: number;
+  parked: boolean;
+  level: "none" | "soft_limit" | "hard_limit";
+};
+
+export type InboxWaitingActorDto = {
+  kind: "stage_agent" | "human_stage" | "dispatch_agent" | "reviewer" | "system";
+  label: string | null;
+};
+
+export type InboxItemDto = {
+  taskId: string;
+  title: string;
+  projectName: string;
+  status: TaskStatus;
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed" | "stage_wait_blocked" | "stage_timeout";
+  timeout?: { runId: string; escalatedAt: string; mode: TimeoutEscalationMode };
+  detail: string;
+  /** Present only for an explicit supported language header on `/api/inbox`. */
+  detailByLanguage?: { "zh-CN": string; en: string };
+  updatedAt: string;
+  stageKind: StageKind | null;
+  stageName: string | null;
+  workflowState: WorkflowState;
+  waitingSince: string;
+  blockedDependentsCount: number;
+  blockedDependents: InboxBlockedDependentDto[];
+  rejectRisk: InboxRejectRiskDto;
+  waitingActor: InboxWaitingActorDto;
+};

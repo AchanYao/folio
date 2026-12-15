@@ -1,4 +1,4 @@
-import type { BlockedDependent, CloseRemoteNotice, CloseTaskResult } from "@shared/types.js";
+import type { BlockedDependent, CloseRemoteNotice, CloseTaskResult } from "@shared/dto/task.js";
 import { httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import type { DeskStore } from "../../store/index.js";

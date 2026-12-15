@@ -1,4 +1,4 @@
-import { isTaskStatus } from "@shared/types.js";
+import { isTaskStatus } from "@shared/vocab.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import { type DeskStore } from "../../store/index.js";

@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ConnectionDto, TokenDto } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { TokenDto } from "../shared/dto/common.js";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { sampleAgent } from "./helpers.js";

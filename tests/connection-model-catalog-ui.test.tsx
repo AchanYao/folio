@@ -6,7 +6,7 @@ import { api } from "../client/src/lib/api.js";
 import { LanguageProvider } from "../client/src/lib/language.js";
 import { Agents } from "../client/src/views/agents.js";
 import { Templates } from "../client/src/views/templates.js";
-import type { ConnectionDto, ModelCatalogSnapshot } from "../shared/types.js";
+import type { ConnectionDto, ModelCatalogSnapshot } from "../shared/dto/connection.js";
 
 let root: Root | undefined;
 

@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { StageKind } from "@shared/types.js";
+import type { StageKind } from "@shared/vocab.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";

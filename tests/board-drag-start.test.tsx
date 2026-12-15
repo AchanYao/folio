@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { Board, type BoardStartResult } from "../client/src/views/board.js";
-import type { MetaDto, ProjectDto, TaskDto, WorkflowState } from "../shared/types.js";
+import type { MetaDto } from "../shared/dto/common.js";
+import type { ProjectDto, TaskDto } from "../shared/dto/task.js";
+import type { WorkflowState } from "../shared/vocab.js";
 
 let view: Root | null = null;
 

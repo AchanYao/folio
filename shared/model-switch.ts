@@ -1,4 +1,4 @@
-import type { ModelCandidate } from "./types.js";
+import type { ModelCandidate } from "./dto/connection.js";
 
 export const MODEL_SWITCH_SETTING_KEY = "model_switch.config.v1";
 export const MODEL_SWITCH_EVENT_LIMIT = 500;

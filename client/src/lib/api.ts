@@ -1,4 +1,4 @@
-import { FOLIO_LANGUAGE_HEADER, type ErrorTranslationsDto, type LocalizedTextDto } from "@shared/types";
+import { FOLIO_LANGUAGE_HEADER, type ErrorTranslationsDto, type LocalizedTextDto } from "@shared/dto/common";
 import { display, message as localized, type DisplayText, type Language } from "./messages";
 
 type ErrorBody = { error?: Partial<LocalizedTextDto> & { code?: string; translations?: ErrorTranslationsDto } };

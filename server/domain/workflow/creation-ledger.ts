@@ -1,4 +1,4 @@
-import type { NormalizedAgent } from "@shared/types.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";

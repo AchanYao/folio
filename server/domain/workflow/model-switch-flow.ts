@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { hashToken, newId } from "../../crypto.js";
-import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/types.js";
+import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../../model-switch.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { DeskStore } from "../../store/index.js";

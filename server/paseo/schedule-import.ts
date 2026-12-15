@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/types.js";
+import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/dto/schedules.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { ScheduleRunImportTask } from "../store/schedule-imports.js";

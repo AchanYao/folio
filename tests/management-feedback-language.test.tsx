@@ -7,7 +7,9 @@ import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js"
 import { Events } from "../client/src/views/events.js";
 import { Schedules } from "../client/src/views/schedules.js";
 import { Templates } from "../client/src/views/templates.js";
-import type { ConnectionDto, EventSourceDto, ScheduleDetailDto } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { EventSourceDto } from "../shared/dto/events.js";
+import type { ScheduleDetailDto } from "../shared/dto/schedules.js";
 
 let root: Root | undefined;
 

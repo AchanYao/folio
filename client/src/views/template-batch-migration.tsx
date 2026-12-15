@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReason, TemplateTaskMigrationReport } from "@shared/types";
+import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReason, TemplateTaskMigrationReport } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ApiError, api } from "@/lib/api";

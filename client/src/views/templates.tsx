@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionDto, TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { TemplateImportPreview } from "@shared/template-share";
 import { rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";

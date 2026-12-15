@@ -6,7 +6,9 @@ import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { TaskDetail } from "../client/src/views/detail.js";
-import { TASK_STATUSES, type ProjectDto, type TaskDto, type TaskStageDto, type WorkflowStageDto, type WorkflowTemplateDto } from "../shared/types.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
+import type { ProjectDto, TaskDto } from "../shared/dto/task.js";
+import type { TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 
 let root: Root | null = null;
 

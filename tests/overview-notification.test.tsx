@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { InboxItemDto } from "@shared/types";
+import type { InboxItemDto } from "@shared/dto/inbox";
 import { notificationPermission, notifyStageTimeouts } from "../client/src/lib/notifications.js";
 import { Overview } from "../client/src/views/overview.js";
 

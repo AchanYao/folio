@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FOLIO_LANGUAGE_HEADER } from "@shared/types";
+import { FOLIO_LANGUAGE_HEADER } from "@shared/dto/common";
 import { SHARE_HEADER, type ShareView } from "@shared/share-link";
 import { ActivityMarkdown } from "@/views/detail/activity-markdown";
 import { Button } from "@/components/ui/button";

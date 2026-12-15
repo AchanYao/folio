@@ -1,5 +1,5 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { CloseTaskResult } from "@shared/types.js";
+import type { CloseTaskResult } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
 import type { DeskStore } from "../../store/index.js";

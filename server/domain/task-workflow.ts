@@ -1,4 +1,4 @@
-import type { WorkflowPatchSummary } from "@shared/types.js";
+import type { WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";

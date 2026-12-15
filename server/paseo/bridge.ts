@@ -1,6 +1,7 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
-import type { HostSchedulesDto, NormalizedAgent, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
+import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { DeskStore } from "../store/index.js";
 import { renderError } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";

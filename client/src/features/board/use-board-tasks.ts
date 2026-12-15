@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
-import type { TaskDto } from "@shared/types";
+import type { TaskDto } from "@shared/dto/task";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { message, type DisplayText } from "@/lib/messages";

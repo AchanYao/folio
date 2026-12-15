@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { TemplateImportPreview, TemplateShare, PortableTemplate } from "@shared/template-share";
-import { MAX_JSON_BYTES, type WorkflowTemplateDto } from "@shared/types";
+import { MAX_JSON_BYTES } from "@shared/dto/common";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";

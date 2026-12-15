@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import type { TaskStageDto } from "@shared/types";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 
 let view: Root | null = null;

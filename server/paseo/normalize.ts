@@ -1,5 +1,5 @@
-import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
-import { AGENT_LIFECYCLES } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
+import { AGENT_LIFECYCLES } from "@shared/dto/connection.js";
 
 type RawPermission = {
   id?: string;

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { FOLIO_LANGUAGE_HEADER } from "../shared/types.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { SHARE_HEADER, SHARE_MAX_MS, SHARE_MIN_MS, SHARE_PRESETS } from "../shared/share-link.js";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";

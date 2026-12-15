@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MutableRefObject, RefObject } from "react";
-import type { InboxItemDto } from "@shared/types";
+import type { InboxItemDto } from "@shared/dto/inbox";
 import { notify } from "@/components/ui/feedback";
 import { createDetailCache } from "@/lib/detail-cache";
 import { inboxActionVerb } from "@/lib/inbox-copy";

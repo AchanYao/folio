@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { StageKind, TaskStageStatus, TimeoutEscalationMode } from "@shared/types.js";
+import type { StageKind, TaskStageStatus, TimeoutEscalationMode } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ConnectionDto, ScheduleSummaryDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { ScheduleSummaryDto } from "@shared/dto/schedules";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";

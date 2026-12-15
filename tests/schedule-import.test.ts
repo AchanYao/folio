@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto, TaskDto } from "@shared/types.js";
+import type { ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/dto/schedules.js";
+import type { TaskDto } from "@shared/dto/task.js";
 import type { OpenedDesk } from "../server/open.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
 import { authed, bindRunToken, boot, cleanup, FakeSession, login } from "./helpers.js";

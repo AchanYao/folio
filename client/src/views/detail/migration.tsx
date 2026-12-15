@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
-import type { TaskTemplateMigrationPreview } from "@shared/types";
+import type { TaskTemplateMigrationPreview } from "@shared/dto/workflow";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";

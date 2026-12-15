@@ -1,4 +1,4 @@
-import type { InboxItemDto } from "@shared/types";
+import type { InboxItemDto } from "@shared/dto/inbox";
 import type { MessageKey } from "@/lib/messages";
 
 export const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {

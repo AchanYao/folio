@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { exportTemplateShare } from "@shared/template-share.js";
 import { stringifyTemplateShare } from "@shared/template-yaml.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";

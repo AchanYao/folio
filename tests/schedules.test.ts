@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
-import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
+import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import type { ScheduleRecordRaw } from "../server/paseo/schedule-session.js";
 import { fixturePassphrase, authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";

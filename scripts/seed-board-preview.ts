@@ -1,6 +1,6 @@
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import type { TaskStatus } from "../shared/types.js";
+import type { TaskStatus } from "../shared/vocab.js";
 import { openDesk } from "../server/open.js";
 
 const requested = process.env.DESK_DATA_DIR?.trim();

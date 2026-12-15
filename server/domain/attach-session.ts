@@ -1,4 +1,4 @@
-import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
+import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";

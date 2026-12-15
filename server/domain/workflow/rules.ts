@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
-import type { AcceptanceAction, ModelCandidate } from "@shared/types.js";
+import type { AcceptanceAction } from "@shared/dto/task.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";

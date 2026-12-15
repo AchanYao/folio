@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AcceptanceAction } from "../shared/types.js";
+import type { AcceptanceAction } from "../shared/dto/task.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";

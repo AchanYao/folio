@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { ApiError } from "../client/src/lib/api.js";
-import { TASK_STATUSES } from "../shared/types.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
 
 const date = "2026-01-01T00:00:00.000Z";
 let root: Root | undefined;

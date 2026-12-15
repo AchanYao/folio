@@ -2,7 +2,7 @@ import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
-import type { ModelCandidate } from "@shared/types.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled } from "../../project-fields.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";

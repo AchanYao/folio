@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
-import type { CommentMention, TaskStageDto } from "@shared/types";
+import type { CommentMention } from "@shared/dto/collaboration";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { commentMentionLabel } from "@shared/comment-mentions";
 import { Field } from "@/components/ui/field";
 import { useTranslator } from "@/lib/language";

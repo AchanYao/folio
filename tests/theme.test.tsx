@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
-import type { TaskDto } from "../shared/types.js";
+import type { TaskDto } from "../shared/dto/task.js";
 
 const key = "folio.theme";
 const names = /^(Switch to (dark|light) mode|切换到(深色|明亮)模式)$/;

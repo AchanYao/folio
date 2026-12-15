@@ -1,5 +1,5 @@
 import { useTranslator } from "@/lib/language";
-import type { TaskCostSummaryDto } from "@shared/types";
+import type { TaskCostSummaryDto } from "@shared/dto/task";
 import { formatDuration, formatPercent, formatTokenCount, formatUsd } from "@/lib/format";
 
 /**

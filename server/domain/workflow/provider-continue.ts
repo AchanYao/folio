@@ -3,7 +3,7 @@ import { openUsageRange } from "../task-cost.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
-import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/types.js";
+import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import type { ModelSwitchSource } from "@shared/model-switch.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { ProviderSwitchCall, WorkflowPaseoPort } from "../ports/paseo.js";

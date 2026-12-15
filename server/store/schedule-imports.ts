@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { TaskStatus, WorkflowState } from "@shared/types.js";
+import type { TaskStatus, WorkflowState } from "@shared/vocab.js";
 
 export type ScheduleRunImportTask = {
   connection_id: string;

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
-import type { NormalizedAgent } from "@shared/types.js";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { hashToken } from "../server/crypto.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";

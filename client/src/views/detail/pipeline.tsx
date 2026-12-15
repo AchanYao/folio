@@ -3,7 +3,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useState, type ReactNode } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
-import type { StageRunDto, TaskStageDto } from "@shared/types";
+import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";

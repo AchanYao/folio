@@ -2,7 +2,7 @@ import type { DeskStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
-import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/types.js";
+import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
 import { buildPaseoWorkspaceUrl } from "./web-url.js";
 

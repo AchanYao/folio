@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { EvidencePackDto, TaskEvidenceDto } from "../shared/types.js";
+import type { EvidencePackDto, TaskEvidenceDto } from "../shared/dto/collaboration.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { AcceptanceChecklist, EvidencePack, EvidenceWarning } from "../client/src/views/detail/acceptance.js";
 

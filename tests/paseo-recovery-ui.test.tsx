@@ -7,7 +7,10 @@ import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../clien
 import { PASEO_UNREACHABLE_BANNER } from "../client/src/lib/labels.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
-import type { AcceptanceAction, ActivityDto, InboxItemDto, StageRunDto, TaskDto, TaskStageDto } from "../shared/types.js";
+import type { AcceptanceAction, TaskDto } from "../shared/dto/task.js";
+import type { ActivityDto } from "../shared/dto/collaboration.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
+import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 
 let view: Root | null = null;
 const request = api.request.bind(api);

@@ -1,4 +1,4 @@
-import { isTaskStatus, type TaskStatus } from "@shared/types.js";
+import { isTaskStatus, type TaskStatus } from "@shared/vocab.js";
 import { httpError } from "../errors.js";
 
 export function text(

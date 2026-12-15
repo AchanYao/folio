@@ -7,7 +7,8 @@ import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { TemplateAuditPanel } from "../client/src/views/template-audit-panel.js";
 import { Templates } from "../client/src/views/templates.js";
-import type { ConnectionDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 
 let root: Root | undefined;
 

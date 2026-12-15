@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { GripVertical } from "lucide-react";
-import type { ConnectionDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";

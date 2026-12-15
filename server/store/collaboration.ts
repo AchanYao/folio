@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { CommentNotification } from "@shared/types.js";
+import type { CommentNotification } from "@shared/dto/collaboration.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 

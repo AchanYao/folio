@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { isStageTimeoutSeconds, STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "../shared/stage-timeout.js";
-import { STAGE_TIMEOUT_MAX_SECONDS as exportedMax, STAGE_TIMEOUT_MIN_SECONDS as exportedMin } from "../shared/types.js";
 
 describe("stage timeout seconds", () => {
-  it("keeps the inclusive 60-second and 30-day bounds, including the types re-export", () => {
+  it("keeps the inclusive 60-second and 30-day bounds", () => {
     expect(STAGE_TIMEOUT_MIN_SECONDS).toBe(60);
     expect(STAGE_TIMEOUT_MAX_SECONDS).toBe(2_592_000);
-    expect(exportedMin).toBe(STAGE_TIMEOUT_MIN_SECONDS);
-    expect(exportedMax).toBe(STAGE_TIMEOUT_MAX_SECONDS);
     expect(isStageTimeoutSeconds(60)).toBe(true);
     expect(isStageTimeoutSeconds(2_592_000)).toBe(true);
   });

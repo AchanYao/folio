@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { DeskStore } from "../server/store/index.js";
 import { ConnectionsStore, type ConnectionRow, type ObservationRow } from "../server/store/connections.js";
-import type { ModelCatalogProvider } from "../shared/types.js";
+import type { ModelCatalogProvider } from "../shared/dto/connection.js";
 
 const open: DeskStore[] = [];
 

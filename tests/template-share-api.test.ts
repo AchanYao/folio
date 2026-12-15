@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "vitest";
-import { MAX_JSON_BYTES, type WorkflowTemplateDto } from "../shared/types.js";
+import { MAX_JSON_BYTES } from "../shared/dto/common.js";
+import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
 

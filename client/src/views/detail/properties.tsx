@@ -3,17 +3,10 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import {
-  TASK_STATUSES,
-  TASK_PRIORITIES,
-  type AssociationDto,
-  type ConnectionDto,
-  type DispatchDto,
-  type ProjectDto,
-  type TaskDto,
-  type TaskStageDto,
-  type WorkflowTemplateDto,
-} from "@shared/types";
+import { TASK_STATUSES, TASK_PRIORITIES } from "@shared/vocab";
+import type { AssociationDto, ConnectionDto, DispatchDto } from "@shared/dto/connection";
+import type { ProjectDto, TaskDto } from "@shared/dto/task";
+import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { api } from "@/lib/api";

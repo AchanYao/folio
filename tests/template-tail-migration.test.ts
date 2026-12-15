@@ -3,7 +3,7 @@ import { extendedTools } from "../cli/mcp-tools.js";
 import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/types.js";
+import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
 const opened: (OpenedDesk & { root: string })[] = [];

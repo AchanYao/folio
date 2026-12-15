@@ -1,5 +1,5 @@
 import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
-import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
+import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedTextDto } from "@shared/dto/common.js";
 import { explainedMeta } from "./paseo/explain.js";
 
 /**

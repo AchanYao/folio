@@ -1,4 +1,5 @@
-import type { ProjectDto, TaskStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { ProjectDto } from "@shared/dto/task";
+import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { Field } from "@/components/ui/field";
 import { useTranslator } from "@/lib/language";

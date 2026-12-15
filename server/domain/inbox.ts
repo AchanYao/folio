@@ -1,5 +1,8 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
+import type { FolioLanguage } from "@shared/dto/common.js";
+import type { InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto } from "@shared/dto/inbox.js";
+import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { TaskStatus } from "@shared/vocab.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";

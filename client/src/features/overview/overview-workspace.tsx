@@ -1,4 +1,7 @@
-import type { ConnectionDto, InboxItemDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { InboxItemDto } from "@shared/dto/inbox";
+import type { ProjectDto } from "@shared/dto/task";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { DisplayText } from "@/lib/messages";
 import { Button } from "@/components/ui/button";
 import { useTranslator } from "@/lib/language";

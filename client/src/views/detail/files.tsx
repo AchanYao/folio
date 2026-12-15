@@ -3,7 +3,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
-import type { ArtifactDto, AttachmentDto } from "@shared/types";
+import type { ArtifactDto, AttachmentDto } from "@shared/dto/collaboration";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";

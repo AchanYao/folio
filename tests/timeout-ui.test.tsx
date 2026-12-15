@@ -2,7 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import type { AcceptanceAction, CurrentWorkspaceDto, StageRunDto, TaskDto, TaskStageDto } from "@shared/types";
+import type { AcceptanceAction, TaskDto } from "@shared/dto/task";
+import type { CurrentWorkspaceDto } from "@shared/dto/connection";
+import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { api } from "../client/src/lib/api.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 

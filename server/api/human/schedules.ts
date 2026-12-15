@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import type { DeskStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { buildTaskRow } from "../../domain/tasks/factory.js";
-import { MAX_JSON_BYTES } from "@shared/types.js";
+import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { readJsonObject } from "../../http-body.js";
 import { optionalText, text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";

@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { type CommentMention } from "@shared/types.js";
+import type { CommentMention } from "@shared/dto/collaboration.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { newId } from "../../crypto.js";
 import { notifyCommentStages, pendingCommentReceipt } from "../../domain/comment-notification.js";

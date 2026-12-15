@@ -22,7 +22,8 @@ import {
   type SameProviderMode,
   type TargetResolutionOrder,
 } from "@shared/model-switch";
-import type { ConnectionDto, ModelCandidate, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { useEffect, useId, useState } from "react";
 
 const SAMPLES = {

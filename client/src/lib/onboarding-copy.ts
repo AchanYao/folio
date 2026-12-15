@@ -1,4 +1,4 @@
-import type { FolioLanguage } from "@shared/types";
+import type { FolioLanguage } from "@shared/dto/common";
 
 const copy = {
   "zh-CN": {

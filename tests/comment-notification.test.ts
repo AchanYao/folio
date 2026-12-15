@@ -1,6 +1,7 @@
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CommentDto, NormalizedAgent } from "../shared/types.js";
+import type { CommentDto } from "../shared/dto/collaboration.js";
+import type { NormalizedAgent } from "../shared/dto/connection.js";
 import { DeskStore } from "../server/store/index.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import { presentComment } from "../server/api/present.js";

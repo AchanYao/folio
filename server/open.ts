@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { SDK_PIN } from "@shared/types.js";
+import { SDK_PIN } from "@shared/dto/common.js";
 import { createApp, type DeskAppOptions } from "./app.js";
 import { hashSecret } from "./crypto.js";
 import { hasDemoDataSegment } from "./data-dir.js";

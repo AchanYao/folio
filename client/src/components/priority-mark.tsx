@@ -1,4 +1,4 @@
-import type { TaskPriority } from "@shared/types";
+import type { TaskPriority } from "@shared/vocab";
 import { useLanguage } from "@/lib/language";
 import { taskPriorityLabel } from "@/lib/labels";
 

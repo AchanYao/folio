@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionDto, InboxItemDto, ProjectDto, TokenDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { InboxItemDto } from "@shared/dto/inbox";
+import type { ProjectDto } from "@shared/dto/task";
+import type { TokenDto } from "@shared/dto/common";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { notify, ResourceError } from "@/components/ui/feedback";
 import { AppShell } from "@/features/shell/app-shell";
 import { GlobalSearch, useGlobalSearch } from "@/features/shell/global-search";

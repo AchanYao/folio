@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/types.js";
+import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import type { AdminOptions } from "../agent/admin.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";

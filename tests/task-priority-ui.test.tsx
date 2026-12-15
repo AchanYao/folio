@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LanguageProvider } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";
 import { PropertiesPanel } from "../client/src/views/detail/properties.js";
-import type { ProjectDto, TaskDto, TaskPriority } from "../shared/types.js";
+import type { ProjectDto, TaskDto } from "../shared/dto/task.js";
+import type { TaskPriority } from "../shared/vocab.js";
 
 let view: Root | null = null;
 

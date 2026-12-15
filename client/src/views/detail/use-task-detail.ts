@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CloseTaskResult, InboxItemDto, TaskStageDto } from "@shared/types";
+import type { CloseTaskResult } from "@shared/dto/task";
+import type { InboxItemDto } from "@shared/dto/inbox";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { notify, usePending } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/format";

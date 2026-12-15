@@ -8,8 +8,10 @@ import { Agents } from "../client/src/views/agents.js";
 import { AttachSessionDialog } from "../client/src/views/detail/attach-session.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
-import type { AgentViewDto, ConnectionDto, ProjectDto, TaskDto, TaskStageDto, WorkflowTemplateDto } from "../shared/types.js";
-import { TASK_STATUSES } from "../shared/types.js";
+import type { AgentViewDto, ConnectionDto } from "../shared/dto/connection.js";
+import type { ProjectDto, TaskDto } from "../shared/dto/task.js";
+import type { TaskStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
+import { TASK_STATUSES } from "../shared/vocab.js";
 import { sampleAgent } from "./helpers.js";
 
 let root: Root | undefined;

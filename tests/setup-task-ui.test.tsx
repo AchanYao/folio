@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { TASK_STATUSES, type ProjectDto } from "@shared/types";
+import { TASK_STATUSES } from "@shared/vocab";
+import type { ProjectDto } from "@shared/dto/task";
 import { api } from "../client/src/lib/api";
 import { LanguageProvider } from "../client/src/lib/language";
 import { Overview } from "../client/src/views/overview";

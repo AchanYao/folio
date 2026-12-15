@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { FOLIO_LANGUAGE_HEADER, type InboxItemDto, type TaskStatus, type WorkflowState } from "../shared/types.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
+import type { TaskStatus, WorkflowState } from "../shared/vocab.js";
 import type { DeskStore } from "../server/store/index.js";
 import type { TaskStageRow } from "../server/store/workflow.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";

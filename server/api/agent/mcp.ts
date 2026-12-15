@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
-import { MAX_JSON_BYTES } from "@shared/types.js";
+import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";

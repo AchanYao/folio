@@ -9,7 +9,10 @@ import { api } from "../client/src/lib/api.js";
 import { AUTO_NEXT_ACTION_GUARD_MS } from "../client/src/lib/inbox-session.js";
 import { INBOX_AFTER_ACTION_KEY } from "../client/src/lib/inbox-preference.js";
 import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
-import type { ActivityDto, AttachmentDto, CommentDto, InboxItemDto, TaskDto, TaskStageDto, StageRunDto } from "../shared/types.js";
+import type { ActivityDto, AttachmentDto, CommentDto } from "../shared/dto/collaboration.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
+import type { TaskDto } from "../shared/dto/task.js";
+import type { TaskStageDto, StageRunDto } from "../shared/dto/workflow.js";
 
 const createdAt = "2026-12-14T00:00:00.000Z";
 

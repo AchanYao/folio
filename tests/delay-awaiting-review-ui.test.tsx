@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";
-import type { TaskDto } from "../shared/types.js";
+import type { TaskDto } from "../shared/dto/task.js";
 
 let view: Root | null = null;
 

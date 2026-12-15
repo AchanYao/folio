@@ -2,7 +2,8 @@ import { formatWhen } from "@/lib/format";
 import type { Translator } from "@/lib/language";
 import { LEGACY_WORKSPACE_RESTORE_SUFFIX, type Language, type MessageKey } from "@/lib/messages";
 import { rejectHardLimit } from "@shared/reject-policy";
-import type { PaseoSessionFailure, StageRunDto, TaskDto, TaskStageDto, SlotWaitDto } from "@shared/types";
+import type { PaseoSessionFailure, StageRunDto, TaskStageDto, SlotWaitDto } from "@shared/dto/workflow";
+import type { TaskDto } from "@shared/dto/task";
 
 const SESSION_FAILURE: Record<PaseoSessionFailure, MessageKey> = {
   archived: "paseoSessionArchived",

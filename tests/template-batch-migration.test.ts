@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FOLIO_LANGUAGE_HEADER, type TemplateTaskMigrationPlan, type TemplateTaskMigrationReport, type WorkflowStageDto, type WorkflowTemplateDto } from "../shared/types.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
+import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import { extendedTools } from "../cli/mcp-tools.js";
 import type { OpenedDesk } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";

@@ -1,5 +1,8 @@
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
-import type { AcceptanceAction, AcceptanceChecklistItemDto, ConnectionDto, CurrentWorkspaceDto, ProjectDto, StageRunDto, StageStopReasonDto, TaskDto, TaskLinkDto, TaskStageDto } from "@shared/types";
+import type { AcceptanceAction, ProjectDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
+import type { AcceptanceChecklistItemDto } from "@shared/dto/collaboration";
+import type { ConnectionDto, CurrentWorkspaceDto } from "@shared/dto/connection";
+import type { StageRunDto, StageStopReasonDto, TaskStageDto } from "@shared/dto/workflow";
 import type { Translator } from "@/lib/language";
 import { quoteTitle } from "@/lib/format";
 import type { Language, MessageKey } from "@/lib/messages";

@@ -2,7 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowPatchSummary, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowPatchSummary, WorkflowStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import { ApiError, api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";

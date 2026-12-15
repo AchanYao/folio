@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
-import type { TaskStatus } from "@shared/types.js";
+import type { TaskStatus } from "@shared/vocab.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import type { DeskAgentActor, FolioActor, FolioVariables } from "../../actors.js";
 import {
@@ -72,7 +72,7 @@ import {
   presentTemplate,
 } from "../present.js";
 import type { ConnectionSecrets } from "../../secrets.js";
-import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/types.js";
+import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";
 

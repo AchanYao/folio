@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { MAX_JSON_BYTES } from "@shared/types.js";
+import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";

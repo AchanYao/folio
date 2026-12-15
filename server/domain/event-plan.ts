@@ -1,4 +1,4 @@
-import type { RoutingRule } from "@shared/types.js";
+import type { RoutingRule } from "@shared/dto/events.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
 import type { DeskStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";

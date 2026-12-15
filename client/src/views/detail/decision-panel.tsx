@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ExternalLink } from "lucide-react";
-import type { StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/types";
+import type { StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { EvidenceWarning } from "./acceptance";
 import { Button } from "@/components/ui/button";
 import { elapsedMs, formatDuration, formatWhen, quoteTitle } from "@/lib/format";

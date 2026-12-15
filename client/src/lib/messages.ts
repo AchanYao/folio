@@ -1,4 +1,4 @@
-import type { FolioLanguage as Language } from "@shared/types";
+import type { FolioLanguage as Language } from "@shared/dto/common";
 import { commonMessages } from "@/features/common/messages";
 import { overviewMessages } from "@/features/overview/messages";
 import { boardMessages } from "@/features/board/messages";
@@ -14,7 +14,7 @@ import { eventMessages } from "@/features/events/messages";
 import { scheduleMessages } from "@/features/schedules/messages";
 import type { MessageEntry } from "@/lib/message-entry";
 
-export type { FolioLanguage as Language } from "@shared/types";
+export type { FolioLanguage as Language } from "@shared/dto/common";
 export type { MessageEntry } from "@/lib/message-entry";
 export type LocalizedText = Readonly<Record<Language, string>>;
 export type DisplayText = string | LocalizedText;

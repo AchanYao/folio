@@ -6,7 +6,7 @@ import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { formatWhen } from "../client/src/lib/format.js";
 import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
-import type { InboxItemDto } from "../shared/types.js";
+import type { InboxItemDto } from "../shared/dto/inbox.js";
 
 const now = Date.parse("2026-10-12T12:00:00.000Z");
 const before = (minutes: number) => new Date(now - minutes * 60_000).toISOString();

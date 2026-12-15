@@ -1,4 +1,4 @@
-import { normalizeStageModels, type ModelCandidate } from "@shared/types.js";
+import { normalizeStageModels, type ModelCandidate } from "@shared/dto/connection.js";
 import { isStageKind, isTimeoutEscalationMode, type StageKind, type TimeoutEscalationMode } from "@shared/vocab.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";

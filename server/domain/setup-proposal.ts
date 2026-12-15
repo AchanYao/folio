@@ -1,15 +1,7 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type {
-  ModelCandidate,
-  SetupProposalBindingStatus,
-  SetupProposalDto,
-  SetupProposalItemResult,
-  SetupProposalItemStatus,
-  SetupProposalProjectView,
-  SetupProposalStageView,
-  SetupProposalTemplateView,
-} from "@shared/types.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
+import type { SetupProposalBindingStatus, SetupProposalDto, SetupProposalItemResult, SetupProposalItemStatus, SetupProposalProjectView, SetupProposalStageView, SetupProposalTemplateView } from "@shared/dto/setup.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { SetupProposalRow } from "../store/setup-proposals.js";

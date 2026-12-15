@@ -1,5 +1,5 @@
 import { alreadySent, buildDispatchPrompt, gateDispatch, mapRunResult } from "@shared/dispatch.js";
-import type { DispatchState, NormalizedAgent } from "@shared/types.js";
+import type { DispatchState, NormalizedAgent } from "@shared/dto/connection.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { DispatchRow } from "../store/tasks.js";

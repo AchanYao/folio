@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
-import { SUGGESTED_DAEMON_URL, type AgentViewDto } from "@shared/types.js";
+import { SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
+import type { AgentViewDto } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";

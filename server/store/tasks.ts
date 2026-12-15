@@ -1,14 +1,8 @@
 import type Database from "better-sqlite3";
 import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "@shared/default-project.js";
-import type {
-  DispatchState,
-  LinkRelation,
-  RunStatus,
-  TaskPriority,
-  TaskStatus,
-  WorkflowState,
-} from "@shared/types.js";
+import type { DispatchState, RunStatus } from "@shared/dto/connection.js";
+import type { LinkRelation, TaskPriority, TaskStatus, WorkflowState } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";

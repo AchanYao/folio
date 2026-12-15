@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import type { CloseTaskResult, TaskDto } from "@shared/types";
+import type { CloseTaskResult, TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField } from "@/components/ui/field";

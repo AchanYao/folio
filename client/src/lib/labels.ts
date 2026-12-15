@@ -1,4 +1,6 @@
-import type { DispatchState, InboxItemDto, LinkRelation, StageKind, StageRunStatus, TaskPriority, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/types";
+import type { DispatchState } from "@shared/dto/connection";
+import type { InboxItemDto } from "@shared/dto/inbox";
+import type { LinkRelation, StageKind, StageRunStatus, TaskPriority, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/vocab";
 import { ApiError } from "@/lib/api";
 import { message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 

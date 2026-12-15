@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { message } from "../client/src/lib/messages.js";
 import { Board } from "../client/src/views/board.js";
-import type { TaskCurrentAgentDto, TaskDto } from "../shared/types.js";
+import type { TaskCurrentAgentDto, TaskDto } from "../shared/dto/task.js";
 
 let view: Root | null = null;
 

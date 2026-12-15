@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
-import { FOLIO_LANGUAGE_HEADER } from "../shared/types.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { DeskStore } from "../server/store/index.js";
 import { openDesk, type OpenedDesk } from "../server/open.js";
 import { FakeSession, authed, boot, catalogConnectionFor, login } from "./helpers.js";

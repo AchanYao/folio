@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/types.js";
+import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/dto/workflow.js";
 import { readStageRuns, readTaskContext } from "../server/api/agent/ops.js";
 import { DeskStore } from "../server/store/index.js";
 import type { OpenedDesk } from "../server/open.js";

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
-import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
+import { MAX_JSON_BYTES } from "@shared/dto/common.js";
+import type { RoutingRule } from "@shared/dto/events.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
 import { newId } from "../../crypto.js";
 import { dryRunExternalEvent, ingestFromBody } from "../../domain/events.js";

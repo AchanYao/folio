@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError } from "../client/src/lib/api.js";
 import { Templates } from "../client/src/views/templates.js";
-import { MAX_JSON_BYTES, type ConnectionDto, type WorkflowTemplateDto } from "../shared/types.js";
+import { MAX_JSON_BYTES } from "../shared/dto/common.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 
 const sameName: WorkflowTemplateDto = {
   id: "tpl_existing", name: "同名模板", description: "原模板说明", catalogConnectionId: null,

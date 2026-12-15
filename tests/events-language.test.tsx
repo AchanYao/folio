@@ -7,7 +7,9 @@ import { api } from "../client/src/lib/api.js";
 import { formatWhen } from "../client/src/lib/format.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Events } from "../client/src/views/events.js";
-import type { EventSourceDto, ExternalEventDto, ProjectDto, WorkflowTemplateDto } from "../shared/types.js";
+import type { EventSourceDto, ExternalEventDto } from "../shared/dto/events.js";
+import type { ProjectDto } from "../shared/dto/task.js";
+import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 
 let root: Root | undefined;
 

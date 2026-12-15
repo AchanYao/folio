@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, RefObject, SetStateAction } from "react";
 import { Search, X } from "lucide-react";
-import type { TaskDto } from "@shared/types";
+import type { TaskDto } from "@shared/dto/task";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { SetupProposalDto, SetupProposalItemResult, SetupProposalStageView } from "@shared/types";
+import type { SetupProposalDto, SetupProposalItemResult, SetupProposalStageView } from "@shared/dto/setup";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";

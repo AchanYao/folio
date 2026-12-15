@@ -1,6 +1,8 @@
 import { useId } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { ConnectionDto, ProjectDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { ProjectDto } from "@shared/dto/task";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { ResourceError, notify } from "@/components/ui/feedback";

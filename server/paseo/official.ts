@@ -1,7 +1,7 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
-import type { NormalizedAgent, RunStatus } from "@shared/types.js";
+import type { NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { httpError } from "../errors.js";
 import {

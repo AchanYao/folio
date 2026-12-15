@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
-import type { StageRunDto, TaskDto, WorkflowTemplateDto } from "../shared/types.js";
-import { FOLIO_LANGUAGE_HEADER } from "../shared/types.js";
+import type { StageRunDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
+import type { TaskDto } from "../shared/dto/task.js";
+import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 

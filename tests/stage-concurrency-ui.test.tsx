@@ -2,7 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import type { ConnectionDto, TaskDto, TaskStageDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { TaskDto } from "@shared/dto/task";
+import type { TaskStageDto } from "@shared/dto/workflow";
 import { translate, type MessageKey } from "../client/src/lib/messages.js";
 import { LanguageProvider } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";

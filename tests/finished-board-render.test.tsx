@@ -13,7 +13,7 @@ vi.mock("../client/src/lib/finished-lane.js", async (importOriginal) => {
 });
 
 import { Board } from "../client/src/views/board.js";
-import type { TaskDto } from "../shared/types.js";
+import type { TaskDto } from "../shared/dto/task.js";
 
 let view: Root | null = null;
 

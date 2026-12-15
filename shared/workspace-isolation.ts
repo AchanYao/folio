@@ -1,4 +1,4 @@
-import type { StageKind } from "./types.js";
+import type { StageKind } from "./vocab.js";
 
 type IsolationRole = { role: "owner" | "follower"; ownerPosition: number };
 

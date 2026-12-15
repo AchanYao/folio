@@ -1,4 +1,4 @@
-import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/types.js";
+import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/vocab.js";
 import { httpError } from "./errors.js";
 import { SCHEDULING_SETTING_KEY } from "./store/settings.js";
 

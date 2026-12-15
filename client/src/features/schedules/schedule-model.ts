@@ -1,4 +1,5 @@
-import type { ConnectionDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/types";
+import type { ConnectionDto } from "@shared/dto/connection";
+import type { ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleSummaryDto, ScheduleTargetDto } from "@shared/dto/schedules";
 import type { CatalogProject } from "@/lib/catalog-projects";
 import type { Translator } from "@/lib/language";
 import { locateModel, type ModelCatalog } from "@/lib/model-catalog";

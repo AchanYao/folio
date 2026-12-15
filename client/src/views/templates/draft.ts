@@ -1,4 +1,6 @@
-import type { ConnectionDto, ModelCandidate, StageKind, WorkflowStageDto, WorkflowTemplateDto } from "@shared/types";
+import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
+import type { StageKind } from "@shared/vocab";
+import type { WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { PortableStage, TemplateImportPreview } from "@shared/template-share";
 import { concurrencyKeyError } from "@shared/stage-concurrency";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout";

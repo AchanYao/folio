@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import type {
-  FolioLanguage, MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary,
-} from "@shared/types.js";
-import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
+import type { FolioLanguage } from "@shared/dto/common.js";
+import type { MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary } from "@shared/dto/workflow.js";
+import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
 import { type DeskStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";

@@ -6,7 +6,10 @@ import { Feedback } from "../client/src/components/ui/feedback.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Schedules } from "../client/src/views/schedules.js";
-import type { ConnectionDto, ProjectDto, ScheduleDetailDto, ScheduleRunDto, TaskStatus } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
+import type { ProjectDto } from "../shared/dto/task.js";
+import type { ScheduleDetailDto, ScheduleRunDto } from "../shared/dto/schedules.js";
+import type { TaskStatus } from "../shared/vocab.js";
 
 let root: Root | undefined;
 

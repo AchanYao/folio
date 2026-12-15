@@ -6,7 +6,7 @@ import { api } from "../client/src/lib/api.js";
 import { dropEdge, listDropIndex, readingOrderDropIndex, reorderList } from "../client/src/lib/reorder.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
-import type { ConnectionDto } from "../shared/types.js";
+import type { ConnectionDto } from "../shared/dto/connection.js";
 import type { OpenedDesk } from "../server/open.js";
 import { boot, catalogConnectionFor, cleanup } from "./helpers.js";
 

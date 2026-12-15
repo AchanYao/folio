@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { CommentDto, CommentMention, TaskStageDto } from "../shared/types.js";
+import type { CommentDto, CommentMention } from "../shared/dto/collaboration.js";
+import type { TaskStageDto } from "../shared/dto/workflow.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
-import type { MetaDto, SessionDto } from "@shared/types";
+import type { MetaDto, SessionDto } from "@shared/dto/common";
 import { ApiError, api } from "@/lib/api";
 import { useTranslator } from "@/lib/language";
 import type { OnboardingFinish } from "@/lib/onboarding";

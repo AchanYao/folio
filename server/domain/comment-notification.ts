@@ -1,4 +1,4 @@
-import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
+import type { CommentNotification, CommentNotificationResult } from "@shared/dto/collaboration.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
