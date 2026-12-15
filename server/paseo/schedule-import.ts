@@ -99,7 +99,7 @@ export async function confirmScheduleRunTask(
         updated_at: now,
         external_ref: scheduleImportExternalRef(connectionId, scheduleId, runId),
       }));
-      opts.store.insertActivity({
+      opts.store.collaboration.insertActivity({
         id: newId("act"),
         task_id: taskId,
         actor_type: "human",

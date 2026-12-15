@@ -67,7 +67,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.session.archivedAgents).toEqual([]);
     expect(f.session.creates).toHaveLength(1);
     expect(f.store.listStageRuns(id)).toMatchObject([{ id: run.id, status: "canceled" }]);
-    const kinds = f.store.listActivity(id).map((row) => row.kind);
+    const kinds = f.store.collaboration.listActivity(id).map((row) => row.kind);
     expect(kinds).not.toContain("paseo_archive_skipped");
     expect(kinds.includes("paseo_workspace_archived")).toBe(workspace);
   });
@@ -88,7 +88,7 @@ describe("workflow Paseo archive policy", () => {
     expect(result.task).toMatchObject({ status: "closed", workflow_state: "closed" });
     expect(f.store.listStageRuns(id).map((run) => run.status)).toEqual(["delivered", "delivered", "canceled"]);
     expect(f.session.archivedAgents).toEqual([]);
-    expect(f.store.listActivity(id).filter((row) => row.kind === "paseo_workspace_archived")).toHaveLength(2);
+    expect(f.store.collaboration.listActivity(id).filter((row) => row.kind === "paseo_workspace_archived")).toHaveLength(2);
   });
 
   it.each(["failure", "no confirmation", "timeout"])("on direct close returns before a Workspace %s and records no false success", async (receipt) => {
@@ -107,13 +107,13 @@ describe("workflow Paseo archive policy", () => {
       const { task } = await f.engine.closeTask(id, human, { reason: "No longer needed", expectedRunId: run.id });
       expect(task).toMatchObject({ status: "closed", workflow_state: "closed" });
       await setImmediate();
-      expect(f.store.listActivity(id).map((row) => row.kind)).not.toContain("paseo_workspace_archived");
+      expect(f.store.collaboration.listActivity(id).map((row) => row.kind)).not.toContain("paseo_workspace_archived");
     } finally {
       pending.release();
       await f.bridge.drain();
     }
     expect(archive.mock.calls).toEqual([[run.paseo_workspace_id]]);
-    const activity = f.store.listActivity(id);
+    const activity = f.store.collaboration.listActivity(id);
     expect(activity.filter((row) => row.kind === "paseo_workspace_archived")).toEqual([]);
     expect(activity.filter((row) => row.kind === "paseo_archive_skipped").map((row) => row.body)).toEqual([
       expect.stringMatching(/未确认.*可在 Paseo 手动归档/),
@@ -136,7 +136,7 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.watch(f.connectionId);
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual([]);
-    expect(f.store.listActivity(id).filter((row) => row.kind.startsWith("paseo_archive") || row.kind === "paseo_workspace_archived")).toEqual([]);
+    expect(f.store.collaboration.listActivity(id).filter((row) => row.kind.startsWith("paseo_archive") || row.kind === "paseo_workspace_archived")).toEqual([]);
     expect(await (await f.request("GET", `/api/tasks/${id}`)).json()).toMatchObject({
       task: { status: "closed", workflowState: "closed", closeReason: "Historical closure", archiveWorkspaceOnWorkflowComplete: true },
       closePreview: { remoteNotice: { workspaceArchiveOnClose: false } },
@@ -200,7 +200,7 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(f.store.getTask(id)?.workflow_state).toBe(trigger === "completion" ? "completed" : "closed");
     expect(f.session.archivedWorkspaces).toEqual([]);
-    const skipped = f.store.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped");
+    const skipped = f.store.collaboration.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped");
     expect(skipped).toHaveLength(1);
     expect(skipped[0]?.body).toContain(first.paseo_workspace_id);
     expect(skipped[0]?.body).not.toContain("folio_run_private");
@@ -232,8 +232,8 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual(["workspace_1", "second-workspace"]);
     expect(order).toEqual([`agent:${finalAgent}`, "list:true", "workspace:workspace_1", "list:true", "workspace:second-workspace"]);
-    expect(f.store.listActivity(id).filter((row) => row.kind === "paseo_workspace_archived")).toHaveLength(1);
-    expect(f.store.listActivity(id).find((row) => row.kind === "paseo_archive_skipped")?.body).not.toContain("folio_run_private");
+    expect(f.store.collaboration.listActivity(id).filter((row) => row.kind === "paseo_workspace_archived")).toHaveLength(1);
+    expect(f.store.collaboration.listActivity(id).find((row) => row.kind === "paseo_archive_skipped")?.body).not.toContain("folio_run_private");
   });
 
   it("does not report the daemon's missing Workspace response as an archive failure", async () => {
@@ -246,7 +246,7 @@ describe("workflow Paseo archive policy", () => {
     await f.deliver(id);
     await f.bridge.drain();
     expect(f.session.archivedWorkspaces).toEqual([workspaceId]);
-    const activity = f.store.listActivity(id);
+    const activity = f.store.collaboration.listActivity(id);
     expect(activity.filter((row) => row.kind === "paseo_workspace_archived")).toEqual([]);
     expect(activity.filter((row) => row.kind === "paseo_archive_skipped").map((row) => row.body))
       .toEqual([expect.stringMatching(/找不到此 Workspace.*可在 Paseo 手动归档/)]);
@@ -270,7 +270,7 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(f.store.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
     expect(f.session.archivedWorkspaces).toEqual([workspaceId]);
-    expect(f.store.listActivity(id).filter((item) => item.kind === "paseo_workspace_archived").map((item) => item.body))
+    expect(f.store.collaboration.listActivity(id).filter((item) => item.kind === "paseo_workspace_archived").map((item) => item.body))
       .toEqual([`Paseo 已确认 Workspace ${workspaceId} 已归档。`]);
 
     const message = `Workspace ${workspaceId} not found`;
@@ -358,9 +358,9 @@ describe("workflow Paseo archive policy", () => {
       expect(closedBeforeReceipt).toBe(true);
       const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
       try {
-        expect(reopened.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped").map((item) => item.body))
+        expect(reopened.collaboration.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped").map((item) => item.body))
           .toEqual([expect.stringMatching(/停机.*未确认.*可在 Paseo 手动归档/)]);
-        expect(reopened.listActivity(id).some((item) => item.kind === "paseo_workspace_archived")).toBe(false);
+        expect(reopened.collaboration.listActivity(id).some((item) => item.kind === "paseo_workspace_archived")).toBe(false);
       } finally {
         reopened.close();
       }
@@ -408,7 +408,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.session.archivedAgents).toEqual([run.paseo_agent_id]);
     expect(f.session.archivedWorkspaces).toEqual(outcome === "success" ? [run.paseo_workspace_id] : []);
     expect(f.store.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
-    const activity = f.store.listActivity(id);
+    const activity = f.store.collaboration.listActivity(id);
     expect(activity.some((item) => item.kind === "paseo_agent_archived")).toBe(outcome === "success");
     const skipped = activity.filter((item) => item.kind === "paseo_archive_skipped");
     expect(skipped).toHaveLength(outcome === "success" ? 0 : 2);
@@ -442,7 +442,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.store.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
     expect(f.session.archivedAgents).toEqual([run.paseo_agent_id]);
     expect(f.session.archivedWorkspaces).toEqual([]);
-    expect(f.store.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped")).toHaveLength(2);
+    expect(f.store.collaboration.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped")).toHaveLength(2);
   });
 
   it.each(["failure", "success"] as const)("does not let a superseded completion archive a reused Workspace (new terminal Agent: %s)", async (outcome) => {
@@ -481,7 +481,7 @@ describe("workflow Paseo archive policy", () => {
       await f.deliver(id);
       await vi.waitFor(() => {
         if (outcome === "success") expect(f.session.archivedWorkspaces).toEqual([first.paseo_workspace_id]);
-        else expect(f.store.listActivity(id).some((item) => item.kind === "paseo_archive_skipped" && item.body.includes("末段 Agent 归档未确认"))).toBe(true);
+        else expect(f.store.collaboration.listActivity(id).some((item) => item.kind === "paseo_archive_skipped" && item.body.includes("末段 Agent 归档未确认"))).toBe(true);
       });
       expect(f.session.archivedWorkspaces).toEqual(outcome === "success" ? [first.paseo_workspace_id] : []);
     } finally {
@@ -507,7 +507,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.run(id)).toMatchObject({ status: "running", paseo_workspace_id: owner.paseo_workspace_id });
     expect(f.session.archivedAgents).toEqual([owner.paseo_agent_id]);
     expect(f.session.archivedWorkspaces).toEqual([]);
-    const activity = f.store.listActivity(id).filter((item) => item.kind.startsWith("paseo_"));
+    const activity = f.store.collaboration.listActivity(id).filter((item) => item.kind.startsWith("paseo_"));
     expect(activity.filter((item) => item.kind === "paseo_agent_archived")).toEqual([]);
     expect(activity.filter((item) => item.kind === "paseo_archive_skipped").map((item) => item.body))
       .toEqual([expect.stringMatching(/未确认.*可在 Paseo 手动归档/)]);
@@ -552,7 +552,7 @@ describe("workflow Paseo archive policy", () => {
     await f.bridge.drain();
     expect(archive.mock.calls).toEqual([[run.paseo_workspace_id]]);
     expect(f.store.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
-    const activity = f.store.listActivity(id);
+    const activity = f.store.collaboration.listActivity(id);
     expect(activity.filter((item) => item.kind === "paseo_workspace_archived")).toEqual([]);
     expect(activity.filter((item) => item.kind === "paseo_archive_skipped").map((item) => item.body))
       .toEqual([expect.stringMatching(/未确认.*可在 Paseo 手动归档/)]);
@@ -704,7 +704,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.session.archivedAgents).toEqual([run.paseo_agent_id]);
     expect(f.session.archivedWorkspaces).toEqual([]);
     expect(f.store.getTask(id)?.workflow_state).toBe("completed");
-    expect(f.store.listActivity(id).find((row) => row.kind === "paseo_archive_skipped")?.body).not.toContain("folio_run_private");
+    expect(f.store.collaboration.listActivity(id).find((row) => row.kind === "paseo_archive_skipped")?.body).not.toContain("folio_run_private");
   });
 
   it.each(["completion", "direct close"])("does not let %s overtake an open Agent delivery response with Workspace-only enabled", async (trigger) => {
@@ -783,7 +783,7 @@ describe("workflow Paseo archive policy", () => {
       const response = await f.request("POST", `/api/tasks/${id}/close`, { reason: "No longer needed", expectedRunId: current.id });
       expect(response.status).toBe(200);
       const history = f.store.listStageRuns(id);
-      const activity = f.store.listActivity(id);
+      const activity = f.store.collaboration.listActivity(id);
       expect(history.find((run) => run.id === first.id)).toMatchObject({ status: "delivered", paseo_workspace_id: null });
       expect(history.find((run) => run.id === current.id)?.status).toBe("canceled");
 
@@ -794,7 +794,7 @@ describe("workflow Paseo archive policy", () => {
       expect(f.store.listStageRuns(id)).toMatchObject(history.map((run) => run.id === first.id
         ? { id: run.id, status: "delivered", paseo_workspace_id: "late-archive-workspace", workspace_created_by_folio: 1 }
         : { id: run.id, status: "canceled", paseo_workspace_id: null }));
-      expect(f.store.listActivity(id)).toEqual(expect.arrayContaining([...activity, expect.objectContaining({ kind: "paseo_workspace_archived" })]));
+      expect(f.store.collaboration.listActivity(id)).toEqual(expect.arrayContaining([...activity, expect.objectContaining({ kind: "paseo_workspace_archived" })]));
       expect(f.session.archivedAgents).toEqual([]);
       expect(f.session.creates).toHaveLength(1);
       expect(f.store.getTask(id)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });

@@ -89,7 +89,7 @@ export class WorkflowArchive {
       // attempt. Reuse its active result or existing success activity; never resend.
       if (requiresAgent) {
         const confirmed = attempt ? await attempt : terminalAgentRunId !== undefined
-          && this.store.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
+          && this.store.collaboration.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
         if (!confirmed) {
           this.skip(scope, "Workspace", "末段 Agent 归档未确认");
           return;
@@ -303,7 +303,7 @@ export class WorkflowArchive {
 
   private activity(scope: ArchiveScope, kind: string, body: string, id = newId("act")): void {
     if (!this.taskForArchive(scope)) return;
-    this.store.insertActivity({ id, task_id: scope.taskId, actor_type: "system", actor_name: "Folio", kind,
+    this.store.collaboration.insertActivity({ id, task_id: scope.taskId, actor_type: "system", actor_name: "Folio", kind,
       body: redactSensitiveText(body, this.bridge.knownSecrets()), created_at: this.stamp() });
   }
 }

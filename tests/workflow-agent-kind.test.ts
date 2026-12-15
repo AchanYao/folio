@@ -792,7 +792,7 @@ describe("unified agent stage", () => {
     expect(again.getStageRun("run_running")?.status).toBe("running");
     expect(again.getStageRun("run_done")?.status).toBe("delivered");
     expect(again.getStageRun("run_await")?.kind).toBe("agent");
-    expect(again.getComment("cmt_old")?.body).toBe("还在");
+    expect(again.collaboration.getComment("cmt_old")?.body).toBe("还在");
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_kind_probe'").get()).toEqual({
       name: "idx_agent_kind_probe",
     });

@@ -139,7 +139,7 @@ describe("inject folio mcp", () => {
       }
       const newRunToken = assertCreate(target!.id, false);
       await tool(admin, "add_comment", { taskId, body: `无关评论 ${round}` });
-      const rejection = desk.store.listComments(taskId).find((row) => row.body === reason)!;
+      const rejection = desk.store.collaboration.listComments(taskId).find((row) => row.body === reason)!;
       const redone = await tool(admin, "get_task_context", args);
       expect(redone).toMatchObject({
         currentRun: { id: current(), attempt: round + 1 }, handoff: null,
@@ -353,13 +353,13 @@ describe("inject folio mcp", () => {
     expect(desk.store.getTask(taskId)).toMatchObject({ workflow_state: "waiting_slot", current_run_id: null });
     expect(session.creates).toHaveLength(2);
     if (reuseStageAgent) session.agents = session.agents.filter((agent) => agent.id !== session.creates[0]!.agentId);
-    const rejectionComment = desk.store.listComments(taskId).find((row) => row.body === reason)!;
+    const rejectionComment = desk.store.collaboration.listComments(taskId).find((row) => row.body === reason)!;
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/comments`, { body: "排队中的普通留言" })).status).toBe(201);
     const occupiedRun = desk.store.getTask(occupying)!.current_run_id!;
     await desk.engine.deliverStage(occupying, occupiedRun, { kind: "human", name: "验收人" }, { summary: "释放槽位" });
     expect(session.creates).toHaveLength(3);
     expect(session.sends).toHaveLength(0);
-    expect(desk.store.listActivity(taskId).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(reuseStageAgent);
+    expect(desk.store.collaboration.listActivity(taskId).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(reuseStageAgent);
     const next = session.creates[2]!.options;
     if (inject) assertInjected(next, STAGE_TOOLS, title, "实现角色");
     else assertNotInjected(next, title, "实现角色");
@@ -1176,7 +1176,7 @@ describe("inject folio mcp", () => {
       expect(schema).not.toHaveProperty("not");
     }
 
-    const before = desk.store.listAttachments(taskId).length;
+    const before = desk.store.collaboration.listAttachments(taskId).length;
     for (const token of [runToken, admin]) {
       const names = toolNames((await rpc(desk, token, "tools/list", {})).body);
       expect(names).not.toContain("upload_attachment");
@@ -1188,7 +1188,7 @@ describe("inject folio mcp", () => {
     });
     expect(failed.body.error?.code).toBe(-32602);
     expect(failed.body.error?.message).toContain("没有这个工具");
-    expect(desk.store.listAttachments(taskId)).toHaveLength(before);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(before);
   });
 
   it.each([true, false])("states in mode=stage whether this run injected Folio MCP (inject: %s)", async (inject) => {

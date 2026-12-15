@@ -133,7 +133,7 @@ describe("external events", () => {
     expect(replayed.status).toBe("deduplicated");
     expect(replayed.task?.id).toBe(first.task?.id);
     expect(desk.store.listTasks({})).toHaveLength(1);
-    expect(desk.store.listComments(first.task!.id)).toHaveLength(0);
+    expect(desk.store.collaboration.listComments(first.task!.id)).toHaveLength(0);
 
     const comment = githubComment("22222222-2222-2222-2222-222222222222");
     const folded = await hook(desk, sourceId, comment.raw, {
@@ -146,7 +146,7 @@ describe("external events", () => {
     expect(foldedBody.status).toBe("processed");
     expect(foldedBody.task?.id).toBe(first.task?.id);
     expect(desk.store.listTasks({})).toHaveLength(1);
-    const comments = desk.store.listComments(first.task!.id);
+    const comments = desk.store.collaboration.listComments(first.task!.id);
     expect(comments).toHaveLength(1);
     expect(comments[0]?.body).toContain("补一句口径");
     expect(comments[0]?.body).toContain("octocat");
@@ -236,7 +236,7 @@ describe("external events", () => {
     expect(first.status).toBe(200);
     const firstBody = (await first.json()) as { status: string; task: { id: string } | null };
     expect(firstBody.status).toBe("processed");
-    const artifacts = desk.store.listArtifacts(firstBody.task!.id);
+    const artifacts = desk.store.collaboration.listArtifacts(firstBody.task!.id);
     expect(artifacts.map((artifact) => artifact.href)).toContain("https://chat.example/m/881");
 
     const second = await rpc(desk, secret, {
@@ -248,7 +248,7 @@ describe("external events", () => {
     expect(secondBody.status).toBe("processed");
     expect(secondBody.task?.id).toBe(firstBody.task?.id);
     expect(desk.store.listTasks({})).toHaveLength(1);
-    expect(desk.store.listComments(firstBody.task!.id).some((comment) => comment.body.includes("改到四点"))).toBe(true);
+    expect(desk.store.collaboration.listComments(firstBody.task!.id).some((comment) => comment.body.includes("改到四点"))).toBe(true);
 
     const listed = await rpc(desk, secret, { name: "list_external_events", arguments: { sourceId } });
     const events = toolJson(listed.body) as { events: Array<{ externalKey: string }> };
@@ -367,7 +367,7 @@ describe("external events", () => {
     expect(leftId.id).not.toBe(rightId.id);
     const again = await hook(desk, sourceC, left, { "x-jira-delivery": "same-left-2", authorization: `Bearer ${secret}` });
     expect(((await again.json()) as { task: { id: string } }).task.id).toBe(leftId.id);
-    expect(desk.store.listComments(rightId.id)).toHaveLength(0);
+    expect(desk.store.collaboration.listComments(rightId.id)).toHaveLength(0);
 
     const directKey = "direct-card";
     const replayId = "direct-delivery-1";
@@ -686,7 +686,7 @@ describe("external events", () => {
     expect(body.status).toBe("processed");
     expect(body.task.id).toBe(taskId);
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE external_ref = 'jira:RACE-1'").get()).toEqual({ n: 1 });
-    expect(desk.store.listComments(taskId).length).toBeGreaterThan(0);
+    expect(desk.store.collaboration.listComments(taskId).length).toBeGreaterThan(0);
   });
 
   it("rejects blank routing filters instead of matching everything", async () => {

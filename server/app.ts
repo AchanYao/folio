@@ -276,7 +276,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     assertProjectDeletable(current.id);
     const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
     opts.store.deleteProject(current.id);
-    schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
+    schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
     await opts.engine.wakeTasks([...new Set(dependents)]);
     return c.json({ ok: true });
   });
@@ -789,8 +789,8 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   const runs = store.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
   const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
-  const artifacts = store.listArtifacts(id);
-  const attachments = store.listAttachments(id);
+  const artifacts = store.collaboration.listArtifacts(id);
+  const attachments = store.collaboration.listAttachments(id);
   const evidencePack = buildEvidencePack(store, id, {
     deliveries: runs.filter((run) => run.status === "delivered" && run.delivery_summary?.trim()).length,
     artifacts: artifacts.length, attachments: attachments.length,
@@ -814,7 +814,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,
     artifacts: artifacts.map(presentArtifact),
-    activity: store.listActivity(id).map((row) => {
+    activity: store.collaboration.listActivity(id).map((row) => {
       const activity = presentActivity(row);
       return { ...activity, body: redactSensitiveText(activity.body, secrets) };
     }),
@@ -827,7 +827,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
       const run = { ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id };
       return { ...run, error: redact(run.error), lastMessage: redact(run.lastMessage) };
     }),
-    comments: store.listComments(id).map(presentComment),
+    comments: store.collaboration.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     stageWait: (() => {
@@ -912,12 +912,12 @@ function insertArtifact(store: DeskStore, taskId: string, body: Record<string, u
     created_by: createdBy,
     created_at: new Date().toISOString(),
   };
-  store.insertArtifact(row);
+  store.collaboration.insertArtifact(row);
   return row;
 }
 
 function record(store: DeskStore, taskId: string, actor: Human, kind: string, body: string, at = new Date().toISOString()): void {
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,
     actor_type: actor.kind,

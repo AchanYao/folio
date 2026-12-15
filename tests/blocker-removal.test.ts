@@ -94,7 +94,7 @@ describe("blocker record removal", () => {
       const task = store.getTask("tsk_live");
       expect(task?.status).toBe("awaiting_review");
       expect(task?.workflow_state).toBe("waiting_human");
-      const archived = store.listActivity("tsk_live").filter((row) => row.kind === "blocker_archived");
+      const archived = store.collaboration.listActivity("tsk_live").filter((row) => row.kind === "blocker_archived");
       expect(archived).toHaveLength(1);
       expect(archived[0]).toMatchObject({
         actor_type: "system",
@@ -102,7 +102,7 @@ describe("blocker record removal", () => {
         kind: "blocker_archived",
       });
       expect(archived[0]?.body).toBe("归档未解除阻塞（paseo/Paseo）：审查还写着需修复");
-      expect(store.listActivity("tsk_live").some((row) => row.body.includes("已经解除") || row.body.includes("任务没了"))).toBe(false);
+      expect(store.collaboration.listActivity("tsk_live").some((row) => row.body.includes("已经解除") || row.body.includes("任务没了"))).toBe(false);
     } finally {
       store.close();
     }
@@ -110,7 +110,7 @@ describe("blocker record removal", () => {
     const again = new DeskStore(file);
     try {
       expect(tableNames(again)).not.toContain("blockers");
-      expect(again.listActivity("tsk_live").filter((row) => row.kind === "blocker_archived")).toHaveLength(1);
+      expect(again.collaboration.listActivity("tsk_live").filter((row) => row.kind === "blocker_archived")).toHaveLength(1);
     } finally {
       again.close();
     }
@@ -180,12 +180,12 @@ describe("blocker record removal", () => {
     const parked = desk.store.getTask(taskId);
     expect(parked?.status).toBe("blocked");
     expect(parked?.workflow_state).toBe("blocked");
-    expect(desk.store.listActivity(taskId).some((row) => row.kind === "permission")).toBe(true);
+    expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "permission")).toBe(true);
     expect(buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "permission")).toBe(true);
     const firstRunId = desk.store.getTask(taskId)?.current_run_id ?? "";
     const firstToken = bindRunToken(desk.store, firstRunId);
     expect(await mcp(desk, firstToken ?? "", "deliver_stage", { summary: "开发做完了" })).toMatchObject({ task: { id: taskId } });
-    const afterFirst = desk.store.listActivity(taskId).map((row) => row.kind);
+    const afterFirst = desk.store.collaboration.listActivity(taskId).map((row) => row.kind);
     expect(afterFirst).toContain("permission");
     expect(afterFirst).toContain("stage_delivered");
     expect(afterFirst).not.toContain("stage_resumed");
@@ -197,7 +197,7 @@ describe("blocker record removal", () => {
     expect(waiting.stages.map((item) => item.status)).toEqual(["delivered", "delivered"]);
     expect(waiting.task.status).toBe("done");
     expect(waiting.task.workflowState).toBe("completed");
-    expect(desk.store.listActivity(taskId).some((row) => row.kind === "stage_resumed")).toBe(false);
+    expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_resumed")).toBe(false);
     expect(buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "permission")).toBe(false);
     expect(desk.store.getTask(taskId)?.current_run_id).toBeNull();
     const again = await json(desk, auth, "POST", `/api/tasks/${taskId}/accept`, { expectedRunId: null });
@@ -257,7 +257,7 @@ describe("blocker record removal", () => {
     expect(task?.status).toBe("awaiting_review");
     expect(task?.workflow_state).toBe("waiting_human");
     expect(task?.current_run_id).toBe(expectedRunId);
-    const archived = reopened.store.listActivity(taskId).filter((row) => row.kind === "blocker_archived");
+    const archived = reopened.store.collaboration.listActivity(taskId).filter((row) => row.kind === "blocker_archived");
     expect(archived).toHaveLength(1);
     expect(archived[0]?.body).toBe("归档未解除阻塞（paseo/Paseo）：审查结论需修复");
     const human = await reopened.app.request(`http://localhost/api/tasks/${taskId}`, authed(nextAuth));
@@ -372,7 +372,7 @@ describe("blocker record removal", () => {
     const parked = desk.store.getTask(taskId);
     expect(parked?.status).toBe("blocked");
     expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.reason).toBe("permission");
-    const permission = desk.store.listActivity(taskId).find((row) => row.kind === "permission");
+    const permission = desk.store.collaboration.listActivity(taskId).find((row) => row.kind === "permission");
     expect(permission?.body).toContain("[REDACTED]");
     expect(permission?.body ?? "").not.toContain("secret-password-77");
 
@@ -420,7 +420,7 @@ describe("blocker record removal", () => {
     });
     expect(dispatched.status).toBe(200);
     await desk.bridge.drain();
-    const activity = desk.store.listActivity(taskId).map((row) => row.body).join("\n");
+    const activity = desk.store.collaboration.listActivity(taskId).map((row) => row.body).join("\n");
     expect(desk.store.getTask(taskId)?.status).toBe("blocked");
     expect(activity).toContain("provider said dispatch-plain-secret-44");
     expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.reason).toBe("blocked");

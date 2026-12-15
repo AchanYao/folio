@@ -87,7 +87,7 @@ export function insertSpawnedChildren(
   }
   const body = redactSensitiveText(`阶段「${stage.name}」创建了子任务：${ids.join("、")}。`, secrets);
   const commentId = newId("cmt");
-  store.insertComment({
+  store.collaboration.insertComment({
     id: commentId,
     task_id: parent.id,
     stage_run_id: stageRunId,

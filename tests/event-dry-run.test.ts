@@ -73,7 +73,7 @@ it("dry-runs routing without writes, then a real ingest stores the run summary o
   expect(ingested.event.runSummary?.outcome).toBe("created_task");
   expect(ingested.event.runSummary?.summaryText).toContain("已新建任务");
   expect(ingested.event.runSummary?.notifications).toContain("workflow.start");
-  const activity = desk.store.listActivity(ingested.task?.id ?? "");
+  const activity = desk.store.collaboration.listActivity(ingested.task?.id ?? "");
   expect(activity.some((row) => row.kind === "event_ingested" && row.body.includes("已新建任务"))).toBe(true);
 
   const againBefore = counts(desk);

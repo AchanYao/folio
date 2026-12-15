@@ -50,7 +50,7 @@ describe("stage stop reason", () => {
     const project = await makeProject(desk, auth, "停下原因", connectionId);
     const templateId = await makeTemplate(desk, auth, [stage("开发", 0)]);
     const taskId = await makeTask(desk, auth, project, "看见原因", templateId);
-    const before = desk.store.listComments(taskId).map((comment) => comment.id);
+    const before = desk.store.collaboration.listComments(taskId).map((comment) => comment.id);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     session.releaseWait({ status: "idle", error: null, lastMessage: "回合说完了\n第二行" });
     await until(async () => (await detail(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
@@ -59,7 +59,7 @@ describe("stage stop reason", () => {
     expect(await reason(desk, auth, taskId)).toEqual({
       kind: "turn_finished", text: "回合说完了\n第二行", message: null, collected: false,
     });
-    expect(desk.store.listComments(taskId).map((comment) => comment.id)).toEqual(before);
+    expect(desk.store.collaboration.listComments(taskId).map((comment) => comment.id)).toEqual(before);
 
     const at = new Date().toISOString();
     observe(desk, connectionId, agentId, { status: "idle", attentionReason: "finished", pendingPermissions: [] });
@@ -105,16 +105,16 @@ describe("stage stop reason", () => {
       attentionReason: null,
       pendingPermissions: [{ title: "   ", description: "", name: "" }],
     });
-    desk.store.insertActivity({
+    desk.store.collaboration.insertActivity({
       id: "act_perm_old", task_id: taskId, actor_type: "system", actor_name: "Folio", kind: "permission",
       body: "过期的权限说明", created_at: "2000-01-01T00:00:00.000Z",
     });
-    desk.store.insertActivity({
+    desk.store.collaboration.insertActivity({
       id: "act_perm_fallback", task_id: taskId, actor_type: "system", actor_name: "Folio", kind: "permission",
       body: "需要人在 Paseo 里处理权限。", created_at: "2099-01-01T00:00:00.000Z",
     });
     expect(await reason(desk, auth, taskId)).toMatchObject({ kind: "permission", text: null });
-    desk.store.insertActivity({
+    desk.store.collaboration.insertActivity({
       id: "act_perm_real", task_id: taskId, actor_type: "system", actor_name: "Folio", kind: "permission",
       body: "批准运行测试", created_at: "2099-01-01T00:00:01.000Z",
     });
@@ -160,7 +160,7 @@ describe("stage stop reason", () => {
     desk.store.updateStageRun(run.id, { status: "awaiting_delivery", error: "不应显示", auto_reject_parked: 0, updated_at: at });
     desk.store.updateTask(taskId, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
-    expect(desk.store.listComments(taskId).map((comment) => comment.body)).not.toContain("回合说完了\n第二行");
+    expect(desk.store.collaboration.listComments(taskId).map((comment) => comment.body)).not.toContain("回合说完了\n第二行");
   });
 
   it("clears the previous assistant message when a parked run resumes, and keeps a model-switch message", async () => {
@@ -232,7 +232,7 @@ describe("stage stop reason", () => {
     expect(stop?.text).not.toContain(secret);
     expect(stop?.text).toContain("[REDACTED]");
     expect(stop?.text).toContain("<script>alert(1)</script>");
-    expect(JSON.stringify(desk.store.listComments(taskId))).not.toContain(secret);
+    expect(JSON.stringify(desk.store.collaboration.listComments(taskId))).not.toContain(secret);
 
     const created = await json(desk, auth, "POST", `/api/tasks/${taskId}/shares`, { preset: "1d" });
     expect(created.status).toBe(201);
@@ -325,7 +325,7 @@ describe("stage stop reason", () => {
     const at = new Date().toISOString();
     const leaked = `disk full ${password}`;
     desk.store.updateStageRun(run.id, { error: leaked, last_message: `输出 ${password}`, updated_at: at });
-    desk.store.insertActivity({
+    desk.store.collaboration.insertActivity({
       id: "act_old_error", task_id: taskId, actor_type: "system", actor_name: "Folio", kind: "execution_error",
       body: leaked, created_at: at,
     });

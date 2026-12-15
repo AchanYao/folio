@@ -434,7 +434,7 @@ describe("unreconciled starting slot release", () => {
       await json(desk, ws.auth, "PATCH", `/api/tasks/${taskC}`, { projectId: proj2.project.id });
       await json(desk, ws.auth, "PATCH", `/api/tasks/${taskD}`, { projectId: proj2.project.id });
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
-      await until(() => desk.store.listActivity(taskC).some((r) => r.body.includes("远端创建仍在进行")));
+      await until(() => desk.store.collaboration.listActivity(taskC).some((r) => r.body.includes("远端创建仍在进行")));
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(proj2.project.id)).toBe(1);
       expect(desk.store.getTask(taskD)?.workflow_state).toBe("waiting_slot");
@@ -633,7 +633,7 @@ describe("unreconciled starting slot release", () => {
     ackGate.resolve();
     expect((await startA).status).toBe(200);
     await until(() => Boolean(desk.store.getStageRun(runA.id)?.paseo_unreachable_at));
-    expect(desk.store.humanBlockMarked(taskA)).toBe(true);
+    expect(desk.store.collaboration.humanBlockMarked(taskA)).toBe(true);
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
@@ -646,8 +646,8 @@ describe("unreconciled starting slot release", () => {
 
     await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
     expect(desk.store.getTask(taskA)?.status).toBe("blocked");
-    expect(desk.store.humanBlockMarked(taskA)).toBe(true);
-    expect(desk.store.listActivity(taskA).some((r) => r.kind === "human_unblocked")).toBe(false);
+    expect(desk.store.collaboration.humanBlockMarked(taskA)).toBe(true);
+    expect(desk.store.collaboration.listActivity(taskA).some((r) => r.kind === "human_unblocked")).toBe(false);
     expect(desk.store.getStageRun(runA.id)).toMatchObject({ status: "starting", unreconciled_nonce: runA.spawn_nonce });
 
     // Create a full second project (maxConcurrency=1) with an active task D.

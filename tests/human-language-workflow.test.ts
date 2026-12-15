@@ -225,15 +225,15 @@ describe("human language workflow", () => {
       expect(commented.status).toBe(201);
     }
 
-    const activity = (id: string) => opened.store.listActivity(id)
+    const activity = (id: string) => opened.store.collaboration.listActivity(id)
       .map((row) => ({ kind: row.kind, body: row.body }))
       .sort((a, b) => a.kind.localeCompare(b.kind) || a.body.localeCompare(b.body));
     const enActivity = activity(enTask);
     const zhActivity = activity(zhTask);
     expect(enActivity).toEqual(zhActivity);
     expect(enActivity.map((row) => row.body)).toEqual(["建立了任务。", "退回：同样退回"]);
-    expect(opened.store.listComments(enTask).map((row) => row.body)).toEqual(["同样的评论"]);
-    expect(opened.store.listComments(zhTask).map((row) => row.body)).toEqual(["同样的评论"]);
+    expect(opened.store.collaboration.listComments(enTask).map((row) => row.body)).toEqual(["同样的评论"]);
+    expect(opened.store.collaboration.listComments(zhTask).map((row) => row.body)).toEqual(["同样的评论"]);
   });
 });
 

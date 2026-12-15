@@ -83,7 +83,7 @@ it("binds an idle session to the template's first agent stage without sending or
   expect(context.status).toBe(200);
   const rules = ((await context.json()) as { rules: { folioMcpInjected: boolean; canEditTask: boolean } }).rules;
   expect(rules).toMatchObject({ folioMcpInjected: false, canEditTask: false });
-  expect(f.store.listActivity(created.id).some((row) => row.kind === "session_attached" && row.body.includes("立项"))).toBe(true);
+  expect(f.store.collaboration.listActivity(created.id).some((row) => row.kind === "session_attached" && row.body.includes("立项"))).toBe(true);
   const jumped = await f.task(template.id, "不能直跳");
   const denied = await f.attach(jumped.id, { connectionId: f.connectionId, agentId: "free-2", templateId: template.id, templateStageId: template.stages[2]!.id });
   expect(denied.status).toBe(409);
@@ -143,7 +143,7 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
   await f.bridge.drain();
   expect(f.store.getTask(doneTask.id)).toMatchObject({ status: "done", workflow_state: "completed" });
   expect(f.session.archivedWorkspaces).toEqual([]);
-  expect(f.store.listActivity(doneTask.id).some((row) => row.body.includes("没有本任务创建此 Workspace 的记录"))).toBe(true);
+  expect(f.store.collaboration.listActivity(doneTask.id).some((row) => row.body.includes("没有本任务创建此 Workspace 的记录"))).toBe(true);
 
   const closedTask = await f.task(archived.id, "关闭保护");
   f.session.agents = [agent({ id: "free-close-user", workspaceId: "ws_user_keep", status: "closed", resumable: true })];

@@ -70,7 +70,7 @@ describe("task share links", () => {
     const row = desk.store.getTaskShareLink(body.share.id)!;
     expect(row.token_hash).toBe(hashToken(body.token));
     expect(JSON.stringify(row)).not.toContain(body.token);
-    expect(JSON.stringify(desk.store.listActivity("tsk_share"))).not.toContain(body.token);
+    expect(JSON.stringify(desk.store.collaboration.listActivity("tsk_share"))).not.toContain(body.token);
     expect(redactSensitiveText(`header ${body.token}`)).not.toContain(body.token);
 
     const view = await readShare(desk, body.token);
@@ -111,7 +111,7 @@ describe("task share links", () => {
       workflow: await tokenOf(create(desk, auth, "tsk_share", { preset: "7d", includeWorkflow: true })),
       both: await tokenOf(create(desk, auth, "tsk_share", { preset: "7d", includeComments: true, includeWorkflow: true })),
     };
-    desk.store.insertComment({
+    desk.store.collaboration.insertComment({
       id: "cmt_new", task_id: "tsk_share", stage_run_id: "run_share", actor_type: "human", actor_name: "Owner",
       body: "COMMENT_NEW", created_at: "2026-12-07T03:00:00.000Z", notification_json: "[]", mentions_json: "[]",
     });
@@ -189,7 +189,7 @@ describe("task share links", () => {
     expect((await readShare(desk, second)).status).toBe(404);
     const again = await desk.app.request(`${origin}/api/tasks/tsk_share/shares/${shareId}/revoke`, authed(auth, { method: "POST", body: "{}" }));
     expect(again.status).toBe(200);
-    expect(desk.store.listActivity("tsk_share").filter((row) => row.kind === "share_revoked")).toHaveLength(1);
+    expect(desk.store.collaboration.listActivity("tsk_share").filter((row) => row.kind === "share_revoked")).toHaveLength(1);
 
     const third = await tokenOf(create(desk, auth, "tsk_share", { preset: "1h" }));
     desk.store.db.prepare("DELETE FROM tasks WHERE id = ?").run("tsk_share");
@@ -312,7 +312,7 @@ describe("task share links", () => {
     expect((await creating).status).toBe(401);
     expect((await revoking).status).toBe(401);
     expect(desk.store.listTaskShareLinks("tsk_share")).toHaveLength(1);
-    expect(desk.store.listActivity("tsk_share").filter((row) => row.kind === "share_created" || row.kind === "share_revoked")).toHaveLength(1);
+    expect(desk.store.collaboration.listActivity("tsk_share").filter((row) => row.kind === "share_created" || row.kind === "share_revoked")).toHaveLength(1);
     expect((await readShare(desk, kept)).status).toBe(200);
   });
 
@@ -352,7 +352,7 @@ function seed(desk: OpenedDesk) {
     description: "DESCRIPTION_LEAK", acceptance_criteria: "ACCEPTANCE_LEAK", next_action: "NEXT_ACTION_LEAK",
     external_ref: "EXTERNAL_LEAK", external_url: "https://example.invalid/EXTERNAL_LEAK", current_stage_id: "stg_share", updated_at: stamp,
   });
-  desk.store.insertArtifact({ id: "art_share", task_id: "tsk_share", label: "ARTIFACT_LEAK", href: "https://example.invalid/a", created_by: "Owner", created_at: stamp });
+  desk.store.collaboration.insertArtifact({ id: "art_share", task_id: "tsk_share", label: "ARTIFACT_LEAK", href: "https://example.invalid/a", created_by: "Owner", created_at: stamp });
   desk.store.db.prepare(`INSERT INTO attachments(
     id, task_id, filename, mime_type, size_bytes, sha256, storage_backend, storage_key, uploaded_by_type, uploaded_by_name, created_at
   ) VALUES ('att_share', 'tsk_share', 'ATTACHMENT_LEAK.txt', 'text/plain', 1, 'abc', 'local', 'key', 'human', 'Owner', ?)`).run(stamp);
@@ -369,7 +369,7 @@ function seed(desk: OpenedDesk) {
     id, task_id, task_stage_id, attempt, kind, status, started_at, updated_at, delivery_summary, cwd, paseo_agent_id
   ) VALUES ('run_share', 'tsk_share', 'stg_share', 2, 'agent', 'running', ?, ?, 'NEW_DELIVERY', 'CWD_LEAK', 'AGENT_LEAK')`).run(stamp, stamp);
   desk.store.updateStageRun("run_share", { error: "ERROR_LEAK", last_message: "LAST_MESSAGE_LEAK", usage_json: "USAGE_LEAK", updated_at: stamp });
-  desk.store.insertComment({
+  desk.store.collaboration.insertComment({
     id: "cmt_share", task_id: "tsk_share", stage_run_id: "run_share", actor_type: "human", actor_name: "Owner",
     body: "COMMENT_RAW", created_at: "2026-12-07T01:00:00.000Z", notification_json: "NOTIFICATION_LEAK", mentions_json: "MENTION_LEAK",
   });

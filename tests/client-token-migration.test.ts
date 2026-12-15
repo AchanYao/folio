@@ -210,16 +210,16 @@ function legacyState(desk: OpenedDesk) {
   return {
     tokens: desk.store.auth.listTokens().map((row) => ({ ...row })).sort((a, b) => a.id.localeCompare(b.id)),
     tasks: ["tsk_legacy_owner", "tsk_legacy_closed", "tsk_legacy_peer"].map(task),
-    comments: desk.store.listComments("tsk_legacy_owner")
+    comments: desk.store.collaboration.listComments("tsk_legacy_owner")
       .filter((row) => row.id === "cmt_legacy")
       .map((row) => ({ id: row.id, actor_name: row.actor_name, body: row.body })),
-    activity: desk.store.listActivity("tsk_legacy_owner")
+    activity: desk.store.collaboration.listActivity("tsk_legacy_owner")
       .filter((row) => row.id === "act_legacy")
       .map((row) => ({ id: row.id, actor_name: row.actor_name, kind: row.kind })),
-    artifacts: desk.store.listArtifacts("tsk_legacy_owner")
+    artifacts: desk.store.collaboration.listArtifacts("tsk_legacy_owner")
       .filter((row) => row.id === "art_legacy")
       .map((row) => ({ id: row.id, created_by: row.created_by })),
-    attachments: desk.store.listAttachments("tsk_legacy_owner")
+    attachments: desk.store.collaboration.listAttachments("tsk_legacy_owner")
       .filter((row) => row.id === "att_legacy")
       .map((row) => ({ id: row.id, uploaded_by_name: row.uploaded_by_name })),
     links: desk.store.listTaskLinks("tsk_legacy_owner")

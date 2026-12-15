@@ -57,7 +57,7 @@ describe("store migrations", () => {
         scope: "admin",
         can_approve_human_stages: 1,
       });
-      expect(store.listActivity("tsk_live").map((row) => row.body)).toEqual([
+      expect(store.collaboration.listActivity("tsk_live").map((row) => row.body)).toEqual([
         `归档未解除阻塞（human/${HUMAN_ACTOR_NAME}）：还堵着`,
       ]);
 
@@ -75,7 +75,7 @@ describe("store migrations", () => {
         expect(columnCatalog(again.db)).toEqual(columnCatalog(fresh.db));
         expect(indexNames(again.db)).toEqual(indexNames(fresh.db));
         expect(again.db.pragma("foreign_key_check")).toEqual([]);
-        expect(again.listActivity("tsk_live")).toHaveLength(1);
+        expect(again.collaboration.listActivity("tsk_live")).toHaveLength(1);
         expect(again.getTask("tsk_agent")?.owner_name).toBe("旧代理");
         expect(again.getStageRun("run_old")?.status).toBe("delivered");
         expect(JSON.parse(again.getSetting("scheduling.config.v1")!)).toMatchObject({
@@ -89,7 +89,7 @@ describe("store migrations", () => {
       const third = new DeskStore(file);
       try {
         expect(schemaText(third.db)).toBe(settled);
-        expect(third.listActivity("tsk_live")).toHaveLength(1);
+        expect(third.collaboration.listActivity("tsk_live")).toHaveLength(1);
       } finally {
         third.close();
       }

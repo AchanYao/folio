@@ -55,7 +55,7 @@ describe("task workflow review fixes", () => {
     expect(desk.store.getTaskStage(develop.id)?.prompt_template).toBe(LEAK_PROMPT);
     expect(JSON.stringify(desk.store.listStageRuns(task.id))).toBe(runsBefore);
 
-    const comment = desk.store.listComments(task.id).find((item) => item.body.includes(reason));
+    const comment = desk.store.collaboration.listComments(task.id).find((item) => item.body.includes(reason));
     expect(comment?.body).toContain(NEXT_MODEL);
     expect(comment?.body).toContain("fast");
     expect(comment?.body).toContain("low");
@@ -66,7 +66,7 @@ describe("task workflow review fixes", () => {
     expect(comment?.body).not.toContain(INSERT_PROMPT);
     expect(comment?.body).not.toContain(INSERT_HOST);
     expect(comment?.body).not.toContain(INSERT_CWD);
-    const activity = desk.store.listActivity(task.id).map((item) => item.body).join("\n");
+    const activity = desk.store.collaboration.listActivity(task.id).map((item) => item.body).join("\n");
     expect(activity).toContain(NEXT_MODEL);
     expect(activity).toContain(INSERTED_MODEL);
     expect(activity).not.toContain(LEAK_PROMPT);
@@ -137,7 +137,7 @@ describe("task workflow review fixes", () => {
     expect(same.status).toBe(200);
     expect(desk.store.getTask(task.id)?.template_id).toBeNull();
     expect(desk.store.getTaskStage(develop.id)?.name).toBe("开发");
-    expect(desk.store.listActivity(task.id).some((item) => item.body.includes("脱离模板同步"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(task.id).some((item) => item.body.includes("脱离模板同步"))).toBe(true);
 
     const mcpRunning = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "同值 MCP", templateId, autoStart: true });
     const mcpTask = (await mcpRunning.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;

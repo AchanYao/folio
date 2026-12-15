@@ -120,7 +120,7 @@ describe("task update, delete, and start write the same rows from every entry", 
     for (const [index, item] of cases.entries()) {
       const id = ids[index % ids.length]!;
       const before = stored(desk.store, id);
-      const activities = desk.store.listActivity(id).length;
+      const activities = desk.store.collaboration.listActivity(id).length;
       const human = await update(desk, auth, token, "human", id, item.body);
       const admin = await update(desk, auth, token, "admin", id, item.body);
       const tool = await update(desk, auth, token, "tool", id, item.body);
@@ -128,7 +128,7 @@ describe("task update, delete, and start write the same rows from every entry", 
       expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
       expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
       expect(stored(desk.store, id), item.name).toEqual(before);
-      expect(desk.store.listActivity(id), item.name).toHaveLength(activities);
+      expect(desk.store.collaboration.listActivity(id), item.name).toHaveLength(activities);
     }
     const missing = await update(desk, auth, token, "human", "tsk_missing", { title: "没有" });
     const missingAdmin = await update(desk, auth, token, "admin", "tsk_missing", { title: "没有" });
@@ -192,12 +192,12 @@ describe("task update, delete, and start write the same rows from every entry", 
     const illegal = await agentPatch(desk, runToken, editing, { title: "不该走管理更新", reason: "原因", status: "done" });
     expect(failureOf(illegal.status, illegal.body)).toMatchObject({ status: 403, code: "forbidden_field" });
     expect(stored(desk.store, editing).title).toBe("阶段正文");
-    expect(desk.store.listActivity(editing).some((item) => item.kind === "updated")).toBe(false);
+    expect(desk.store.collaboration.listActivity(editing).some((item) => item.kind === "updated")).toBe(false);
     const edited = await agentPatch(desk, runToken, editing, { title: "阶段改过", reason: "补一句" });
     expect(edited.status).toBe(200);
     expect(stored(desk.store, editing).title).toBe("阶段改过");
-    expect(desk.store.listComments(editing).some((item) => item.body.includes("[需求正文变更]"))).toBe(true);
-    expect(desk.store.listActivity(editing).some((item) => item.kind === "updated" && item.body === "更新了任务。")).toBe(false);
+    expect(desk.store.collaboration.listComments(editing).some((item) => item.body.includes("[需求正文变更]"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(editing).some((item) => item.kind === "updated" && item.body === "更新了任务。")).toBe(false);
   });
 
   it("moves a running task onto a full project and releases the source slot from every entry", async () => {
@@ -224,7 +224,7 @@ describe("task update, delete, and start write the same rows from every entry", 
       expect(stored(desk.store, mover).project_id, entry).toBe(dest);
       expect(desk.store.getTask(mover)?.workflow_state, entry).toBe("waiting_slot");
       expect(desk.store.getTask(queued)?.workflow_state, entry).toBe("running");
-      const slot = desk.store.listActivity(mover).find((item) => item.kind === "waiting_slot");
+      const slot = desk.store.collaboration.listActivity(mover).find((item) => item.kind === "waiting_slot");
       expect(slot, entry).toMatchObject({ actor_type: "system", actor_name: "Folio", body: "换到的项目已经满槽，任务重新排队。" });
       observed.push({
         mover: comparableTask(stored(desk.store, mover)),
@@ -357,7 +357,7 @@ describe("task update, delete, and start write the same rows from every entry", 
     });
     expect(customStart.status).toBe(200);
     expect(stageShape(desk.store, custom).map((stage) => stage.name)).toEqual(["只此"]);
-    expect(desk.store.listActivity(custom).some((item) => item.kind === "workflow_customized" && item.body.includes("定制"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(custom).some((item) => item.kind === "workflow_customized" && item.body.includes("定制"))).toBe(true);
 
     const beforeIds = taskIds(desk.store);
     const rolledBack = await agentJson(desk, token, "POST", "/api/agent/v1/tasks", {
@@ -552,7 +552,7 @@ function comparableTask(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 function updatedActivity(store: DeskStore, taskId: string) {
-  const row = store.listActivity(taskId).find((item) => item.kind === "updated");
+  const row = store.collaboration.listActivity(taskId).find((item) => item.kind === "updated");
   if (!row) throw new Error("missing updated activity");
   return {
     actor_type: row.actor_type,
@@ -575,7 +575,7 @@ function stageShape(store: DeskStore, taskId: string) {
 }
 
 function activityShape(store: DeskStore, taskId: string) {
-  return store.listActivity(taskId).map((item) => ({
+  return store.collaboration.listActivity(taskId).map((item) => ({
     actor_type: item.actor_type,
     actor_name: item.actor_name,
     kind: item.kind,
@@ -595,7 +595,7 @@ function taskIds(store: DeskStore): string[] {
 
 function attach(store: DeskStore, taskId: string, backend: "local" | "s3", storageKey: string): void {
   const stamp = new Date().toISOString();
-  store.insertAttachment({
+  store.collaboration.insertAttachment({
     id: `att_${backend}_${storageKey.replaceAll("/", "_")}`,
     task_id: taskId,
     stage_run_id: null,

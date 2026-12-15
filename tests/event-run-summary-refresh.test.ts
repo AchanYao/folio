@@ -45,12 +45,12 @@ it("refreshes the stored run summary and task activity when launch status change
   expect(startedSummary.summaryText).toContain("started");
   expect(startedSummary.summaryText).not.toContain("launching");
   expect(startedSummary.created.artifactId).toBe("art_kept");
-  expect(desk.store.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toBe(startedSummary.summaryText);
+  expect(desk.store.collaboration.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toBe(startedSummary.summaryText);
 
   desk.store.db.prepare("UPDATE external_events SET start_status = 'pending' WHERE id = ?").run(ingested.event.id);
   desk.store.closePendingExternalStarts(ingested.task.id);
   const closed = JSON.parse(desk.store.getExternalEvent(ingested.event.id)?.run_summary_json ?? "{}") as { summaryText: string; updated: { startStatus?: string } };
   expect(closed.updated.startStatus).toBe("failed");
   expect(closed.summaryText).toContain("任务已关闭。");
-  expect(desk.store.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toContain("任务已关闭。");
+  expect(desk.store.collaboration.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toContain("任务已关闭。");
 });

@@ -121,7 +121,7 @@ export function resolveWorkflowClose(
   ) {
     return { kind: "stages_open" };
   }
-  const ownOutageDelivery = ownUnreachableRun(run, input.actor) && !store.humanBlockMarked(task.id);
+  const ownOutageDelivery = ownUnreachableRun(run, input.actor) && !store.collaboration.humanBlockMarked(task.id);
   if (!ownOutageDelivery && workflowCloseBlocked(store, task, run)) return { kind: "workflow_blocked" };
   if (!ownOutageDelivery && ADVANCEABLE_CLOSE[task.workflow_state] !== true) return { kind: "stages_open" };
   return { kind: "ready", stage: last, run };

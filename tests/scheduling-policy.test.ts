@@ -217,7 +217,7 @@ describe("earlier submitted tasks get the slot", () => {
     });
     expect(fx.desk.store.countRunningTasks(fx.project)).toBe(1);
     expect(fx.desk.store.getTask(older)?.workflow_state).toBe("running");
-    expect(fx.desk.store.listActivity(later).some((item) => item.kind === "waiting_slot")).toBe(true);
+    expect(fx.desk.store.collaboration.listActivity(later).some((item) => item.kind === "waiting_slot")).toBe(true);
     await deliver(fx, older);
     expect(fx.desk.store.getTask(later)).toMatchObject({ workflow_state: "running", current_stage_id: stage(fx, later, "第二").id });
 

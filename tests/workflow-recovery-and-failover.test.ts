@@ -1193,7 +1193,7 @@ describe("workflow recovery and failover", () => {
         expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("delivered");
         expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         releaseCreate();
-        await until(() => desk.store.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
+        await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
         expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("delivered");
       } finally {
@@ -1341,7 +1341,7 @@ describe("workflow recovery and failover", () => {
         expect(delivered.status).toBe(200);
         expect(desk.store.listStageRuns(taskId).map((row) => row.status)).toEqual(["delivered", "error"]);
         releaseFirst();
-        await until(() => desk.store.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
+        await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
         const event = desk.store.getExternalEvent("evt_i6_phase");
         expect(event?.start_status).toBe("started");
         expect(event?.error ?? null).toBeNull();

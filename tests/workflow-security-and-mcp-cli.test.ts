@@ -193,7 +193,7 @@ describe("workflow security and mcp cli", () => {
       await until(() => (desk.store.listStageRuns(taskId)[0]?.candidate_index ?? 0) >= 1);
       const run = desk.store.listStageRuns(taskId)[0];
       const detail = await load(desk, auth, taskId);
-      const activity = desk.store.listActivity(taskId).map((row) => row.body).join("\n");
+      const activity = desk.store.collaboration.listActivity(taskId).map((row) => row.body).join("\n");
       const continuation = session.sends.map((item) => item.text).join("\n");
       const spawned = session.creates.map((item) => item.options.prompt).join("\n");
       expect(run?.fallback_history_json ?? "").not.toContain(SECRET);
@@ -705,7 +705,7 @@ describe("workflow security and mcp cli", () => {
         const listed = deskCalls[1]?.result?.tools?.map((tool) => tool.name) ?? [];
         expect(listed).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
         expect(deskCalls[2]?.result?.isError).not.toBe(true);
-        expect(desk.store.listArtifacts(owned).some((row) => row.label === "降级产物")).toBe(true);
+        expect(desk.store.collaboration.listArtifacts(owned).some((row) => row.label === "降级产物")).toBe(true);
         const runCalls = await talk(runToken, [
           { method: "initialize", params: { protocolVersion: "2025-03-26" } },
           { method: "notifications/initialized" },
@@ -716,7 +716,7 @@ describe("workflow security and mcp cli", () => {
         expect(runCalls[1]?.error?.message ?? "").toContain("暂时不可用");
         expect(runCalls[1]?.result?.tools).toBeUndefined();
         expect(runCalls[2]?.result?.isError).toBe(true);
-        expect(desk.store.listArtifacts(taskId).some((row) => row.label === "不该降级")).toBe(false);
+        expect(desk.store.collaboration.listArtifacts(taskId).some((row) => row.label === "不该降级")).toBe(false);
       } finally {
         server.close();
       }
@@ -755,7 +755,7 @@ describe("workflow security and mcp cli", () => {
       expect(listed.result?.tools?.some((tool) => tool.name === "add_artifact")).toBe(true);
       const artifact = await invoke(lost, "tools/call", { name: "add_artifact", arguments: { taskId, label: "只写一次", href: "https://example.test/once" } });
       expect(artifact.result?.isError).toBe(true);
-      expect(desk.store.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
+      expect(desk.store.collaboration.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
 
       const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { name: "降级工人" });
       expect(legacyMinted.status).toBe(201);
@@ -774,7 +774,7 @@ describe("workflow security and mcp cli", () => {
       expect(legacyList.result?.tools?.map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
       const legacyArtifact = await invoke(down, "tools/call", { name: "add_artifact", arguments: { taskId: legacyTask, label: "降级一次", href: "https://example.test/legacy" } });
       expect(legacyArtifact.result?.isError).not.toBe(true);
-      expect(desk.store.listArtifacts(legacyTask).filter((row) => row.label === "降级一次")).toHaveLength(1);
+      expect(desk.store.collaboration.listArtifacts(legacyTask).filter((row) => row.label === "降级一次")).toHaveLength(1);
     });
 
     function objectField(value: unknown, key: string): unknown {

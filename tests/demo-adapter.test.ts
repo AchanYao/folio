@@ -59,7 +59,7 @@ describe("demo isolation", () => {
       const beforeTasks = desk.store.listTasks({}).length;
       const flow = desk.store.listTasks({}).find((task) => task.external_ref === "github:github:example/folio#128");
       if (!flow) throw new Error("missing seeded demo task");
-      const beforeComments = desk.store.listComments(flow.id).length;
+      const beforeComments = desk.store.collaboration.listComments(flow.id).length;
       const raw = JSON.stringify({
         action: "synchronize",
         pull_request: {
@@ -87,7 +87,7 @@ describe("demo isolation", () => {
       expect(body.status).toBe("processed");
       expect(body.task?.id).toBe(flow.id);
       expect(desk.store.listTasks({})).toHaveLength(beforeTasks);
-      expect(desk.store.listComments(flow.id)).toHaveLength(beforeComments + 1);
+      expect(desk.store.collaboration.listComments(flow.id)).toHaveLength(beforeComments + 1);
     } finally {
       await desk.close();
     }

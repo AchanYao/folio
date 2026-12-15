@@ -318,7 +318,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   f.session.emitAgents();
   await f.bridge.drain();
   expect(f.run().status).toBe("awaiting_delivery");
-  expect(f.store.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
+  expect(f.store.collaboration.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
 
   // An error in the detached comment turn must not trigger the workflow's failure path either.
   f.patchAgent(agentId, { status: "error", lastError: "429 comment turn", activeTurn: null });
@@ -332,7 +332,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   await vi.waitFor(() => expect(f.run()).toMatchObject({ status: "running", id: run.id }));
   expect(f.session.sends).toHaveLength(1);
   expect(f.session.creates).toHaveLength(1);
-  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+  expect(f.store.collaboration.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
 });
 
 it("resumes the same direct turn when attribution fails once and the host repeats that running snapshot", async () => {
@@ -343,7 +343,7 @@ it("resumes the same direct turn when attribution fails once and the host repeat
   await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
   f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
   f.session.emitAgents();
-  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
   const read = f.session.openingPrompt.bind(f.session);
   let humanReads = 0;
   let statusBeforeProvenRead = "";
@@ -364,7 +364,7 @@ it("resumes the same direct turn when attribution fails once and the host repeat
   expect(statusBeforeProvenRead).toBe("awaiting_delivery");
   expect(humanReads).toBeGreaterThanOrEqual(2);
   expect(f.session.pendingWaitCount()).toBe(1);
-  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+  expect(f.store.collaboration.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -376,7 +376,7 @@ it("checks a newer running snapshot that arrives while attribution is still in f
   await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
   f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
   f.session.emitAgents();
-  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
   const firstTurn = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   const proof = vi.spyOn(f.session, "openingPrompt").mockImplementation(async (_id, snapshot) => {
@@ -400,7 +400,7 @@ it("checks a newer running snapshot that arrives while attribution is still in f
   await vi.waitFor(() => expect(f.run()).toMatchObject({ id: run.id, status: "running" }));
   expect(proof.mock.calls.some(([, snapshot]) => snapshot.activeTurn?.turnId === "person-turn")).toBe(true);
   expect(f.session.pendingWaitCount()).toBe(1);
-  expect(f.store.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
+  expect(f.store.collaboration.listActivity(f.id).filter((entry) => entry.kind === "stage_resumed")).toHaveLength(1);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -412,7 +412,7 @@ it.each(["comment opener", "missing message id"] as const)("does not resume when
   await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
   f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
   f.session.emitAgents();
-  f.store.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
+  f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
   const proof = vi.spyOn(f.session, "openingPrompt").mockResolvedValue(kind === "comment opener"
     ? { messageId: "comment:cmt_prior" } : { messageId: null });
   f.patchAgent(agentId, {
@@ -421,7 +421,7 @@ it.each(["comment opener", "missing message id"] as const)("does not resume when
   f.session.emitAgents();
   await vi.waitFor(() => expect(proof.mock.calls.length).toBeGreaterThanOrEqual(kind === "missing message id" ? 2 : 1));
   expect(f.run()).toMatchObject({ id: run.id, status: "awaiting_delivery" });
-  expect(f.store.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
+  expect(f.store.collaboration.listActivity(f.id).some((entry) => entry.kind === "stage_resumed")).toBe(false);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -534,18 +534,18 @@ it("settles interrupted verification and interrupted sends differently on restar
     const comment = await saved(await f.post());
     const receipt = { stageId: stage.id, stageName: stage.name, stagePosition: 0, status: "pending", phase } as const;
     if (phase === "checking") f.store.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(receipt), comment.id);
-    else f.store.setCommentNotifications(comment.id, [receipt, { ...receipt, stageId: f.stages[1]!.id, status: "sent" }]);
+    else f.store.collaboration.setCommentNotifications(comment.id, [receipt, { ...receipt, stageId: f.stages[1]!.id, status: "sent" }]);
     existing.push(comment);
   }
   await f.close();
   desks.splice(desks.findIndex((desk) => desk.root === f.root), 1);
   const reopened = openDesk({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
   desks.push({ ...reopened, root: f.root });
-  const comments = reopened.store.listComments(f.id).map(presentComment);
+  const comments = reopened.store.collaboration.listComments(f.id).map(presentComment);
   expect(comments[0]).toMatchObject({ ...existing[0], notifications: [{ status: "skipped", reason: "inspection_failed" }] });
   expect(comments[1]).toMatchObject({ ...existing[1], notifications: [{ status: "unknown", reason: "unconfirmed" }, { status: "sent" }] });
-  reopened.store.settleInterruptedCommentNotifications();
-  expect(reopened.store.listComments(f.id).map(presentComment)).toEqual(comments);
+  reopened.store.collaboration.settleInterruptedCommentNotifications();
+  expect(reopened.store.collaboration.listComments(f.id).map(presentComment)).toEqual(comments);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -571,7 +571,7 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
     ALTER TABLE comments DROP COLUMN mentions_json;`);
   for (let i = 0; i < 2; i++) {
     const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
-    try { expect(reopened.listComments(f.id).map(presentComment)).toEqual([original]); }
+    try { expect(reopened.collaboration.listComments(f.id).map(presentComment)).toEqual([original]); }
     finally { reopened.close(); }
   }
   const notification = await saved(await f.post(f.stages[0]!.id, "after_migration"));
@@ -591,7 +591,7 @@ it("keeps deployed single and multi receipts without inventing mentions on upgra
   for (let i = 0; i < 2; i++) {
     const reopened = openDesk({ DESK_DATA_DIR: f.dataDir });
     try {
-      expect(reopened.store.listComments(f.id).map(presentComment)).toEqual([
+      expect(reopened.store.collaboration.listComments(f.id).map(presentComment)).toEqual([
         { ...single, notifications: [receipt] }, { ...multi, notifications },
       ]);
     } finally { await reopened.close(); }

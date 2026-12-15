@@ -66,7 +66,7 @@ describe("delay stage migration", () => {
     expect(store.listWorkflowStages("tpl_old").map((stage) => stage.name)).toEqual(["开发"]);
     expect(store.getTaskStage("tstg_old")?.prompt_template).toBe("留下");
     expect(store.getStageRun("run_old")?.status).toBe("running");
-    expect(store.getComment("cmt_old")?.stage_run_id).toBe("run_old");
+    expect(store.collaboration.getComment("cmt_old")?.stage_run_id).toBe("run_old");
     expect(store.auth.listRunTokens("run_old")).toHaveLength(1);
     expect(store.getTaskLink("lnk_old")?.unlock_stage_id).toBe("tstg_old");
     for (const name of ["workflow_stages", "task_stages", "stage_runs"]) {
@@ -114,7 +114,7 @@ describe("delay stage migration", () => {
     expect(again.getStageRun("run_old")?.status).toBe("canceled");
     expect(again.getStageRun("run_later")?.status).toBe("canceled");
     expect(again.getStageRun("run_future")?.status).toBe("canceled");
-    expect(again.getComment("cmt_old")?.body).toBe("还在");
+    expect(again.collaboration.getComment("cmt_old")?.body).toBe("还在");
     expect(again.listWorkflowStages("tpl_old").map((stage) => stage.id)).toEqual(["stg_old", "stg_delay"]);
     expect(again.listDueTimerStageRuns("2026-03-01T00:00:00.000Z").map((run) => run.id)).toEqual(["run_sooner"]);
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_delay_idempotency_probe'").get()).toEqual({
@@ -318,7 +318,7 @@ describe("delay stage engine", () => {
     const waiting = detail.runs.find((run) => run.status === "waiting_timer");
     expect(waiting?.wakeAt).toBe("2026-06-01T10:00:00.000Z");
     expect(waiting?.kind).toBe("delay");
-    expect(desk.store.listActivity(taskX).some((row) => row.kind === "stage_waiting_timer" && row.body.includes("2026-06-01T10:00:00.000Z"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(taskX).some((row) => row.kind === "stage_waiting_timer" && row.body.includes("2026-06-01T10:00:00.000Z"))).toBe(true);
     expect((await load(desk, auth, taskY)).task.workflowState).toBe("running");
     expect(session.creates).toHaveLength(2);
     const inbox = await (await desk.app.request("http://localhost/api/inbox", authed(auth))).json() as { items: Array<{ taskId: string }> };

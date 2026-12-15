@@ -304,7 +304,7 @@ describe("stage timeout API", () => {
     const afterSnooze = desk.store.getStageRun(runId)!;
     expect(afterSnooze.timeout_escalated_at).toBeNull();
     expect(Date.parse(afterSnooze.timeout_snoozed_until ?? "") - before).toBeGreaterThanOrEqual(7200_000 - 5_000);
-    expect(desk.store.listActivity(task.id).some((item) => item.kind === "stage_timeout_snoozed")).toBe(true);
+    expect(desk.store.collaboration.listActivity(task.id).some((item) => item.kind === "stage_timeout_snoozed")).toBe(true);
     expect((await taskDetail(desk, task.id)).runs.find((run) => run.id === runId)).toMatchObject({
       timeoutEscalatedAt: null,
       timeoutSnoozedUntil: afterSnooze.timeout_snoozed_until,
@@ -362,7 +362,7 @@ describe("stage timeout API", () => {
     expect(secondRun).not.toBe(firstRun);
     expect(desk.store.getStageRun(secondRun)?.candidate_index).toBe(1);
     expect(session.creates.at(-1)?.options.provider).toBe("omp/viate/gpt-5.5");
-    expect(desk.store.listComments(task.id).some((item) => item.body === "换成第二个候选")).toBe(true);
+    expect(desk.store.collaboration.listComments(task.id).some((item) => item.body === "换成第二个候选")).toBe(true);
 
     const humanCreated = await createTemplate(desk, [humanStage("验收", 0)]);
     const humanTemplate = (await bodyOf<TemplateBody>(humanCreated)).template;

@@ -199,7 +199,7 @@ describe("task template migration", () => {
       { ...next!, promptTemplate: nextPrompt },
       { ...human, name: "Added", promptTemplate: "ADDED" },
     ]), { maxRejects: 9, rejectLimitPrompt: "Different guidance" })).status).toBe(200);
-    const peerBefore = [f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.listActivity(peer)];
+    const peerBefore = [f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.collaboration.listActivity(peer)];
     const plan = await f.preview();
     expect(plan).toMatchObject({ canMigrate: true, hasChanges: true, skippedItems: [], stageDiff: [
       { action: "updated", promptDiff: { before: "OLD-CURRENT", after: "NEW-CURRENT" } },
@@ -216,8 +216,8 @@ describe("task template migration", () => {
       ["Next", nextPrompt, "pending"],
       ["Added", "ADDED", "pending"],
     ]);
-    expect([f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.listActivity(peer)]).toEqual(peerBefore);
-    expect(f.store.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")?.body).toMatch(/^Patch 迁移：更新 2 个阶段，新增 1，移除 0。/);
+    expect([f.store.getTask(peer), f.store.listTaskStages(peer), f.store.listStageRuns(peer), f.store.collaboration.listActivity(peer)]).toEqual(peerBefore);
+    expect(f.store.collaboration.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")?.body).toMatch(/^Patch 迁移：更新 2 个阶段，新增 1，移除 0。/);
     expect(f.session.creates).toHaveLength(1);
     expect(f.session.sends).toHaveLength(0);
 
@@ -250,7 +250,7 @@ describe("task template migration", () => {
     const stage = f.template.stages[0]!;
     expect((await f.edit([{ ...stage, promptTemplate: "OLD-B-role" }])).status).toBe(200);
     const b = await f.create("Unmigrated peer");
-    const snapshot = (id: string) => [f.store.getTask(id), f.store.listTaskStages(id), f.store.listStageRuns(id), f.store.listActivity(id)];
+    const snapshot = (id: string) => [f.store.getTask(id), f.store.listTaskStages(id), f.store.listStageRuns(id), f.store.collaboration.listActivity(id)];
     const originalA = snapshot(f.id);
     const originalB = snapshot(b);
 
@@ -408,7 +408,7 @@ describe("task template migration", () => {
     const preview = await f.preview();
     expect(preview).toMatchObject({ canMigrate: true, policyDiff: { reuseStageAgent: { before: false, after: true } } });
     expect(await (await f.confirm(preview.planToken)).json()).toMatchObject({ task: { reuseStageAgent: true } });
-    expect(f.store.listActivity(f.id)).toContainEqual(expect.objectContaining({ kind: "workflow_migrated", body: expect.stringContaining("优先复用同阶段 Agent") }));
+    expect(f.store.collaboration.listActivity(f.id)).toContainEqual(expect.objectContaining({ kind: "workflow_migrated", body: expect.stringContaining("优先复用同阶段 Agent") }));
   });
   it("keeps stable template IDs, changes neither snapshot on save or preview, and replaces only the selected idle task", async () => {
     const f = await setup();
@@ -430,7 +430,7 @@ describe("task template migration", () => {
     expect(f.stages()).toEqual(before);
     expect(f.store.listTaskStages(peer)).toEqual(peerBefore);
     f.store.updateTask(f.id, { auto_reject_count: 2, updated_at: "counted" });
-    const activity = f.store.listActivity(f.id);
+    const activity = f.store.collaboration.listActivity(f.id);
     const task = f.task();
     const plan = await f.preview();
     expect(plan).toMatchObject({ canMigrate: true, hasChanges: true, taskCategory: "unstarted", nextStage: { name: "C 改名", position: 0 }, policyDiff: {
@@ -443,7 +443,7 @@ describe("task template migration", () => {
       expect.objectContaining({ action: "added", previous: null, next: expect.objectContaining({ name: "X" }), resultStatus: "pending" }),
     ]));
     expect(await f.preview()).toEqual(plan);
-    expect(f.store.listActivity(f.id)).toEqual(activity);
+    expect(f.store.collaboration.listActivity(f.id)).toEqual(activity);
     expect(f.task()).toEqual(task);
     expect(f.stages()).toEqual(before);
     expect(f.runs()).toEqual([]);
@@ -453,7 +453,7 @@ describe("task template migration", () => {
     expect(f.stages().map(({ name, status }) => [name, status])).toEqual([["C 改名", "pending"], ["X", "pending"], ["A", "pending"]]);
     expect(f.runs()).toEqual([]);
     expect(f.store.listTaskStages(peer)).toEqual(peerBefore);
-    expect(f.store.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")).toMatchObject({ actor_type: "human", body: expect.stringMatching(/^Patch 迁移：更新 1 个阶段，新增 1，移除 1。/) });
+    expect(f.store.collaboration.listActivity(f.id).find(({ kind }) => kind === "workflow_migrated")).toMatchObject({ actor_type: "human", body: expect.stringMatching(/^Patch 迁移：更新 1 个阶段，新增 1，移除 1。/) });
     expect(await f.preview()).toMatchObject({ canMigrate: false, hasChanges: false, planToken: null, blockingReasons: [{ code: "migration_no_changes" }] });
     expect((await f.start()).status).toBe(200);
     expect(f.store.getTaskStage(f.task().current_stage_id!)?.name).toBe(plan.nextStage!.name);
@@ -655,14 +655,14 @@ describe("task template migration", () => {
     f.store.updateTask(f.id, { workflow_state: state, updated_at: "open" });
     const [a, b, c] = f.editStages();
     expect((await f.edit(arrange([{ ...a!, promptTemplate: "New role" }, c!, b!]), { maxRejects: 9 })).status).toBe(200);
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     expect(await f.preview()).toMatchObject({ canMigrate: true, hasChanges: true, skippedItems: [], stageDiff: [
       expect.objectContaining({ promptDiff: { before: "", after: "New role" } }), expect.any(Object), expect.any(Object),
     ], blockingReasons: [] });
     const response = await f.confirm("not-a-plan");
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
     const plan = await f.preview();
     expect(plan).toMatchObject({ canMigrate: true, hasChanges: true, nextStage: { name: "A" },
       warnings: expect.arrayContaining([expect.stringMatching(/不会被中断或热改/)]),
@@ -684,7 +684,7 @@ describe("task template migration", () => {
     const f = await setup();
     expect((await f.edit(f.editStages().map(stage => ({ ...stage, promptTemplate: "v2" })))).status).toBe(200);
     const plan = await f.preview();
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     for (const response of [
       await f.request(`${f.taskPath}/template-migration/preview`, "POST", { scope: "full" }),
       await f.request(`${f.taskPath}/template-migration`, "POST", { planToken: plan.planToken, scope: "prompts_only" }),
@@ -695,13 +695,13 @@ describe("task template migration", () => {
     const wrong = await f.confirm(`wp1_${"ab".repeat(32)}`);
     expect(wrong.status).toBe(409);
     expect(await wrong.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
     expect((await f.confirm(plan.planToken)).status).toBe(200);
-    const after = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const after = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     const stale = await f.confirm(plan.planToken);
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(after);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(after);
   });
 
   it.each([
@@ -716,11 +716,11 @@ describe("task template migration", () => {
     if (change === "prompt migration") expect((await f.confirm(plan.planToken)).status).toBe(200);
     if (change === "closed") expect((await f.request(`${f.taskPath}/close`, "POST", { expectedRunId: null, reason: "Closed meanwhile" })).status).toBe(200);
     if (change === "completed") f.store.updateTask(f.id, { status: "done", workflow_state: "completed", updated_at: "completed" });
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     const stale = await f.confirm(plan.planToken);
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ error: { code } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
     expect(f.session.creates).toHaveLength(0);
   });
 
@@ -744,7 +744,7 @@ describe("task template migration", () => {
     expect((await f.edit(arrange(configured))).status).toBe(200);
     if (state === "removed template") f.store.deleteWorkflowTemplate(f.template.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
     const path = `/tasks/${taskId}/template-migration`;
-    const snapshot = () => [f.store.getTask(taskId), f.store.listTaskStages(taskId), f.store.listStageRuns(taskId), f.store.listActivity(taskId)];
+    const snapshot = () => [f.store.getTask(taskId), f.store.listTaskStages(taskId), f.store.listStageRuns(taskId), f.store.collaboration.listActivity(taskId)];
     const before = snapshot();
     const preview = await f.request(`${path}/preview`, "POST", {});
     expect(await preview.json()).toMatchObject({ canMigrate: false, hasChanges: false, planToken: null, blockingReasons: [{ code }] });
@@ -759,11 +759,11 @@ describe("task template migration", () => {
     const [a, b, c] = f.editStages();
     f.store.db.prepare("UPDATE task_stages SET source_stage_id = NULL WHERE id = ?").run(f.stages()[1]!.id);
     expect((await f.edit(arrange([{ ...a!, promptTemplate: "v2" }, b!, c!, { ...human, name: b!.name }]))).status).toBe(200);
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     const plan = await f.preview();
     expect(plan).toMatchObject({ canMigrate: true, skippedItems: expect.arrayContaining([expect.objectContaining({ code: "migration_ambiguous_mapping" })]) });
     expect((await f.confirm("not-a-plan")).status).toBe(409);
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
     expect((await f.confirm(plan.planToken)).status).toBe(200);
     expect(f.stages().map((stage) => stage.prompt_template)).toEqual(["v2", "", ""]);
     expect(f.stages()[1]?.name).toBe("B");
@@ -787,11 +787,11 @@ describe("task template migration", () => {
       const peer = await f.create("下游");
       expect((await f.request(`${f.taskPath}/links`, "POST", { targetTaskId: peer, relation: "blocks", unlockStageId: f.stages()[0]!.id })).status).toBe(201);
     }
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     const response = await f.confirm(plan.planToken);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
   });
 
   it("protects unlock references and remaps a kept stage to its active replacement", async () => {
@@ -906,7 +906,7 @@ describe("task template migration", () => {
       { ...follower, connectionId, cwd: change === "follower cwd" || change === "worktree cwd" ? defaultCwd : null },
     ])).status).toBe(200);
 
-    const before = [f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)];
+    const before = [f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)];
     const conflict = await f.preview();
     if (change === "owner cwd" || change === "host") expect(conflict).toMatchObject({ canMigrate: true });
     else expect(conflict).toMatchObject({ canMigrate: false, planToken: null, nextStage: { name: "B" }, blockingReasons: [{ code: "migration_workspace_broken" }] });
@@ -916,7 +916,7 @@ describe("task template migration", () => {
     const blocked = await f.confirm("not-a-plan");
     expect(blocked.status).toBe(409);
     expect(await blocked.json()).toMatchObject({ error: { code: "migration_stale_plan" } });
-    expect([f.task(), f.stages(), f.runs(), f.store.listActivity(f.id)]).toEqual(before);
+    expect([f.task(), f.stages(), f.runs(), f.store.collaboration.listActivity(f.id)]).toEqual(before);
     expect(f.session.creates).toHaveLength(respawn ? 2 : 1);
   });
 

@@ -98,7 +98,7 @@ export async function deleteProject(opts: AdminOptions, id: string): Promise<voi
   assertProjectDeletable(current.id);
   const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
   opts.store.deleteProject(current.id);
-  schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
+  schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
   await opts.engine.wakeTasks([...new Set(dependents)]);
 }
 

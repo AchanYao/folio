@@ -269,7 +269,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
   expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.finalStageId}/reject`, status: 200,
     body: { expectedRunId: rejected, expectedUnreconciled: false, reason: "复核后重做", targetStageId: task.stageId } });
   expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: 1, current_stage_id: task.stageId });
-  expect(store.listComments(task.id).some((comment) => comment.body === "复核后重做")).toBe(true);
+  expect(store.collaboration.listComments(task.id).some((comment) => comment.body === "复核后重做")).toBe(true);
 
   const finished = await enterFinalStage();
   expect(finished).not.toBe(rejected);
@@ -593,7 +593,7 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
   await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-bubble:last-child")?.textContent ?? "").toContain(text));
   expect(button("全部")?.getAttribute("aria-pressed")).toBe("true");
   expect(field.value).toBe("");
-  expect(store.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
+  expect(store.collaboration.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
 });
 
 it("posts inline mention offsets and renders the saved mention range", async () => {
@@ -638,7 +638,7 @@ it("hides the composer and comment actions after close while keeping the history
     method: "POST", pathname: commentsPath, status: 201,
     body: { body: original, submissionId: expect.any(String) },
   });
-  const commentPath = `${commentsPath}/${store.listComments(id).find((row) => row.body === original)!.id}`;
+  const commentPath = `${commentsPath}/${store.collaboration.listComments(id).find((row) => row.body === original)!.id}`;
   const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
   expect(document.querySelectorAll(actions)).toHaveLength(2);
 
@@ -659,7 +659,7 @@ it("hides the composer and comment actions after close while keeping the history
   await expect.soft(api.request(commentPath, { method: "PATCH", body: JSON.stringify({ body: "changed after close" }) }))
     .rejects.toMatchObject({ status: 409, code: "task_closed" });
   await expect.soft(api.request(commentPath, { method: "DELETE" })).rejects.toMatchObject({ status: 409, code: "task_closed" });
-  expect(store.listComments(id).map((comment) => comment.body)).toEqual([original]);
+  expect(store.collaboration.listComments(id).map((comment) => comment.body)).toEqual([original]);
 });
 
 it("keeps an unsent detail comment when the sidebar is toggled and the language and theme change", async () => {
@@ -853,7 +853,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   expect(document.querySelector(".console-top")?.textContent).toMatch(/打回次数：已用 0 次（提示阈值 \d+ \/ 硬上限 \d+）/);
   expect(document.body.textContent).toContain("打回次数已重置");
   expect(requests).toContainEqual({ method: "POST", pathname: path, body: {}, status: 200 });
-  expect(store.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));
+  expect(store.collaboration.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));
 });
 
 it("returns focus to the edit-project delete entry when confirmation is cancelled", async () => {
@@ -1068,7 +1068,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
 
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
   expect(store.getTask(task.id)?.title).toBe(task.title);
-  expect(store.listComments(task.id).map((item) => item.body)).toContain(comment);
+  expect(store.collaboration.listComments(task.id).map((item) => item.body)).toContain(comment);
 });
 
 it("keeps comment and reject drafts while the interface language round-trips", async () => {

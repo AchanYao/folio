@@ -67,7 +67,7 @@ export function openDesk(
   store.ensureDefaultProject();
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store, storage.backend);
-  void drainPendingAttachmentDeletes(store, storage).catch((error: unknown) => {
+  void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
     console.warn("[folio] 附件清理重试失败", error instanceof Error ? error.name : "error");
   });
   const sdkVersion = readInstalledSdkVersion();
@@ -89,7 +89,7 @@ export function openDesk(
     beforeShareWrite: extras?.beforeShareWrite,
   };
   const app = createApp(options);
-  store.settleInterruptedCommentNotifications();
+  store.collaboration.settleInterruptedCommentNotifications();
   const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
   return {
     app,

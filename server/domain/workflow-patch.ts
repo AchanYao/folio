@@ -177,7 +177,7 @@ export function applyWorkflowPatch(
         reuse_stage_agent: compiled.policy.reuse_stage_agent as number,
       } : null,
     });
-    store.insertActivity({
+    store.collaboration.insertActivity({
       id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: options?.activityKind ?? "workflow_migrated", created_at: timestamp,
       body: options?.activityBody ?? activityText(compiled.summary),
     });

@@ -51,7 +51,7 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
     const restarted = new WorkflowEngine(store, bridge, "http://localhost");
     try { await restarted.processDueTimers(deadline); } finally { await restarted.close(); }
     expect(events).toHaveLength(1);
-    expect(store.listActivity(taskId).filter(({ kind }) => kind === "stage_timeout_escalated")).toHaveLength(1);
+    expect(store.collaboration.listActivity(taskId).filter(({ kind }) => kind === "stage_timeout_escalated")).toHaveLength(1);
     expect(session.creates).toHaveLength(1);
     expect(session.sends).toEqual([]);
     expect(session.permissionCalls).toBe(0);
@@ -87,7 +87,7 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
     await clocked.snoozeTimeout(taskId, run.task_stage_id, human, { expectedRunId: run.id });
     const until = new Date(snoozedAt.getTime() + 60_000);
     expect(store.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: null, timeout_snoozed_until: until.toISOString() });
-    expect(store.listActivity(taskId).map(({ kind }) => kind)).toContain("stage_timeout_snoozed");
+    expect(store.collaboration.listActivity(taskId).map(({ kind }) => kind)).toContain("stage_timeout_snoozed");
     expect(session.creates).toHaveLength(1);
     if (respawn) {
       session.releaseWait({ status: "error", error: "429 quota exceeded", lastMessage: null });

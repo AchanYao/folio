@@ -63,7 +63,7 @@ describe("template batch migration", () => {
     expect(view(fixture, "unbound")).toEqual(before.unbound);
     expect(fixture.desk.store.listTaskStages(fixture.tasks.unbound!)).toEqual([]);
     for (const title of ["unstarted", "paused", "running-prompt", "queued"] as const) {
-      expect(fixture.desk.store.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "User")).toBe(true);
+      expect(fixture.desk.store.collaboration.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "User")).toBe(true);
     }
     expect(report.results.find((item) => item.title === "ambiguous")).toMatchObject({ outcome: "migrated" });
     expect(report.results.find((item) => item.title === "ambiguous")?.skippedItems.map((reason) => reason.code)).toContain("migration_ambiguous_mapping");
@@ -180,7 +180,7 @@ describe("template batch migration", () => {
     expect(summarize(omitted.migration).find((row) => row[0] === "unstarted")).toEqual(["unstarted", "migrated", null]);
     expectCounts(omitted.migration.counts);
     expect(view(migrated, "unstarted")).toMatchObject({ prompt: "NEW", maxRejects: 9 });
-    expect(migrated.desk.store.listActivity(migrated.tasks.unstarted!).some((row) => row.kind === "workflow_migrated" && row.actor_name === "管家")).toBe(true);
+    expect(migrated.desk.store.collaboration.listActivity(migrated.tasks.unstarted!).some((row) => row.kind === "workflow_migrated" && row.actor_name === "管家")).toBe(true);
 
     const explicit = await build();
     const explicitAdmin = await issueToken(explicit.desk, "显式");
@@ -427,7 +427,7 @@ function view(fixture: Fixture, title: TaskName): Capture {
     status: task.status,
     statuses: stages.map((stage) => stage.status),
     runStatuses: fixture.desk.store.listStageRuns(id).map((run) => run.status),
-    migrated: fixture.desk.store.listActivity(id).filter((row) => row.kind === "workflow_migrated").length,
+    migrated: fixture.desk.store.collaboration.listActivity(id).filter((row) => row.kind === "workflow_migrated").length,
   };
 }
 

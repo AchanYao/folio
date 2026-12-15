@@ -75,9 +75,9 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   const { task: peer } = await (await f.request("/tasks", "POST", { projectId: f.project.id, title: "参考 Peer" })).json();
   expect((await f.request(`/tasks/${id}/links`, "POST", { targetTaskId: peer.id, relation: "relates_to" })).status).toBe(201);
   const at = "2025-01-01T00:00:00.000Z";
-  f.store.insertArtifact({ id: "art_fixture", task_id: id, label: "产物 Build", href: "https://example.test/work", created_by: "Reviewer", created_at: at });
+  f.store.collaboration.insertArtifact({ id: "art_fixture", task_id: id, label: "产物 Build", href: "https://example.test/work", created_by: "Reviewer", created_at: at });
   for (const [taskId, filename] of [[id, "附件 Data.txt"], [peer.id, "关联 Notes.txt"]] as const) {
-    f.store.insertAttachment({
+    f.store.collaboration.insertAttachment({
       id: `att_${taskId}`, task_id: taskId, stage_run_id: null, filename, mime_type: "text/plain",
       size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: `file_${taskId}`,
       uploaded_by_type: "human", uploaded_by_name: "Reviewer", created_at: at,
@@ -88,7 +88,7 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
     const stamp = `2025-01-01T00:${String(i).padStart(2, "0")}:00.000Z`;
     f.store.insertStageRun({ ...earlier, id: `run_fixture_${i}`, attempt: i + 10, status: "delivered", delivery_summary: `历史 Run ${i}`,
       started_at: stamp, finished_at: stamp, updated_at: stamp });
-    f.store.insertComment({ id: `cmt_fixture_${i}`, task_id: id, stage_run_id: null, actor_type: "human", actor_name: "Reviewer",
+    f.store.collaboration.insertComment({ id: `cmt_fixture_${i}`, task_id: id, stage_run_id: null, actor_type: "human", actor_name: "Reviewer",
       body: i === 20 ? longComment : `historical comment ${i}`, created_at: stamp });
   }
   const reason = "补测 <最新> & Verify";
@@ -593,7 +593,7 @@ it("updates a paused stage when the template removes its explicit mode and does 
   const task = f.store.getTask(f.id)!;
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: task.current_run_id });
   expect(f.current().paseo_agent_id).not.toBe(f.agentId);
-  expect(f.store.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("无法确认原代理已恢复模型默认设置"))).toBe(true);
+  expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("无法确认原代理已恢复模型默认设置"))).toBe(true);
 });
 
 it("links only a migrated stage with a one-to-one prior identity", async () => {
@@ -805,7 +805,7 @@ it("recovers a leftover reuse baseline after a later human turn and then allows 
     id: resumed.id, status: "awaiting_delivery", paseo_agent_id: f.agentId, reuse_baseline_json: null, paseo_runtime_collected: 1,
   });
   expect(f.store.getTask(f.id)).toMatchObject({ status: "in_progress", workflow_state: "awaiting_delivery" });
-  expect(f.store.listActivity(f.id).some((row) => row.kind === "paseo_recovered")).toBe(true);
+  expect(f.store.collaboration.listActivity(f.id).some((row) => row.kind === "paseo_recovered")).toBe(true);
   expect(f.session.creates).toHaveLength(1);
   await f.engine.rejectStage(f.id, resumed.task_stage_id, { kind: "human", name: "Owner" }, {
     reason: "恢复后可以打回", expectedRunId: resumed.id,

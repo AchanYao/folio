@@ -4,13 +4,14 @@ import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, PaseoSessionFailure } from "@shared/types.js";
+import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { hashToken, newId } from "../crypto.js";
-import { isUnreconciledRun, type CommentRow, type DeskStore, type ModelRespawnHandoff, type ProjectRow, type StageRejection, type StageRunRow, type TaskLinkRow, type TaskRow, type TaskStageRow } from "../db.js";
+import { isUnreconciledRun, type DeskStore, type ModelRespawnHandoff, type ProjectRow, type StageRejection, type StageRunRow, type TaskLinkRow, type TaskRow, type TaskStageRow } from "../db.js";
+import type { CommentRow } from "../store/collaboration.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
@@ -19,7 +20,6 @@ import { IncompleteArchiveDirectory, type CommandOutcome, type CreateAgentOption
 import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
-import type { NormalizedAgent } from "@shared/types.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
@@ -329,7 +329,7 @@ export class WorkflowEngine {
     if (custom?.mode === "stages") {
       this.store.insertCustomTaskStages(task.id, custom.stages, stamp);
       this.store.updateTask(task.id, { ...custom.policy, template_id: null, updated_at: stamp });
-      this.store.insertActivity({
+      this.store.collaboration.insertActivity({
         id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp,
         body: customStartActivity({ mode: "stages", stageCount: this.store.listTaskStages(task.id).length, reason: custom.reason }),
       });
@@ -350,7 +350,7 @@ export class WorkflowEngine {
     const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
     this.store.updateTask(task.id, { template_id: null, updated_at: stamp });
     if (!applied.changed) {
-      this.store.insertActivity({
+      this.store.collaboration.insertActivity({
         id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp, body,
       });
     }
@@ -416,7 +416,7 @@ export class WorkflowEngine {
       hostName: run?.connection_id ? this.store.connections.getConnection(run.connection_id)?.name ?? null : null,
       remoteStopped: false,
       workspaceArchiveOnClose: isTaskClosed(task)
-        ? this.store.hasActivity(task.id, `act_close_archive_${task.id}`, "task_closed")
+        ? this.store.collaboration.hasActivity(task.id, `act_close_archive_${task.id}`, "task_closed")
         : task.archive_workspace_on_workflow_complete === 1,
     };
   }
@@ -728,7 +728,7 @@ export class WorkflowEngine {
         });
         this.advanceTurnGeneration(run.id);
       }
-      this.store.insertComment(comment);
+      this.store.collaboration.insertComment(comment);
       this.store.resetAcceptanceChecks(taskId);
       const candidateNote = selected && index !== undefined ? `（指定候选模型 ${selected.provider}，第 ${index + 1} 项）` : "";
       this.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}${candidateNote}`, now);
@@ -822,7 +822,7 @@ export class WorkflowEngine {
           current_stage_id: freshStage.id,
           updated_at: now,
         });
-        this.store.insertComment(parked);
+        this.store.collaboration.insertComment(parked);
         this.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}：${reason}`);
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
@@ -845,7 +845,7 @@ export class WorkflowEngine {
         auto_reject_parked: 0,
       });
       this.advanceTurnGeneration(freshRun.id);
-      this.store.insertComment(comment);
+      this.store.collaboration.insertComment(comment);
       this.store.resetAcceptanceChecks(task.id);
       this.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`, now);
       this.store.appendTaskEvent({
@@ -909,8 +909,8 @@ export class WorkflowEngine {
         body: contentTrail(parsed.reason, actor.name, fresh.stage.name, fresh.run.attempt, now, changed),
         created_at: now,
       };
-      this.store.insertComment(comment);
-      this.store.insertActivity({
+      this.store.collaboration.insertComment(comment);
+      this.store.collaboration.insertActivity({
         id: newId("act"),
         task_id: fresh.task.id,
         actor_type: "agent",
@@ -1470,7 +1470,7 @@ export class WorkflowEngine {
       this.activity(task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);
       return spawned;
     });
-    const comment = this.store.getComment(created.commentId);
+    const comment = this.store.collaboration.getComment(created.commentId);
     if (comment) publishComment(comment);
     if (parsed.autoStart) {
       for (const id of created.ids) await this.startWorkflow(id, { kind: "system", name: actor.name });
@@ -1781,7 +1781,7 @@ export class WorkflowEngine {
       assertTaskNotClosed(freshTask);
       this.assertCanDeliver(freshRun, actor);
       // 末段停靠要在写入和 forgetRun 之前拒绝。事务回滚盖不住内存里的跟踪。
-      const ownOutageDelivery = ownUnreachableRun(freshRun, actor) && !this.store.humanBlockMarked(task.id);
+      const ownOutageDelivery = ownUnreachableRun(freshRun, actor) && !this.store.collaboration.humanBlockMarked(task.id);
       if (!next && !ownOutageDelivery && workflowCloseBlocked(this.store, freshTask, freshRun)) {
         throw new HttpError(409, "workflow_blocked", "任务受阻或已失败，不能结单。");
       }
@@ -2006,7 +2006,7 @@ export class WorkflowEngine {
       return;
     }
     this.store.transaction(() => {
-      if (this.humanBlockHeld(task)) this.store.noteHumanBlock(run.task_id, now);
+      if (this.humanBlockHeld(task)) this.store.collaboration.noteHumanBlock(run.task_id, now);
       this.store.updateStageRun(fresh.id, { paseo_unreachable_at: now, paseo_unreachable_reason: prefixed, updated_at: now });
       this.store.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
       this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_unreachable", "与 Paseo 通信中断，运行保持，恢复后自动查证。");
@@ -2020,7 +2020,7 @@ export class WorkflowEngine {
     if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
     const now = this.stamp();
     const body = `Paseo 通信已恢复。${outcome}`;
-    const repeat = once && this.store.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
+    const repeat = once && this.store.collaboration.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
     this.store.transaction(() => {
       this.store.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
       this.store.updateTask(task.id, { workflow_state: "running", status: this.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
@@ -2187,7 +2187,7 @@ export class WorkflowEngine {
         if (this.observations.newerCheck(ticket)) return;
         this.unresolvedCommentProofs.delete(run.id);
         this.observations.clearRetry(run.id);
-        if (this.store.hasCommentTurnDispatch(fresh, messageId)) {
+        if (this.store.collaboration.hasCommentTurnDispatch(fresh, messageId)) {
           this.observations.accept(ticket, agent);
           this.noteAgent(ticket.connectionId, agent, run.candidate_index);
           return;
@@ -2518,7 +2518,7 @@ export class WorkflowEngine {
       this.store.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: this.stamp() });
       releasedSlot = true;
     }
-    if (!this.store.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
+    if (!this.store.collaboration.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
       this.activity(run.task_id, { kind: "system", name: "Folio" }, UNRECONCILED_SPAWN_KIND, body);
     }
     if (releasedSlot) {
@@ -3633,7 +3633,7 @@ export class WorkflowEngine {
   private needsCommentTurnProof(run: StageRunRow, agent: NormalizedAgent): boolean {
     return (run.status === "awaiting_delivery" || run.status === "waiting_human")
       && !agent.archivedAt && agent.status !== "closed"
-      && (agent.status !== "idle" || agent.pendingPermissions.length > 0) && this.store.hasCommentTurnDispatch(run);
+      && (agent.status !== "idle" || agent.pendingPermissions.length > 0) && this.store.collaboration.hasCommentTurnDispatch(run);
   }
 
   private trackParkedAgent(run: StageRunRow, agent: NormalizedAgent, ticket: ObservationTicket, note: AgentNote | undefined): boolean {
@@ -3766,7 +3766,7 @@ export class WorkflowEngine {
   private stageAgentWasReused(run: StageRunRow): boolean {
     const agentId = run.paseo_agent_id;
     if (!agentId) return false;
-    return this.store.listActivity(run.task_id).some((row) => row.kind === "stage_agent_reused" && row.body.includes(agentId));
+    return this.store.collaboration.listActivity(run.task_id).some((row) => row.kind === "stage_agent_reused" && row.body.includes(agentId));
   }
 
   private async switchModel(
@@ -4442,7 +4442,7 @@ export class WorkflowEngine {
         && task.workflow_state !== "blocked"
         && task.workflow_state !== "failed"
       ) {
-        this.store.noteHumanBlock(run.task_id, now);
+        this.store.collaboration.noteHumanBlock(run.task_id, now);
       }
       this.store.updateTask(run.task_id, { status: "blocked", workflow_state: "blocked", updated_at: now });
       this.activity(run.task_id, { kind: "system", name: "Folio" }, "permission", safe);
@@ -4453,7 +4453,7 @@ export class WorkflowEngine {
     if (task.status !== "blocked") return false;
     // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才会延续到打回重做或 start。
     if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
-    return this.store.humanBlockMarked(task.id);
+    return this.store.collaboration.humanBlockMarked(task.id);
   }
 
   private acceptedSpawn(connectionId: string, agentId: string, nonce: string): boolean {
@@ -4486,7 +4486,7 @@ export class WorkflowEngine {
       && task.workflow_state !== "blocked"
       && task.workflow_state !== "failed"
     ) {
-      this.store.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
+      this.store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
     }
     this.captureCachedUsage(current);
     this.store.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
@@ -4604,7 +4604,7 @@ export class WorkflowEngine {
     for (const key of this.unavailablePlainWorkspaces) {
       if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
     }
-    for (const row of this.store.listActivity(taskId)) {
+    for (const row of this.store.collaboration.listActivity(taskId)) {
       if (row.kind !== "plain_workspace_unavailable") continue;
       const match = /^普通工作区「([^」]*)」已确认不存在或已归档/.exec(row.body);
       if (match?.[1]) ids.add(match[1]);
@@ -4615,7 +4615,7 @@ export class WorkflowEngine {
   private notePlainWorkspaceUnavailable(taskId: string, workspaceId: string): void {
     this.unavailablePlainWorkspaces.add(`${taskId}\0${workspaceId}`);
     const body = `普通工作区「${workspaceId}」已确认不存在或已归档，没有创建代理，改为在原目录继续。`;
-    if (this.store.listActivity(taskId).some((row) => row.kind === "plain_workspace_unavailable" && row.body === body)) return;
+    if (this.store.collaboration.listActivity(taskId).some((row) => row.kind === "plain_workspace_unavailable" && row.body === body)) return;
     this.activity(taskId, { kind: "system", name: "Folio" }, "plain_workspace_unavailable", body);
   }
 
@@ -4938,7 +4938,7 @@ export class WorkflowEngine {
   }
 
   private activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at = this.stamp(), id = newId("act")): string {
-    this.store.insertActivity({
+    this.store.collaboration.insertActivity({
       id,
       task_id: taskId,
       actor_type: actor.kind,

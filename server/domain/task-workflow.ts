@@ -92,13 +92,13 @@ export function patchTaskWorkflow(
       store.updateTask(taskId, { template_id: null, updated_at: new Date().toISOString() });
     }
     if (!applied.changed) {
-      store.insertActivity({
+      store.collaboration.insertActivity({
         id: newId("act"), task_id: taskId, actor_type: "agent", actor_name: caller.name, kind: "workflow_customized",
         body, created_at: new Date().toISOString(),
       });
     }
     if (caller.kind === "run") {
-      store.insertComment({
+      store.collaboration.insertComment({
         id: newId("cmt"),
         task_id: taskId,
         stage_run_id: caller.stageRunId,

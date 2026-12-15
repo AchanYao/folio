@@ -52,7 +52,7 @@ describe("workflow completion and gating", () => {
           expect(again.status).toBe(409);
           expect((await again.json()).error.code).toBe("already_done");
           expect(events).toEqual(["workflow.completed"]);
-          expect(desk.store.listActivity(doneId).filter((row) => row.kind === "accepted")).toHaveLength(1);
+          expect(desk.store.collaboration.listActivity(doneId).filter((row) => row.kind === "accepted")).toHaveLength(1);
 
           const patched = await json(desk, auth, "PATCH", `/api/tasks/${doneId}`, { status: "in_progress" });
           expect(patched.status).toBe(409);

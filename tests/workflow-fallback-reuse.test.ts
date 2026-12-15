@@ -159,11 +159,11 @@ it.each([true, false])("reuses the previous provider's agent after a send-back f
   expect(text.id).toBe(previous);
   expect(text.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, inject, ""));
   expect(text.text).not.toMatch(/insufficient_quota|跨厂输出|先读定稿|Keep this wording|请重做/);
-  const kinds = f.store.listActivity(f.id).map((item) => item.kind);
+  const kinds = f.store.collaboration.listActivity(f.id).map((item) => item.kind);
   expect(kinds).toContain("stage_agent_reused");
   expect(kinds).toContain("model_switched");
-  expect(f.store.listActivity(f.id).find((item) => item.kind === "stage_agent_reused")?.body).toContain(previous);
-  expect(f.store.listActivity(f.id).find((item) => item.kind === "model_switched")?.body).toMatch(/沿用原阶段代理/);
+  expect(f.store.collaboration.listActivity(f.id).find((item) => item.kind === "stage_agent_reused")?.body).toContain(previous);
+  expect(f.store.collaboration.listActivity(f.id).find((item) => item.kind === "model_switched")?.body).toMatch(/沿用原阶段代理/);
   if (inject) {
     expect(tokenRow(f.store, firstToken)?.revoked_at).toBeTruthy();
     expect((await f.mcp("get_task_context", { mode: "stage" }, firstToken)).status).toBe(401);
@@ -242,8 +242,8 @@ it.each(["applied", "rejected", "unchanged"] as const)("rechecks a same-family m
   } else {
     await settleSwitch(f, 4);
     expect(f.current().paseo_agent_id).not.toBe(previous);
-    expect(f.store.listActivity(f.id).at(-1)?.kind === "model_switched" || f.store.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(true);
-    const skipped = f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]!;
+    expect(f.store.collaboration.listActivity(f.id).at(-1)?.kind === "model_switched" || f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(true);
+    const skipped = f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]!;
     expect(skipped.body).toMatch(result === "rejected" ? /switch failed/ : /宿主机未应用本轮模型设置/);
     if (f.inject) expect(tokenRow(f.store, bearerOf(f.session, 1))?.revoked_at).toBeTruthy();
   }
@@ -265,7 +265,7 @@ it.each([
   releaseQuota(f.session);
   await settleSwitch(f, 4);
   expect(f.current().paseo_agent_id).not.toBe(previous);
-  expect(f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain(reason);
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain(reason);
   expect((await f.mcp("get_task_context", { mode: "stage" }, previousToken)).status).toBe(401);
   expect((await f.mcp("deliver_stage", { summary: "新会话交付" }, bearerOf(f.session, 3))).body.result?.isError).not.toBe(true);
 });
@@ -280,7 +280,7 @@ it("creates a replacement when the previous agent is gone or has no rebindable t
   f.session.agents = f.session.agents.filter((agent) => agent.id !== previous);
   releaseQuota(f.session);
   await settleSwitch(f, 4);
-  expect(f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("宿主机已确认代理不存在");
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("宿主机已确认代理不存在");
 
   const other = await setup();
   releaseQuota(other.session);
@@ -297,7 +297,7 @@ it("creates a replacement when the previous agent is gone or has no rebindable t
   releaseQuota(other.session);
   await settleSwitch(other, 4);
   expect(other.current().paseo_agent_id).not.toBe(kept);
-  expect(other.store.listActivity(other.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("没有可转绑的原阶段令牌");
+  expect(other.store.collaboration.listActivity(other.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("没有可转绑的原阶段令牌");
   expect(tokenRow(other.store, keptToken)?.revoked_at).toBeTruthy();
   expect(roundId).toBeTruthy();
 });
@@ -312,7 +312,7 @@ it("creates a replacement when Folio MCP no longer matches", async () => {
   f.patchAgent(previous, { labels: { ...agent.labels, "folio.mcp": "0" } });
   releaseQuota(f.session);
   await settleSwitch(f, 4);
-  expect(f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("Folio MCP 注入设置不一致");
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("Folio MCP 注入设置不一致");
   expect(f.current().paseo_agent_id).not.toBe(previous);
 });
 
@@ -327,7 +327,7 @@ it("creates a replacement when the resumed send is rejected online", async () =>
   releaseQuota(f.session);
   await settleSwitch(f, 4);
   expect(f.current().paseo_agent_id).not.toBe(previous);
-  expect(f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("host refused the resume");
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("host refused the resume");
   expect((await f.mcp("get_task_context", { mode: "stage" }, previousToken)).status).toBe(401);
   const context = JSON.parse((await f.mcp("get_task_context", { mode: "stage" }, bearerOf(f.session, 3))).body.result.content[0].text);
   expect(context.handoff).toMatchObject({ kind: "model_switch_respawn", toProvider: "codex/gpt-6.1-sol" });
@@ -523,7 +523,7 @@ it("still creates across providers when reuse is off", async () => {
   await settleSwitch(f, 4);
   expect(f.current().paseo_agent_id).not.toBe(previous);
   expect(f.session.sends).toHaveLength(0);
-  expect(f.store.listActivity(f.id).some((item) => item.kind === "stage_agent_reused")).toBe(false);
+  expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reused")).toBe(false);
 });
 
 it("keeps an in-place switch, and a rejected in-place switch does not reuse the failed session", async () => {
@@ -605,7 +605,7 @@ it("skips an agent archived at delivery and waits while that archive is still ru
   releaseQuota(archived.session);
   await settleSwitch(archived, 4);
   expect(archived.current().paseo_agent_id).not.toBe(previous);
-  expect(archived.store.listActivity(archived.id).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(true);
+  expect(archived.store.collaboration.listActivity(archived.id).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(true);
 
   const pending = await setup({ archiveAgent: true });
   releaseQuota(pending.session);
@@ -683,5 +683,5 @@ it("does not reuse a migrated agent whose explicit mode can no longer be restore
   releaseQuota(f.session);
   await settleSwitch(f, 4);
   expect(f.current().paseo_agent_id).not.toBe(previous);
-  expect(f.store.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("无法确认原代理已恢复模型默认设置");
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("无法确认原代理已恢复模型默认设置");
 });

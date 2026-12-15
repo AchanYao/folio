@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
-import type { CommentRow, StageRunRow } from "../server/db.js";
+import type { StageRunRow } from "../server/db.js";
+import type { CommentRow } from "../server/store/collaboration.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -59,7 +60,7 @@ describe("task history and stage context", () => {
     const artifact = await rpc(desk, token, "tools/call", { name: "add_artifact", arguments: { label: "产物", href: "https://example.test/work" } });
     expect(artifact.body.result?.isError).not.toBe(true);
     const addAttachment = (id: string, task: string) => {
-      desk.store.insertAttachment({
+      desk.store.collaboration.insertAttachment({
         id, task_id: task, stage_run_id: null, filename: `file-${id}.txt`, mime_type: "text/plain",
         size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: id,
         uploaded_by_type: "human", uploaded_by_name: "测试", created_at: now,
@@ -151,7 +152,7 @@ describe("task history and stage context", () => {
     const attachments = (id: string, count: number) => {
       for (let i = 0; i < count; i++) {
         const key = `${id}_attachment_${i}`;
-        desk.store.insertAttachment({
+        desk.store.collaboration.insertAttachment({
           id: key, task_id: id, stage_run_id: null, filename: `${key}.txt`, mime_type: "text/plain",
           size_bytes: 10, sha256: "a".repeat(64), storage_backend: "local", storage_key: key,
           uploaded_by_type: "human", uploaded_by_name: "测试", created_at: new Date(i * 1000).toISOString(),
@@ -681,7 +682,7 @@ describe("task history and stage context", () => {
       body: "更早但后插入",
       createdAt: "2026-11-27T00:00:00.000Z",
     });
-    expect(desk.store.listComments(taskId).map((item) => item.id)).toEqual([
+    expect(desk.store.collaboration.listComments(taskId).map((item) => item.id)).toEqual([
       "cmt_early",
       "cmt_ms_0",
       "cmt_ms_1",
@@ -934,7 +935,7 @@ describe("task history and stage context", () => {
       createdAt: "2026-11-28T03:00:00.000Z",
     });
     expect(desk.store.getStageRun(runId)?.delivery_summary).toBe(secretSummary);
-    expect(desk.store.getComment("cmt_after_auth")?.body).toBe(secretComment);
+    expect(desk.store.collaboration.getComment("cmt_after_auth")?.body).toBe(secretComment);
     const tokenRow = desk.store.auth.listRunTokens(runId).find((row) => row.token_hash === hashToken(token));
     expect(tokenRow?.revoked_at).toBeTruthy();
 
@@ -1158,7 +1159,7 @@ function putComment(
     stageRunId?: string | null;
   },
 ): void {
-  desk.store.insertComment({
+  desk.store.collaboration.insertComment({
     id: row.id,
     task_id: row.taskId,
     stage_run_id: row.stageRunId ?? null,

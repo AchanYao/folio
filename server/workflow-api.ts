@@ -19,7 +19,8 @@ import { previewTemplateImport } from "./template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 import { newId } from "./crypto.js";
-import type { CommentRow, DeskStore, TaskLinkRow, TaskRow, WorkflowTemplateRow } from "./db.js";
+import type { DeskStore, TaskLinkRow, TaskRow, WorkflowTemplateRow } from "./db.js";
+import type { CommentRow } from "./store/collaboration.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
 import { requiredRunId, text } from "./http/validate.js";
@@ -247,7 +248,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       const task = requireTask(opts.store, taskId);
       // Replaying a saved submission only reads its receipt, even if a target is no longer writable.
       if (submissionId) {
-        const existing = opts.store.getCommentBySubmission(task.id, submissionId);
+        const existing = opts.store.collaboration.getCommentBySubmission(task.id, submissionId);
         if (existing) return { task, row: existing, stages: [], replay: true };
       }
       assertTaskNotClosed(task);
@@ -266,7 +267,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
         notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
         mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
       };
-      opts.store.insertComment(row, submissionId);
+      opts.store.collaboration.insertComment(row, submissionId);
       return { task, row, stages, replay: false };
     });
     if (replay) return c.json({ comment: presentComment(row) }, 200);
@@ -279,9 +280,9 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    const comment = opts.store.getComment(c.req.param("commentId"));
+    const comment = opts.store.collaboration.getComment(c.req.param("commentId"));
     if (!comment || comment.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
-    opts.store.deleteComment(comment.id);
+    opts.store.collaboration.deleteComment(comment.id);
     return c.json({ ok: true });
   });
 
@@ -291,7 +292,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const next = text(body.body, "评论", 1, 20000);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    const updated = opts.store.updateTaskComment(task.id, c.req.param("commentId"), next, {
+    const updated = opts.store.collaboration.updateTaskComment(task.id, c.req.param("commentId"), next, {
       id: newId("act"),
       task_id: task.id,
       actor_type: "human",
@@ -551,16 +552,16 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const cleanup = opts.store.transaction(() => {
       const task = requireTask(opts.store, c.req.param("id"));
       assertTaskNotClosed(task);
-      const row = opts.store.getAttachment(c.req.param("attId"));
+      const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
       if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
       // Commit the visible deletion before touching storage: close must never observe a row
       // whose bytes are already scheduled for irreversible deletion.
       const activeBackend = row.storage_backend === opts.storage.backend;
-      if (activeBackend) opts.store.enqueuePendingAttachmentDelete(row.storage_backend, row.storage_key);
-      opts.store.deleteAttachment(row.id);
+      if (activeBackend) opts.store.collaboration.enqueuePendingAttachmentDelete(row.storage_backend, row.storage_key);
+      opts.store.collaboration.deleteAttachment(row.id);
       return activeBackend;
     });
-    if (cleanup) await drainPendingAttachmentDeletes(opts.store, opts.storage);
+    if (cleanup) await drainPendingAttachmentDeletes(opts.store.collaboration, opts.storage);
     return c.json({ ok: true });
   });
 }

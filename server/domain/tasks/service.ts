@@ -70,7 +70,7 @@ export function createTask(store: DeskStore, actor: TaskWriteActor, body: Record
       template_id: taskTemplatePreference(store, body.templateId),
       ...taskWorktreeColumns(body),
     });
-    store.insertActivity({
+    store.collaboration.insertActivity({
       id: newId("act"),
       task_id: row.id,
       actor_type: actor.kind,
@@ -137,7 +137,7 @@ export async function deleteTask(deps: TaskWriteDeps, id: string): Promise<void>
   const dependents = deps.engine.dependentTaskIds(current.id);
   const projectId = current.project_id;
   deps.store.deleteTask(current.id);
-  schedulePendingAttachmentDeleteDrain(deps.store, deps.storage);
+  schedulePendingAttachmentDeleteDrain(deps.store.collaboration, deps.storage);
   await deps.engine.wakeTasks(dependents);
   await deps.engine.drainWaitingSlots(projectId);
 }
@@ -165,7 +165,7 @@ function requireTask(store: DeskStore, id: string): TaskRow {
 }
 
 function record(store: DeskStore, taskId: string, actor: TaskWriteActor, kind: string, body: string): void {
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,
     actor_type: actor.kind,

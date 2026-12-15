@@ -138,7 +138,7 @@ describe("hosts account acceptance", () => {
       comments: [expect.objectContaining({ actorName: name, actorType: "agent" })],
       runs: [expect.objectContaining({ deliveredBy: name, deliverySummary: "代过人工阶段" })],
     });
-    expect(desk.store.listActivity(task.id)).toEqual(expect.arrayContaining([
+    expect(desk.store.collaboration.listActivity(task.id)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "created", actor_name: name }),
       expect.objectContaining({ kind: "updated", actor_name: name }),
       expect.objectContaining({ kind: "accepted", actor_name: name }),

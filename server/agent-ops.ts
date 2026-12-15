@@ -1,7 +1,8 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { CommentRow, DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
+import type { DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
+import type { CommentRow } from "./store/collaboration.js";
 import { rejectLimitGuidance } from "./domain/reject-guidance.js";
 import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
 import { setupProposalSummary } from "./domain/setup-proposal.js";
@@ -95,10 +96,10 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
   // createAgent can start executing before its ACK binds the replacement to the run.
   const startingReplacement = run?.pending_switch_json ? handoff : null;
-  const attachments = store.listAttachments(task.id, 50).map(({ id, filename, mime_type, size_bytes, created_at }) => ({
+  const attachments = store.collaboration.listAttachments(task.id, 50).map(({ id, filename, mime_type, size_bytes, created_at }) => ({
     id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
   }));
-  const attachmentsTotal = store.countAttachments(task.id);
+  const attachmentsTotal = store.collaboration.countAttachments(task.id);
   const external = run?.external_session === 1;
   const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject;
@@ -181,14 +182,14 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
         + "Encode each ID as a path segment. Read the full context if you need the complete attachment list.",
     },
     attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
-    artifacts: store.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
+    artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
     links: store.listTaskLinks(task.id).map((row) => {
       const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
       const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
       return {
         id, relation, unlockStageId, unlockStageName,
         peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
-        peerAttachmentsCount: store.countAttachments(peerId),
+        peerAttachmentsCount: store.collaboration.countAttachments(peerId),
       };
     }),
   };
@@ -197,7 +198,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
 function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
-  const commentRows = store.listComments(taskId);
+  const commentRows = store.collaboration.listComments(taskId);
   const runRows = store.listStageRuns(taskId);
   const stages = store.listTaskStages(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
@@ -209,8 +210,8 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
     runsMeta: historyMeta(runRows.length, runs),
-    attachments: store.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
-    artifacts: store.listArtifacts(taskId).map(presentArtifact),
+    attachments: store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
+    artifacts: store.collaboration.listArtifacts(taskId).map(presentArtifact),
     links: store.listTaskLinks(taskId)
       .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
       .map((row) => {
@@ -219,9 +220,9 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
         const peerId = link.peer.id;
         const latest = store.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
         const delivery = latest?.delivery_summary ?? null;
-        if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.listAttachments(peerId).map(presentAttachment) };
+        if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.collaboration.listAttachments(peerId).map(presentAttachment) };
         const preview = fieldPreview(delivery, false);
-        const count = store.countAttachments(peerId);
+        const count = store.collaboration.countAttachments(peerId);
         return {
           ...link, latestDelivery: preview.text, latestDeliveryTruncated: preview.truncated,
           latestDeliveryLength: preview.length, latestDeliveryRunId: latest?.id ?? null,
@@ -247,7 +248,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
   return boundTaskContext();
 
   function boundTaskContext() {
-    const attachmentTotal = store.countAttachments(taskId);
+    const attachmentTotal = store.collaboration.countAttachments(taskId);
     const activeStageId = context.task.currentStageId;
     const fullStages = context.stages.map((stage) => {
       const { promptTemplate, modelCandidates } = stage;
@@ -382,11 +383,11 @@ export function readTaskComments(
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   const commentId = optionalRequiredText(query.commentId, "id ");
   if (commentId) {
-    const row = store.getComment(commentId);
+    const row = store.collaboration.getComment(commentId);
     if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
     return { comment: commentView(store, row, true) };
   }
-  const rows = store.listComments(task.id);
+  const rows = store.collaboration.listComments(task.id);
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw new HttpError(404, "not_found", "评论不存在。");
   const full = historyFull(query.full);
@@ -453,7 +454,7 @@ export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: stri
       body: commentBody,
       created_at: new Date().toISOString(),
     };
-    store.insertComment(saved);
+    store.collaboration.insertComment(saved);
     return saved;
   });
   publishComment(row);

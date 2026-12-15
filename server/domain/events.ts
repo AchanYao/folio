@@ -394,7 +394,7 @@ function claimInbound(
     if (!task) {
       const artifactId = plan.href ? newId("art") : null;
       if (artifactId && plan.href) {
-        store.insertArtifact({
+        store.collaboration.insertArtifact({
           id: artifactId,
           task_id: plan.row.id,
           label: "外部链接",
@@ -418,7 +418,7 @@ function claimInbound(
         startStatus,
         templateId: preference,
       });
-      store.insertActivity({
+      store.collaboration.insertActivity({
         id: activityId,
         task_id: plan.row.id,
         actor_type: "system",
@@ -456,8 +456,8 @@ function claimInbound(
     taskId: task.id,
     commentId: comment.id,
   });
-  store.insertComment(comment);
-  store.insertActivity({
+  store.collaboration.insertComment(comment);
+  store.collaboration.insertActivity({
     id: activityId,
     task_id: task.id,
     actor_type: "system",

@@ -683,6 +683,6 @@ function snapshot(desk: Desk, taskId: string) {
     task: desk.store.getTask(taskId),
     stages: desk.store.listTaskStages(taskId),
     runs: desk.store.listStageRuns(taskId),
-    activity: desk.store.listActivity(taskId),
+    activity: desk.store.collaboration.listActivity(taskId),
   });
 }

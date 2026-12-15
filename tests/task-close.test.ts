@@ -65,8 +65,8 @@ it("closes idle, scoped, and unstaged work without implementation, acceptance or
     const response = await f.close(id, { reason: "  No longer needed  ", ...(id === plain ? {} : { expectedRunId: before.current_run_id }) });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ task: { status: "closed", workflowState: "closed", closeReason: "No longer needed", closedAt: expect.any(String), closedBy: expect.any(String), currentRunId: null }, remoteNotice: { hadActiveAgent: false, remoteStopped: false } });
-    expect(f.store.listActivity(id).map((a) => a.kind)).not.toContain("accepted");
-    expect(f.store.listActivity(id).map((a) => a.kind)).not.toContain("stage_delivered");
+    expect(f.store.collaboration.listActivity(id).map((a) => a.kind)).not.toContain("accepted");
+    expect(f.store.collaboration.listActivity(id).map((a) => a.kind)).not.toContain("stage_delivered");
     for (const suffix of ["start", "accept", "reject", ...(before.current_stage_id ? [`stages/${before.current_stage_id}/reject`, `stages/${before.current_stage_id}/approve`] : [])]) {
       const progress = await f.req(`/tasks/${id}/${suffix}`, "POST", { expectedRunId: null, reason: "retry", note: "retry" });
       expect(progress.status, suffix).toBe(409);
@@ -113,7 +113,7 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
   expect(f.store.listTaskStages(id).map((stage) => stage.status)).toEqual(["skipped", "pending"]);
   expect(f.store.listStageRuns(id)).toMatchObject([{ id: runId, status: "canceled" }]);
   expect(f.session.creates).toHaveLength(1);
-  const kinds = f.store.listActivity(id).map((activity) => activity.kind);
+  const kinds = f.store.collaboration.listActivity(id).map((activity) => activity.kind);
   expect(kinds).not.toContain("accepted");
   expect(kinds).not.toContain("stage_delivered");
   expect(events).toEqual(["task.closed"]);
@@ -129,7 +129,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
   await f.post(`/tasks/${id}/comments`, { body: "Existing record" });
   const before = f.store.getTask(id);
   const runs = f.store.listStageRuns(id);
-  const comments = f.store.listComments(id);
+  const comments = f.store.collaboration.listComments(id);
   const database = path.join(f.root, "old.sqlite");
   await f.store.db.backup(database);
   const old = new Database(database);
@@ -142,7 +142,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
       expect(migrated.getTask(id)).toEqual(before);
       expect(presentTask(migrated.getTask(id)!)).toMatchObject({ closedAt: null, closedBy: null, closeReason: null });
       expect(migrated.listStageRuns(id)).toEqual(runs);
-      expect(migrated.listComments(id)).toEqual(comments);
+      expect(migrated.collaboration.listComments(id)).toEqual(comments);
       expect(migrated.db.pragma("foreign_key_check")).toEqual([]);
     } finally { migrated.close(); }
   }
@@ -213,7 +213,7 @@ it("settles pending external starts and merges redelivery without reopening the 
   await f.engine.start();
   const merged = await ingestFromBody(f.store, f.engine, { ...input, autoStart: true, deliveryId: "after", body: "New external fact" });
   expect(merged.task).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });
-  expect(f.store.listComments(id).map((row) => row.body).join("\n")).toContain("New external fact");
+  expect(f.store.collaboration.listComments(id).map((row) => row.body).join("\n")).toContain("New external fact");
   expect(f.store.listTasks({ projectId: f.projectId })).toHaveLength(1);
   expect(f.store.listStageRuns(id)).toEqual([]);
   expect(f.session.creates).toEqual([]);

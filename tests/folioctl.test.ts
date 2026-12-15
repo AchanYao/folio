@@ -595,7 +595,7 @@ describe("folioctl upload and download", () => {
     const handle = await open(source, "w");
     await handle.truncate(LIMIT + 1);
     await handle.close();
-    const before = desk.store.listAttachments(taskId).length;
+    const before = desk.store.collaboration.listAttachments(taskId).length;
     const uploaded = await run(desk, cwd, token, ["upload", taskId, source]);
     expect(uploaded.code).not.toBe(0);
     expect(uploaded.err).toContain("413");
@@ -603,7 +603,7 @@ describe("folioctl upload and download", () => {
     expect(uploaded.err).toContain("25MB");
     expect(uploaded.err).not.toContain("Invalid JSON");
     expect(uploaded.err).not.toContain(token);
-    expect(desk.store.listAttachments(taskId)).toHaveLength(before);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(before);
   }, 60_000);
 
   it("refuses to clobber a download, then overwrites with --force or -o", async () => {
@@ -657,7 +657,7 @@ describe("folioctl upload and download", () => {
   });
 
   it("rejects an empty agent multipart file without storing it and still accepts one from a human", async () => {
-    const beforeRows = desk.store.listAttachments(taskId).length;
+    const beforeRows = desk.store.collaboration.listAttachments(taskId).length;
     const beforeFiles = await storedObjects(desk.root, taskId);
     const agent = await desk.app.request(emptyUpload(`http://localhost/api/agent/v1/tasks/${taskId}/attachments`, {
       authorization: `Bearer ${token}`,
@@ -667,7 +667,7 @@ describe("folioctl upload and download", () => {
     const agentError = record(agentBody.error);
     expect(textField(agentError, "code")).toBe("bad_file");
     expect(textField(agentError, "message")).toContain("空");
-    expect(desk.store.listAttachments(taskId)).toHaveLength(beforeRows);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(beforeRows);
     expect(await storedObjects(desk.root, taskId)).toEqual(beforeFiles);
 
     const auth = await login(desk.app, desk.passphrase);
@@ -677,7 +677,7 @@ describe("folioctl upload and download", () => {
       "x-desk-csrf": auth.csrf,
     }));
     expect(humanUpload.status).toBe(201);
-    expect(desk.store.listAttachments(taskId)).toHaveLength(beforeRows + 1);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(beforeRows + 1);
   });
 });
 
@@ -1080,7 +1080,7 @@ describe("folioctl real process", () => {
     const overHandle = await open(over, "w");
     await overHandle.truncate(LIMIT + 1);
     await overHandle.close();
-    const before = desk.store.listAttachments(taskId).length;
+    const before = desk.store.collaboration.listAttachments(taskId).length;
     const uploaded = await runProcess(cwd, tokenEnv(base, token), ["upload", taskId, exact]);
     expect(uploaded.code).toBe(0);
     const attachment = attachmentOf(uploaded.stdout.toString("utf8"));
@@ -1093,7 +1093,7 @@ describe("folioctl real process", () => {
     expect(rejected.stderr).toContain("25MB");
     expect(rejected.stderr).not.toContain("Invalid JSON");
     expect(rejected.stderr).not.toContain(token);
-    expect(desk.store.listAttachments(taskId)).toHaveLength(before + 1);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(before + 1);
   }, 120_000);
 
   it("uploads a png and a short text file when the stage token is absent", async () => {
@@ -1156,7 +1156,7 @@ describe("folioctl real process", () => {
     const handle = await open(over, "w");
     await handle.truncate(LIMIT + 1);
     await handle.close();
-    const before = desk.store.listAttachments(taskId).length;
+    const before = desk.store.collaboration.listAttachments(taskId).length;
     const rejected = await runProcess(cwd, env, ["upload", taskId, over]);
     expect(rejected.code).not.toBe(0);
     expect(rejected.stderr).toContain("未注入 FOLIO_TOKEN");
@@ -1166,7 +1166,7 @@ describe("folioctl real process", () => {
     expect(rejected.stderr).not.toContain("Invalid JSON");
     expect(rejected.stderr).not.toContain(token);
     expect(rejected.stderr).not.toContain("desk-token-should-not-leak");
-    expect(desk.store.listAttachments(taskId)).toHaveLength(before);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(before);
   }, 120_000);
 });
 

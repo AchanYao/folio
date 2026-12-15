@@ -236,7 +236,7 @@ describe("workflow schema upgrade", () => {
         store.insertTaskWithTemplate(taskRow("tsk_b", "prj_b", now), null);
         expect(store.listTaskStages("tsk_a")).toHaveLength(5);
         expect(store.listTaskStages("tsk_b")).toEqual([]);
-        store.insertComment({
+        store.collaboration.insertComment({
           id: "cmt_1",
           task_id: "tsk_a",
           stage_run_id: null,
@@ -256,7 +256,7 @@ describe("workflow schema upgrade", () => {
         });
         store.deleteTask("tsk_a");
         expect(store.listTaskStages("tsk_a")).toEqual([]);
-        expect(store.listComments("tsk_a")).toEqual([]);
+        expect(store.collaboration.listComments("tsk_a")).toEqual([]);
         expect(store.listTaskLinks("tsk_b")).toEqual([]);
         expect(store.getTask("tsk_b")?.title).toBe("任务");
         store.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
@@ -397,7 +397,7 @@ describe("workflow schema upgrade", () => {
           created_at: now,
           revoked_at: null,
         });
-        desk.store.insertComment({
+        desk.store.collaboration.insertComment({
           id: "cmt_up",
           task_id: taskId,
           stage_run_id: "run_up",
@@ -406,7 +406,7 @@ describe("workflow schema upgrade", () => {
           actor_name: "负责人",
           created_at: now,
         });
-        desk.store.insertAttachment({
+        desk.store.collaboration.insertAttachment({
           id: "att_up",
           task_id: taskId,
           stage_run_id: "run_up",
@@ -421,12 +421,12 @@ describe("workflow schema upgrade", () => {
           created_at: now,
         });
         desk.store.db.prepare("DELETE FROM stage_runs WHERE id = 'run_up'").run();
-        expect(desk.store.getComment("cmt_up")?.stage_run_id).toBeNull();
-        expect(desk.store.getAttachment("att_up")?.stage_run_id).toBeNull();
+        expect(desk.store.collaboration.getComment("cmt_up")?.stage_run_id).toBeNull();
+        expect(desk.store.collaboration.getAttachment("att_up")?.stage_run_id).toBeNull();
         expect(desk.store.auth.listRunTokens("run_up")).toEqual([]);
         desk.store.deleteTask(taskId);
-        expect(desk.store.getComment("cmt_up")).toBeNull();
-        expect(desk.store.getAttachment("att_up")).toBeNull();
+        expect(desk.store.collaboration.getComment("cmt_up")).toBeNull();
+        expect(desk.store.collaboration.getAttachment("att_up")).toBeNull();
         expect(desk.store.listTaskStages(taskId)).toEqual([]);
         expect(desk.store.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 

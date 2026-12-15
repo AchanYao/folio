@@ -155,12 +155,12 @@ describe("agent edit task content", () => {
     expect(adminPatch.status).toBe(200);
     const adminBody = (await adminPatch.json()) as { task: { title: string; nextAction: string; status: string } };
     expect(adminBody.task).toMatchObject({ title: "管理员改了", nextAction: "继续", status: "blocked" });
-    expect(desk.store.listComments(taskId).some((item) => item.body.includes("[需求正文变更]"))).toBe(false);
+    expect(desk.store.collaboration.listComments(taskId).some((item) => item.body.includes("[需求正文变更]"))).toBe(false);
 
     const humanPatch = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { title: "人改了" });
     expect(humanPatch.status).toBe(200);
     expect(((await humanPatch.json()) as { task: { title: string } }).task.title).toBe("人改了");
-    expect(desk.store.listActivity(taskId).some((item) => item.kind === "task_content_updated")).toBe(false);
+    expect(desk.store.collaboration.listActivity(taskId).some((item) => item.kind === "task_content_updated")).toBe(false);
   });
 
   it("lets the open run edit the requirement text, rejects everything else, and shows the new text downstream", async () => {
@@ -200,13 +200,13 @@ describe("agent edit task content", () => {
     const payload = toolPayload(updated) as { changedFields: string[]; revisionCommentId: string; task: { title: string; description: string; acceptanceCriteria: string } };
     expect(payload.changedFields).toEqual(["title", "description", "acceptanceCriteria"]);
     expect(payload.task).toMatchObject({ title: "新标题", description: "", acceptanceCriteria: "新验收" });
-    const comment = desk.store.getComment(payload.revisionCommentId);
+    const comment = desk.store.collaboration.getComment(payload.revisionCommentId);
     expect(comment?.actor_type).toBe("agent");
     expect(comment?.stage_run_id).toBe(desk.store.getTask(taskId)?.current_run_id);
     expect(comment?.body).toContain("[需求正文变更] 原因：评审定稿");
     expect(comment?.body).toContain("改前：\n旧说明");
     expect(comment?.body).toContain("改后：\n（空）");
-    expect(desk.store.listActivity(taskId).some((item) => item.kind === "task_content_updated" && item.body.includes("评审定稿"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(taskId).some((item) => item.kind === "task_content_updated" && item.body.includes("评审定稿"))).toBe(true);
     const context = toolPayload(await mcp(desk, token, "tools/call", { name: "get_task_context", arguments: {} })) as { task: { title: string; description: string; acceptanceCriteria: string } };
     expect(context.task).toMatchObject({ title: "新标题", description: "", acceptanceCriteria: "新验收" });
 
@@ -299,7 +299,7 @@ describe("agent edit task content", () => {
     expect(cross.status).toBe(403);
     expect(((await cross.json()) as { error: { code: string } }).error.code).toBe("forbidden");
     expect(desk.store.getTask(taskId)?.updated_at).toBe(unchangedAt);
-    expect(desk.store.listComments(taskId)).toHaveLength(0);
+    expect(desk.store.collaboration.listComments(taskId)).toHaveLength(0);
 
     desk.store.auth.revokeRunTokens(runId, new Date().toISOString());
     const revoked = await mcpResponse(desk, token, "tools/call", { name: "update_task", arguments: { title: "吊销后", reason: "晚了" } });
@@ -328,7 +328,7 @@ describe("agent edit task content", () => {
       arguments: { description: after, reason: "换成定稿" },
     })) as { revisionCommentId: string; changedFields: string[] };
     expect(first.changedFields).toEqual(["description"]);
-    const comment = desk.store.getComment(first.revisionCommentId);
+    const comment = desk.store.collaboration.getComment(first.revisionCommentId);
     expect(comment?.body.startsWith("[需求正文变更] 原因：换成定稿")).toBe(true);
     expect(comment?.body).toContain(before);
     expect(comment?.body).toContain(after);
@@ -347,12 +347,12 @@ describe("agent edit task content", () => {
       name: "update_task",
       arguments: { title: "定稿标题", reason: "改标题" },
     })) as { revisionCommentId: string };
-    const secondBody = desk.store.getComment(second.revisionCommentId)?.body ?? "";
+    const secondBody = desk.store.collaboration.getComment(second.revisionCommentId)?.body ?? "";
     expect(secondBody).toContain("改前：\n原稿标题");
     expect(secondBody).toContain("改后：\n定稿标题");
     expect(secondBody).not.toContain("BEFORE-END");
-    expect(desk.store.listComments(taskId)).toHaveLength(2);
-    expect(desk.store.listActivity(taskId).filter((item) => item.kind === "task_content_updated")).toHaveLength(2);
+    expect(desk.store.collaboration.listComments(taskId)).toHaveLength(2);
+    expect(desk.store.collaboration.listActivity(taskId).filter((item) => item.kind === "task_content_updated")).toHaveLength(2);
 
     expect((await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "交付" } })).result?.isError).not.toBe(true);
     const nextToken = session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
@@ -378,7 +378,7 @@ function snapshot(desk: OpenedDesk, taskId: string) {
     description: task?.description,
     acceptance: task?.acceptance_criteria,
     updatedAt: task?.updated_at,
-    comments: desk.store.listComments(taskId).length,
+    comments: desk.store.collaboration.listComments(taskId).length,
   };
 }
 

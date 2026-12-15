@@ -30,7 +30,7 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
         ["a", "flow", "accepted", first], ["b", "flow", "accepted", last], ["c", "flow", "updated", updated],
         ["d", "plain", "accepted", first], ["e", "reopened", "accepted", first], ["f", "fallback", "updated", updated],
       ] as const) {
-        initial.insertActivity({ id, task_id: task, kind, actor_type: "human", actor_name: "Owner", body: "", created_at: at });
+        initial.collaboration.insertActivity({ id, task_id: task, kind, actor_type: "human", actor_name: "Owner", body: "", created_at: at });
       }
     } finally { initial.close(); }
     const legacy = new Database(filename);

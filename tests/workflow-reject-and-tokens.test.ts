@@ -83,9 +83,9 @@ describe("workflow reject and tokens", () => {
       releasePut();
       const responses = await Promise.all([...held, attachment]);
       for (const response of responses) expect(response.status).toBe(401);
-      expect(desk.store.listComments(taskId)).toHaveLength(0);
-      expect(desk.store.listArtifacts(taskId)).toHaveLength(0);
-      expect(desk.store.listAttachments(taskId)).toHaveLength(0);
+      expect(desk.store.collaboration.listComments(taskId)).toHaveLength(0);
+      expect(desk.store.collaboration.listArtifacts(taskId)).toHaveLength(0);
+      expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(0);
       expect(storage.deleted.length).toBeGreaterThan(0);
       expect((await load(desk, auth, taskId)).runs[0]?.status).not.toBe("delivered");
 
@@ -574,7 +574,7 @@ describe("workflow reject and tokens", () => {
         body: JSON.stringify({ body: "旧令牌评论" }),
       });
       expect(stale.status).toBe(401);
-      expect(desk.store.listComments(taskId).map((comment) => comment.body)).toEqual([reason]);
+      expect(desk.store.collaboration.listComments(taskId).map((comment) => comment.body)).toEqual([reason]);
       const current = after.runs.find((run) => run.status === "running" || run.status === "starting");
       expect(desk.store.getTask(taskId)?.current_run_id).toBe(current?.id);
       expect(detail.runs[0]!.id).not.toBe(current?.id);

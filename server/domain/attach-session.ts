@@ -196,7 +196,7 @@ function reserve(
     ...(history ? { usage_json: history } : {}),
     updated_at: now,
   });
-  ctx.store.insertActivity({
+  ctx.store.collaboration.insertActivity({
     id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: "session_attached",
     body: `已将游离会话「${agent.title?.trim() || "未命名会话"}」关联到阶段「${stage.name}」。`,
     created_at: now,
@@ -494,7 +494,7 @@ function workspaceDecision(
 function humanHeld(store: DeskStore, task: TaskRow): boolean {
   if (task.status !== "blocked") return false;
   if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
-  return store.humanBlockMarked(task.id);
+  return store.collaboration.humanBlockMarked(task.id);
 }
 
 function worktreeEnabledFor(task: { worktree_enabled: number | null }, project: ProjectRow, worktree: StartWorktree | undefined): boolean {

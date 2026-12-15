@@ -346,7 +346,7 @@ function withoutActorDefaults(row: Record<string, unknown>): Record<string, unkn
 }
 
 function createdActivity(store: DeskStore, taskId: string) {
-  const rows = store.listActivity(taskId);
+  const rows = store.collaboration.listActivity(taskId);
   expect(rows).toHaveLength(1);
   const row = rows[0];
   if (!row) throw new Error("missing activity");

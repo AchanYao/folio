@@ -375,7 +375,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   await flush();
   expect(desk.store.getTask(taskId)).toMatchObject({ status: "closed", current_run_id: null });
   expect(desk.store.getStageRun(runId)).toMatchObject({ status: "canceled", paseo_agent_id: null });
-  expect(desk.store.listActivity(taskId).map((row) => row.kind)).toContain("orphan_agent");
+  expect(desk.store.collaboration.listActivity(taskId).map((row) => row.kind)).toContain("orphan_agent");
   expect(desk.session.pendingWaitCount()).toBe(1); // only the queued task has a watcher
   desk.session.resolveWait({ status: "idle", error: null, lastMessage: null });
   await flush();
@@ -451,7 +451,7 @@ describe("Paseo workflow transport recovery", () => {
     await flush();
     connected();
     expect(snapshot(fixture)).toMatchObject({ ...sameRun, task: ["in_progress", "awaiting_delivery"], run: ["awaiting_delivery", diagnostic], slots: 0 });
-    expect(desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("闲置回收"))).toHaveLength(1);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.body.includes("闲置回收"))).toHaveLength(1);
     expect(buildInbox(desk.store, "en").find((item) => item.taskId === fixture.taskId)?.reason).toBe(diagnostic ? "execution_error" : "awaiting_delivery");
     expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
     const collected = recoveryEvidence(fixture, "online_collected", "eligible");
@@ -481,7 +481,7 @@ describe("Paseo workflow transport recovery", () => {
     const fixture = await startAgentTask(first);
     const agent = first.session.agents[0]!;
     const closed = { ...agent, status: "closed" as const, resumable: true };
-    const collections = (desk: Desk) => desk.store.listActivity(fixture.taskId).filter((row) => row.kind === "paseo_runtime_collected");
+    const collections = (desk: Desk) => desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.kind === "paseo_runtime_collected");
     first.session.resolveWait({ status: "idle", error: null, lastMessage: null });
     await until(() => snapshot(fixture).task[1] === "awaiting_delivery");
     expect(collections(first)).toHaveLength(0);
@@ -1253,7 +1253,7 @@ describe("Paseo workflow transport recovery", () => {
         access: 200, newCreates: 0, remoteStatus: "running", currentWorkspace: null,
         binding: [original.spawn_nonce, 0, null, null], finishedAt: null,
       });
-      expect(desk.store.listActivity(taskId).some((row) => row.kind === "orphan_agent" || row.kind === "stage_failed")).toBe(false);
+      expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent" || row.kind === "stage_failed")).toBe(false);
     };
 
     try {
@@ -1537,7 +1537,7 @@ describe("Paseo workflow transport recovery", () => {
       currentRunId: runId, run: ["running", null], tokens: 1, originalRevoked: null, creates: 1, slots: 1,
     });
     expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
-    expect(desk.store.listComments(taskId)).toEqual([]);
+    expect(desk.store.collaboration.listComments(taskId)).toEqual([]);
 
     const current = await json(desk, auth, "POST", route, {
       expectedRunId: runId, expectedUnreconciled: false, reason: "已查看当前运行，产出需要返工",
@@ -1579,7 +1579,7 @@ describe("Paseo workflow transport recovery", () => {
       creates: 1,
       waits: 0,
     });
-    expect(desk.store.listActivity(prepared.taskId).some((row) => row.kind === "spawn_unreconciled")).toBe(true);
+    expect(desk.store.collaboration.listActivity(prepared.taskId).some((row) => row.kind === "spawn_unreconciled")).toBe(true);
 
     const inbox = await json(desk, prepared.auth, "GET", "/api/inbox");
     expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
@@ -1623,8 +1623,8 @@ describe("Paseo workflow transport recovery", () => {
     expect(first?.options.idempotencyKey).not.toBe(second?.options.idempotencyKey);
     expect(first?.options.env?.FOLIO_TOKEN).not.toBe(second?.options.env?.FOLIO_TOKEN);
     expect(snapshot(fixture)).toMatchObject({ tokens: 1, originalRevoked: expect.any(String), creates: 2, slots: 1 });
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.kind === "spawn_retry")).toBe(true);
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.kind === "spawn_retry")).toBe(true);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
   });
 
   it("uses the second confirmation after two lost creates and then binds the agent", async () => {
@@ -1691,17 +1691,17 @@ describe("Paseo workflow transport recovery", () => {
     session.creationSticky = ledgerResult("accepted");
     const desk = await bootControlled(session, undefined, undefined, [5_000]);
     const fixture = await beginLostCreate(desk);
-    await until(() => desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("远端创建仍在进行")));
+    await until(() => desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.body.includes("远端创建仍在进行")));
     expect(session.creates).toHaveLength(1);
     expect(desk.store.getStageRun(fixture.runId)).toMatchObject({ status: "starting", unreconciled_nonce: null, create_retry_count: 0 });
-    const recovered = desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length;
+    const recovered = desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length;
     await disconnect(desk, fixture.connectionId);
     await reconnect(desk, fixture.connectionId);
     desk.session.emitAgents();
     await flush();
     expect(session.creates).toHaveLength(1);
-    expect(desk.store.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length).toBe(recovered);
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.body.includes("远端创建仍在进行")).length).toBe(recovered);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
   });
 
   it("binds a completed ledger entry that is still live and does not create another agent", async () => {
@@ -1860,7 +1860,7 @@ describe("Paseo workflow transport recovery", () => {
     const desk = await bootControlled(session);
     const fixture = await beginLostCreate(desk);
     await until(() => snapshot(fixture).unreconciled === desk.store.getStageRun(fixture.runId)?.spawn_nonce);
-    const notices = () => desk.store.listActivity(fixture.taskId).filter((row) => row.kind === "spawn_unreconciled").length;
+    const notices = () => desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.kind === "spawn_unreconciled").length;
     expect(notices()).toBe(1);
     await disconnect(desk, fixture.connectionId);
     await reconnect(desk, fixture.connectionId);
@@ -1872,7 +1872,7 @@ describe("Paseo workflow transport recovery", () => {
     await flush();
     expect(notices()).toBe(1);
     expect(session.creates).toHaveLength(1);
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.body.includes("当前目录暂未找到原代理，未重新创建。"))).toBe(false);
     expect(snapshot(fixture)).toMatchObject({ tokens: 1, originalRevoked: null });
   });
 
@@ -1959,7 +1959,7 @@ describe("Paseo workflow transport recovery", () => {
       currentRunId: fixture.runId, agentId: run.paseo_agent_id, task: ["in_progress", "running"],
       run: ["running", null], blocker: null, slots: 1, tokens: 1, creates: 1, waits: 1, checks: 0,
     });
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
     expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
     await assertMcpDelivery(fixture, "离线重试后再就绪");
   });
@@ -2074,7 +2074,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(desk.store.getStageRun(fixture.runId)).toMatchObject({
       paseo_session_failure: null, paseo_runtime_collected: outcome.collected,
     });
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
     if (outcome.deliver) {
       expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
       await assertMcpDelivery(fixture, `目录补查 ${outcome.name}`);
@@ -2103,8 +2103,8 @@ describe("Paseo workflow transport recovery", () => {
     expect(desk.store.getStageRun(fixture.runId)).toMatchObject({
       paseo_workspace_id: null, paseo_runtime_collected: 1, paseo_session_failure: null,
     });
-    expect(desk.store.listActivity(fixture.taskId).filter((row) => row.kind === "paseo_runtime_collected")).toHaveLength(1);
-    expect(desk.store.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).filter((row) => row.kind === "paseo_runtime_collected")).toHaveLength(1);
+    expect(desk.store.collaboration.listActivity(fixture.taskId).some((row) => row.kind === "paseo_recovered")).toBe(true);
     expect((await detail(desk, fixture.auth, fixture.taskId)).acceptanceAction).toMatchObject({ expectedRunId: fixture.runId });
     await assertMcpDelivery(fixture, "空工作区的可继续会话");
   });
@@ -2136,7 +2136,7 @@ describe("Paseo workflow transport recovery", () => {
     expect((await json(desk, running.auth, "PATCH", `/api/tasks/${running.taskId}`, { status: "blocked" })).status).toBe(200);
     expect(snapshot(running)).toMatchObject({ task: ["blocked", "running"], run: ["running", null], blocker: null });
     const agent = await markUnreachableWithoutCheck(desk, running);
-    expect(desk.store.humanBlockMarked(running.taskId)).toBe(true);
+    expect(desk.store.collaboration.humanBlockMarked(running.taskId)).toBe(true);
     const resumed = { ...agent, status: "running" as const, activeTurn: { turnId: "still-going", startedAt: null }, updatedAt: "2030-01-01T00:00:00.000Z" };
     desk.session.agents = [resumed];
     desk.session.emitAgents();
@@ -2146,8 +2146,8 @@ describe("Paseo workflow transport recovery", () => {
     expect(snapshot(running)).toMatchObject({
       task: ["blocked", "running"], run: ["running", null], blocker: null, slots: 1, tokens: 1, creates: 1, waits: 1,
     });
-    expect(desk.store.humanBlockMarked(running.taskId)).toBe(true);
-    expect(desk.store.listActivity(running.taskId).map((row) => row.kind)).not.toContain("human_unblocked");
+    expect(desk.store.collaboration.humanBlockMarked(running.taskId)).toBe(true);
+    expect(desk.store.collaboration.listActivity(running.taskId).map((row) => row.kind)).not.toContain("human_unblocked");
     const deniedRunning = await deliverWithToken(desk, running.token, running.taskId, "人工受阻不结单");
     expect(deniedRunning.status).toBe(409);
     expect(await deniedRunning.json()).toMatchObject({ error: { code: "workflow_blocked" } });
@@ -2155,7 +2155,7 @@ describe("Paseo workflow transport recovery", () => {
     const parked = await startAgentTask(desk);
     expect((await json(desk, parked.auth, "PATCH", `/api/tasks/${parked.taskId}`, { status: "blocked" })).status).toBe(200);
     const closed = await primeRepeatedClosedOutage(desk, parked, undefined);
-    expect(desk.store.humanBlockMarked(parked.taskId)).toBe(true);
+    expect(desk.store.collaboration.humanBlockMarked(parked.taskId)).toBe(true);
     desk.session.agents = desk.session.agents.map((item) => item.id === closed.id ? { ...closed } : item);
     desk.session.emitAgents();
     await until(() => desk.session.pendingCheckCount() === 1);
@@ -2165,8 +2165,8 @@ describe("Paseo workflow transport recovery", () => {
       task: ["blocked", "awaiting_delivery"], run: ["awaiting_delivery", null], blocker: null, slots: 0, tokens: 1, creates: 2,
     });
     expect(desk.store.getStageRun(parked.runId)?.paseo_runtime_collected).toBe(1);
-    expect(desk.store.humanBlockMarked(parked.taskId)).toBe(true);
-    expect(desk.store.listActivity(parked.taskId).map((row) => row.kind)).not.toContain("human_unblocked");
+    expect(desk.store.collaboration.humanBlockMarked(parked.taskId)).toBe(true);
+    expect(desk.store.collaboration.listActivity(parked.taskId).map((row) => row.kind)).not.toContain("human_unblocked");
     const parkedToken = desk.session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
     expect(parkedToken).toMatch(/^folio_run_/);
     const deniedParked = await deliverWithToken(desk, parkedToken, parked.taskId, "人工受阻不结单");

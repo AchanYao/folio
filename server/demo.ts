@@ -45,7 +45,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_at: earlier,
     updated_at: now,
   }));
-  store.insertArtifact({
+  store.collaboration.insertArtifact({
     id: newId("art"),
     task_id: review,
     label: "空状态说明",
@@ -53,7 +53,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_by: "记录员",
     created_at: now,
   });
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: review,
     actor_type: "agent",
@@ -76,7 +76,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_at: earlier,
     updated_at: now,
   }));
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: blocked,
     actor_type: "system",
@@ -243,7 +243,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     });
   }
   const build = stages.find((stage) => stage.name === "开发实现");
-  store.insertComment({
+  store.collaboration.insertComment({
     id: newId("cmt"),
     task_id: flow,
     stage_run_id: null,

@@ -45,7 +45,7 @@ export function mountShareApi<E extends { Variables: object }>(
     if (!task) throw shareUnavailable();
     const stages = opts.store.listTaskStages(task.id);
     const runs = opts.store.listStageRuns(task.id);
-    const comments = link.include_comments === 1 ? opts.store.listComments(task.id) : [];
+    const comments = link.include_comments === 1 ? opts.store.collaboration.listComments(task.id) : [];
     return c.json(presentShareView(task, stages, runs, comments, link));
   });
 
@@ -84,7 +84,7 @@ export function mountShareApi<E extends { Variables: object }>(
       const task = opts.store.getTask(row.task_id);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
       opts.store.insertTaskShareLink(row);
-      opts.store.insertActivity({
+      opts.store.collaboration.insertActivity({
         id: newId("act"),
         task_id: task.id,
         actor_type: "human",
@@ -114,7 +114,7 @@ export function mountShareApi<E extends { Variables: object }>(
         throw new HttpError(404, "not_found", "找不到这条分享链接。", undefined, "That share link was not found.");
       }
       if (!existing.revoked_at && opts.store.revokeTaskShareLink(shareId, taskId, revokedAt)) {
-        opts.store.insertActivity({
+        opts.store.collaboration.insertActivity({
           id: newId("act"),
           task_id: taskId,
           actor_type: "human",

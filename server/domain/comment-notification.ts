@@ -1,5 +1,6 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
-import type { CommentRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { CommentRow } from "../store/collaboration.js";
 import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
@@ -40,17 +41,17 @@ export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, c
     if (group) group.push(entry);
     else groups.set(key, [entry]);
   }
-  ctx.store.setCommentNotifications(comment.id, receipts);
+  ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
   await Promise.all([...groups.values()].map(async (group) => {
     const result = await deliverCommentGroup(ctx, task, comment, group, (entries, status) => {
       for (const entry of entries) update(entry.index, status);
-      ctx.store.setCommentNotifications(comment.id, receipts);
+      ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
     });
     for (const entry of group) {
       const receipt = receipts[entry.index]!;
       if (receipt.status === "pending") update(entry.index, result);
     }
-    ctx.store.setCommentNotifications(comment.id, receipts);
+    ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
   }));
   return receipts;
 }
@@ -84,7 +85,7 @@ async function deliverCommentGroup(
   // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
   const currentTask = store.getTask(task.id);
   if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
-  if (!store.getComment(comment.id)) return skipped("target_changed");
+  if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
   if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
   const eligible: BoundStage[] = [];
   const unbound: BoundStage[] = [];
@@ -113,7 +114,7 @@ async function deliverCommentGroup(
   // The host can publish a turn before it acknowledges the request, or after a restart.
   store.transaction(() => {
     publish(eligible, { status: "pending", phase: "sending" });
-    if (guardedRun) store.recordCommentTurnDispatch(guardedRun, messageId);
+    if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
   });
   try {
     await bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation);
@@ -121,7 +122,7 @@ async function deliverCommentGroup(
   } catch (error) {
     // Store only allowlisted reasons, never remote error strings or credentials.
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);
-    if (guardedRun && outcome !== "unknown") store.removeCommentTurnDispatch(guardedRun.id, messageId);
+    if (guardedRun && outcome !== "unknown") store.collaboration.removeCommentTurnDispatch(guardedRun.id, messageId);
     switch (outcome) {
       case "not_sent": return skipped(sameEndpoint(run, store.connections.getConnection(connection.id)) ? "offline" : "endpoint_changed");
       case "rejected": return { status: "failed", reason: "rejected" };

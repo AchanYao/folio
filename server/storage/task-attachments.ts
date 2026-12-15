@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import type { AttachmentRow, DeskStore, TaskRow } from "../db.js";
+import type { DeskStore, TaskRow } from "../db.js";
+import type { AttachmentRow } from "../store/collaboration.js";
 import { HttpError } from "../errors.js";
 import { assertStageRunCurrent } from "../domain/stage-run-guard.js";
 import { assertTaskNotClosed } from "../domain/task-closure.js";
@@ -54,8 +55,8 @@ async function compensateStoredObject(
   try {
     await opts.storage.delete(key);
   } catch (error) {
-    opts.store.enqueuePendingAttachmentDelete(opts.storage.backend, key);
-    schedulePendingAttachmentDeleteDrain(opts.store, opts.storage);
+    opts.store.collaboration.enqueuePendingAttachmentDelete(opts.storage.backend, key);
+    schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
 }
@@ -111,7 +112,7 @@ export async function persistTaskAttachment(
   try {
     opts.store.transaction(() => {
       assertWritable();
-      opts.store.insertAttachment(row);
+      opts.store.collaboration.insertAttachment(row);
     });
   } catch (error) {
     await compensateStoredObject(opts, key);
@@ -126,7 +127,7 @@ export async function sendTaskAttachment(
   taskId: string,
   attId: string,
 ): Promise<Response> {
-  const row = opts.store.getAttachment(attId);
+  const row = opts.store.collaboration.getAttachment(attId);
   if (!row || row.task_id !== taskId) throw new HttpError(404, "not_found", "附件不存在。");
   if (row.storage_backend !== opts.storage.backend) {
     throw new HttpError(410, "storage_switched", "该附件存于旧存储后端，当前不可访问。");

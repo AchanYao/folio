@@ -216,7 +216,7 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
       && currentRun.unreconciled_nonce != null
       && currentRun.unreconciled_nonce === currentRun.spawn_nonce
     ) {
-      const reasonBody = (store.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
+      const reasonBody = (store.collaboration?.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
       const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
         ? {
           "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
@@ -301,7 +301,7 @@ function waitingStart(
     const floor = since ? Date.parse(since) : -Infinity;
     let latest: string | undefined;
     let latestMs = -Infinity;
-    for (const row of store.listActivity?.(task.id) ?? []) {
+    for (const row of store.collaboration?.listActivity?.(task.id) ?? []) {
       if (!kinds.includes(row.kind)) continue;
       const time = Date.parse(row.created_at);
       if (time >= floor && time > latestMs) {

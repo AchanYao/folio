@@ -44,7 +44,7 @@ describe("attention inbox triage", () => {
   }
 
   function event(id: string, kind: string, at: string) {
-    store.insertActivity({ id: `${id}-${kind}-${at}`, task_id: id, kind, body: "", actor_type: "system", actor_name: "Folio", created_at: at });
+    store.collaboration.insertActivity({ id: `${id}-${kind}-${at}`, task_id: id, kind, body: "", actor_type: "system", actor_name: "Folio", created_at: at });
   }
 
   function dispatch(id: string, state: DispatchRow["state"], at: string, title: string) {

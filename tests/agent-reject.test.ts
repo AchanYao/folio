@@ -251,7 +251,7 @@ describe("agent reject policy", () => {
     expect(task?.auto_reject_source_stage_id).toBeNull();
     const devRuns = desk.store.listStageRuns(taskId).filter((item) => item.task_stage_id === devStage?.id);
     expect(devRuns.map((item) => item.attempt)).toContain(2);
-    const comment = desk.store.listComments(taskId).find((item) => item.body === reason);
+    const comment = desk.store.collaboration.listComments(taskId).find((item) => item.body === reason);
     expect(comment?.actor_type).toBe("agent");
     expect(comment?.body).toBe(reason);
     const redone = await mcp(desk, session.creates.at(-1)!.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
@@ -268,7 +268,7 @@ describe("agent reject policy", () => {
     });
     expect(omittedCall.result?.isError).not.toBe(true);
     expect(desk.store.getTask(omitted.taskId)?.current_stage_id).toBe(omitted.devId);
-    expect(desk.store.listComments(omitted.taskId).some((item) => item.body === "省略目标")).toBe(true);
+    expect(desk.store.collaboration.listComments(omitted.taskId).some((item) => item.body === "省略目标")).toBe(true);
   });
 
   it("parks at the limit, ignores a later idle, and does not resume a parked human stage", async () => {
@@ -318,7 +318,7 @@ describe("agent reject policy", () => {
     expect(session.creates).toHaveLength(creates);
     expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.detail).toBe("此前因自动打回达到上限而挂起，仍需人工通过或打回。");
     expect((await json(desk, auth, "POST", resetPath, {})).status).toBe(200);
-    expect(desk.store.listActivity(taskId).filter((item) => item.kind === "reject_count_reset")).toMatchObject([
+    expect(desk.store.collaboration.listActivity(taskId).filter((item) => item.kind === "reject_count_reset")).toMatchObject([
       { actor_type: "human", body: expect.stringContaining("已协调") },
     ]);
     session.releaseWait({ status: "idle", error: null, lastMessage: "我停了" });
@@ -403,7 +403,7 @@ describe("agent reject policy", () => {
     expect(task?.workflow_state).toBe("waiting_human");
     expect(task?.status).toBe("awaiting_review");
     expect(task?.auto_reject_count).toBe(2);
-    expect(desk.store.listActivity(taskId).some((item) => item.kind === "stage_failed")).toBe(false);
+    expect(desk.store.collaboration.listActivity(taskId).some((item) => item.kind === "stage_failed")).toBe(false);
     expect(session.creates).toHaveLength(creates);
     const inbox = buildInbox(desk.store).find((item) => item.taskId === taskId);
     expect(inbox?.detail).toContain("自动打回已达硬上限（2/2）");
@@ -492,8 +492,8 @@ describe("agent reject policy", () => {
     expect(run?.status).toBe("waiting_human");
     expect(run?.auto_reject_parked).toBe(1);
     expect(buildInbox(desk.store).find((item) => item.taskId === taskId)?.detail).toContain("自动打回已达硬上限（4/4）");
-    expect(desk.store.listComments(taskId).at(-1)?.body).toContain("4/4");
-    expect(desk.store.listActivity(taskId).find((item) => item.kind === "auto_reject_limited")?.body).toContain("4/4");
+    expect(desk.store.collaboration.listComments(taskId).at(-1)?.body).toContain("4/4");
+    expect(desk.store.collaboration.listActivity(taskId).find((item) => item.kind === "auto_reject_limited")?.body).toContain("4/4");
     const dead = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context`, {
       headers: { authorization: `Bearer ${againToken}` },
     });
@@ -890,7 +890,7 @@ describe("agent reject policy", () => {
     const reset = await mcp(desk, admin, "tools/call", { name: "reset_reject_count", arguments: { taskId: gateTask, reason: "核查完毕" } });
     expect(reset.result?.isError).not.toBe(true);
     expect(desk.store.getTask(gateTask)?.auto_reject_count).toBe(0);
-    expect(desk.store.listActivity(gateTask)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "reject_count_reset" })]));
+    expect(desk.store.collaboration.listActivity(gateTask)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "reject_count_reset" })]));
   });
 });
 

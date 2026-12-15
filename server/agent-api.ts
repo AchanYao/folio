@@ -229,7 +229,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     requireTaskAccess(opts.store, taskId, actor);
     const linked = opts.store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
     if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
-    const row = opts.store.getAttachment(c.req.param("attId"));
+    const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
     if (!row || row.task_id !== linkedTaskId) throw new HttpError(404, "not_found", "附件不存在。");
     return sendTaskAttachment(c, opts, linkedTaskId, row.id);
   });
@@ -380,7 +380,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
         created_by: actor.name,
         created_at: new Date().toISOString(),
       };
-      opts.store.insertArtifact(row);
+      opts.store.collaboration.insertArtifact(row);
       record(opts.store, task.id, actor, "artifact", `提交产物：${row.label}`);
       return row;
     });
@@ -679,21 +679,21 @@ function taskDetail(store: DeskStore, id: string) {
     evidences,
     acceptanceChecklist: buildChecklist(store, task, evidences),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
-    artifacts: store.listArtifacts(id).map(presentArtifact),
-    activity: store.listActivity(id).map(presentActivity),
+    artifacts: store.collaboration.listArtifacts(id).map(presentArtifact),
+    activity: store.collaboration.listActivity(id).map(presentActivity),
     associations: store.listAssociations(id).map(presentAssociation),
     dispatches: store.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
     archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map(presentStageRun),
-    comments: store.listComments(id).map(presentComment),
-    attachments: store.listAttachments(id).map(presentAttachment),
+    comments: store.collaboration.listComments(id).map(presentComment),
+    attachments: store.collaboration.listAttachments(id).map(presentAttachment),
     links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
   };
 }
 
 function record(store: DeskStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,
     actor_type: "agent",

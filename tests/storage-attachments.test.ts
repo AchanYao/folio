@@ -211,7 +211,7 @@ describe("attachment storage", () => {
     expect(svgInline.headers.get("content-disposition")).toContain("attachment");
 
     const now = new Date().toISOString();
-    desk.store.insertAttachment({
+    desk.store.collaboration.insertAttachment({
       id: "att_oldbackend",
       task_id: task.task.id,
       stage_run_id: null,
@@ -398,7 +398,7 @@ describe("attachment storage", () => {
     const task = await (await postJson(desk, auth, "/api/tasks", { projectId: project.project.id, title: "设置" })).json();
     const uploaded = await upload(desk, auth, task.task.id, Buffer.from("keep"), "keep.txt", "text/plain");
     expect(uploaded.status).toBe(201);
-    desk.store.insertAttachment({
+    desk.store.collaboration.insertAttachment({
       id: "att_switched",
       task_id: task.task.id,
       stage_run_id: null,
@@ -453,14 +453,14 @@ describe("attachment storage", () => {
     expect(second.status).toBe(201);
     const firstId = ((await first.json()).attachment as { id: string }).id;
     const secondId = ((await second.json()).attachment as { id: string }).id;
-    const firstKey = desk.store.getAttachment(firstId)?.storage_key;
-    const secondKey = desk.store.getAttachment(secondId)?.storage_key;
+    const firstKey = desk.store.collaboration.getAttachment(firstId)?.storage_key;
+    const secondKey = desk.store.collaboration.getAttachment(secondId)?.storage_key;
     const now = new Date().toISOString();
     for (const [id, taskId, key] of [
       ["att_foreign_task", task.task.id, "foreign/task/key"],
       ["att_foreign_project", other.task.id, "foreign/project/key"],
     ] as const) {
-      desk.store.insertAttachment({
+      desk.store.collaboration.insertAttachment({
         id,
         task_id: taskId,
         stage_run_id: null,
@@ -498,8 +498,8 @@ describe("attachment storage", () => {
     const uploaded = await upload(desk, auth, task.task.id, Buffer.from("s3-body"), "s3.txt", "text/plain");
     expect(uploaded.status).toBe(201);
     const id = (await uploaded.json()).attachment.id as string;
-    const key = desk.store.getAttachment(id)?.storage_key ?? "";
-    desk.store.insertAttachment({
+    const key = desk.store.collaboration.getAttachment(id)?.storage_key ?? "";
+    desk.store.collaboration.insertAttachment({
       id: "att_other_backend",
       task_id: task.task.id,
       stage_run_id: null,
@@ -675,7 +675,7 @@ describe("attachment storage", () => {
     const uploadInFlight = put("before-close.txt");
     try {
       await until(() => remote.keys().length === 1);
-      expect(desk.store.listAttachments(task.id)).toEqual([]);
+      expect(desk.store.collaboration.listAttachments(task.id)).toEqual([]);
       const closed = await postJson(desk, auth, `/api/tasks/${task.id}/close`, { reason: "Not needed" });
       expect(closed.status).toBe(200);
     } finally {
@@ -685,7 +685,7 @@ describe("attachment storage", () => {
       expect.soft(result.status).toBe(409);
       expect.soft(await result.json()).toMatchObject({ error: { code: "task_closed" } });
     }
-    expect.soft(desk.store.listAttachments(task.id)).toEqual([]);
+    expect.soft(desk.store.collaboration.listAttachments(task.id)).toEqual([]);
     expect.soft(remote.keys()).toEqual([]);
     expect(remote.calls.filter(({ method }) => method === "PUT")).toHaveLength(1);
   });
@@ -713,9 +713,9 @@ describe("attachment storage", () => {
     const uploaded = await upload(desk, auth, task.task.id, Buffer.from("keep-me"), "keep.txt", "text/plain");
     expect(uploaded.status).toBe(201);
     const id = (await uploaded.json()).attachment.id as string;
-    const key = desk.store.getAttachment(id)?.storage_key ?? "";
+    const key = desk.store.collaboration.getAttachment(id)?.storage_key ?? "";
     const file = path.join(root, "attachments", ...key.split("/"));
-    desk.store.insertAttachment({
+    desk.store.collaboration.insertAttachment({
       id: "att_other_backend",
       task_id: task.task.id,
       stage_run_id: null,
@@ -742,7 +742,7 @@ describe("attachment storage", () => {
     expect(pending).toContainEqual({ storage_backend: "local", storage_key: key, attempts: 1 });
     expect(pending).toContainEqual({ storage_backend: "s3", storage_key: "foreign/backend/key", attempts: 0 });
     failDelete = false;
-    await drainPendingAttachmentDeletes(desk.store, storage);
+    await drainPendingAttachmentDeletes(desk.store.collaboration, storage);
     expect(() => statSync(file)).toThrow();
     const left = desk.store.db.prepare("SELECT storage_backend, storage_key FROM pending_attachment_deletes").all();
     expect(left).toEqual([{ storage_backend: "s3", storage_key: "foreign/backend/key" }]);
@@ -824,7 +824,7 @@ describe("attachment storage", () => {
     const uploaded = await upload(desk, auth, blocked.task.id, Buffer.from("old-bytes"), "old.txt", "text/plain");
     expect(uploaded.status).toBe(201);
     const id = (await uploaded.json()).attachment.id as string;
-    targetKey = desk.store.getAttachment(id)?.storage_key ?? "";
+    targetKey = desk.store.collaboration.getAttachment(id)?.storage_key ?? "";
     const file = path.join(root, "attachments", ...targetKey.split("/"));
     try {
       const removedOld = await desk.app.request(`http://localhost/api/tasks/${blocked.task.id}`, authed(auth, { method: "DELETE" }));
@@ -883,7 +883,7 @@ describe("attachment storage", () => {
     const auth = await login(desk.app, desk.passphrase);
     const project = await (await postJson(desk, auth, "/api/projects", { name: "异后端" })).json();
     const task = await (await postJson(desk, auth, "/api/tasks", { projectId: project.project.id, title: "单独删" })).json();
-    desk.store.insertAttachment({
+    desk.store.collaboration.insertAttachment({
       id: "att_foreign_only",
       task_id: task.task.id,
       stage_run_id: null,
@@ -921,7 +921,7 @@ describe("attachment storage", () => {
     const auth = await login(desk.app, desk.passphrase);
     const project = await (await postJson(desk, auth, "/api/projects", { name: "补偿" })).json();
     const task = await (await postJson(desk, auth, "/api/tasks", { projectId: project.project.id, title: "插库失败" })).json();
-    desk.store.insertAttachment = () => {
+    desk.store.collaboration.insertAttachment = () => {
       throw new Error("insert failed");
     };
     const failed = await upload(desk, auth, task.task.id, Buffer.from("orphan"), "orphan.txt", "text/plain");
@@ -935,7 +935,7 @@ describe("attachment storage", () => {
     const key = pending[0]?.storage_key ?? "";
     expect(statSync(path.join(root, "attachments", ...key.split("/"))).isFile()).toBe(true);
     storage.delete = (objectKey) => inner.delete(objectKey);
-    await drainPendingAttachmentDeletes(desk.store, storage);
+    await drainPendingAttachmentDeletes(desk.store.collaboration, storage);
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM pending_attachment_deletes").get()).toEqual({ n: 0 });
     expect(() => statSync(path.join(root, "attachments", ...key.split("/")))).toThrow();
   });
@@ -967,7 +967,7 @@ describe("attachment storage", () => {
       const stamp = `2026-01-01T00:00:${String(index).padStart(2, "0")}.000Z`;
       insert.run(`pad_${String(index).padStart(2, "0")}`, key, stamp, stamp);
     }
-    await drainPendingAttachmentDeletes(desk.store, storage);
+    await drainPendingAttachmentDeletes(desk.store.collaboration, storage);
     await until(() => deleted.length === 3);
     expect(deleted.slice().sort()).toEqual(["ok/32", "ok/33", "ok/34"]);
     const left = desk.store.db.prepare(
@@ -1001,11 +1001,11 @@ describe("attachment storage", () => {
     );
     insert.run("pad_hang", "hang", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
     insert.run("pad_ok", "ok", "2026-01-01T00:00:01.000Z", "2026-01-01T00:00:01.000Z");
-    await drainPendingAttachmentDeletes(desk.store, storage, { deleteTimeoutMs: 30 });
+    await drainPendingAttachmentDeletes(desk.store.collaboration, storage, { deleteTimeoutMs: 30 });
     expect(deleted).toEqual(["ok"]);
     const hang = desk.store.db.prepare("SELECT attempts FROM pending_attachment_deletes WHERE storage_key = 'hang'").get() as { attempts: number };
     expect(hang.attempts).toBeGreaterThanOrEqual(1);
-    expect(desk.store.listPendingAttachmentDeletes("local", 1)).toHaveLength(1);
+    expect(desk.store.collaboration.listPendingAttachmentDeletes("local", 1)).toHaveLength(1);
   });
 
   it("cleans the temp upload after a real socket aborts mid-body and stays healthy", async () => {
@@ -1057,7 +1057,7 @@ describe("attachment storage", () => {
         await new Promise((resolve) => setTimeout(resolve, 15));
       }
       expect(uploadTemps().filter((name) => !before.has(name))).toEqual([]);
-      expect(desk.store.listAttachments(task.task.id)).toEqual([]);
+      expect(desk.store.collaboration.listAttachments(task.task.id)).toEqual([]);
       expect(filesIn(path.join(desk.root, "desk", "attachments")).filter((name) => !name.endsWith(".part"))).toEqual([]);
       const health = await fetch(`http://127.0.0.1:${address.port}/health`);
       expect(health.status).toBe(200);

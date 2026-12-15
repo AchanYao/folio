@@ -306,7 +306,7 @@ function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
 
 function addActivity(store: DeskStore, taskId: string, body: string, touchTask = true): void {
   const now = new Date().toISOString();
-  store.insertActivity({
+  store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,
     actor_type: "system",

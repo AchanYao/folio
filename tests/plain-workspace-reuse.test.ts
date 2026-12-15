@@ -362,7 +362,7 @@ it("starts in the directory when the ordinary workspace is gone, and does not do
   expect(session.creates[1]?.options.workspaceId).toBeUndefined();
   expect(session.creates[1]?.options.worktree).toBeUndefined();
   expect(desk.store.listStageRuns(gone).at(-1)).toMatchObject({ paseo_workspace_id: "ws_mint_2", workspace_created_by_folio: 0, paseo_agent_id: session.creates[1]?.agentId });
-  expect(desk.store.listActivity(gone).some((row) => row.kind === "plain_workspace_unavailable" && row.body.includes("ws_mint_1"))).toBe(true);
+  expect(desk.store.collaboration.listActivity(gone).some((row) => row.kind === "plain_workspace_unavailable" && row.body.includes("ws_mint_1"))).toBe(true);
 
   tracked.reject.mode = "generic";
   const generic = await makeTask(desk, auth, projectId, templateId, "普通拒绝");

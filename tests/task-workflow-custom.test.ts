@@ -30,7 +30,7 @@ describe("single-task workflow customization", () => {
     expect(customBody.task.maxRejects).toBe(4);
     expect(desk.store.listTaskStages(customBody.task.id).map((stage) => stage.name)).toEqual(["实现", "验收"]);
     expect(desk.store.listTaskStages(customBody.task.id)[0]?.model_candidates_json).toContain("omp/cheap/model");
-    expect(desk.store.listActivity(customBody.task.id).some((item) => item.kind === "workflow_customized" && item.body.includes("小改动"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(customBody.task.id).some((item) => item.kind === "workflow_customized" && item.body.includes("小改动"))).toBe(true);
 
     const patched = await mcp(desk, admin, "tools/call", { name: "create_task", arguments: {
       projectId, title: "补丁启动", templateId, autoStart: true,
@@ -96,7 +96,7 @@ describe("single-task workflow customization", () => {
     expect(desk.store.listTaskStages(task.id)[1]?.model_candidates_json).toContain("omp/cheap/model");
     expect(desk.store.listTaskStages(task.id)[1]?.model_candidates_json).toContain("fast");
     expect(JSON.stringify(desk.store.listStageRuns(task.id))).toBe(runsBefore);
-    expect(desk.store.listActivity(task.id).some((item) => item.body.includes("改动很小") && item.body.includes("脱离模板同步"))).toBe(true);
+    expect(desk.store.collaboration.listActivity(task.id).some((item) => item.body.includes("改动很小") && item.body.includes("脱离模板同步"))).toBe(true);
 
     const stale = await mcp(desk, admin, "tools/call", { name: "patch_task_workflow", arguments: {
       taskId: task.id, ops: [{ op: "remove_stage", stageId: develop.id }], reason: "过期",
@@ -148,7 +148,7 @@ describe("single-task workflow customization", () => {
     });
     expect(ok.status).toBe(200);
     expect(desk.store.listTaskStages(task.id).map((stage) => stage.name)).toEqual(["立项", "开发", "验收"]);
-    expect(desk.store.listComments(task.id).some((comment) => comment.body.includes(reason) && !comment.body.includes("…"))).toBe(true);
+    expect(desk.store.collaboration.listComments(task.id).some((comment) => comment.body.includes(reason) && !comment.body.includes("…"))).toBe(true);
 
     const current = await agent(desk, token, "POST", `/api/agent/v1/tasks/${task.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: task.currentStageId, fields: { name: "不许" } }],

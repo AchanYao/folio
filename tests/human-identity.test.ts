@@ -91,7 +91,7 @@ describe("human display name", () => {
 
     expect((await send(desk, auth, "PATCH", `/api/tasks/${created.task.id}`, { status: "awaiting_review" })).status).toBe(200);
     expect((await send(desk, auth, "POST", `/api/tasks/${created.task.id}/accept`, {})).status).toBe(200);
-    expect(desk.store.listActivity(created.task.id).find((row) => row.kind === "accepted")).toMatchObject({
+    expect(desk.store.collaboration.listActivity(created.task.id).find((row) => row.kind === "accepted")).toMatchObject({
       actor_type: "human", actor_name: USER, body: `${USER} 验收通过。`,
     });
 
@@ -131,7 +131,7 @@ describe("human display name", () => {
       label: "说明", href: "https://example.test/note",
     });
     expect(artifact.artifact.createdBy).toBe(USER);
-    expect(desk.store.listActivity(named.task.id).find((row) => row.kind === "artifact")).toMatchObject({
+    expect(desk.store.collaboration.listActivity(named.task.id).find((row) => row.kind === "artifact")).toMatchObject({
       actor_type: "human", actor_name: USER, body: "加上产物：说明",
     });
 
@@ -148,7 +148,7 @@ describe("human display name", () => {
     expect(shared.status).toBe(200);
     expect(await shared.json()).toMatchObject({ comments: [expect.objectContaining({ actorType: "human", actorName: USER })] });
     expect((await send(desk, auth, "POST", `/api/tasks/${created.task.id}/shares/${share.share.id}/revoke`, {})).status).toBe(200);
-    const shareRows = desk.store.listActivity(created.task.id).filter((row) => row.kind === "share_created" || row.kind === "share_revoked");
+    const shareRows = desk.store.collaboration.listActivity(created.task.id).filter((row) => row.kind === "share_created" || row.kind === "share_revoked");
     expect(shareRows.map((row) => row.actor_name)).toEqual([USER, USER]);
 
     const removed = await json<{ template: { id: string } }>(desk, auth, "POST", "/api/templates", { name: "将删除", stages: [{ name: "一段", kind: "human_only", position: 0 }] });
@@ -163,8 +163,8 @@ describe("human display name", () => {
     expect(ingested.status).toBe("processed");
     const external = desk.store.getTask(ingested.task?.id ?? "");
     expect(external).toMatchObject({ owner_name: USER, reviewer_name: USER });
-    expect(desk.store.listArtifacts(external!.id)[0]?.created_by).toBe("Folio");
-    expect(desk.store.listActivity(external!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
+    expect(desk.store.collaboration.listArtifacts(external!.id)[0]?.created_by).toBe("Folio");
+    expect(desk.store.collaboration.listActivity(external!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
     expect(desk.store.db.prepare("SELECT author FROM external_events WHERE task_id = ?").get(external!.id)).toEqual({ author: "octocat" });
 
     const connectionId = await connect(desk, auth);
@@ -174,7 +174,7 @@ describe("human display name", () => {
       projectId: project.project.id, previewToken: preview.previewToken,
     });
     expect(imported.task).toMatchObject({ ownerName: USER, reviewerName: USER });
-    expect(desk.store.listActivity(imported.task.id).find((row) => row.kind === "created")).toMatchObject({
+    expect(desk.store.collaboration.listActivity(imported.task.id).find((row) => row.kind === "created")).toMatchObject({
       actor_type: "human", actor_name: USER, body: "从定时运行建立了待办。",
     });
 
@@ -187,7 +187,7 @@ describe("human display name", () => {
     expect(agentResponse.status).toBe(201);
     const agentBody = await agentResponse.json() as { task: { id: string; ownerName: string; reviewerName: string } };
     expect(agentBody.task).toMatchObject({ ownerName: "记录员", reviewerName: "记录员" });
-    expect(desk.store.listActivity(agentBody.task.id).find((row) => row.kind === "created")).toMatchObject({ actor_type: "agent", actor_name: "记录员" });
+    expect(desk.store.collaboration.listActivity(agentBody.task.id).find((row) => row.kind === "created")).toMatchObject({ actor_type: "agent", actor_name: "记录员" });
   });
 
   it("rejects an invalid display name and does not let an agent token set it", async () => {
@@ -283,7 +283,7 @@ describe("human display name", () => {
     expect(await me.json()).toMatchObject({ humanName: "阿婵" });
 
     expect((await json<{ comment: { actorName: string } }>(desk, auth, "POST", `/api/tasks/${earlier.task.id}/comments`, { body: "新评论" })).comment.actorName).toBe("阿婵");
-    expect(desk.store.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual([
+    expect(desk.store.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual([
       ["旧评论", USER],
       ["新评论", "阿婵"],
     ]);
@@ -311,7 +311,7 @@ describe("human display name", () => {
     expect(checked.acceptanceChecklist[0]?.checkedBy).toBe("阿婵");
     expect((await send(desk, auth, "PATCH", `/api/tasks/${later.task.id}`, { status: "awaiting_review" })).status).toBe(200);
     expect((await send(desk, auth, "POST", `/api/tasks/${later.task.id}/accept`, {})).status).toBe(200);
-    expect(desk.store.listActivity(later.task.id).find((row) => row.kind === "accepted")).toMatchObject({
+    expect(desk.store.collaboration.listActivity(later.task.id).find((row) => row.kind === "accepted")).toMatchObject({
       actor_type: "human", actor_name: "阿婵", body: "阿婵 验收通过。",
     });
 
@@ -321,7 +321,7 @@ describe("human display name", () => {
       projectId: project.project.id, templateId: null, autoStart: false, payload: {},
     });
     expect(desk.store.getTask(ingested.task?.id ?? "")).toMatchObject({ owner_name: "阿婵", reviewer_name: "阿婵" });
-    expect(desk.store.listActivity(ingested.task?.id ?? "")[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
+    expect(desk.store.collaboration.listActivity(ingested.task?.id ?? "")[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
 
     const issued = await json<{ secret: string }>(desk, auth, "POST", "/api/tokens", { name: "记录员" });
     const agentResponse = await desk.app.request("http://localhost/api/agent/v1/tasks", {
@@ -333,14 +333,14 @@ describe("human display name", () => {
     expect((await agentResponse.json() as { task: { ownerName: string } }).task.ownerName).toBe("记录员");
 
     const file = path.join(desk.root, "desk", "desk.sqlite");
-    const comments = desk.store.listComments(earlier.task.id).map((row) => [row.body, row.actor_name]);
+    const comments = desk.store.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name]);
     opened.pop();
     try {
       await desk.close();
       const again = new DeskStore(file);
       try {
         expect(again.getSetting("human_name")).toBe("阿婵");
-        expect(again.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual(comments);
+        expect(again.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual(comments);
         expect(again.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
         expect(again.db.prepare("SELECT checked_by FROM task_acceptance_checks").get()).toEqual({ checked_by: "阿婵" });
       } finally {
@@ -364,19 +364,19 @@ describe("human display name", () => {
       owner_name: "历史负责人", owner_agent_key: null, reviewer_name: "历史验收人", next_action: "", acceptance_criteria: "",
       created_at: now, updated_at: now,
     });
-    store.insertComment({ id: "cmt_human", task_id: "tsk", stage_run_id: null, actor_type: "human", actor_name: legacy, body: "旧评论", created_at: now });
-    store.insertComment({ id: "cmt_agent", task_id: "tsk", stage_run_id: null, actor_type: "agent", actor_name: "记录员", body: "代理评论", created_at: now });
-    store.insertActivity({ id: "act_human", task_id: "tsk", actor_type: "human", actor_name: legacy, kind: "accepted", body: `${legacy} 验收通过。`, created_at: now });
+    store.collaboration.insertComment({ id: "cmt_human", task_id: "tsk", stage_run_id: null, actor_type: "human", actor_name: legacy, body: "旧评论", created_at: now });
+    store.collaboration.insertComment({ id: "cmt_agent", task_id: "tsk", stage_run_id: null, actor_type: "agent", actor_name: "记录员", body: "代理评论", created_at: now });
+    store.collaboration.insertActivity({ id: "act_human", task_id: "tsk", actor_type: "human", actor_name: legacy, kind: "accepted", body: `${legacy} 验收通过。`, created_at: now });
     store.db.prepare("INSERT INTO task_acceptance_checks(task_id, item_key, checked_by, checked_at) VALUES ('tsk', 'item', ?, ?)").run(legacy, now);
     store.close();
     for (let pass = 0; pass < 2; pass += 1) {
       const again = new DeskStore(file);
       expect(again.getSetting("human_name"), `reopen ${pass + 1}`).toBe(legacy);
-      expect(again.listComments("tsk").map((row) => [row.actor_type, row.actor_name])).toEqual([
+      expect(again.collaboration.listComments("tsk").map((row) => [row.actor_type, row.actor_name])).toEqual([
         ["human", legacy],
         ["agent", "记录员"],
       ]);
-      expect(again.listActivity("tsk").map((row) => [row.actor_type, row.actor_name, row.body])).toEqual([
+      expect(again.collaboration.listActivity("tsk").map((row) => [row.actor_type, row.actor_name, row.body])).toEqual([
         ["human", legacy, `${legacy} 验收通过。`],
       ]);
       expect(again.getTask("tsk")).toMatchObject({ owner_name: "历史负责人", reviewer_name: "历史验收人" });
@@ -399,10 +399,10 @@ describe("human display name", () => {
     expect(byTitle("抖音选题表只作为示例")).toMatchObject({ owner_name: USER, reviewer_name: USER });
     const flow = byTitle("把标准研发流程挂到任务详情上");
     expect(flow).toMatchObject({ owner_name: USER, reviewer_name: USER });
-    expect(desk.store.listComments(flow!.id).find((row) => row.actor_type === "human")?.actor_name).toBe(USER);
-    expect(desk.store.listArtifacts(byTitle("核对空状态是否会假装有代理在线")!.id)[0]?.created_by).toBe("记录员");
-    expect(desk.store.listActivity(byTitle("核对空状态是否会假装有代理在线")!.id)[0]).toMatchObject({ actor_type: "agent", actor_name: "记录员" });
-    expect(desk.store.listActivity(byTitle("权限请求留在 Paseo 里处理")!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
+    expect(desk.store.collaboration.listComments(flow!.id).find((row) => row.actor_type === "human")?.actor_name).toBe(USER);
+    expect(desk.store.collaboration.listArtifacts(byTitle("核对空状态是否会假装有代理在线")!.id)[0]?.created_by).toBe("记录员");
+    expect(desk.store.collaboration.listActivity(byTitle("核对空状态是否会假装有代理在线")!.id)[0]).toMatchObject({ actor_type: "agent", actor_name: "记录员" });
+    expect(desk.store.collaboration.listActivity(byTitle("权限请求留在 Paseo 里处理")!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
     expect(desk.store.listStageRuns(flow!.id).find((run) => run.delivered_by)?.delivered_by).toBe("Folio");
     expect(desk.store.db.prepare("SELECT DISTINCT created_by AS name FROM task_links").all()).toEqual([{ name: USER }]);
     expect(desk.store.db.prepare("SELECT author FROM external_events").get()).toEqual({ author: "负责人" });

@@ -1,5 +1,6 @@
 import type { StageStopReasonDto } from "@shared/types.js";
-import type { ActivityRow, DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { ActivityRow } from "../store/collaboration.js";
 import { isUnreconciledRun } from "../db.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
@@ -37,7 +38,7 @@ const CLOSED_WORKFLOW: Record<string, true> = {
 };
 
 export function readStageStopReason(store: DeskStore, task: TaskRow, stage: TaskStageRow | null, run: StageRunRow | null, secrets: readonly string[] = []): StageStopReasonDto | null {
-  const activity = store.listActivity(task.id);
+  const activity = store.collaboration.listActivity(task.id);
   const reason = deriveStageStopReason({
     taskStatus: task.status,
     workflowState: task.workflow_state,

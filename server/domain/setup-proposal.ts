@@ -229,7 +229,7 @@ export function submitSetupProposal(
       updated_at: now,
     };
     store.insertSetupProposal(row);
-    store.insertActivity({
+    store.collaboration.insertActivity({
       id: newId("act"),
       task_id: taskId,
       actor_type: "agent",
@@ -318,7 +318,7 @@ async function finishClaimed(
       applied_at: failed ? null : now,
       updated_at: now,
     });
-    store.insertActivity({
+    store.collaboration.insertActivity({
       id: newId("act"),
       task_id: taskId,
       actor_type: actor.kind === "human" ? "human" : "system",

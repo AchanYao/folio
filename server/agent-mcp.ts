@@ -390,7 +390,7 @@ function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: 
       created_by: actor.name,
       created_at: new Date().toISOString(),
     };
-    store.insertArtifact(row);
+    store.collaboration.insertArtifact(row);
     return { artifact: presentArtifact(row) };
   });
 }

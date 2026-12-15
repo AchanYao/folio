@@ -18,17 +18,11 @@ type EvidenceRow = {
 };
 
 function cycleSince(store: DeskStore, taskId: string): string | null {
-  const row = store.db.prepare(`SELECT MAX(at) AS since FROM (
-    SELECT MAX(finished_at) AS at FROM stage_runs WHERE task_id = ? AND status = 'rejected'
-    UNION ALL SELECT MAX(created_at) AS at FROM activity WHERE task_id = ? AND kind IN ('rejected', 'stage_rejected')
-  )`).get(taskId, taskId) as { since: string | null };
-  return row.since;
+  return store.collaboration.latestEvidenceCycleStart(taskId);
 }
 
 export function evidenceSummary(store: DeskStore, taskId: string) {
-  const since = cycleSince(store, taskId);
-  return store.db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(? IS NULL OR created_at >= ?), 0) AS currentCycleTotal
-    FROM task_evidences WHERE task_id = ?`).get(since, since, taskId) as { total: number; currentCycleTotal: number };
+  return store.collaboration.getEvidenceSummary(taskId, cycleSince(store, taskId));
 }
 
 function present(row: EvidenceRow, since: string | null, links: Record<number, string> | string[]): TaskEvidenceDto {
@@ -45,17 +39,12 @@ function present(row: EvidenceRow, since: string | null, links: Record<number, s
 
 export function listEvidence(store: DeskStore, taskId: string, since = cycleSince(store, taskId)): TaskEvidenceDto[] {
   // Rows predating the projection have no verifiable cross-edit association. Read their original refs only.
-  const rows = store.db.prepare(`SELECT e.*, s.name AS stage_name, r.attempt AS run_attempt,
-    (SELECT json_group_object(l.ref_position, l.item_key) FROM task_evidence_criteria_links l
-     WHERE l.evidence_id = e.id AND l.item_key IS NOT NULL) AS criteria_links_json
-    FROM task_evidences e LEFT JOIN task_stages s ON s.id = e.task_stage_id LEFT JOIN stage_runs r ON r.id = e.stage_run_id
-    WHERE e.task_id = ? ORDER BY e.created_at DESC, e.rowid DESC`).all(taskId) as (EvidenceRow & { criteria_links_json: string })[];
+  const rows = store.collaboration.listEvidenceRows(taskId) as (EvidenceRow & { criteria_links_json: string })[];
   return rows.map((row) => present(row, since, JSON.parse(row.criteria_links_json) as Record<number, string>));
 }
 
 export function buildChecklist(store: DeskStore, task: TaskRow, evidences = listEvidence(store, task.id)): AcceptanceChecklistItemDto[] {
-  const rows = store.db.prepare("SELECT item_key, checked_by, checked_at FROM task_acceptance_checks WHERE task_id = ?").all(task.id) as
-    { item_key: string; checked_by: string; checked_at: string }[];
+  const rows = store.collaboration.listAcceptanceChecks(task.id);
   const checks = new Map(rows.map((row) => [row.item_key, row]));
   const coverage = new Map<string, EvidenceCriteriaRefDto["status"]>();
   for (const evidence of evidences) {
@@ -99,10 +88,9 @@ export function setAcceptanceCheck(store: DeskStore, taskId: string, itemKey: st
       throw new HttpError(404, "not_found", "验收项不存在，可能已被编辑。请刷新后重试。");
     }
     if (checked) {
-      store.db.prepare(`INSERT INTO task_acceptance_checks (task_id, item_key, checked_by, checked_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(task_id, item_key) DO NOTHING`).run(task.id, itemKey, actorName, new Date().toISOString());
+      store.collaboration.upsertAcceptanceCheck(task.id, itemKey, actorName, new Date().toISOString());
     } else {
-      store.db.prepare("DELETE FROM task_acceptance_checks WHERE task_id = ? AND item_key = ?").run(task.id, itemKey);
+      store.collaboration.deleteAcceptanceCheck(task.id, itemKey);
     }
     return buildChecklist(store, task);
   });
@@ -149,10 +137,10 @@ export function insertEvidence(store: DeskStore, task: TaskRow, actorName: strin
   const artifactIds = array(body.artifactIds, "artifactIds", 20).map((id) => validText(id, "artifactIds", 80, 1));
   const attachmentIds = array(body.attachmentIds, "attachmentIds", 20).map((id) => validText(id, "attachmentIds", 80, 1));
   if (artifactIds.length) {
-    const owned = new Set(store.listArtifacts(task.id).map(({ id }) => id));
+    const owned = new Set(store.collaboration.listArtifacts(task.id).map(({ id }) => id));
     if (artifactIds.some((id) => !owned.has(id))) bad("artifactIds");
   }
-  if (attachmentIds.some((id) => store.getAttachment(id)?.task_id !== task.id)) bad("attachmentIds");
+  if (attachmentIds.some((id) => store.collaboration.getAttachment(id)?.task_id !== task.id)) bad("attachmentIds");
   const commitSha = body.commitSha === undefined ? null : validText(body.commitSha, "commitSha", 80);
   // eslint-disable-next-line no-control-regex -- refs must not contain control characters, even at their edges.
   if (typeof body.commitSha === "string" && /[\x00-\x1f\x7f]/u.test(body.commitSha)) bad("commitSha");
@@ -169,14 +157,9 @@ export function insertEvidence(store: DeskStore, task: TaskRow, actorName: strin
     stage_name: run ? store.getTaskStage(run.task_stage_id)?.name ?? null : null, run_attempt: run?.attempt ?? null,
     actor_type: "agent", actor_name: safe(actorName, 160), kind, status, payload_json: JSON.stringify(payload), created_at: new Date().toISOString(),
   };
-  store.db.prepare(`INSERT INTO task_evidences (id, task_id, task_stage_id, stage_run_id, kind, status, payload_json, actor_type, actor_name, created_at)
-    VALUES (@id, @task_id, @task_stage_id, @stage_run_id, @kind, @status, @payload_json, @actor_type, @actor_name, @created_at)`).run(row);
   const links = criteriaRefs.map((ref) => ref.itemKey);
-  if (links.length) {
-    store.db.prepare(`INSERT INTO task_evidence_criteria_links(evidence_id, ref_position, item_key)
-      SELECT ?, key, value FROM json_each(?)`).run(row.id, JSON.stringify(links));
-  }
-  store.insertActivity({ id: newId("act"), task_id: task.id, actor_type: row.actor_type, actor_name: row.actor_name,
+  store.collaboration.insertEvidenceRow(row, links);
+  store.collaboration.insertActivity({ id: newId("act"), task_id: task.id, actor_type: row.actor_type, actor_name: row.actor_name,
     kind: "evidence_added", body: payload.title, created_at: row.created_at });
   return present(row, cycleSince(store, task.id), links);
 }

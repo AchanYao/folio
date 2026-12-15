@@ -202,7 +202,7 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   const timeout = new FakeSession();
   const fourth = await customPair(timeout, "只超时");
   timeout.releaseWait({ status: "timeout", error: "429 rate limit", lastMessage: null });
-  await until(() => fourth.desk.store.listActivity(fourth.taskId).some((item) => item.kind === "stage_timeout"));
+  await until(() => fourth.desk.store.collaboration.listActivity(fourth.taskId).some((item) => item.kind === "stage_timeout"));
   expect(timeout.switches).toEqual([]);
   expect(timeout.creates).toHaveLength(1);
   expect(fourth.desk.store.getStageRun(fourth.runId)?.provider).toBe("omp/a");

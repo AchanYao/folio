@@ -83,7 +83,7 @@ function capture(f: { store: OpenedDesk["store"] }, taskId: string) {
     stages: f.store.db.prepare("SELECT * FROM task_stages WHERE task_id = ? ORDER BY COALESCE(archived_at, ''), position, id").all(taskId),
     runs: f.store.listStageRuns(taskId),
     links: f.store.db.prepare("SELECT * FROM task_links WHERE source_task_id = ? OR target_task_id = ? ORDER BY id").all(taskId, taskId),
-    activity: f.store.listActivity(taskId),
+    activity: f.store.collaboration.listActivity(taskId),
   };
 }
 
@@ -614,7 +614,7 @@ describe("tail template migration", () => {
     const history = readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", canApproveHumanStages: true }, id, { runId: agentRun.id });
     expect(history.run?.stageName).toBe("T");
     expect((await detail(f, id)).archivedStages).toEqual([]);
-    const body = f.store.listActivity(id).find((row) => row.kind === "workflow_migrated")?.body ?? "";
+    const body = f.store.collaboration.listActivity(id).find((row) => row.kind === "workflow_migrated")?.body ?? "";
     expect(body).toContain("Patch 迁移");
     expect(body).toContain("更新 1 个阶段");
     expect(body).not.toContain("SECRET-PROMPT");

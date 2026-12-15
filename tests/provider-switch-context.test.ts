@@ -233,7 +233,7 @@ it("parks a permission found after the switch instead of creating another agent"
   session.providerSwitchScript = ["unknown-permission"];
   const parked = await start(session, ["antigravity/claude", "gemini/pro"]);
   failQuota(session);
-  await until(() => parked.desk.store.listActivity(parked.taskId).some((row) => row.kind === "permission"));
+  await until(() => parked.desk.store.collaboration.listActivity(parked.taskId).some((row) => row.kind === "permission"));
   expect(session.sends).toEqual([]);
   expect(session.creates).toHaveLength(1);
   expect(session.providerSwitches).toHaveLength(1);

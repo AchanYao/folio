@@ -25,11 +25,7 @@ import { TASK_STATUSES } from "@shared/types.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type {
-  ActivityRow,
-  ArtifactRow,
   AssociationRow,
-  AttachmentRow,
-  CommentRow,
   DeskStore,
   DispatchRow,
   ProjectRow,
@@ -42,6 +38,7 @@ import type {
   WorkflowStageRow,
   WorkflowTemplateRow,
 } from "./db.js";
+import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "./store/collaboration.js";
 import type { TokenRow } from "./store/auth.js";
 import { isUnreconciledRun } from "./db.js";
 import { stageRunUsage } from "./domain/task-cost.js";

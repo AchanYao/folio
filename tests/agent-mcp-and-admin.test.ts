@@ -160,13 +160,13 @@ describe("agent mcp and admin", () => {
     expect(created.data).toMatchObject({ task: { status: "backlog", workflowState: "idle" } });
     const taskId = created.data.task!.id as string;
     const before = desk.store.listTasks({ projectId });
-    const activity = desk.store.listActivity(taskId);
+    const activity = desk.store.collaboration.listActivity(taskId);
     for (const op of ["list", "create", "update"] as const) {
       expect.soft(await send(op, "ready", op === "update" ? taskId : undefined), op)
         .toMatchObject({ status: 400, error: { code: "bad_status" } });
     }
     expect(desk.store.listTasks({ projectId })).toEqual(before);
-    expect(desk.store.listActivity(taskId)).toEqual(activity);
+    expect(desk.store.collaboration.listActivity(taskId)).toEqual(activity);
     expect((await send("update", "in_progress", taskId)).data).toMatchObject({ task: { status: "in_progress" } });
     expect((await send("update", "backlog", taskId)).data).toMatchObject({ task: { status: "backlog" } });
     for (const status of ["", "backlog"]) {
@@ -291,10 +291,10 @@ describe("agent mcp and admin", () => {
       const large = await saved(own, exact, "application/octet-stream", stageEnv);
       expect(large.sizeBytes).toBe(cap);
       await download([own, "attachments", large.id], stageEnv, large.sha256, "exact.out");
-      const beforeRejected = desk.store.listAttachments(own).length;
+      const beforeRejected = desk.store.collaboration.listAttachments(own).length;
       await expect(upload(own, empty, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 400 bad_file$/);
       await expect(upload(own, over, "application/octet-stream", stageEnv)).rejects.toThrow(/^HTTP 413 too_large$/);
-      expect(desk.store.listAttachments(own)).toHaveLength(beforeRejected);
+      expect(desk.store.collaboration.listAttachments(own)).toHaveLength(beforeRejected);
 
       // Outside stages, choose address and identity separately; an invalid config
       // file must not affect a complete environment pair.
@@ -456,7 +456,7 @@ describe("agent mcp and admin", () => {
     await desk.bridge.drain();
     expect(session.archivedWorkspaces).toEqual([run.paseo_workspace_id]);
     expect(session.archivedAgents).toEqual([]);
-    expect(desk.store.listActivity(taskId)).toContainEqual(expect.objectContaining({ kind: "paseo_workspace_archived" }));
+    expect(desk.store.collaboration.listActivity(taskId)).toContainEqual(expect.objectContaining({ kind: "paseo_workspace_archived" }));
   });
 
   it("keeps existing artifacts read-only through human and agent REST and MCP after closure", async () => {
@@ -470,7 +470,7 @@ describe("agent mcp and admin", () => {
     const original = { label: "Original result", href: "https://example.com/original" };
     expect((await humanJson(desk, auth, "POST", `${humanPath}/artifacts`, original)).status).toBe(201);
     expect((await humanJson(desk, auth, "POST", `${humanPath}/close`, { reason: "Vendor shipped it" })).status).toBe(200);
-    const history = desk.store.listActivity(taskId);
+    const history = desk.store.collaboration.listActivity(taskId);
     const late = { label: "Late result", href: "https://example.com/late" };
     const file = new FormData();
     file.append("file", new File(["late"], "late.txt", { type: "text/plain" }));
@@ -486,9 +486,9 @@ describe("agent mcp and admin", () => {
     }
     const mcp = await rpc(desk, admin, 1, "tools/call", { name: "add_artifact", arguments: { taskId, ...late } });
     expect.soft(toolStatus(mcp.body)).toBe(409);
-    expect.soft(desk.store.listArtifacts(taskId)).toEqual([expect.objectContaining(original)]);
-    expect.soft(desk.store.listAttachments(taskId)).toEqual([]);
-    expect(desk.store.listActivity(taskId)).toEqual(history);
+    expect.soft(desk.store.collaboration.listArtifacts(taskId)).toEqual([expect.objectContaining(original)]);
+    expect.soft(desk.store.collaboration.listAttachments(taskId)).toEqual([]);
+    expect(desk.store.collaboration.listActivity(taskId)).toEqual(history);
   });
 
   it.each(["human REST", "admin REST", "admin MCP"] as const)("does not redo a failed later stage via %s start", async (entry) => {
@@ -525,7 +525,7 @@ describe("agent mcp and admin", () => {
     }
     expect(desk.store.getTask(taskId)).toEqual(failed);
     expect(desk.store.listStageRuns(taskId)).toEqual(before);
-    expect(desk.store.listComments(taskId)).toEqual([]);
+    expect(desk.store.collaboration.listComments(taskId)).toEqual([]);
     expect(session.creates).toHaveLength(1);
 
     const redo = await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/stages/${failed.current_stage_id}/reject`, {
@@ -707,21 +707,21 @@ describe("agent mcp and admin", () => {
     expect(oversizedBody.error?.code).toBe("too_large");
     expect(oversizedBody.error?.message).toContain("25MB");
 
-    const beforeJson = desk.store.listAttachments(taskId).length;
+    const beforeJson = desk.store.collaboration.listAttachments(taskId).length;
     const jsonUpload = await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/attachments`, {
       filename: "notes.txt",
       contentText: "nope",
     });
     expect(jsonUpload.status).toBe(400);
     expect(((await jsonUpload.json()) as { error: { code: string; message: string } }).error.code).toBe("bad_file");
-    expect(((await desk.store.listAttachments(taskId))).length).toBe(beforeJson);
+    expect(((await desk.store.collaboration.listAttachments(taskId))).length).toBe(beforeJson);
     const missingTool = await rpc(desk, token, 11, "tools/call", {
       name: "upload_attachment",
       arguments: { filename: "notes.txt", contentText: "hello folio" },
     });
     expect(missingTool.body.error?.code).toBe(-32602);
     expect(missingTool.body.error?.message).toContain("upload_attachment");
-    expect(desk.store.listAttachments(taskId)).toHaveLength(beforeJson);
+    expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(beforeJson);
 
     const managed = await rpc(desk, token, 12, "tools/call", {
       name: "create_project",
