@@ -4,7 +4,10 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
-import { STAGE_CONFIG_COLUMNS, type DeskStore, type StageRunRow, type TaskStageRow } from "../db.js";
+import { type DeskStore } from "../db.js";
+import { type TaskStageRow } from "../store/workflow.js";
+import { type StageRunRow } from "../store/stage-runs.js";
+import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";
@@ -116,9 +119,9 @@ export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: W
   if (task.status === "done" || task.workflow_state === "completed") {
     return { ok: false, issue: issue("migration_task_completed", "已完成任务不能修改流程。", "A completed task's workflow cannot be changed.") };
   }
-  const stages = store.listTaskStages(taskId);
+  const stages = store.workflow.listTaskStages(taskId);
   if (!stages.length) return { ok: false, issue: issue("migration_not_bound", "任务尚未绑定流程快照。", "This task has no workflow snapshot yet.") };
-  const runs = store.listStageRuns(taskId);
+  const runs = store.runs.listStageRuns(taskId);
   const project = store.tasks.getProject(task.project_id);
   const built = applyOps(task, stages, runs, ops);
   if (!built.ok) return built;
@@ -146,9 +149,9 @@ export function applyWorkflowPatch(
   const run = () => {
     const compiled = tryCompileWorkflowPatch(store, taskId, ops);
     if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
-    if (!compiled.dirty) return { task: compiled.task, stages: store.listTaskStages(taskId), changed: false };
+    if (!compiled.dirty) return { task: compiled.task, stages: store.workflow.listTaskStages(taskId), changed: false };
     const timestamp = new Date().toISOString();
-    store.writeWorkflowPatch({
+    store.workflow.writeWorkflowPatch({
       taskId,
       timestamp,
       updates: compiled.stages.filter((stage) => stage.origin).map((stage) => ({ id: stage.id, values: changedColumns(stage) })),
@@ -175,7 +178,7 @@ export function applyWorkflowPatch(
       id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: options?.activityKind ?? "workflow_migrated", created_at: timestamp,
       body: options?.activityBody ?? activityText(compiled.summary),
     });
-    return { task: store.tasks.getTask(taskId)!, stages: store.listTaskStages(taskId), changed: true };
+    return { task: store.tasks.getTask(taskId)!, stages: store.workflow.listTaskStages(taskId), changed: true };
   };
   if (store.db.inTransaction) return run();
   return store.transaction(run);

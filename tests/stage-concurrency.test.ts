@@ -175,7 +175,7 @@ describe("stage concurrency admission", () => {
     await deliver(fx, holder);
     await start(fx, waiter);
     await deliver(fx, waiter);
-    const stages = fx.desk.store.listTaskStages(waiter);
+    const stages = fx.desk.store.workflow.listTaskStages(waiter);
     const deploy = stages.find((stage) => stage.name === "部署");
     const prepare = stages.find((stage) => stage.name === "准备");
     const runId = fx.desk.store.tasks.getTask(waiter)?.current_run_id;
@@ -201,7 +201,7 @@ describe("stage concurrency admission", () => {
     await start(fx, holder);
     await start(fx, waiter);
     const runId = fx.desk.store.tasks.getTask(holder)!.current_run_id!;
-    const source = fx.desk.store.listWorkflowStages(templateId)[0];
+    const source = fx.desk.store.templates.listWorkflowStages(templateId)[0];
     const raising = await json(fx.desk, fx.auth, "PATCH", `/api/templates/${templateId}`, {
       stages: [agentStage("部署", 0, { id: source?.id, maxConcurrency: 2 })],
     });
@@ -214,7 +214,7 @@ describe("stage concurrency admission", () => {
       const migrated = await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration`, { planToken: plan.planToken });
       expect(migrated.status).toBe(200);
     }
-    expect(fx.desk.store.getStageRun(runId)?.status).not.toBe("canceled");
+    expect(fx.desk.store.runs.getStageRun(runId)?.status).not.toBe("canceled");
     expect(fx.desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("running");
   });
@@ -243,7 +243,7 @@ describe("stage concurrency admission", () => {
     await start(fx, home);
     await start(fx, peer);
     expect(fx.session.creates).toHaveLength(2);
-    const source = fx.desk.store.listWorkflowStages(templateId)[0];
+    const source = fx.desk.store.templates.listWorkflowStages(templateId)[0];
     expect((await json(fx.desk, fx.auth, "PATCH", `/api/templates/${templateId}`, {
       stages: [agentStage("推送", 0, { id: source?.id, concurrencyKey: "ship", maxConcurrency: 1 })],
     })).status).toBe(200);

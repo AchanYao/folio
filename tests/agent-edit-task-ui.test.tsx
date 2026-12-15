@@ -93,9 +93,9 @@ describe("agent edit task controls", () => {
       button("保存模板").click();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    const saved = desk.store.listWorkflowTemplates().find((item) => item.name === "评审模板");
+    const saved = desk.store.templates.listWorkflowTemplates().find((item) => item.name === "评审模板");
     expect(saved).toBeTruthy();
-    expect(desk.store.listWorkflowStages(saved?.id ?? "")[0]?.allow_agent_edit_task).toBe(1);
+    expect(desk.store.templates.listWorkflowStages(saved?.id ?? "")[0]?.allow_agent_edit_task).toBe(1);
     await act(async () => { button("编辑模板").click(); });
     expect(summaryText()).toContain("允许改需求");
   });

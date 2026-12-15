@@ -1,7 +1,4 @@
-import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CommentDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, InboxItemDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto } from "@shared/types";
-import type { SetupProposalDto } from "@shared/types";
-import type { StageWaitDto } from "@shared/types";
-import type { SlotWaitDto } from "@shared/types";
+import type { AcceptanceAction, AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AssociationDto, AttachmentDto, CommentDto, CurrentWorkspaceDto, DispatchDto, EvidencePackDto, InboxItemDto, StageRunDto, StageStopReasonDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskStageDto, SetupProposalDto, StageWaitDto, SlotWaitDto } from "@shared/types";
 import type { ClosePreview } from "./close-task";
 
 export type DetailPayload = {

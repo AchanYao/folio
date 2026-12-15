@@ -161,7 +161,7 @@ async function stageToken(
   expect(task?.current_stage_id, title).toBeTruthy();
   expect(task?.current_run_id, title).toBeTruthy();
   if (later) {
-    const current = desk.store.getTaskStage(task!.current_stage_id!)!;
+    const current = desk.store.workflow.getTaskStage(task!.current_stage_id!)!;
     expect(current.kind).toBe("human_only");
     const approved = await send(desk, auth, "POST", `/api/tasks/${taskId}/stages/${current.id}/approve`, {
       summary: "前序完成",
@@ -170,14 +170,14 @@ async function stageToken(
     expect(approved.status, `${title} approve`).toBe(200);
   }
   const currentTask = desk.store.tasks.getTask(taskId)!;
-  const stage = desk.store.getTaskStage(currentTask.current_stage_id!)!;
+  const stage = desk.store.workflow.getTaskStage(currentTask.current_stage_id!)!;
   expect(stage.kind).toBe("agent");
   expect(stage.position > 0).toBe(later);
   expect(stage.allow_agent_edit_task).toBe(flags.allowAgentEditTask ? 1 : 0);
   expect(stage.allow_agent_spawn_tasks).toBe(flags.allowAgentSpawnTasks ? 1 : 0);
   expect(stage.allow_agent_edit_future_stages).toBe(flags.allowAgentEditFutureStages ? 1 : 0);
   expect(stage.allow_agent_submit_setup_proposal).toBe(flags.allowAgentSubmitSetupProposal ? 1 : 0);
-  const run = desk.store.getStageRun(currentTask.current_run_id!);
+  const run = desk.store.runs.getStageRun(currentTask.current_run_id!);
   expect(run?.status).toBe("starting");
   return bindRunToken(desk.store, currentTask.current_run_id!);
 }

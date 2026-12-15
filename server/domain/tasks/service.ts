@@ -96,17 +96,17 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
   const saved = store.transaction(() => {
     const current = requireTask(store, id);
     const templatePatch = taskTemplatePreferencePatch(store, current, body);
-    assertWorktreePreferenceEditable(current, store.taskHasStages(current.id), body);
+    assertWorktreePreferenceEditable(current, store.workflow.taskHasStages(current.id), body);
     assertTaskNotClosed(current);
     if (body.status !== undefined) parseStatus(body.status, "patch");
     const priority = priorityForPatch(body.priority);
     previousProjectId = current.project_id;
-    if ((body.status === "done" || body.status === "awaiting_review") && store.taskHasStages(current.id)) {
+    if ((body.status === "done" || body.status === "awaiting_review") && store.workflow.taskHasStages(current.id)) {
       throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
     }
     if (
       body.status !== undefined &&
-      store.taskHasStages(current.id) &&
+      store.workflow.taskHasStages(current.id) &&
       (current.status === "done" || current.workflow_state === "completed") &&
       body.status !== current.status
     ) {

@@ -48,8 +48,8 @@ describe("template batch migration", () => {
     expect(summarize(report)).toEqual(summarize(plan).filter((row) => row[1] === "migrated"));
     expectCounts(report.counts);
     expect(remoteCount(fixture.desk)).toEqual(remote);
-    expect(fixture.desk.store.listStageRuns(fixture.tasks["running-prompt"]!).map((run) => run.status)).toEqual(before["running-prompt"]!.runStatuses);
-    expect(fixture.desk.store.listStageRuns(fixture.tasks["running-policy"]!).map((run) => run.status)).toEqual(before["running-policy"]!.runStatuses);
+    expect(fixture.desk.store.runs.listStageRuns(fixture.tasks["running-prompt"]!).map((run) => run.status)).toEqual(before["running-prompt"]!.runStatuses);
+    expect(fixture.desk.store.runs.listStageRuns(fixture.tasks["running-policy"]!).map((run) => run.status)).toEqual(before["running-policy"]!.runStatuses);
 
     expect(view(fixture, "unstarted")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: "idle", migrated: 1 });
     expect(view(fixture, "paused")).toMatchObject({ prompt: "NEW", maxRejects: 9, workflow: "waiting_human", statuses: ["delivered", "pending"], migrated: 1 });
@@ -61,7 +61,7 @@ describe("template batch migration", () => {
     expect(view(fixture, "closed")).toEqual(before.closed);
     expect(view(fixture, "completed")).toEqual(before.completed);
     expect(view(fixture, "unbound")).toEqual(before.unbound);
-    expect(fixture.desk.store.listTaskStages(fixture.tasks.unbound!)).toEqual([]);
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.tasks.unbound!)).toEqual([]);
     for (const title of ["unstarted", "paused", "running-prompt", "queued"] as const) {
       expect(fixture.desk.store.collaboration.listActivity(fixture.tasks[title]!).some((row) => row.kind === "workflow_migrated" && row.actor_type === "human" && row.actor_name === "User")).toBe(true);
     }
@@ -93,7 +93,7 @@ describe("template batch migration", () => {
     expect(view(fixture, "paused").prompt).toBe("NEW");
     expect(view(fixture, "paused").maxRejects).toBe(9);
     expect(view(fixture, "queued")).toMatchObject({ prompt: "NEW", workflow: "waiting_dependencies" });
-    expect(fixture.desk.store.getWorkflowTemplate(fixture.template.id)?.max_rejects).toBe(9);
+    expect(fixture.desk.store.templates.getWorkflowTemplate(fixture.template.id)?.max_rejects).toBe(9);
   });
 
   it("rejects a bad batch and leaves every snapshot untouched", async () => {
@@ -109,7 +109,7 @@ describe("template batch migration", () => {
     const foreign = await otherTemplateTask(fixture.desk);
     const mixed = await apply(fixture.desk, fixture.template.id, [{ taskId: foreign, planToken: first!.planToken }, ...rest]);
     expect(mixed.results[0]).toMatchObject({ taskId: foreign, outcome: "skipped", reasons: [{ code: "migration_stale_plan" }] });
-    expect(fixture.desk.store.listTaskStages(foreign).map((stage) => stage.prompt_template)).not.toContain("NEW");
+    expect(fixture.desk.store.workflow.listTaskStages(foreign).map((stage) => stage.prompt_template)).not.toContain("NEW");
     expect(view(fixture, "paused").maxRejects).toBe(9);
     expect(view(fixture, "unstarted")).toEqual(before.unstarted);
   });
@@ -148,7 +148,7 @@ describe("template batch migration", () => {
     expect(adminSave.status).toBe(200);
     expect(await responseJson<Record<string, unknown>>(adminSave)).not.toHaveProperty("migration");
     expect(view(fixture, "unstarted").prompt).toBe("OLD");
-    expect(fixture.desk.store.getWorkflowTemplate(fixture.template.id)?.name).toBe("只改模板");
+    expect(fixture.desk.store.templates.getWorkflowTemplate(fixture.template.id)?.name).toBe("只改模板");
   });
 
   it("migrates from MCP by default and refuses a non-boolean or a stage token", async () => {
@@ -194,20 +194,20 @@ describe("template batch migration", () => {
     for (const migrateTasks of ["false", null]) {
       const rejected = await build();
       const token = await issueToken(rejected.desk, "拒绝");
-      const before = { template: rejected.desk.store.getWorkflowTemplate(rejected.template.id), tasks: captures(rejected) };
+      const before = { template: rejected.desk.store.templates.getWorkflowTemplate(rejected.template.id), tasks: captures(rejected) };
       const result = await callUpdate(rejected.desk, token, { id: rejected.template.id, name: "不应写入", migrateTasks });
       expect(toolStatus(result)).toBe(400);
       expect(toolJson<{ code: string }>(result).code).toBe("bad_field");
-      expect(rejected.desk.store.getWorkflowTemplate(rejected.template.id)).toEqual(before.template);
+      expect(rejected.desk.store.templates.getWorkflowTemplate(rejected.template.id)).toEqual(before.template);
       expect(captures(rejected)).toEqual(before.tasks);
     }
 
     const invalid = await build({ stopBeforePublish: true });
     const invalidAdmin = await issueToken(invalid.desk, "坏字段");
-    const beforeInvalid = invalid.desk.store.getWorkflowTemplate(invalid.template.id);
+    const beforeInvalid = invalid.desk.store.templates.getWorkflowTemplate(invalid.template.id);
     const badName = await callUpdate(invalid.desk, invalidAdmin, { id: invalid.template.id, name: "", migrateTasks: true });
     expect(toolStatus(badName)).toBe(400);
-    expect(invalid.desk.store.getWorkflowTemplate(invalid.template.id)).toEqual(beforeInvalid);
+    expect(invalid.desk.store.templates.getWorkflowTemplate(invalid.template.id)).toEqual(beforeInvalid);
     expect(view(invalid, "unstarted").prompt).toBe("OLD");
 
     const stageToken = bindRunToken(migrated.desk.store, migrated.desk.store.tasks.getTask(migrated.tasks["running-prompt"]!)!.current_run_id!);
@@ -215,7 +215,7 @@ describe("template batch migration", () => {
     expect(stageList.body.result?.tools?.map((tool) => tool.name)).not.toContain("update_template");
     const denied = await callUpdate(migrated.desk, stageToken, { id: migrated.template.id, name: "阶段不能改" });
     expect(toolStatus(denied)).toBe(403);
-    expect(migrated.desk.store.getWorkflowTemplate(migrated.template.id)?.name).toBe("默认迁移");
+    expect(migrated.desk.store.templates.getWorkflowTemplate(migrated.template.id)?.name).toBe("默认迁移");
   });
 
   it("matches MCP default migration with the web preview plus one-click apply", async () => {
@@ -255,8 +255,8 @@ describe("template batch migration", () => {
       ["上游", "migrated", null],
       ["下游", "migrated", null],
     ]);
-    expect(web.desk.store.listTaskStages(web.upstream)[0]?.prompt_template).toBe("NEW");
-    expect(web.desk.store.listTaskStages(web.downstream)[0]?.prompt_template).toBe("NEW");
+    expect(web.desk.store.workflow.listTaskStages(web.upstream)[0]?.prompt_template).toBe("NEW");
+    expect(web.desk.store.workflow.listTaskStages(web.downstream)[0]?.prompt_template).toBe("NEW");
     expect(activeUnlock(web.desk, web.upstream)?.task_id).toBe(web.upstream);
 
     const mcp = await blockedPair();
@@ -270,7 +270,7 @@ describe("template batch migration", () => {
       ["下游", "migrated", null],
     ]);
     expect(activeUnlock(mcp.desk, mcp.upstream)?.task_id).toBe(mcp.upstream);
-    expect(mcp.desk.store.listTaskStages(mcp.downstream)[0]?.prompt_template).toBe("NEW");
+    expect(mcp.desk.store.workflow.listTaskStages(mcp.downstream)[0]?.prompt_template).toBe("NEW");
   });
 
   it("rejects the old token when the unlock link changes outside the batch", async () => {
@@ -283,8 +283,8 @@ describe("template batch migration", () => {
       ["上游", "skipped", "migration_stale_plan"],
       ["下游", "migrated", null],
     ]);
-    expect(fixture.desk.store.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("OLD");
-    expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("NEW");
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("OLD");
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("NEW");
   });
 
   it("records a task closed after preview as a stale plan and still closes it on the single-task route", async () => {
@@ -300,14 +300,14 @@ describe("template batch migration", () => {
       outcome: "skipped", reasons: [{ code: "migration_stale_plan" }],
     });
     expect(report.results.find((item) => item.taskId === fixture.upstream)).toMatchObject({ outcome: "migrated" });
-    expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
-    expect(fixture.desk.store.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("NEW");
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.upstream)[0]?.prompt_template).toBe("NEW");
     const single = await humanJson(fixture.desk, "POST", `/api/tasks/${fixture.downstream}/template-migration`, {
       planToken: downstream.planToken,
     });
     expect(single.status).toBe(409);
     expect(await errorCode(single)).toBe("migration_task_closed");
-    expect(fixture.desk.store.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
+    expect(fixture.desk.store.workflow.listTaskStages(fixture.downstream)[0]?.prompt_template).toBe("OLD");
   });
 
   it("skips a task with only a conflicting change instead of calling it current", async () => {
@@ -325,8 +325,8 @@ describe("template batch migration", () => {
       projectId: project, title: "删当前", description: "正文", templateId,
     }));
     bindTaskSnapshot(desk.store, task.task.id, templateId);
-    const stages = desk.store.listTaskStages(task.task.id);
-    desk.store.updateTaskStage(stages[0]!.id, { status: "active", updated_at: "run" });
+    const stages = desk.store.workflow.listTaskStages(task.task.id);
+    desk.store.workflow.updateTaskStage(stages[0]!.id, { status: "active", updated_at: "run" });
     desk.store.tasks.updateTask(task.task.id, { workflow_state: "running", current_stage_id: stages[0]!.id, updated_at: "run" });
     const kept = created.template.stages[1]!;
     expect((await humanJson(desk, "PATCH", `/api/templates/${templateId}`, { stages: [{ ...kept, position: 0 }] })).status).toBe(200);
@@ -334,10 +334,10 @@ describe("template batch migration", () => {
     expect(removed.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 });
     expect(removed.results[0]).toMatchObject({ outcome: "skipped", title: "删当前" });
     expect(removed.results[0]?.reasons.map((reason) => reason.code)).toContain("migration_current_stage_removed");
-    const before = desk.store.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template]);
+    const before = desk.store.workflow.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template]);
     const denied = await humanJson(desk, "POST", `/api/tasks/${task.task.id}/template-migration`, { planToken: `wp1_${"ab".repeat(32)}` });
     expect(denied.status).toBe(409);
-    expect(desk.store.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template])).toEqual(before);
+    expect(desk.store.workflow.listTaskStages(task.task.id).map((stage) => [stage.id, stage.name, stage.prompt_template])).toEqual(before);
 
     const pausedTemplate = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
       name: "暂停模板",
@@ -350,8 +350,8 @@ describe("template batch migration", () => {
       projectId: project, title: "删光后续", description: "正文", templateId: pausedTemplate.template.id,
     }));
     bindTaskSnapshot(desk.store, pausedTask.task.id, pausedTemplate.template.id);
-    const pausedStages = desk.store.listTaskStages(pausedTask.task.id);
-    desk.store.updateTaskStage(pausedStages[0]!.id, { status: "delivered", updated_at: "done" });
+    const pausedStages = desk.store.workflow.listTaskStages(pausedTask.task.id);
+    desk.store.workflow.updateTaskStage(pausedStages[0]!.id, { status: "delivered", updated_at: "done" });
     desk.store.tasks.updateTask(pausedTask.task.id, { workflow_state: "waiting_human", current_stage_id: pausedStages[0]!.id, updated_at: "pause" });
     expect((await humanJson(desk, "PATCH", `/api/templates/${pausedTemplate.template.id}`, {
       stages: [{ ...pausedTemplate.template.stages[0]!, position: 0 }],
@@ -359,7 +359,7 @@ describe("template batch migration", () => {
     const emptied = await preview(desk, pausedTemplate.template.id);
     expect(emptied.counts).toMatchObject({ candidates: 1, migrated: 0, partial: 0, upToDate: 0, skipped: 1 });
     expect(emptied.results[0]?.reasons.map((reason) => reason.code)).toContain("migration_no_remaining_stage");
-    expect(desk.store.listTaskStages(pausedTask.task.id)).toHaveLength(2);
+    expect(desk.store.workflow.listTaskStages(pausedTask.task.id)).toHaveLength(2);
 
     const bare = await responseJson<{ template: WorkflowTemplateDto }>(await humanJson(desk, "POST", "/api/templates", {
       name: "空模板", stages: [{ name: "仅有", kind: "human_only", position: 0, promptTemplate: "有", autoAdvance: true }],
@@ -418,7 +418,7 @@ type Capture = {
 function view(fixture: Fixture, title: TaskName): Capture {
   const id = fixture.tasks[title]!;
   const task = fixture.desk.store.tasks.getTask(id)!;
-  const stages = fixture.desk.store.listTaskStages(id);
+  const stages = fixture.desk.store.workflow.listTaskStages(id);
   return {
     prompt: stages.find((stage) => stage.kind === "agent")?.prompt_template ?? stages[0]?.prompt_template ?? null,
     names: stages.map((stage) => stage.name),
@@ -426,7 +426,7 @@ function view(fixture: Fixture, title: TaskName): Capture {
     workflow: task.workflow_state,
     status: task.status,
     statuses: stages.map((stage) => stage.status),
-    runStatuses: fixture.desk.store.listStageRuns(id).map((run) => run.status),
+    runStatuses: fixture.desk.store.runs.listStageRuns(id).map((run) => run.status),
     migrated: fixture.desk.store.collaboration.listActivity(id).filter((row) => row.kind === "workflow_migrated").length,
   };
 }
@@ -482,16 +482,16 @@ async function build(options?: { renameOnly?: boolean; stopBeforePublish?: boole
   for (const title of ["unstarted", "paused", "running-prompt", "running-policy", "ambiguous", "closed", "completed"] as const) await add(title);
   await add("queued", other);
   const now = "2026-12-06T00:00:00.000Z";
-  const pausedStage = desk.store.listTaskStages(tasks.paused!)[0]!;
-  desk.store.updateTaskStage(pausedStage.id, { status: "delivered", updated_at: now });
+  const pausedStage = desk.store.workflow.listTaskStages(tasks.paused!)[0]!;
+  desk.store.workflow.updateTaskStage(pausedStage.id, { status: "delivered", updated_at: now });
   desk.store.tasks.updateTask(tasks.paused!, { workflow_state: "waiting_human", current_stage_id: pausedStage.id, updated_at: now });
-  const policyStage = desk.store.listTaskStages(tasks["running-policy"]!).find((stage) => stage.kind === "agent")!;
+  const policyStage = desk.store.workflow.listTaskStages(tasks["running-policy"]!).find((stage) => stage.kind === "agent")!;
   desk.store.db.prepare("UPDATE task_stages SET prompt_template = ? WHERE id = ?").run("NEW", policyStage.id);
-  for (const stage of desk.store.listTaskStages(tasks.ambiguous!)) {
+  for (const stage of desk.store.workflow.listTaskStages(tasks.ambiguous!)) {
     desk.store.db.prepare("UPDATE task_stages SET source_stage_id = NULL, name = ?, kind = 'agent' WHERE id = ?").run("开发", stage.id);
   }
-  const ambiguousStage = desk.store.listTaskStages(tasks.ambiguous!)[0]!;
-  desk.store.updateTaskStage(ambiguousStage.id, { status: "delivered", updated_at: now });
+  const ambiguousStage = desk.store.workflow.listTaskStages(tasks.ambiguous!)[0]!;
+  desk.store.workflow.updateTaskStage(ambiguousStage.id, { status: "delivered", updated_at: now });
   desk.store.tasks.updateTask(tasks.ambiguous!, { workflow_state: "waiting_human", current_stage_id: ambiguousStage.id, updated_at: now });
   desk.store.tasks.updateTask(tasks.closed!, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试", close_reason: "不再需要", updated_at: now });
   desk.store.tasks.updateTask(tasks.completed!, { status: "done", workflow_state: "completed", completed_at: now, updated_at: now });
@@ -553,7 +553,7 @@ async function blockedPair() {
   const upstream = await task("上游");
   const downstream = await task("下游");
   stamp(desk, [upstream, downstream]);
-  const unlock = desk.store.listTaskStages(upstream)[0]!.id;
+  const unlock = desk.store.workflow.listTaskStages(upstream)[0]!.id;
   expect((await humanJson(desk, "POST", `/api/tasks/${upstream}/links`, {
     targetTaskId: downstream, relation: "blocks", unlockStageId: unlock,
   })).status).toBe(201);
@@ -565,7 +565,7 @@ async function blockedPair() {
 
 function activeUnlock(desk: Desk, upstreamId: string) {
   const link = desk.store.tasks.listTaskLinks(upstreamId).find((item) => item.relation === "blocks" && item.unlock_stage_id);
-  return link?.unlock_stage_id ? desk.store.getActiveTaskStage(link.unlock_stage_id) : null;
+  return link?.unlock_stage_id ? desk.store.workflow.getActiveTaskStage(link.unlock_stage_id) : null;
 }
 
 async function otherTemplateTask(desk: Desk): Promise<string> {

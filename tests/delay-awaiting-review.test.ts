@@ -241,7 +241,7 @@ function legacyTask(store: DeskStore, id: string, status: TaskStatus, workflow: 
 }
 
 function stageId(desk: OpenedDesk, taskId: string, name: string): string {
-  const stage = desk.store.listTaskStages(taskId).find((item) => item.name === name);
+  const stage = desk.store.workflow.listTaskStages(taskId).find((item) => item.name === name);
   if (!stage) throw new Error(`missing stage ${name}`);
   return stage.id;
 }

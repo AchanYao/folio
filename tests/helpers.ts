@@ -7,8 +7,7 @@ import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { DeskStore } from "../server/db.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
-import type { DeskSession } from "../server/paseo/official.js";
-import type { BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
+import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
 import { IncompleteArchiveDirectory, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
@@ -603,7 +602,7 @@ export function catalogConnectionFor(store: DeskStore): string {
 }
 
 export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "测试运行"): string {
-  const run = store.getStageRun(stageRunId);
+  const run = store.runs.getStageRun(stageRunId);
   if (!run) throw new Error(`missing stage run ${stageRunId}`);
   const token = `folio_run_${randomBytes(24).toString("base64url")}`;
   store.auth.insertRunToken({
@@ -622,7 +621,7 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
 // task (migration flows, direct stage/run manipulation) bind the snapshot explicitly here,
 // reproducing the pre-§43 create-time copy.
 export function bindTaskSnapshot(store: DeskStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
-  store.transaction(() => store.bindTaskTemplate(taskId, templateId, now));
+  store.transaction(() => store.workflow.bindTaskTemplate(taskId, templateId, now));
 }
 
 export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';

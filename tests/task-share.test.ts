@@ -368,7 +368,7 @@ function seed(desk: OpenedDesk) {
   desk.store.db.prepare(`INSERT INTO stage_runs(
     id, task_id, task_stage_id, attempt, kind, status, started_at, updated_at, delivery_summary, cwd, paseo_agent_id
   ) VALUES ('run_share', 'tsk_share', 'stg_share', 2, 'agent', 'running', ?, ?, 'NEW_DELIVERY', 'CWD_LEAK', 'AGENT_LEAK')`).run(stamp, stamp);
-  desk.store.updateStageRun("run_share", { error: "ERROR_LEAK", last_message: "LAST_MESSAGE_LEAK", usage_json: "USAGE_LEAK", updated_at: stamp });
+  desk.store.runs.updateStageRun("run_share", { error: "ERROR_LEAK", last_message: "LAST_MESSAGE_LEAK", usage_json: "USAGE_LEAK", updated_at: stamp });
   desk.store.collaboration.insertComment({
     id: "cmt_share", task_id: "tsk_share", stage_run_id: "run_share", actor_type: "human", actor_name: "Owner",
     body: "COMMENT_RAW", created_at: "2026-12-07T01:00:00.000Z", notification_json: "NOTIFICATION_LEAK", mentions_json: "MENTION_LEAK",

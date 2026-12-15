@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { StageRunRow } from "../server/db.js";
+import type { StageRunRow } from "../server/store/stage-runs.js";
 import { reuseUsageBaseline, stageRunUsage, summarizeTaskCost, updateUsageHistory } from "../server/domain/task-cost.js";
 
 it("keeps unreported metrics null and separates Agent runtime from human wait", () => {

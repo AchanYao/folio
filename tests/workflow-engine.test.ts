@@ -28,7 +28,7 @@ describe("workflow engine", () => {
     const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7"]);
     await until(() => desk.store.tasks.getTask(taskId)?.status === "blocked");
     const task = desk.store.tasks.getTask(taskId)!;
-    const run = desk.store.getStageRun(task.current_run_id!)!;
+    const run = desk.store.runs.getStageRun(task.current_run_id!)!;
     const originalToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
     expect({
       task: [task.status, task.workflow_state],

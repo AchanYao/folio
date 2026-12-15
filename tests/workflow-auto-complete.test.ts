@@ -62,13 +62,13 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const done = desk.store.tasks.getTask(taskId);
     expect(done?.status).toBe("done");
     expect(done?.workflow_state).toBe("completed");
-    expect(done?.completed_at).toBe(desk.store.getStageRun(runId)?.finished_at);
+    expect(done?.completed_at).toBe(desk.store.runs.getStageRun(runId)?.finished_at);
     expect(body.task).toMatchObject({ completedAt: done?.completed_at });
     expect(done?.current_run_id).toBeNull();
     expect(done?.current_stage_id).toBe(trial.stages[1]!.id);
-    expect(desk.store.getTaskStage(trial.stages[1]!.id)?.status).toBe("delivered");
-    expect(desk.store.getStageRun(runId)?.status).toBe("delivered");
-    expect(desk.store.getStageRun(runId)?.delivery_summary).toBe("归档完成");
+    expect(desk.store.workflow.getTaskStage(trial.stages[1]!.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)?.delivery_summary).toBe("归档完成");
     const activity = desk.store.collaboration.listActivity(taskId);
     expect(activity.some((row) => row.kind === "stage_delivered" && row.body.includes("归档完成"))).toBe(true);
     const accepted = activity.find((row) => row.kind === "accepted");
@@ -97,7 +97,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const mcpToken = bindRunToken(desk.store, mcpRun, "归档代理");
     const mcpBody = await mcp(desk, mcpToken, "deliver_stage", { summary: "MCP 归档完成" });
     expect(mcpBody.task).toMatchObject({ id: mcpTask, status: "done", workflowState: "completed", currentRunId: null });
-    expect(desk.store.getStageRun(mcpRun)?.delivery_summary).toBe("MCP 归档完成");
+    expect(desk.store.runs.getStageRun(mcpRun)?.delivery_summary).toBe("MCP 归档完成");
     expect(await inboxHas(desk, auth, mcpTask, "awaiting_review")).toBe(false);
   });
 
@@ -150,7 +150,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const secondRun = desk.store.tasks.getTask(multi)?.current_run_id ?? "";
     await desk.engine.deliverStage(multi, secondRun, { kind: "agent", name: "审查", stageRunId: secondRun }, { summary: "审查完" });
     expect(desk.store.tasks.getTask(multi)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.listTaskStages(multi).map((item) => item.status)).toEqual(["delivered", "delivered"]);
+    expect(desk.store.workflow.listTaskStages(multi).map((item) => item.status)).toEqual(["delivered", "delivered"]);
 
     const humanSession = new FakeSession();
     humanSession.holdWaits = true;
@@ -168,7 +168,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const askedRun = humanDesk.store.tasks.getTask(asked)?.current_run_id ?? "";
     await humanDesk.engine.deliverStage(asked, askedRun, { kind: "agent", name: "澄清", stageRunId: askedRun }, { summary: "口径定了" });
     expect(humanDesk.store.tasks.getTask(asked)).toMatchObject({ status: "done", workflow_state: "completed" });
-    expect(humanDesk.store.getStageRun(askedRun)?.delivery_summary).toBe("口径定了");
+    expect(humanDesk.store.runs.getStageRun(askedRun)?.delivery_summary).toBe("口径定了");
   });
 
   it("completes a due trailing delay from the timer and from an already-past waitUntil", async () => {
@@ -186,7 +186,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     await desk.engine.processDueTimers(clock);
     const detail = desk.store.tasks.getTask(taskId);
     expect(detail).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    const run = desk.store.listStageRuns(taskId)[0];
+    const run = desk.store.runs.listStageRuns(taskId)[0];
     expect(run?.status).toBe("delivered");
     expect(run?.delivery_summary).toBe("定时等待已到期");
     const accepted = desk.store.collaboration.listActivity(taskId).find((row) => row.kind === "accepted");
@@ -198,7 +198,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const past = await makeTask(desk, auth, project, "进门即到期", pastId);
     expect((await json(desk, auth, "POST", `/api/tasks/${past}/start`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(past)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.listStageRuns(past)[0]?.delivery_summary).toBe("定时等待已到期");
+    expect(desk.store.runs.listStageRuns(past)[0]?.delivery_summary).toBe("定时等待已到期");
     expect(await inboxHas(desk, auth, past, "awaiting_review")).toBe(false);
   });
 
@@ -216,15 +216,15 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     ]);
     const taskId = await makeTask(desk, auth, project, "含跳过", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const stages = () => desk.store.listTaskStages(taskId);
+    const stages = () => desk.store.workflow.listTaskStages(taskId);
     const first = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, first, { kind: "agent", name: "可跳过", stageRunId: first }, { summary: "先交" });
     const second = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, second, { kind: "agent", name: "中间", stageRunId: second }, { summary: "再交" });
-    desk.store.updateTaskStage(stages()[0]!.id, { status: "skipped", updated_at: new Date().toISOString() });
+    desk.store.workflow.updateTaskStage(stages()[0]!.id, { status: "skipped", updated_at: new Date().toISOString() });
     const last = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, last, { kind: "agent", name: "收尾", stageRunId: last }, { summary: "收尾完" });
-    expect(desk.store.listTaskStages(taskId).map((item) => item.status)).toEqual(["skipped", "delivered", "delivered"]);
+    expect(desk.store.workflow.listTaskStages(taskId).map((item) => item.status)).toEqual(["skipped", "delivered", "delivered"]);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed" });
   });
 
@@ -248,7 +248,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(parked?.status).toBe("awaiting_review");
     expect(parked?.workflow_state).toBe("waiting_human");
     expect(parked?.status).not.toBe("done");
-    const humanStage = desk.store.listTaskStages(middle)[1]!;
+    const humanStage = desk.store.workflow.listTaskStages(middle)[1]!;
     const runToken = bindRunToken(desk.store, parked?.current_run_id ?? "", "越权");
     expect((await agent(desk, runToken, "POST", `/api/agent/v1/tasks/${middle}/deliver`, { summary: "代过" })).status).toBe(403);
     expect(desk.store.tasks.getTask(middle)?.status).not.toBe("done");
@@ -310,7 +310,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await inboxHas(desk, auth, gatedTask, "awaiting_review")).toBe(false);
     await desk.engine.deliverStage(gatedTask, gatedRun, { kind: "agent", name: "归档", stageRunId: gatedRun }, { summary: "先停下" });
     expect(desk.store.tasks.getTask(gatedTask)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_human" });
-    expect(desk.store.getTaskStage(desk.store.listTaskStages(gatedTask)[0]!.id)?.status).toBe("delivered");
+    expect(desk.store.workflow.getTaskStage(desk.store.workflow.listTaskStages(gatedTask)[0]!.id)?.status).toBe("delivered");
     const delivered = await load(desk, auth, gatedTask);
     expect(delivered.acceptanceAction).toEqual({ kind: "accept_task", stageId: gatedStageId, expectedRunId: gatedRun });
     expect(await inboxHas(desk, auth, gatedTask, "awaiting_review")).toBe(true);
@@ -353,10 +353,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
 
     const parked = desk.store.tasks.getTask(taskId);
     const runId = parked?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     expect(parked).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     const tokensBefore = liveTokens(desk, taskId);
     expect(tokensBefore).toBeGreaterThan(0);
     const token = bindRunToken(desk.store, runId, "归档");
@@ -387,8 +387,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "blocked",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore + 1);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "permission")).toBe(true);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted")).toBe(false);
@@ -399,7 +399,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     session.emitAgents();
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "running");
     expect(desk.store.tasks.getTask(taskId)?.status).toBe("in_progress");
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     const eventsAfter: string[] = [];
     const stopAfter = onFolioEvent((event) => {
       if (event.taskId === taskId) eventsAfter.push(event.type);
@@ -408,7 +408,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "权限解除后归档" });
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "权限解除后归档" });
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "permission")).toBe(false);
@@ -441,14 +441,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     session.emitAgents();
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "blocked");
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "归档");
     const tokensBefore = liveTokens(desk, taskId);
     session.releaseWait({ status: "idle", error: null, lastMessage: "回合结束但权限还在" });
     await until(() => {
       const kinds = desk.store.collaboration.listActivity(taskId).map((row) => row.kind);
       const task = desk.store.tasks.getTask(taskId);
-      const run = desk.store.getStageRun(runId);
+      const run = desk.store.runs.getStageRun(runId);
       // 目录上权限还在时，idle 回执会被拒绝并重新跟踪，不会写成 awaiting_delivery。
       return kinds.includes("awaiting_delivery")
         || kinds.filter((kind) => kind === "permission").length >= 2
@@ -471,8 +471,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(events).not.toContain("workflow.completed");
     expect(events).not.toContain("stage_delivered");
     expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted" || row.kind === "stage_delivered")).toBe(false);
 
@@ -501,7 +501,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "权限解除后归档" });
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "权限解除后归档" });
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
   });
@@ -517,7 +517,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "空指针", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const now = new Date().toISOString();
     desk.store.tasks.updateTask(taskId, { current_run_id: null, updated_at: now });
     expect((await load(desk, auth, taskId)).acceptanceAction).toBeNull();
@@ -527,7 +527,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     });
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "in_progress", current_run_id: null });
     expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted" || row.kind === "stage_delivered")).toBe(false);
 
     desk.store.tasks.updateTask(taskId, { current_run_id: "run_other", updated_at: now });
@@ -536,7 +536,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       status: 409,
       code: "not_current",
     });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
 
     let clock = new Date("2026-06-01T00:00:00.000Z");
@@ -547,7 +547,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const delayTask = await makeTask(timed, timedAuth, timedProject, "到点但指针空", delayId);
     expect((await json(timed, timedAuth, "POST", `/api/tasks/${delayTask}/start`, {})).status).toBe(200);
     const delayRun = timed.store.tasks.getTask(delayTask)?.current_run_id ?? "";
-    expect(timed.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(timed.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
     timed.store.tasks.updateTask(delayTask, { current_run_id: null, updated_at: now });
     clock = new Date("2026-06-01T00:01:00.000Z");
     const timerErrors: string[] = [];
@@ -562,7 +562,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(timerErrors.some((line) => line.includes("409") && line.includes("stages_open"))).toBe(true);
     expect(timed.store.tasks.getTask(delayTask)?.status).not.toBe("done");
     expect(timed.store.tasks.getTask(delayTask)?.workflow_state).toBe("waiting_timer");
-    expect(timed.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(timed.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
 
     timed.store.tasks.updateTask(delayTask, { current_run_id: "run_other", updated_at: now });
     const staleErrors: string[] = [];
@@ -576,18 +576,18 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     }
     expect(staleErrors.some((line) => line.includes("409") && line.includes("stages_open"))).toBe(true);
     expect(timed.store.tasks.getTask(delayTask)?.status).not.toBe("done");
-    expect(timed.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(timed.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
     expect(timed.store.collaboration.listActivity(delayTask).some((row) => row.kind === "accepted")).toBe(false);
 
     const historicalAt = new Date().toISOString();
-    desk.store.updateStageRun(runId, {
+    desk.store.runs.updateStageRun(runId, {
       status: "delivered",
       delivery_summary: "历史交付",
       delivered_by: "归档",
       finished_at: historicalAt,
       updated_at: historicalAt,
     });
-    desk.store.updateTaskStage(stageId, { status: "delivered", updated_at: historicalAt });
+    desk.store.workflow.updateTaskStage(stageId, { status: "delivered", updated_at: historicalAt });
     desk.store.tasks.updateTask(taskId, {
       status: "awaiting_review",
       workflow_state: "waiting_human",
@@ -625,8 +625,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const failedRun = desk.store.tasks.getTask(failedId)?.current_run_id ?? "";
     endAgentForRun(session, desk, failedRun);
     await until(async () => (await load(desk, auth, failedId)).task.workflowState === "failed");
-    expect(desk.store.getStageRun(failedRun)).toMatchObject({ status: "error" });
-    expect(desk.store.getStageRun(failedRun)?.error ?? "").toContain("归档");
+    expect(desk.store.runs.getStageRun(failedRun)).toMatchObject({ status: "error" });
+    expect(desk.store.runs.getStageRun(failedRun)?.error ?? "").toContain("归档");
     expect(liveTokens(desk, failedId)).toBe(0);
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     expect(desk.store.tasks.getTask(failedId)?.workflow_state).toBe("failed");
@@ -640,13 +640,13 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const openFirst = desk.store.tasks.getTask(openId)?.current_run_id ?? "";
     await desk.engine.deliverStage(openId, openFirst, { kind: "agent", name: "开发", stageRunId: openFirst }, { summary: "开发完" });
     const openLast = desk.store.tasks.getTask(openId)?.current_run_id ?? "";
-    desk.store.updateTaskStage(desk.store.listTaskStages(openId)[0]!.id, { status: "pending", updated_at: new Date().toISOString() });
+    desk.store.workflow.updateTaskStage(desk.store.workflow.listTaskStages(openId)[0]!.id, { status: "pending", updated_at: new Date().toISOString() });
     await expect(desk.engine.deliverStage(openId, openLast, { kind: "agent", name: "审查", stageRunId: openLast }, { summary: "不该完成" })).rejects.toMatchObject({
       status: 409,
       code: "stages_open",
     });
     expect(desk.store.tasks.getTask(openId)?.status).not.toBe("done");
-    expect(desk.store.getStageRun(openLast)?.status).not.toBe("delivered");
+    expect(desk.store.runs.getStageRun(openLast)?.status).not.toBe("delivered");
 
     const staleId = await makeTask(desk, auth, project, "旧运行", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${staleId}/start`, {})).status).toBe(200);
@@ -701,7 +701,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await json(desk, auth, "POST", `/api/tasks/${downstream}/start`, {})).status).toBe(200);
     expect((await load(desk, auth, downstream)).task.workflowState).toBe("waiting_dependencies");
     expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/start`, {})).status).toBe(200);
-    const trial = desk.store.listTaskStages(upstream)[0]!;
+    const trial = desk.store.workflow.listTaskStages(upstream)[0]!;
     expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/stages/${trial.id}/approve`, {
       summary: "试用通过",
       expectedRunId: desk.store.tasks.getTask(upstream)?.current_run_id,
@@ -775,8 +775,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await json(desk, auth, "POST", `/api/tasks/${historical}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(historical)?.current_run_id ?? "";
     const now = new Date().toISOString();
-    desk.store.updateStageRun(runId, { status: "delivered", delivery_summary: "历史交付", finished_at: now, updated_at: now });
-    desk.store.updateTaskStage(desk.store.listTaskStages(historical)[0]!.id, { status: "delivered", updated_at: now });
+    desk.store.runs.updateStageRun(runId, { status: "delivered", delivery_summary: "历史交付", finished_at: now, updated_at: now });
+    desk.store.workflow.updateTaskStage(desk.store.workflow.listTaskStages(historical)[0]!.id, { status: "delivered", updated_at: now });
     desk.store.tasks.updateTask(historical, {
       status: "awaiting_review",
       workflow_state: "waiting_human",
@@ -823,7 +823,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "归档", stageRunId: runId }, { summary: "先完成" });
     expect(desk.store.tasks.getTask(taskId)?.status).toBe("done");
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const before = session.creates.length;
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
       targetStageId: stageId,
@@ -847,7 +847,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "看板受阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "归档");
     const tokensBefore = liveTokens(desk, taskId);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
@@ -855,7 +855,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(marked.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
 
     const events: string[] = [];
@@ -876,8 +876,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
@@ -893,8 +893,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -911,7 +911,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "回合不能解阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "澄清");
     const tokensBefore = liveTokens(desk, taskId);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
@@ -921,14 +921,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
 
     session.releaseWait({ status: "idle", error: null, lastMessage: "请确认" });
-    await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    await until(() => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "awaiting_delivery",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
 
@@ -950,8 +950,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "awaiting_delivery",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted")).toBe(false);
 
@@ -966,8 +966,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -987,14 +987,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "running 不能解阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "澄清");
     const tokensBefore = liveTokens(desk, taskId);
 
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(marked.status).toBe(200);
     session.releaseWait({ status: "idle", error: null, lastMessage: "请确认" });
-    await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    await until(() => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "awaiting_delivery",
@@ -1006,14 +1006,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     agentRow.status = "running";
     agentRow.updatedAt = "2026-11-29T00:00:01.000Z";
     session.emitAgents();
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_resumed")).toBe(true);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
 
@@ -1035,8 +1035,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted")).toBe(false);
 
@@ -1051,8 +1051,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -1070,14 +1070,14 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "权限往返不能解阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "澄清");
     const tokensBefore = liveTokens(desk, taskId);
 
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(marked.status).toBe(200);
     session.releaseWait({ status: "idle", error: null, lastMessage: "请确认" });
-    await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    await until(() => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "awaiting_delivery",
@@ -1089,7 +1089,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     agentRow.status = "running";
     agentRow.updatedAt = "2026-11-29T00:00:01.000Z";
     session.emitAgents();
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
@@ -1106,20 +1106,20 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "blocked",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "permission")).toBe(true);
 
     agentRow.pendingPermissions = [];
     agentRow.status = "running";
     agentRow.updatedAt = "2026-11-29T00:00:03.000Z";
     session.emitAgents();
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "permission")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
@@ -1142,8 +1142,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted")).toBe(false);
 
@@ -1158,8 +1158,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(delivered.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -1178,7 +1178,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "受阻不能停到待验收", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const token = bindRunToken(desk.store, runId, "归档");
     const tokensBefore = liveTokens(desk, taskId);
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
@@ -1195,8 +1195,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
     expect(liveTokens(desk, taskId)).toBe(tokensBefore);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_delivered" || row.kind === "accepted" || row.kind === "awaiting_review")).toBe(false);
 
@@ -1209,8 +1209,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "waiting_human",
       current_run_id: runId,
     });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "停下等人" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "停下等人" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
 
     const reblocked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
@@ -1252,8 +1252,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await json(desk, auth, "POST", `/api/tasks/${healthy}/start`, {})).status).toBe(200);
     const badRun = desk.store.tasks.getTask(bad)?.current_run_id ?? "";
     const healthyRun = desk.store.tasks.getTask(healthy)?.current_run_id ?? "";
-    expect(desk.store.getStageRun(badRun)?.status).toBe("waiting_timer");
-    expect(desk.store.getStageRun(healthyRun)?.status).toBe("waiting_timer");
+    expect(desk.store.runs.getStageRun(badRun)?.status).toBe("waiting_timer");
+    expect(desk.store.runs.getStageRun(healthyRun)?.status).toBe("waiting_timer");
     const stamped = new Date().toISOString();
     desk.store.tasks.updateTask(bad, { status: "blocked", workflow_state: "blocked", updated_at: stamped });
 
@@ -1280,10 +1280,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     }
     expect(errors.some((line) => line.includes("409") && line.includes("workflow_blocked"))).toBe(true);
     expect(desk.store.tasks.getTask(bad)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: badRun });
-    expect(desk.store.getStageRun(badRun)?.status).toBe("waiting_timer");
+    expect(desk.store.runs.getStageRun(badRun)?.status).toBe("waiting_timer");
     expect(desk.store.collaboration.listActivity(bad).some((row) => row.kind === "accepted" || row.kind === "stage_delivered")).toBe(false);
     expect(desk.store.tasks.getTask(healthy)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(healthyRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
+    expect(desk.store.runs.getStageRun(healthyRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
     expect(desk.store.tasks.getTask(downstream)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_human" });
   });
 
@@ -1301,7 +1301,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "受阻后到期不能结单", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const firstRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stages = desk.store.listTaskStages(taskId);
+    const stages = desk.store.workflow.listTaskStages(taskId);
     const firstStage = stages[0]!;
     const delayStage = stages[1]!;
     const token = bindRunToken(desk.store, firstRun, "先做");
@@ -1323,10 +1323,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       current_run_id: delayRun,
       current_stage_id: delayStage.id,
     });
-    expect(desk.store.getTaskStage(firstStage.id)?.status).toBe("delivered");
-    expect(desk.store.getStageRun(firstRun)).toMatchObject({ status: "delivered", delivery_summary: "先做完" });
-    expect(desk.store.getTaskStage(delayStage.id)?.status).toBe("active");
-    expect(desk.store.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(firstStage.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(firstRun)).toMatchObject({ status: "delivered", delivery_summary: "先做完" });
+    expect(desk.store.workflow.getTaskStage(delayStage.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
     expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("completed");
     expect(events).toContain("stage_delivered");
@@ -1350,15 +1350,15 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "waiting_timer",
       current_run_id: delayRun,
     });
-    expect(desk.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(desk.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" });
     expect(cleared.status).toBe(200);
     await desk.engine.processDueTimers();
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
-    expect(desk.store.getTaskStage(delayStage.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
+    expect(desk.store.workflow.getTaskStage(delayStage.id)?.status).toBe("delivered");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
   });
@@ -1377,7 +1377,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, project, "受阻后下一段不能结单", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const firstRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stages = desk.store.listTaskStages(taskId);
+    const stages = desk.store.workflow.listTaskStages(taskId);
     const firstStage = stages[0]!;
     const secondStage = stages[1]!;
     const firstToken = bindRunToken(desk.store, firstRun, "第一段");
@@ -1394,10 +1394,10 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       current_run_id: secondRun,
       current_stage_id: secondStage.id,
     });
-    expect(desk.store.getTaskStage(firstStage.id)?.status).toBe("delivered");
-    expect(desk.store.getStageRun(firstRun)).toMatchObject({ status: "delivered", delivery_summary: "第一段做完" });
-    expect(desk.store.getTaskStage(secondStage.id)?.status).toBe("active");
-    expect(desk.store.getStageRun(secondRun)?.status).toBe("running");
+    expect(desk.store.workflow.getTaskStage(firstStage.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(firstRun)).toMatchObject({ status: "delivered", delivery_summary: "第一段做完" });
+    expect(desk.store.workflow.getTaskStage(secondStage.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(secondRun)?.status).toBe("running");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
 
@@ -1419,8 +1419,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: secondRun,
     });
-    expect(desk.store.getStageRun(secondRun)).toMatchObject({ status: "running", delivery_summary: null });
-    expect(desk.store.getTaskStage(secondStage.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(secondRun)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(secondStage.id)?.status).toBe("active");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(false);
     expect(liveTokens(desk, taskId)).toBeGreaterThan(0);
 
@@ -1435,8 +1435,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(finished.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(secondRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
-    expect(desk.store.getTaskStage(secondStage.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(secondRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(desk.store.workflow.getTaskStage(secondStage.id)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -1460,7 +1460,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const devToken = bindRunToken(desk.store, devRun, "开发");
     expect((await agent(desk, devToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "交给审查" })).status).toBe(200);
     const reviewRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stages = desk.store.listTaskStages(taskId);
+    const stages = desk.store.workflow.listTaskStages(taskId);
     const reviewStage = stages[1]!;
     expect(desk.store.tasks.getTask(taskId)?.current_stage_id).toBe(reviewStage.id);
 
@@ -1507,8 +1507,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       current_run_id: parkedRun,
       auto_reject_count: 2,
     });
-    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", auto_reject_parked: 1 });
-    expect(desk.store.getTaskStage(reviewStage.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", auto_reject_parked: 1 });
+    expect(desk.store.workflow.getTaskStage(reviewStage.id)?.status).toBe("active");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
@@ -1540,8 +1540,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "waiting_human",
       current_run_id: parkedRun,
     });
-    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", delivery_summary: null });
-    expect(desk.store.getTaskStage(reviewStage.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(parkedRun)).toMatchObject({ status: "waiting_human", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(reviewStage.id)?.status).toBe("active");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" });
@@ -1562,8 +1562,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     stopAfter();
     expect(finished.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
-    expect(desk.store.getTaskStage(reviewStage.id)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(parkedRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后完成" });
+    expect(desk.store.workflow.getTaskStage(reviewStage.id)?.status).toBe("delivered");
     expect(eventsAfter).toEqual(expect.arrayContaining(["stage_delivered", "workflow.completed"]));
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
@@ -1587,11 +1587,11 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     desk.store.tasks.updateTask(moved, { status: "done", project_id: full, updated_at: running.updated_at });
     await desk.engine.noteProjectMove(moved, source, full);
     expect(desk.store.tasks.getTask(moved)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
-    expect(desk.store.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }]);
+    expect(desk.store.runs.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }]);
     const holderToken = bindRunToken(desk.store, desk.store.tasks.getTask(holder)!.current_run_id!);
     expect((await agent(desk, holderToken, "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
     expect(desk.store.tasks.getTask(moved)).toMatchObject({ status: "in_progress", workflow_state: "running", project_id: full });
-    expect(desk.store.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }, { attempt: 2, status: "running" }]);
+    expect(desk.store.runs.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }, { attempt: 2, status: "running" }]);
   });
 
   it("keeps a human block when a full project queues the task until a person clears it", async () => {
@@ -1611,7 +1611,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const taskId = await makeTask(desk, auth, openProject, "换项目仍受阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const startedRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(marked.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: startedRun });
@@ -1624,7 +1624,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       project_id: fullProject,
       current_run_id: null,
     });
-    expect(desk.store.getStageRun(startedRun)?.status).toBe("canceled");
+    expect(desk.store.runs.getStageRun(startedRun)?.status).toBe("canceled");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
@@ -1641,8 +1641,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       current_run_id: resumedRun,
       current_stage_id: stageId,
     });
-    expect(desk.store.getStageRun(resumedRun)?.status).toBe("running");
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(resumedRun)?.status).toBe("running");
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("active");
 
     const token = bindRunToken(desk.store, resumedRun, "归档");
     const events: string[] = [];
@@ -1658,7 +1658,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await errorCode(humanDenied)).toBe("workflow_blocked");
     expect(events).not.toContain("workflow.completed");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: resumedRun });
-    expect(desk.store.getStageRun(resumedRun)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.runs.getStageRun(resumedRun)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" });
@@ -1666,8 +1666,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const finished = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "解除后归档" });
     expect(finished.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(resumedRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
-    expect(desk.store.getTaskStage(stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(resumedRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(desk.store.workflow.getTaskStage(stageId)?.status).toBe("delivered");
     expect(liveTokens(desk, taskId)).toBe(0);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
@@ -1694,13 +1694,13 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       endAgentForRun(session, desk, failedRun);
       await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "failed");
       expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: failedRun });
-      expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
+      expect(desk.store.runs.getStageRun(failedRun)?.status).toBe("error");
       expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(true);
       expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
       // 失败之后才到达的报错回执不能改写已经终结的运行。
       session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-      expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
-      return { taskId, failedRun, stageId: desk.store.listTaskStages(taskId)[0]!.id };
+      expect(desk.store.runs.getStageRun(failedRun)?.status).toBe("error");
+      return { taskId, failedRun, stageId: desk.store.workflow.listTaskStages(taskId)[0]!.id };
     }
 
     const human = await blockThenFail("人打回");
@@ -1728,7 +1728,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       workflow_state: "running",
       current_run_id: humanRun,
     });
-    expect(desk.store.getStageRun(humanRun)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(humanRun)?.status).toBe("running");
     const humanToken = bindRunToken(desk.store, humanRun, "归档");
     const denied = await agent(desk, humanToken, "POST", `/api/agent/v1/tasks/${human.taskId}/deliver`, { summary: "受阻不该结单" });
     const acceptDenied = await json(desk, auth, "POST", `/api/tasks/${human.taskId}/accept`, { expectedRunId: humanRun });
@@ -1737,7 +1737,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(acceptDenied.status).toBe(409);
     expect(await errorCode(acceptDenied)).toBe("workflow_blocked");
     expect(desk.store.tasks.getTask(human.taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: humanRun });
-    expect(desk.store.getStageRun(humanRun)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.runs.getStageRun(humanRun)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.collaboration.listActivity(human.taskId).some((row) => row.kind === "accepted" || row.kind === "human_unblocked")).toBe(false);
 
     const adminRejected = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${adminTask.taskId}/stages/${adminTask.stageId}/reject`, {
@@ -1759,7 +1759,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(approved.status).toBe(409);
     expect(await errorCode(approved)).toBe("workflow_blocked");
     expect(desk.store.tasks.getTask(adminTask.taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: adminRun });
-    expect(desk.store.getStageRun(adminRun)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.runs.getStageRun(adminRun)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.collaboration.listActivity(adminTask.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
     const restart = await json(desk, auth, "POST", `/api/tasks/${restarted.taskId}/start`, {});
@@ -1771,8 +1771,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       current_run_id: restarted.failedRun,
       auto_reject_count: 0,
     });
-    expect(desk.store.getStageRun(restarted.failedRun)?.status).toBe("error");
-    expect(desk.store.listStageRuns(restarted.taskId)).toHaveLength(1);
+    expect(desk.store.runs.getStageRun(restarted.failedRun)?.status).toBe("error");
+    expect(desk.store.runs.listStageRuns(restarted.taskId)).toHaveLength(1);
     expect(desk.store.collaboration.humanBlockMarked(restarted.taskId)).toBe(true);
     expect(desk.store.collaboration.listActivity(restarted.taskId).some((row) => row.kind === "accepted")).toBe(false);
 
@@ -1782,13 +1782,13 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const finished = await agent(desk, humanToken, "POST", `/api/agent/v1/tasks/${human.taskId}/deliver`, { summary: "解除后归档" });
     expect(finished.status).toBe(200);
     expect(desk.store.tasks.getTask(human.taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(humanRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
-    expect(desk.store.getTaskStage(human.stageId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(humanRun)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(desk.store.workflow.getTaskStage(human.stageId)?.status).toBe("delivered");
     expect(liveTokens(desk, human.taskId)).toBe(0);
     expect(desk.store.collaboration.listActivity(human.taskId).some((row) => row.kind === "accepted")).toBe(true);
     expect(await inboxHas(desk, auth, human.taskId, "awaiting_review")).toBe(false);
 
-    const plainReject = await json(desk, auth, "POST", `/api/tasks/${plainId}/stages/${desk.store.getStageRun(plainFailed)!.task_stage_id}/reject`, {
+    const plainReject = await json(desk, auth, "POST", `/api/tasks/${plainId}/stages/${desk.store.runs.getStageRun(plainFailed)!.task_stage_id}/reject`, {
       reason: "远端已终止，需重做", expectedRunId: plainFailed,
     });
     expect(plainReject.status).toBe(200);
@@ -1815,8 +1815,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     endAgentForRun(session, desk, failedRun);
     await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "failed");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "failed", current_run_id: failedRun });
-    expect(desk.store.getStageRun(failedRun)).toMatchObject({ status: "error" });
-    expect(desk.store.getStageRun(failedRun)?.error ?? "").toContain("已归档");
+    expect(desk.store.runs.getStageRun(failedRun)).toMatchObject({ status: "error" });
+    expect(desk.store.runs.getStageRun(failedRun)?.error ?? "").toContain("已归档");
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(false);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "stage_failed")).toBe(true);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_blocked")).toBe(false);
@@ -1824,7 +1824,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const holder = await makeTask(desk, auth, project, "占槽", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
     await until(() => desk.store.tasks.getTask(holder)?.workflow_state === "running");
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
       reason: "远端已终止，需重做", expectedRunId: failedRun,
     });
@@ -1836,7 +1836,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     });
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(false);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_blocked" || row.kind === "human_unblocked")).toBe(false);
-    expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
+    expect(desk.store.runs.getStageRun(failedRun)?.status).toBe("error");
 
     const holderRun = desk.store.tasks.getTask(holder)?.current_run_id ?? "";
     expect((await agent(desk, bindRunToken(desk.store, holderRun, "占槽"), "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
@@ -1845,20 +1845,20 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(runId).not.toBe("");
     expect(runId).not.toBe(failedRun);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(false);
 
     await setPaseoLink(session, desk, connectionId, "disconnected");
-    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    await until(() => Boolean(desk.store.runs.getStageRun(runId)?.paseo_unreachable_at));
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(false);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_blocked")).toBe(false);
 
     await setPaseoLink(session, desk, connectionId, "connected");
-    await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "running" && desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
+    await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "running" && desk.store.runs.getStageRun(runId)?.paseo_unreachable_at == null);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "in_progress", workflow_state: "running", current_run_id: runId });
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(false);
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
 
     const events: string[] = [];
     const stop = onFolioEvent((event) => {
@@ -1869,8 +1869,8 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(delivered.status).toBe(200);
     expect(await delivered.json()).toMatchObject({ task: { status: "done", workflowState: "completed", currentRunId: null } });
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "重做后归档" });
-    expect(desk.store.getStageRun(failedRun)?.status).toBe("error");
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "重做后归档" });
+    expect(desk.store.runs.getStageRun(failedRun)?.status).toBe("error");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted")).toBe(true);
     expect(events).toContain("workflow.completed");
     expect(liveTokens(desk, taskId)).toBe(0);
@@ -1900,7 +1900,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const holder = await makeTask(desk, auth, project, "占槽", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
     await until(() => desk.store.tasks.getTask(holder)?.workflow_state === "running");
-    const stageId = desk.store.listTaskStages(taskId)[0]!.id;
+    const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
       reason: "远端已终止，需重做", expectedRunId: failedRun,
     });
@@ -1920,20 +1920,20 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(runId).not.toBe("");
     expect(runId).not.toBe(failedRun);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(true);
 
     await setPaseoLink(session, desk, connectionId, "disconnected");
-    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    await until(() => Boolean(desk.store.runs.getStageRun(runId)?.paseo_unreachable_at));
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(true);
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
 
     await setPaseoLink(session, desk, connectionId, "connected");
-    await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "running" && desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
+    await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "running" && desk.store.runs.getStageRun(runId)?.paseo_unreachable_at == null);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
     expect(desk.store.collaboration.humanBlockMarked(taskId)).toBe(true);
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked")).toBe(false);
 
     const token = bindRunToken(desk.store, runId, "归档");
@@ -1950,7 +1950,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await errorCode(humanDenied)).toBe("workflow_blocked");
     expect(events).not.toContain("workflow.completed");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", delivery_summary: null });
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "accepted" || row.kind === "human_unblocked")).toBe(false);
 
     const cleared = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" });
@@ -1960,7 +1960,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(finished.status).toBe(200);
     expect(await finished.json()).toMatchObject({ task: { status: "done", workflowState: "completed", currentRunId: null } });
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "delivered", delivery_summary: "解除后归档" });
     expect(liveTokens(desk, taskId)).toBe(0);
   });
 });
@@ -2031,9 +2031,9 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
       workflow_state: "completed",
       current_run_id: null,
     });
-    const upstreamRun = desk.store.listStageRuns(upstream)[0];
+    const upstreamRun = desk.store.runs.listStageRuns(upstream)[0];
     expect(upstreamRun).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
-    expect(desk.store.getTaskStage(desk.store.listTaskStages(upstream)[0]!.id)?.status).toBe("delivered");
+    expect(desk.store.workflow.getTaskStage(desk.store.workflow.listTaskStages(upstream)[0]!.id)?.status).toBe("delivered");
     expect(desk.store.collaboration.listActivity(upstream).some((row) => row.kind === "stage_delivered")).toBe(true);
     expect(desk.store.collaboration.listActivity(upstream).some((row) => row.kind === "accepted" && row.body.includes("完成最后阶段，流程已完成。"))).toBe(true);
     expect(await inboxHas(desk, auth, upstream, "awaiting_review")).toBe(false);
@@ -2054,21 +2054,21 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
     });
     expect(desk.store.tasks.getTask(blocked)?.status).not.toBe("done");
     expect(desk.store.tasks.getTask(blocked)?.workflow_state).not.toBe("completed");
-    expect(desk.store.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
-    expect(desk.store.getTaskStage(desk.store.listTaskStages(blocked)[0]!.id)?.status).toBe("active");
+    expect(desk.store.runs.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
+    expect(desk.store.workflow.getTaskStage(desk.store.workflow.listTaskStages(blocked)[0]!.id)?.status).toBe("active");
     expect(desk.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted" || row.kind === "stage_delivered")).toBe(false);
     expect(await inboxHas(desk, auth, blocked, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, blocked, "awaiting_review")).toBe(false);
 
     await desk.engine.processDueTimers(new Date("2026-06-01T00:03:00.000Z"));
     expect(desk.store.tasks.getTask(blocked)).toMatchObject({ status: "blocked", workflow_state: "waiting_timer", current_run_id: delayRun });
-    expect(desk.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(desk.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
     expect(desk.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted")).toBe(false);
 
     expect((await json(desk, auth, "PATCH", `/api/tasks/${blocked}`, { status: "in_progress" })).status).toBe(200);
     await desk.engine.processDueTimers(new Date("2026-06-01T00:04:00.000Z"));
     expect(desk.store.tasks.getTask(blocked)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
+    expect(desk.store.runs.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
     expect(desk.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted")).toBe(true);
     expect(desk.store.tasks.getTask(healthy)?.workflow_state).toBe("waiting_human");
     expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("running");
@@ -2093,7 +2093,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
   expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
   const now = clock.toISOString();
   const holderRun = desk.store.tasks.getTask(holder)?.current_run_id;
-  if (holderRun) desk.store.updateStageRun(holderRun, { status: "canceled", finished_at: now, updated_at: now });
+  if (holderRun) desk.store.runs.updateStageRun(holderRun, { status: "canceled", finished_at: now, updated_at: now });
   // 占槽任务已结束，但没有走过引擎的槽位清理。重启恢复必须自己把这条队列拉起来。
   desk.store.tasks.updateTask(holder, {
     status: "done",
@@ -2168,20 +2168,20 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
     });
     expect(reopened.store.tasks.getTask(blocked)?.status).not.toBe("done");
     expect(reopened.store.tasks.getTask(blocked)?.workflow_state).not.toBe("completed");
-    expect(reopened.store.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
+    expect(reopened.store.runs.getStageRun(delayRun)).toMatchObject({ status: "waiting_timer", delivery_summary: null });
     expect(reopened.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted" || row.kind === "stage_delivered")).toBe(false);
     expect(await inboxHas(reopened, nextAuth, blocked, "blocked")).toBe(true);
     expect(await inboxHas(reopened, nextAuth, blocked, "awaiting_review")).toBe(false);
 
     await reopened.engine.processDueTimers(new Date("2026-06-01T00:03:00.000Z"));
     expect(reopened.store.tasks.getTask(blocked)).toMatchObject({ status: "blocked", workflow_state: "waiting_timer", current_run_id: delayRun });
-    expect(reopened.store.getStageRun(delayRun)?.status).toBe("waiting_timer");
+    expect(reopened.store.runs.getStageRun(delayRun)?.status).toBe("waiting_timer");
     expect(reopened.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted")).toBe(false);
 
     expect((await json(reopened, nextAuth, "PATCH", `/api/tasks/${blocked}`, { status: "in_progress" })).status).toBe(200);
     await reopened.engine.processDueTimers(new Date("2026-06-01T00:04:00.000Z"));
     expect(reopened.store.tasks.getTask(blocked)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(reopened.store.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
+    expect(reopened.store.runs.getStageRun(delayRun)).toMatchObject({ status: "delivered", delivery_summary: "定时等待已到期" });
     expect(reopened.store.collaboration.listActivity(blocked).some((row) => row.kind === "accepted")).toBe(true);
     expect(reopened.store.tasks.getTask(healthy)?.workflow_state).toBe("waiting_human");
     expect(reopened.store.tasks.getTask(queued)?.workflow_state).toBe("running");
@@ -2372,7 +2372,7 @@ function liveTokens(desk: OpenedDesk, taskId: string): number {
 
 /** 真正的远端终结：目录里的代理已归档，运行必须写成失败，而不是待交付。 */
 function endAgentForRun(session: FakeSession, desk: OpenedDesk, runId: string): void {
-  const agentId = desk.store.getStageRun(runId)?.paseo_agent_id ?? "";
+  const agentId = desk.store.runs.getStageRun(runId)?.paseo_agent_id ?? "";
   const agent = session.agents.find((item) => item.id === agentId);
   if (!agent) throw new Error(`missing remote agent for ${runId}`);
   agent.archivedAt = "2026-11-23T06:00:00.000Z";

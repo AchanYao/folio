@@ -1,6 +1,7 @@
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { SlotWaitDto } from "@shared/types.js";
-import type { DeskStore, TaskStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 
@@ -19,7 +20,7 @@ export function presentSlotWait(store: DeskStore, task: TaskRow): SlotWaitDto | 
   if (task.workflow_state !== "waiting_slot") return null;
   const project = store.tasks.getProject(task.project_id);
   if (!project) return null;
-  const stage = task.current_stage_id ? store.getActiveTaskStage(task.current_stage_id) ?? store.getTaskStage(task.current_stage_id) : null;
+  const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) ?? store.workflow.getTaskStage(task.current_stage_id) : null;
   const running = store.countRunningTasks(project.id, task.id);
   if (project.max_concurrency > 0 && running >= project.max_concurrency) {
     return { reason: "project_limit", limit: project.max_concurrency, concurrencyKey: null, activeCount: running };

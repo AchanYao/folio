@@ -182,7 +182,7 @@ it("does not send again when a lost continuation receipt is followed by an idle 
   const done = await start(finished, ["antigravity/claude", "gemini/pro"]);
   failQuota(finished);
   await until(() => {
-    const run = done.desk.store.listStageRuns(done.taskId)[0];
+    const run = done.desk.store.runs.listStageRuns(done.taskId)[0];
     return finished.providerSwitches.length === 1 && (finished.sends.length > 0
       || (run?.provider === "gemini/pro" && run.pending_switch_json == null)
       || (run?.error ?? "").includes("待核实"));
@@ -197,10 +197,10 @@ it("does not send again when a lost continuation receipt is followed by an idle 
   gap.openingPromptUnknown = true;
   const lost = await start(gap, ["antigravity/claude", "gemini/pro"]);
   failQuota(gap);
-  await until(() => gap.providerSwitches.length === 1 && ((lost.desk.store.listStageRuns(lost.taskId)[0]?.error ?? "").includes("待核实") || gap.sends.length > 0));
+  await until(() => gap.providerSwitches.length === 1 && ((lost.desk.store.runs.listStageRuns(lost.taskId)[0]?.error ?? "").includes("待核实") || gap.sends.length > 0));
   expect(gap.sends).toEqual([]);
   expect(gap.creates).toHaveLength(1);
-  expect(lost.desk.store.listStageRuns(lost.taskId)[0]?.error ?? "").toContain("待核实");
+  expect(lost.desk.store.runs.listStageRuns(lost.taskId)[0]?.error ?? "").toContain("待核实");
 });
 
 it("does not treat another live turn as the continuation, and sends once only when the opener is a different message", async () => {
@@ -209,10 +209,10 @@ it("does not treat another live turn as the continuation, and sends once only wh
   human.providerSwitchScript = ["unknown-human"];
   const other = await start(human, ["antigravity/claude", "gemini/pro"]);
   failQuota(human);
-  await until(() => human.providerSwitches.length === 1 && (human.sends.length > 0 || (other.desk.store.listStageRuns(other.taskId)[0]?.error ?? "").includes("待核实")));
+  await until(() => human.providerSwitches.length === 1 && (human.sends.length > 0 || (other.desk.store.runs.listStageRuns(other.taskId)[0]?.error ?? "").includes("待核实")));
   expect(human.sends).toEqual([]);
   expect(human.creates).toHaveLength(1);
-  expect(other.desk.store.listStageRuns(other.taskId)[0]?.error ?? "").toContain("待核实");
+  expect(other.desk.store.runs.listStageRuns(other.taskId)[0]?.error ?? "").toContain("待核实");
 
   const idle = new FakeSession();
   idle.providerSwitchSupported = true;
@@ -274,7 +274,7 @@ it("retries a switch that was confirmed not sent, and does not send while the ha
   unknownHost.providerSwitchSupported = null;
   const waiting = await start(unknownHost, ["antigravity/claude", "gemini/pro"]);
   failQuota(unknownHost);
-  await until(() => waiting.desk.store.getStageRun(waiting.desk.store.listStageRuns(waiting.taskId)[0]?.id ?? "")?.paseo_unreachable_at != null);
+  await until(() => waiting.desk.store.runs.getStageRun(waiting.desk.store.runs.listStageRuns(waiting.taskId)[0]?.id ?? "")?.paseo_unreachable_at != null);
   expect(unknownHost.providerSwitches).toEqual([]);
   expect(unknownHost.creates).toHaveLength(1);
 });
@@ -294,10 +294,10 @@ it("retries an unsent switch after the connection generation changes instead of 
   await started.desk.bridge.pollOnce(started.connectionId);
   gate.resolve();
   await until(() => {
-    const pending = JSON.parse(started.desk.store.listStageRuns(started.taskId)[0]?.pending_switch_json ?? "null") as { phase?: string } | null;
+    const pending = JSON.parse(started.desk.store.runs.listStageRuns(started.taskId)[0]?.pending_switch_json ?? "null") as { phase?: string } | null;
     return pending?.phase === "intent";
   });
-  expect(started.desk.store.listStageRuns(started.taskId)[0]?.error ?? "").not.toContain("待核实");
+  expect(started.desk.store.runs.listStageRuns(started.taskId)[0]?.error ?? "").not.toContain("待核实");
   expect(session.creates).toHaveLength(1);
   const retryGate = Promise.withResolvers<void>();
   session.providerSwitchGate = retryGate.promise;
@@ -307,15 +307,15 @@ it("retries an unsent switch after the connection generation changes instead of 
   await started.desk.bridge.pollOnce(started.connectionId);
   await retryEntered.promise;
   for (let step = 0; step < 8; step += 1) await Promise.resolve();
-  const mid = started.desk.store.listStageRuns(started.taskId)[0]!;
+  const mid = started.desk.store.runs.listStageRuns(started.taskId)[0]!;
   expect(mid.error ?? "").not.toContain("待核实");
   expect(JSON.parse(mid.pending_switch_json ?? "null")?.phase).toBe("armed");
   retryGate.resolve();
-  await until(() => started.desk.store.listStageRuns(started.taskId)[0]?.provider === "gemini/pro");
+  await until(() => started.desk.store.runs.listStageRuns(started.taskId)[0]?.provider === "gemini/pro");
   expect(session.providerSwitches).toHaveLength(1);
   expect(session.sends).toEqual([]);
   expect(session.creates).toHaveLength(1);
-  expect(started.desk.store.listStageRuns(started.taskId)[0]?.error ?? "").not.toContain("待核实");
+  expect(started.desk.store.runs.listStageRuns(started.taskId)[0]?.error ?? "").not.toContain("待核实");
 });
 
 it("keeps the pre-switch total when counters continue and adds a reset range instead of dropping it", async () => {
@@ -327,8 +327,8 @@ it("keeps the pre-switch total when counters continue and adds a reset range ins
   continued.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, lastUsage: { ...usage, inputTokens: 1000, outputTokens: 10, totalCostUsd: 1 }, usageUpdatedAt: "2026-12-13T00:00:00.000Z" });
   await until(() => continued.providerSwitches.length === 1);
   continued.releaseWait({ status: "timeout", error: null, lastMessage: null, lastUsage: { ...usage, inputTokens: 1200, outputTokens: 12, totalCostUsd: 1.2, contextWindowUsedTokens: 80 }, usageUpdatedAt: "2026-12-13T00:00:02.000Z" });
-  await until(() => stageRunUsage(first.desk.store.listStageRuns(first.taskId)[0]!)?.inputTokens === 1200);
-  expect(stageRunUsage(first.desk.store.listStageRuns(first.taskId)[0]!)?.totalCostUsd).toBeCloseTo(1.2);
+  await until(() => stageRunUsage(first.desk.store.runs.listStageRuns(first.taskId)[0]!)?.inputTokens === 1200);
+  expect(stageRunUsage(first.desk.store.runs.listStageRuns(first.taskId)[0]!)?.totalCostUsd).toBeCloseTo(1.2);
 
   const reset = new FakeSession();
   reset.providerSwitchSupported = true;
@@ -337,8 +337,8 @@ it("keeps the pre-switch total when counters continue and adds a reset range ins
   reset.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, lastUsage: { ...usage, inputTokens: 1000, outputTokens: 10, totalCostUsd: 1 }, usageUpdatedAt: "2026-12-13T00:00:00.000Z" });
   await until(() => reset.providerSwitches.length === 1);
   reset.releaseWait({ status: "timeout", error: null, lastMessage: null, lastUsage: { ...usage, inputTokens: 40, outputTokens: 4, totalCostUsd: 0.2, contextWindowUsedTokens: 20 }, usageUpdatedAt: "2026-12-13T00:00:03.000Z" });
-  await until(() => stageRunUsage(second.desk.store.listStageRuns(second.taskId)[0]!)?.inputTokens === 1040);
-  expect(stageRunUsage(second.desk.store.listStageRuns(second.taskId)[0]!)?.totalCostUsd).toBeCloseTo(1.2);
+  await until(() => stageRunUsage(second.desk.store.runs.listStageRuns(second.taskId)[0]!)?.inputTokens === 1040);
+  expect(stageRunUsage(second.desk.store.runs.listStageRuns(second.taskId)[0]!)?.totalCostUsd).toBeCloseTo(1.2);
 });
 
 it("keeps earlier ranges when a later reset is not smaller and when the same run switches twice", async () => {
@@ -349,10 +349,10 @@ it("keeps earlier ranges when a later reset is not smaller and when the same run
   session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, lastUsage: { ...base, inputTokens: 1000, outputTokens: 10, totalCostUsd: 1 }, usageUpdatedAt: "2026-12-13T00:00:00.000Z", usageScopeKey: "scope-a" });
   await until(() => session.providerSwitches.length === 1);
   session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, lastUsage: { ...base, inputTokens: 1500, outputTokens: 15, totalCostUsd: 1.5 }, usageUpdatedAt: "2026-12-13T00:00:02.000Z", usageScopeKey: "scope-b" });
-  await until(() => session.providerSwitches.length === 2 && stageRunUsage(desk.store.listStageRuns(taskId)[0]!)?.inputTokens === 2500);
+  await until(() => session.providerSwitches.length === 2 && stageRunUsage(desk.store.runs.listStageRuns(taskId)[0]!)?.inputTokens === 2500);
   session.releaseWait({ status: "timeout", error: null, lastMessage: null, lastUsage: { ...base, inputTokens: 40, outputTokens: 4, totalCostUsd: 0.2 }, usageUpdatedAt: "2026-12-13T00:00:04.000Z", usageScopeKey: "scope-c" });
-  await until(() => stageRunUsage(desk.store.listStageRuns(taskId)[0]!)?.inputTokens === 2540);
-  expect(stageRunUsage(desk.store.listStageRuns(taskId)[0]!)?.totalCostUsd).toBeCloseTo(2.7);
+  await until(() => stageRunUsage(desk.store.runs.listStageRuns(taskId)[0]!)?.inputTokens === 2540);
+  expect(stageRunUsage(desk.store.runs.listStageRuns(taskId)[0]!)?.totalCostUsd).toBeCloseTo(2.7);
   expect(session.creates).toHaveLength(1);
 });
 
@@ -365,7 +365,7 @@ it("keeps a second-switch continuation on the scope that produced the carry when
   agent.usageScopeKey = "scope-a";
   session.emitAgents();
   const base = { cachedInputTokens: null, contextWindowUsedTokens: 10, contextWindowMaxTokens: 1000 };
-  const tokens = () => stageRunUsage(desk.store.listStageRuns(taskId)[0]!)?.inputTokens;
+  const tokens = () => stageRunUsage(desk.store.runs.listStageRuns(taskId)[0]!)?.inputTokens;
   session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, lastUsage: { ...base, inputTokens: 1000, outputTokens: 10, totalCostUsd: 1 }, usageUpdatedAt: "2026-12-13T00:00:00.000Z", usageScopeKey: "scope-a" });
   await until(() => session.providerSwitches.length === 1);
   expect(session.agents[0]?.usageScopeKey).toBe("scope-a");
@@ -379,7 +379,7 @@ it("keeps a second-switch continuation on the scope that produced the carry when
     return reported != null && reported !== 2500;
   });
   expect(tokens()).toBe(2700);
-  expect(stageRunUsage(desk.store.listStageRuns(taskId)[0]!)?.totalCostUsd).toBeCloseTo(2.7);
+  expect(stageRunUsage(desk.store.runs.listStageRuns(taskId)[0]!)?.totalCostUsd).toBeCloseTo(2.7);
   expect(session.creates).toHaveLength(1);
 });
 
@@ -410,7 +410,7 @@ it("redacts handoff secrets from a cross-provider continuation without dropping 
   expect(crossed.providerSwitches[0]?.text).toContain("keep working");
   expect(crossed.sends[0]?.text).not.toContain(secret);
   expect(crossed.sends[0]?.text).toContain("keep working");
-  expect(first.desk.store.listStageRuns(first.taskId)[0]?.pending_switch_json ?? "").not.toContain(secret);
+  expect(first.desk.store.runs.listStageRuns(first.taskId)[0]?.pending_switch_json ?? "").not.toContain(secret);
 
   const same = new FakeSession();
   same.providerSwitchSupported = true;
@@ -436,10 +436,10 @@ it("ignores a provider-switch receipt from an old endpoint or an earlier connect
   expect((await json(moved.desk, moved.auth, "PATCH", `/api/connections/${moved.connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
   retargetGate.resolve();
   await until(() => {
-    const run = moved.desk.store.listStageRuns(moved.taskId)[0];
+    const run = moved.desk.store.runs.listStageRuns(moved.taskId)[0];
     return retargeted.providerSwitches.length === 1 && (run?.paseo_unreachable_at != null || run?.provider !== "antigravity/claude" || retargeted.sends.length > 0);
   });
-  const movedRun = moved.desk.store.listStageRuns(moved.taskId)[0]!;
+  const movedRun = moved.desk.store.runs.listStageRuns(moved.taskId)[0]!;
   expect(movedRun.provider).toBe("antigravity/claude");
   expect(JSON.parse(movedRun.fallback_history_json || "[]")).toEqual([]);
   expect(JSON.parse(movedRun.pending_switch_json ?? "null")?.transport).toBe("continue");
@@ -465,7 +465,7 @@ it("ignores a provider-switch receipt from an old endpoint or an earlier connect
   reconnectGate.resolve();
   await reconnectFinished.promise;
   await Promise.resolve();
-  const heldRun = held.desk.store.listStageRuns(held.taskId)[0]!;
+  const heldRun = held.desk.store.runs.listStageRuns(held.taskId)[0]!;
   expect(heldRun.provider).toBe("antigravity/claude");
   expect(JSON.parse(heldRun.fallback_history_json || "[]")).toEqual([]);
   expect(JSON.parse(heldRun.pending_switch_json ?? "null")?.transport).toBe("continue");

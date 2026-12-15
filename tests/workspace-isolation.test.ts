@@ -198,7 +198,7 @@ describe("workspace isolation save and runtime", () => {
     await until(() => session.creates.length === 2);
     expect(session.creates[1]?.options.worktree?.mode).toBe("branch-off");
     expect(session.creates[1]?.options.workspaceId).toBeUndefined();
-    const devRun = desk.store.listStageRuns(taskId).find((run) => run.paseo_agent_id === session.creates[1]?.agentId);
+    const devRun = desk.store.runs.listStageRuns(taskId).find((run) => run.paseo_agent_id === session.creates[1]?.agentId);
     expect(devRun?.paseo_workspace_id).toBe("ws_dev");
 
     await deliverCurrent(desk, taskId);
@@ -227,8 +227,8 @@ describe("workspace isolation save and runtime", () => {
     const parkedRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.getStageRun(parkedRun)!.task_stage_id}/reject`, {
+    expect(desk.store.runs.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.runs.getStageRun(parkedRun)!.task_stage_id}/reject`, {
       reason: "修复磁盘后重做审查", expectedRunId: parkedRun,
     })).status).toBe(200);
     await until(() => session.creates.length === 5);
@@ -322,7 +322,7 @@ describe("workspace isolation save and runtime", () => {
     const templateId = await makeTemplate(desk, auth, [agent("开发", 0, true), agent("审查", 1, false)]);
     const taskId = await makeTask(desk, auth, project, "跟随换端点", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const ownerRun = desk.store.listStageRuns(taskId)[0]!;
+    const ownerRun = desk.store.runs.listStageRuns(taskId)[0]!;
     expect(ownerRun.paseo_workspace_id).toBeNull();
     await retarget(desk, auth, connectionId);
     next.agents = [sampleAgent({ id: previous.creates[0]!.agentId, workspaceId: "ws_unrelated" })];
@@ -336,13 +336,13 @@ describe("workspace isolation save and runtime", () => {
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
     expect((await load(desk, auth, taskId)).runs.at(-1)?.error).toContain("端点已变更");
-    expect(desk.store.getStageRun(ownerRun.id)?.paseo_workspace_id).toBeNull();
+    expect(desk.store.runs.getStageRun(ownerRun.id)?.paseo_workspace_id).toBeNull();
 
     next.agents = [];
     const freshTask = await makeTask(desk, auth, project, "新端点首次启动", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${freshTask}/start`, {})).status).toBe(200);
     expect(next.creates[0]?.options.worktree?.mode).toBe("branch-off");
-    expect(desk.store.listStageRuns(freshTask)[0]).toMatchObject({ paseo_workspace_id: null, paseo_endpoint_generation: 1 });
+    expect(desk.store.runs.listStageRuns(freshTask)[0]).toMatchObject({ paseo_workspace_id: null, paseo_endpoint_generation: 1 });
     await deliverCurrent(desk, freshTask);
     expect(next.refreshCalls).toBe(1);
     expect(next.creates[1]?.options.workspaceId).toBe("ws_next");
@@ -363,7 +363,7 @@ describe("workspace isolation save and runtime", () => {
     const templateId = await makeTemplate(desk, auth, [agent("开发", 0, true), agent("审查", 1, false)]);
     const taskId = await makeTask(desk, auth, project, "查询中换端点", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const ownerRun = desk.store.listStageRuns(taskId)[0]!;
+    const ownerRun = desk.store.runs.listStageRuns(taskId)[0]!;
     const delivering = deliverCurrent(desk, taskId);
     try {
       await until(() => previous.refreshCalls === 1);
@@ -374,7 +374,7 @@ describe("workspace isolation save and runtime", () => {
     }
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
-    expect(desk.store.getStageRun(ownerRun.id)?.paseo_workspace_id).toBeNull();
+    expect(desk.store.runs.getStageRun(ownerRun.id)?.paseo_workspace_id).toBeNull();
     expect((await load(desk, auth, taskId)).runs.at(-1)?.error).toContain("端点已变更");
   });
 
@@ -400,8 +400,8 @@ describe("workspace isolation save and runtime", () => {
     previous.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: null });
     await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "blocked");
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
-    expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", error: null, candidate_index: 0 });
-    expect(desk.store.getStageRun(runId)?.paseo_unreachable_at).toBeTruthy();
+    expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "running", error: null, candidate_index: 0 });
+    expect(desk.store.runs.getStageRun(runId)?.paseo_unreachable_at).toBeTruthy();
     expect(desk.store.auth.activeRunTokens(runId).map((row) => row.id)).toEqual(originalTokens);
     expect(next.refreshCalls).toBe(0);
     expect(next.creates).toHaveLength(0);
@@ -426,7 +426,7 @@ describe("workspace isolation save and runtime", () => {
     session.failCreate = new Error("replacement failed");
     session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
-    const owner = desk.store.listStageRuns(taskId)[0];
+    const owner = desk.store.runs.listStageRuns(taskId)[0];
     expect(owner?.paseo_workspace_id).toBe("ws_anchor");
     expect(owner?.paseo_agent_id).toBeNull();
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
@@ -451,14 +451,14 @@ describe("workspace isolation save and runtime", () => {
     const templateId = await makeTemplate(desk, auth, [agent("开发", 0, true), agent("审查", 1, false)]);
     const taskId = await makeTask(desk, auth, project, "兜底", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const ownerRun = desk.store.listStageRuns(taskId)[0];
+    const ownerRun = desk.store.runs.listStageRuns(taskId)[0];
     expect(ownerRun?.paseo_workspace_id).toBeNull();
-    desk.store.updateStageRun(ownerRun!.id, { paseo_endpoint_generation: null, updated_at: new Date().toISOString() });
+    desk.store.runs.updateStageRun(ownerRun!.id, { paseo_endpoint_generation: null, updated_at: new Date().toISOString() });
     await deliverCurrent(desk, taskId);
     await until(() => found.creates.length === 2);
     expect(found.creates[1]?.options.workspaceId).toBe("ws_inspect");
     expect(found.creates[1]?.options.worktree).toBeUndefined();
-    expect(desk.store.getStageRun(ownerRun?.id ?? "")?.paseo_workspace_id).toBe("ws_inspect");
+    expect(desk.store.runs.getStageRun(ownerRun?.id ?? "")?.paseo_workspace_id).toBe("ws_inspect");
 
     const missing = new FakeSession();
     missing.holdWaits = true;

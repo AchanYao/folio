@@ -39,8 +39,8 @@ describe("task template migration API", () => {
     for (const result of [human, rest, toolJson<PreviewBody>(mcp.body)]) {
       expect(result).toMatchObject({ canMigrate: true, hasChanges: true, planToken: expect.any(String), stageDiff: [{
         action: "updated", configurationChanged: true, otherConfigurationChanged: false,
-        previous: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name },
-        next: { id: desk.store.listTaskStages(task.id)[0]!.id, name: stage.name }, promptDiff: { before, after },
+        previous: { id: desk.store.workflow.listTaskStages(task.id)[0]!.id, name: stage.name },
+        next: { id: desk.store.workflow.listTaskStages(task.id)[0]!.id, name: stage.name }, promptDiff: { before, after },
       }] });
       expect(result.warnings).toContain("迁移后保持未启动，请手动启动流程。");
     }
@@ -314,7 +314,7 @@ describe("task template migration API", () => {
     expect(body.stages.map((stage) => stage.name)).toEqual(["需求（新版）", "上线通知"]);
     expect(body.stages.every((stage) => stage.status === "pending")).toBe(true);
     expect(desk.store.tasks.getTask(task.id)?.id).toBe(task.id);
-    expect(desk.store.listTaskStages(task.id)).toHaveLength(2);
+    expect(desk.store.workflow.listTaskStages(task.id)).toHaveLength(2);
 
     const again = await previewTask(desk, task.id);
     expect(again.hasChanges).toBe(false);
@@ -681,8 +681,8 @@ function toolErrorCode(body: RpcBody): string | undefined {
 function snapshot(desk: Desk, taskId: string) {
   return JSON.stringify({
     task: desk.store.tasks.getTask(taskId),
-    stages: desk.store.listTaskStages(taskId),
-    runs: desk.store.listStageRuns(taskId),
+    stages: desk.store.workflow.listTaskStages(taskId),
+    runs: desk.store.runs.listStageRuns(taskId),
     activity: desk.store.collaboration.listActivity(taskId),
   });
 }

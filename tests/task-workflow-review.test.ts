@@ -30,8 +30,8 @@ describe("task workflow review fixes", () => {
     const created = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "阶段令牌补丁", templateId, autoStart: true });
     const task = (await created.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
     const token = bindRunToken(desk.store, task.currentRunId);
-    const develop = desk.store.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
-    const runsBefore = JSON.stringify(desk.store.listStageRuns(task.id));
+    const develop = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
+    const runsBefore = JSON.stringify(desk.store.runs.listStageRuns(task.id));
     const reason = "只要改后续模型，不要碰当前会话。".repeat(8);
 
     const patched = await mcp(desk, token, "tools/call", { name: "patch_task_workflow", arguments: {
@@ -51,9 +51,9 @@ describe("task workflow review fixes", () => {
     const patchedBody = toolJson(patched) as { task?: { id: string }; stages?: Array<{ name: string }> };
     expect(patchedBody.task?.id).toBe(task.id);
     expect(patchedBody.stages?.map((stage) => stage.name)).toEqual(["立项", "开发", "便宜插入", "审查", "验收"]);
-    expect(desk.store.getTaskStage(develop.id)?.model_candidates_json).toContain(NEXT_MODEL);
-    expect(desk.store.getTaskStage(develop.id)?.prompt_template).toBe(LEAK_PROMPT);
-    expect(JSON.stringify(desk.store.listStageRuns(task.id))).toBe(runsBefore);
+    expect(desk.store.workflow.getTaskStage(develop.id)?.model_candidates_json).toContain(NEXT_MODEL);
+    expect(desk.store.workflow.getTaskStage(develop.id)?.prompt_template).toBe(LEAK_PROMPT);
+    expect(JSON.stringify(desk.store.runs.listStageRuns(task.id))).toBe(runsBefore);
 
     const comment = desk.store.collaboration.listComments(task.id).find((item) => item.body.includes(reason));
     expect(comment?.body).toContain(NEXT_MODEL);
@@ -89,7 +89,7 @@ describe("task workflow review fixes", () => {
       reason: "过期锁", expectedStageId: task.currentStageId, expectedRunId: "run_not_current",
     } });
     expect(toolJson(stale)).toMatchObject({ status: 409, code: "not_current" });
-    expect(desk.store.getTaskStage(develop.id)?.name).toBe("开发");
+    expect(desk.store.workflow.getTaskStage(develop.id)?.name).toBe("开发");
 
     desk.store.db.prepare("UPDATE task_stages SET allow_agent_edit_future_stages = 0 WHERE id = ?").run(task.currentStageId);
     const hidden = await mcp(desk, token, "tools/list", {});
@@ -99,13 +99,13 @@ describe("task workflow review fixes", () => {
       reason: "权限已关", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
     } });
     expect(toolJson(denied)).toMatchObject({ status: 403 });
-    expect(desk.store.getTaskStage(develop.id)?.name).toBe("开发");
+    expect(desk.store.workflow.getTaskStage(develop.id)?.name).toBe("开发");
 
     const delivered = await mcp(desk, token, "tools/call", { name: "deliver_stage", arguments: { summary: "立项完成" } });
     expect(toolJson(delivered)).toMatchObject({ task: { id: task.id } });
     const next = desk.store.tasks.getTask(task.id)!;
     expect(next.current_stage_id).toBe(develop.id);
-    const nextRun = desk.store.getStageRun(next.current_run_id!);
+    const nextRun = desk.store.runs.getStageRun(next.current_run_id!);
     expect(nextRun?.provider).toBe(NEXT_MODEL);
     expect(nextRun?.task_stage_id).toBe(develop.id);
   });
@@ -120,35 +120,35 @@ describe("task workflow review fixes", () => {
     const rest = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${restId}/start`, { stages, reason: "不用原模板" });
     expect(rest.status).toBe(200);
     expect(desk.store.tasks.getTask(restId)?.template_id).toBeNull();
-    expect(desk.store.listTaskStages(restId).map((stage) => stage.name)).toEqual(["实现", "验收"]);
+    expect(desk.store.workflow.listTaskStages(restId).map((stage) => stage.name)).toEqual(["实现", "验收"]);
 
     const mcpId = await makeTask(desk, auth, projectId, "偏好后 MCP", templateId);
     const started = await mcp(desk, admin, "tools/call", { name: "start_workflow", arguments: { taskId: mcpId, stages } });
     expect(toolJson(started)).toMatchObject({ task: { id: mcpId, templateId: null } });
-    expect(desk.store.taskHasStages(mcpId)).toBe(true);
+    expect(desk.store.workflow.taskHasStages(mcpId)).toBe(true);
 
     const running = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "同值补丁", templateId, autoStart: true });
     const task = (await running.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-    const develop = desk.store.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
+    const develop = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
     const same = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${task.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: develop.id, fields: { name: develop.name } }],
       reason: "值没变也要脱离", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
     });
     expect(same.status).toBe(200);
     expect(desk.store.tasks.getTask(task.id)?.template_id).toBeNull();
-    expect(desk.store.getTaskStage(develop.id)?.name).toBe("开发");
+    expect(desk.store.workflow.getTaskStage(develop.id)?.name).toBe("开发");
     expect(desk.store.collaboration.listActivity(task.id).some((item) => item.body.includes("脱离模板同步"))).toBe(true);
 
     const mcpRunning = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "同值 MCP", templateId, autoStart: true });
     const mcpTask = (await mcpRunning.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-    const mcpDevelop = desk.store.listTaskStages(mcpTask.id).find((stage) => stage.name === "开发")!;
+    const mcpDevelop = desk.store.workflow.listTaskStages(mcpTask.id).find((stage) => stage.name === "开发")!;
     const mcpSame = await mcp(desk, admin, "tools/call", { name: "patch_task_workflow", arguments: {
       taskId: mcpTask.id, ops: [{ op: "update_stage", stageId: mcpDevelop.id, fields: { name: "开发" } }],
       reason: "MCP 同值", expectedStageId: mcpTask.currentStageId, expectedRunId: mcpTask.currentRunId,
     } });
     expect(toolJson(mcpSame)).toMatchObject({ task: { id: mcpTask.id, templateId: null } });
 
-    const templateStages = desk.store.listWorkflowStages(templateId);
+    const templateStages = desk.store.templates.listWorkflowStages(templateId);
     const migrated = await mcp(desk, admin, "tools/call", { name: "update_template", arguments: {
       id: templateId,
       stages: templateStages.map((stage) => ({
@@ -163,26 +163,26 @@ describe("task workflow review fixes", () => {
     expect(stillBound.has(mcpId)).toBe(false);
     expect(stillBound.has(task.id)).toBe(false);
     expect(stillBound.has(mcpTask.id)).toBe(false);
-    expect(desk.store.listTaskStages(restId).some((stage) => stage.model_candidates_json.includes("omp/migrated/model"))).toBe(false);
-    expect(desk.store.listTaskStages(task.id).some((stage) => stage.model_candidates_json.includes("omp/migrated/model"))).toBe(false);
+    expect(desk.store.workflow.listTaskStages(restId).some((stage) => stage.model_candidates_json.includes("omp/migrated/model"))).toBe(false);
+    expect(desk.store.workflow.listTaskStages(task.id).some((stage) => stage.model_candidates_json.includes("omp/migrated/model"))).toBe(false);
 
     const mixed = await makeTask(desk, auth, projectId, "空补丁也互斥", templateId);
     const rejected = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${mixed}/start`, { stages, stagePatches: [] });
     expect(rejected.status).toBe(400);
     expect((await rejected.json()).error.code).toBe("bad_field");
-    expect(desk.store.taskHasStages(mixed)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(mixed)).toBe(false);
     expect(desk.store.tasks.getTask(mixed)?.template_id).toBe(templateId);
     const createdMixed = await mcp(desk, admin, "tools/call", { name: "create_task", arguments: {
       projectId, title: "创建时互斥", templateId, autoStart: true, stages, stagePatches: [],
     } });
     expect(toolJson(createdMixed)).toMatchObject({ status: 400, code: "bad_field" });
-    expect(desk.store.tasks.listTasks({ projectId }).some((item) => item.title === "创建时互斥" && desk.store.taskHasStages(item.id))).toBe(false);
+    expect(desk.store.tasks.listTasks({ projectId }).some((item) => item.title === "创建时互斥" && desk.store.workflow.taskHasStages(item.id))).toBe(false);
 
     const plain = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "空补丁仍绑定", templateId, autoStart: true, stagePatches: [] });
     expect(plain.status).toBe(201);
     const plainBody = await plain.json() as { task: { id: string; templateId: string | null } };
     expect(plainBody.task.templateId).toBe(templateId);
-    expect(desk.store.listTaskStages(plainBody.task.id)).toHaveLength(4);
+    expect(desk.store.workflow.listTaskStages(plainBody.task.id)).toHaveLength(4);
   });
 
   it("migrates allowAgentEditFutureStages onto bound tasks, including inserted stages", async () => {
@@ -192,7 +192,7 @@ describe("task workflow review fixes", () => {
     const boundTask = (await bound.json() as { task: { id: string; currentRunId: string } }).task;
     const detached = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "已脱离", templateId, autoStart: true });
     const detachedTask = (await detached.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-    const detachedDevelop = desk.store.listTaskStages(detachedTask.id).find((stage) => stage.name === "开发")!;
+    const detachedDevelop = desk.store.workflow.listTaskStages(detachedTask.id).find((stage) => stage.name === "开发")!;
     const marked = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${detachedTask.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: detachedDevelop.id, fields: { name: "开发留存" } }],
       reason: "先脱离", expectedStageId: detachedTask.currentStageId, expectedRunId: detachedTask.currentRunId,
@@ -200,7 +200,7 @@ describe("task workflow review fixes", () => {
     expect(marked.status).toBe(200);
     expect(desk.store.tasks.getTask(detachedTask.id)?.template_id).toBeNull();
 
-    const rows = desk.store.listWorkflowStages(templateId);
+    const rows = desk.store.templates.listWorkflowStages(templateId);
     const payloads: Array<Record<string, unknown>> = rows.map((stage) => ({
       id: stage.id, name: stage.name, position: stage.position, kind: stage.kind, promptTemplate: stage.prompt_template,
       autoAdvance: stage.auto_advance === 1,
@@ -218,17 +218,17 @@ describe("task workflow review fixes", () => {
     const saved = await mcp(desk, admin, "tools/call", { name: "update_template", arguments: { id: templateId, stages: payloads } });
     expect(toolJson(saved)).toMatchObject({ template: { id: templateId } });
 
-    const boundStages = desk.store.listTaskStages(boundTask.id);
+    const boundStages = desk.store.workflow.listTaskStages(boundTask.id);
     expect(boundStages.find((stage) => stage.name === "开发")?.allow_agent_edit_future_stages).toBe(1);
     expect(boundStages.find((stage) => stage.name === "补位")?.allow_agent_edit_future_stages).toBe(1);
-    expect(desk.store.listTaskStages(detachedTask.id).map((stage) => stage.name)).toEqual(["立项", "开发留存", "审查", "验收"]);
-    expect(desk.store.listTaskStages(detachedTask.id).every((stage) => stage.allow_agent_edit_future_stages === 0)).toBe(true);
+    expect(desk.store.workflow.listTaskStages(detachedTask.id).map((stage) => stage.name)).toEqual(["立项", "开发留存", "审查", "验收"]);
+    expect(desk.store.workflow.listTaskStages(detachedTask.id).every((stage) => stage.allow_agent_edit_future_stages === 0)).toBe(true);
 
     const opener = bindRunToken(desk.store, boundTask.currentRunId);
     const delivered = await mcp(desk, opener, "tools/call", { name: "deliver_stage", arguments: { summary: "进入开发" } });
     expect(toolJson(delivered)).toMatchObject({ task: { id: boundTask.id } });
     const current = desk.store.tasks.getTask(boundTask.id)!;
-    expect(desk.store.getTaskStage(current.current_stage_id!)?.name).toBe("开发");
+    expect(desk.store.workflow.getTaskStage(current.current_stage_id!)?.name).toBe("开发");
     const entered = bindRunToken(desk.store, current.current_run_id!);
     const listed = await mcp(desk, entered, "tools/list", {});
     expect(((listed.result?.tools ?? []) as Array<{ name: string }>).map((tool) => tool.name)).toContain("patch_task_workflow");
@@ -246,7 +246,7 @@ describe("task workflow review fixes", () => {
     });
     expect(delayTemplate.status).toBe(201);
     const delayTemplateId = (await delayTemplate.json() as { template: { id: string } }).template.id;
-    const delayStageId = desk.store.listWorkflowStages(delayTemplateId).find((stage) => stage.name === "等待")!.id;
+    const delayStageId = desk.store.templates.listWorkflowStages(delayTemplateId).find((stage) => stage.name === "等待")!.id;
 
     const idle = await makeTask(desk, auth, projectId, "启动补丁坏定时", delayTemplateId);
     const badStart = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${idle}/start`, {
@@ -254,7 +254,7 @@ describe("task workflow review fixes", () => {
     });
     expect(badStart.status).toBe(409);
     expect((await badStart.json()).error.code).toBe("bad_field");
-    expect(desk.store.taskHasStages(idle)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(idle)).toBe(false);
     expect(desk.store.tasks.getTask(idle)?.template_id).toBe(delayTemplateId);
 
     const custom = await makeTask(desk, auth, projectId, "自定义坏定时", delayTemplateId);
@@ -262,20 +262,20 @@ describe("task workflow review fixes", () => {
       taskId: custom, stages: [{ name: "坏等待", position: 0, kind: "delay" }],
     } });
     expect(toolJson(badCustom)).toMatchObject({ status: 400, code: "bad_field" });
-    expect(desk.store.taskHasStages(custom)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(custom)).toBe(false);
 
     const running = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "定时运行中", templateId: delayTemplateId, autoStart: true });
     const task = (await running.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-    const waiting = desk.store.listTaskStages(task.id).find((stage) => stage.name === "等待")!;
-    const wake = desk.store.getStageRun(task.currentRunId)?.wake_at;
+    const waiting = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "等待")!;
+    const wake = desk.store.runs.getStageRun(task.currentRunId)?.wake_at;
     expect(wake).toBeTruthy();
     const cleared = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${task.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: waiting.id, fields: { delaySeconds: null } }],
       reason: "清掉唯一等待", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
     });
     expect(cleared.status).toBe(409);
-    expect(desk.store.getTaskStage(waiting.id)?.delay_seconds).toBe(3600);
-    expect(desk.store.getStageRun(task.currentRunId)?.wake_at).toBe(wake);
+    expect(desk.store.workflow.getTaskStage(waiting.id)?.delay_seconds).toBe(3600);
+    expect(desk.store.runs.getStageRun(task.currentRunId)?.wake_at).toBe(wake);
 
     const both = await mcp(desk, admin, "tools/call", { name: "patch_task_workflow", arguments: {
       taskId: task.id,
@@ -283,16 +283,16 @@ describe("task workflow review fixes", () => {
       reason: "两种等待", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
     } });
     expect(toolJson(both)).toMatchObject({ status: 409, code: "bad_field" });
-    expect(desk.store.getTaskStage(waiting.id)?.delay_seconds).toBe(3600);
+    expect(desk.store.workflow.getTaskStage(waiting.id)?.delay_seconds).toBe(3600);
 
     const switched = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${task.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: waiting.id, fields: { delaySeconds: null, waitUntil: "2031-01-02T03:04:05.000Z" } }],
       reason: "改成固定时刻", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
     });
     expect(switched.status).toBe(200);
-    expect(desk.store.getTaskStage(waiting.id)?.delay_seconds).toBeNull();
-    expect(desk.store.getTaskStage(waiting.id)?.wait_until).toBe("2031-01-02T03:04:05.000Z");
-    expect(desk.store.getStageRun(task.currentRunId)?.wake_at).toBe(wake);
+    expect(desk.store.workflow.getTaskStage(waiting.id)?.delay_seconds).toBeNull();
+    expect(desk.store.workflow.getTaskStage(waiting.id)?.wait_until).toBe("2031-01-02T03:04:05.000Z");
+    expect(desk.store.runs.getStageRun(task.currentRunId)?.wake_at).toBe(wake);
 
     const later = await json(desk, auth, "POST", "/api/templates", {
       name: "未来定时", catalogConnectionId: catalogConnectionFor(desk.store),
@@ -302,21 +302,21 @@ describe("task workflow review fixes", () => {
     const laterId = (await later.json() as { template: { id: string } }).template.id;
     const future = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "未来定时", templateId: laterId, autoStart: true });
     const futureTask = (await future.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-    const again = desk.store.listTaskStages(futureTask.id).find((stage) => stage.name === "再等")!;
+    const again = desk.store.workflow.listTaskStages(futureTask.id).find((stage) => stage.name === "再等")!;
     const inserted = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${futureTask.id}/workflow/patch`, {
       ops: [{ op: "insert_stage", at: 2, stage: { name: "无法排期", kind: "delay" } }],
       reason: "插入空定时", expectedStageId: futureTask.currentStageId, expectedRunId: futureTask.currentRunId,
     });
     expect(inserted.status).toBe(409);
-    expect(desk.store.listTaskStages(futureTask.id)).toHaveLength(3);
+    expect(desk.store.workflow.listTaskStages(futureTask.id)).toHaveLength(3);
     const daily = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${futureTask.id}/workflow/patch`, {
       ops: [{ op: "update_stage", stageId: again.id, fields: { delaySeconds: null, waitUntilTime: "09:30", waitTimezone: "Asia/Shanghai" } }],
       reason: "改成每天", expectedStageId: futureTask.currentStageId, expectedRunId: futureTask.currentRunId,
     });
     expect(daily.status).toBe(200);
-    expect(desk.store.getTaskStage(again.id)?.delay_seconds).toBeNull();
-    expect(desk.store.getTaskStage(again.id)?.wait_until_time).toBe("09:30");
-    expect(desk.store.getTaskStage(again.id)?.wait_timezone).toBe("Asia/Shanghai");
+    expect(desk.store.workflow.getTaskStage(again.id)?.delay_seconds).toBeNull();
+    expect(desk.store.workflow.getTaskStage(again.id)?.wait_until_time).toBe("09:30");
+    expect(desk.store.workflow.getTaskStage(again.id)?.wait_timezone).toBe("Asia/Shanghai");
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { StageRunRow } from "../server/db.js";
+import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { OpenedDesk } from "../server/open.js";
 import type { TaskCurrentAgentDto, TaskDto } from "../shared/types.js";
 import { resolveListedCurrentAgents } from "../server/paseo/current-agent.js";
@@ -101,9 +101,9 @@ describe("board current agent projection", () => {
   it("labels an external session with its title and redacts secrets", async () => {
     const run = fx.runOf("Beta");
     const secret = ["sk", "live", "boardprobe"].join("_");
-    fx.desk.store.markExternalSession(run.id);
+    fx.desk.store.runs.markExternalSession(run.id);
     const now = new Date().toISOString();
-    fx.desk.store.updateStageRun(run.id, { paseo_agent_title: "保存的会话名", updated_at: now });
+    fx.desk.store.runs.updateStageRun(run.id, { paseo_agent_title: "保存的会话名", updated_at: now });
     const agent = fx.desk.session.agents.find((item) => item.id === run.paseo_agent_id);
     if (!agent) throw new Error("missing beta agent");
     agent.title = `实时 ${secret}`;
@@ -139,19 +139,19 @@ describe("board current agent projection", () => {
     expect(listed.currentAgent?.state).toBe("unknown");
     expect(listed.currentAgent?.url).toContain(`/agent/${agentId}`);
     const cleared = new Date().toISOString();
-    fx.desk.store.updateStageRun(run.id, { status: "running", paseo_unreachable_at: null, updated_at: cleared });
+    fx.desk.store.runs.updateStageRun(run.id, { status: "running", paseo_unreachable_at: null, updated_at: cleared });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("unknown");
     expect(listed.currentAgent?.url).toContain(`/agent/${agentId}`);
     fx.desk.session.emitAgents();
     const restored = new Date().toISOString();
-    fx.desk.store.updateStageRun(run.id, { status: "running", paseo_unreachable_at: null, updated_at: restored });
+    fx.desk.store.runs.updateStageRun(run.id, { status: "running", paseo_unreachable_at: null, updated_at: restored });
     fx.desk.store.tasks.updateTask(fx.idOf("Alpha"), { status: "in_progress", workflow_state: "running", updated_at: restored });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("running");
 
     const now = new Date().toISOString();
-    fx.desk.store.updateStageRun(run.id, { status: "running", paseo_unreachable_at: now, updated_at: now });
+    fx.desk.store.runs.updateStageRun(run.id, { status: "running", paseo_unreachable_at: now, updated_at: now });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("unknown");
     expect(listed.currentAgent?.url).toContain(`/agent/${agentId}`);
@@ -199,7 +199,7 @@ describe("board current agent projection", () => {
     agent.status = "error";
     fx.desk.session.emitAgents();
     const now = new Date().toISOString();
-    fx.desk.store.updateStageRun(run.id, { status: "awaiting_delivery", updated_at: now });
+    fx.desk.store.runs.updateStageRun(run.id, { status: "awaiting_delivery", updated_at: now });
     fx.desk.store.tasks.updateTask(fx.idOf("Alpha"), { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("awaiting_delivery");
@@ -223,13 +223,13 @@ describe("board current agent projection", () => {
 
     await fx.reset("Alpha");
     const switching = new Date().toISOString();
-    fx.desk.store.updateStageRun(fx.runOf("Alpha").id, { status: "running", pending_switch_json: "{}", updated_at: switching });
+    fx.desk.store.runs.updateStageRun(fx.runOf("Alpha").id, { status: "running", pending_switch_json: "{}", updated_at: switching });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent).toMatchObject({ state: "unknown", url: null });
 
     await fx.reset("Alpha");
     const starting = new Date().toISOString();
-    fx.desk.store.updateStageRun(fx.runOf("Alpha").id, {
+    fx.desk.store.runs.updateStageRun(fx.runOf("Alpha").id, {
       status: "starting", spawn_nonce: "nonce_same", unreconciled_nonce: "nonce_same", updated_at: starting,
     });
     listed = fx.byTitle(await fx.listed(), "Alpha");
@@ -238,12 +238,12 @@ describe("board current agent projection", () => {
 
     await fx.reset("Alpha");
     const parked = new Date().toISOString();
-    fx.desk.store.updateStageRun(fx.runOf("Alpha").id, { status: "running", auto_reject_parked: 1, updated_at: parked });
+    fx.desk.store.runs.updateStageRun(fx.runOf("Alpha").id, { status: "running", auto_reject_parked: 1, updated_at: parked });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent).toBeNull();
 
     await fx.reset("Alpha");
-    fx.desk.store.updateStageRun(fx.runOf("Alpha").id, { paseo_agent_id: null, updated_at: new Date().toISOString() });
+    fx.desk.store.runs.updateStageRun(fx.runOf("Alpha").id, { paseo_agent_id: null, updated_at: new Date().toISOString() });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent).toBeNull();
   });
@@ -333,7 +333,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
 
   const originals = new Map<string, { agentId: string | null; serverId: string | null; generation: number }>();
   for (const title of ["Alpha", "Beta"]) {
-    const run = store.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!;
+    const run = store.runs.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!;
     const connection = store.connections.getConnection(run.connection_id!)!;
     originals.set(title, { agentId: run.paseo_agent_id, serverId: connection.server_id, generation: connection.endpoint_generation });
   }
@@ -350,7 +350,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
     connectionA,
     connectionB,
     idOf: (title: string) => ids.get(title) ?? "",
-    runOf: (title: string) => store.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!,
+    runOf: (title: string) => store.runs.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!,
     byTitle: (tasks: ListedTask[], title: string) => {
       const task = tasks.find((item) => item.title === title);
       if (!task) throw new Error(`missing ${title}`);
@@ -361,7 +361,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
       const saved = originals.get(title);
       if (!saved) throw new Error(title);
       const id = ids.get(title)!;
-      const run = store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
+      const run = store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
       session.state = { status: "connected" };
       const agent = session.agents.find((item) => item.id === saved.agentId);
       if (agent) {
@@ -375,7 +375,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
       if (!session.agents.some((item) => item.id === saved.agentId) && agent) session.agents.push(agent);
       session.emitAgents();
       const at = new Date().toISOString();
-      store.updateStageRun(run.id, {
+      store.runs.updateStageRun(run.id, {
         status: "running",
         paseo_agent_id: saved.agentId,
         auto_reject_parked: 0,

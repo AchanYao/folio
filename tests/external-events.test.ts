@@ -184,7 +184,7 @@ describe("external events", () => {
     expect(createdBody.event.startStatus).toBe("not_requested");
     const task = desk.store.tasks.getTask(createdBody.task!.id);
     expect(task?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(task!.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(task!.id)).toHaveLength(0);
 
     const ignored = jira("jira:issue_created", "API-8", ["noise"], "无关噪音");
     const skip = await hook(desk, sourceId, ignored, { authorization: `Bearer ${secret}` });
@@ -470,7 +470,7 @@ describe("external events", () => {
     expect(body.status).toBe("processed");
     expect(body.event.startStatus).toBe("started");
     expect(desk.store.tasks.getTask(body.task.id)?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(body.task.id).length).toBeGreaterThan(0);
+    expect(desk.store.workflow.listTaskStages(body.task.id).length).toBeGreaterThan(0);
 
     const seen: string[] = [];
     const stop = onFolioEvent((event) => seen.push(event.type));
@@ -521,7 +521,7 @@ describe("external events", () => {
     expect(body.event.startStatus).toBe("failed");
     expect(body.event.taskId).toBeTruthy();
     expect(JSON.stringify(body)).not.toContain("SuperSecretToken");
-    const runs = desk.store.listStageRuns(body.event.taskId!);
+    const runs = desk.store.runs.listStageRuns(body.event.taskId!);
     const activity = desk.store.db.prepare("SELECT body FROM activity WHERE task_id = ?").all(body.event.taskId) as Array<{ body: string }>;
     expect(JSON.stringify(runs)).not.toContain("SuperSecretToken");
     expect(JSON.stringify(activity)).not.toContain("SuperSecretToken");
@@ -725,7 +725,7 @@ describe("external events", () => {
     expect(body.event.startStatus).toBe("skipped_no_template");
     expect(desk.store.tasks.getTask(body.task.id)?.workflow_state).toBe("idle");
     expect(desk.store.tasks.getTask(body.task.id)?.template_id).toBeNull();
-    expect(desk.store.listTaskStages(body.task.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(body.task.id)).toHaveLength(0);
   });
 
   it("starts a pending external event after restart", async () => {
@@ -742,7 +742,7 @@ describe("external events", () => {
     const taskId = taskBody.task.id;
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(0);
     desk.store.insertExternalEvent({
       id: "evt_pending",
       source_id: null,
@@ -767,11 +767,11 @@ describe("external events", () => {
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(taskId)).toHaveLength(1);
+    expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(1);
     expect(desk.store.getExternalEvent("evt_pending")?.start_status).toBe("started");
-    expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+    expect(desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
     await desk.engine.reconcileAfterConnect();
-    expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+    expect(desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
   });
 
   it("stores only an explicit template preference at creation and keeps the project default out", async () => {
@@ -798,7 +798,7 @@ describe("external events", () => {
     const explicitBody = (await explicitResponse.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(explicitBody.event.startStatus).toBe("not_requested");
     expect(desk.store.tasks.getTask(explicitBody.task.id)?.template_id).toBe(explicit);
-    expect(desk.store.listTaskStages(explicitBody.task.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(explicitBody.task.id)).toHaveLength(0);
     const replayedResponse = await human(desk, auth, "POST", "/api/events/ingest", {
       sourceType: "generic",
       externalKey: "pref-1",
@@ -812,7 +812,7 @@ describe("external events", () => {
     const replayedBody = (await replayedResponse.json()) as { status: string; task: { id: string } };
     expect(replayedBody.status).toBe("deduplicated");
     expect(replayedBody.task.id).toBe(explicitBody.task.id);
-    expect(desk.store.listTaskStages(explicitBody.task.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(explicitBody.task.id)).toHaveLength(0);
 
     const inheritedResponse = await human(desk, auth, "POST", "/api/events/ingest", {
       sourceType: "generic",
@@ -825,7 +825,7 @@ describe("external events", () => {
     const inheritedBody = (await inheritedResponse.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(inheritedBody.event.startStatus).toBe("not_requested");
     expect(desk.store.tasks.getTask(inheritedBody.task.id)?.template_id).toBeNull();
-    expect(desk.store.listTaskStages(inheritedBody.task.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(inheritedBody.task.id)).toHaveLength(0);
     expect(desk.store.tasks.getProject(project)?.default_template_id).toBe(projectDefault);
 
     const missingTemplate = await human(desk, auth, "POST", "/api/events/ingest", {
@@ -859,7 +859,7 @@ describe("external events", () => {
     const taskId = createdBody.task.id;
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBeNull();
-    expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(0);
 
     expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateB })).status).toBe(200);
     desk.store.insertExternalEvent({
@@ -886,10 +886,10 @@ describe("external events", () => {
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateB);
-    expect(desk.store.listTaskStages(taskId).map((stage) => stage.name)).toEqual(["B 阶段"]);
+    expect(desk.store.workflow.listTaskStages(taskId).map((stage) => stage.name)).toEqual(["B 阶段"]);
     expect(["started", "launching", "queued"]).toContain(desk.store.getExternalEvent("evt_pending_default")?.start_status);
     await desk.engine.reconcileAfterConnect();
-    expect(desk.store.listTaskStages(taskId)).toHaveLength(1);
+    expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(1);
   });
 
   it("settles a no_template race as skipped without dropping the task", async () => {
@@ -931,7 +931,7 @@ describe("external events", () => {
     const task = desk.store.tasks.getTask(result.task!.id);
     expect(task?.workflow_state).toBe("idle");
     expect(task?.template_id).toBeNull();
-    expect(desk.store.listTaskStages(result.task!.id)).toHaveLength(0);
+    expect(desk.store.workflow.listTaskStages(result.task!.id)).toHaveLength(0);
   });
 });
 

@@ -1,6 +1,8 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import type { DispatchRow, TaskRow } from "../store/tasks.js";
 import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow/rules.js";
 import { blockedStageWait } from "./stage-waits.js";
@@ -96,7 +98,7 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
   for (const task of store.tasks.listTasks({})) {
     if (task.status === "done" || isTaskClosed(task)) continue;
     const dispatches = store.tasks.listDispatches(task.id);
-    const currentRun = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
+    const currentRun = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
     const unreachable = currentRun != null
       && currentRun.paseo_unreachable_at != null
       && (currentRun.status === "starting" || currentRun.status === "running");
@@ -110,7 +112,7 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
         en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
       }));
     }
-    const waited = task.workflow_state === "waiting_dependencies" && typeof store.activeStageWait === "function"
+    const waited = task.workflow_state === "waiting_dependencies" && typeof store.workflow.activeStageWait === "function"
       ? blockedStageWait(store, task.id)
       : null;
     const waitTitles = waited?.conditions.filter((condition) => condition.blocked).map((condition) => condition.targetTitle) ?? [];
@@ -143,7 +145,7 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
     if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"
       && currentRun.status === "running" && currentRun.auto_reject_parked !== 1 && currentRun.timeout_escalated_at
       && currentRun.task_stage_id === task.current_stage_id) {
-      const stage = store.getActiveTaskStage(currentRun.task_stage_id);
+      const stage = store.workflow.getActiveTaskStage(currentRun.task_stage_id);
       candidates.push({ ...item(task, "stage_timeout", {
         "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
         en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
@@ -264,7 +266,7 @@ function enrich(
   rejectRisk: InboxRejectRiskDto,
   language: FolioLanguage | undefined,
 ): InboxItemDto {
-  const stages = store.listTaskStages(task.id);
+  const stages = store.workflow.listTaskStages(task.id);
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const unstaged = !task.template_id && stages.length === 0 && !run;
   const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
@@ -316,7 +318,7 @@ function waitingStart(
   switch (reason) {
     case "paseo_unreachable": return run?.paseo_unreachable_at ?? runUpdate;
     case "stage_timeout": return run?.timeout_escalated_at ?? runUpdate;
-    case "stage_wait_blocked": return store.activeStageWait(task.id)?.updated_at ?? task.updated_at;
+    case "stage_wait_blocked": return store.workflow.activeStageWait(task.id)?.updated_at ?? task.updated_at;
     case "upstream_closed": {
       let earliest = task.updated_at;
       let earliestMs = Infinity;
@@ -397,7 +399,7 @@ function blockedImpact(store: DeskStore, taskId: string): Pick<InboxItemDto, "bl
   const blockedDependents = [...targets.values()]
     .sort((a, b) => timeOrLast(a.task.created_at) - timeOrLast(b.task.created_at) || compareId(a.task.id, b.task.id))
     .slice(0, 3)
-    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? store.getTaskStage?.(unlockStageId)?.name ?? null : null }));
+    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? store.workflow.getTaskStage?.(unlockStageId)?.name ?? null : null }));
   return { blockedDependentsCount: targets.size, blockedDependents };
 }
 

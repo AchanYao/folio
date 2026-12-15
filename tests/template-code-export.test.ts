@@ -79,7 +79,7 @@ it("previews an update without writing and rejects unusable YAML without touchin
   const project = await (await desk.post("/projects", { name: "受影响项目", defaultTemplateId: created.template.id })).json() as { project: { id: string } };
   const yaml = await textOf(await desk.post(`/templates/${created.template.id}/export?format=yaml`), 200);
   const next = yaml.replace("name: 代码化模板", "name: 改名模板");
-  const before = desk.store.getWorkflowTemplate(created.template.id);
+  const before = desk.store.templates.getWorkflowTemplate(created.template.id);
   const preview = await (await desk.post(`/templates/import/preview?targetTemplateId=${created.template.id}`, next, { "content-type": "text/yaml" })).json() as {
     mode: string;
     diff: { policy: Array<{ field: string; before: string; after: string }> };
@@ -89,7 +89,7 @@ it("previews an update without writing and rejects unusable YAML without touchin
   expect(preview.mode).toBe("update");
   expect(preview.diff.policy).toContainEqual({ field: "name", before: "代码化模板", after: "改名模板" });
   expect(preview.impacts.projectDefaults.map((item) => item.id)).toEqual([project.project.id]);
-  expect(desk.store.getWorkflowTemplate(created.template.id)).toEqual(before);
+  expect(desk.store.templates.getWorkflowTemplate(created.template.id)).toEqual(before);
   expect(desk.store.tasks.listTasks({ projectId: project.project.id })).toEqual([]);
 
   const broken = await desk.post("/templates/import/preview", "format: [\n");
@@ -106,7 +106,7 @@ it("previews an update without writing and rejects unusable YAML without touchin
   const version = yaml.replace("schemaVersion: 1", "schemaVersion: 9");
   expect((await (await desk.post("/templates/import/preview", version)).json() as { error: { code: string } }).error.code).toBe("bad_template_version");
   expect((await desk.post("/templates/import/preview", `${"x".repeat(1024 * 1024 + 1)}`)).status).toBe(413);
-  expect(desk.store.getWorkflowTemplate(created.template.id)?.updated_at).toBe(before?.updated_at);
+  expect(desk.store.templates.getWorkflowTemplate(created.template.id)?.updated_at).toBe(before?.updated_at);
 });
 
 it("records create, import update, and keeps the audit readable", async () => {

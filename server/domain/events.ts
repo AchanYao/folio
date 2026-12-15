@@ -276,10 +276,10 @@ export function classifyStart(store: DeskStore, taskId: string): { status: Exter
     return { status: "queued", error: null };
   }
   if (task.workflow_state === "failed") {
-    const run = store.listStageRuns(taskId).at(-1);
+    const run = store.runs.listStageRuns(taskId).at(-1);
     return { status: "failed", error: redactSensitiveText(run?.error ?? "流程没有启动。") };
   }
-  const current = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
+  const current = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
   if (current && current.kind === "agent" && current.status === "starting") {
     return { status: "launching", error: null };
   }

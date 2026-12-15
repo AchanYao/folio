@@ -1,7 +1,8 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/types.js";
-import type { DeskStore, StageRunRow } from "../server/db.js";
+import type { DeskStore } from "../server/db.js";
+import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
 import { WorkflowEngine } from "../server/domain/workflow.js";
 import type { OpenedDesk } from "../server/open.js";
@@ -71,7 +72,7 @@ async function setup(options: {
   const { task } = await (await request("/tasks", "POST", { title: "原任务", projectId: project.id, templateId: template.id })).json();
   const id = task.id as string;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
+  const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const mcp = async (name: string, args: object = {}, bearer?: string) => {
     const response = await app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${bearer ?? ""}`, "content-type": "application/json" },
@@ -194,7 +195,7 @@ it.each([true, false])("reuses the previous provider's agent after a send-back f
     expect(context.rejection.reason).toBe("请重做");
     await f.engine.deliverStage(f.id, resumed.id, human, { summary: "续用后交付" });
   }
-  expect(f.store.getStageRun(resumed.id)?.delivery_summary).toBe("续用后交付");
+  expect(f.store.runs.getStageRun(resumed.id)?.delivery_summary).toBe("续用后交付");
 });
 
 it("reuses the earlier provider after a multi-hop fallback", async () => {
@@ -289,7 +290,7 @@ it("creates a replacement when the previous agent is gone or has no rebindable t
   const keptRun = other.current().id;
   const keptToken = bearerOf(other.session, 1);
   await deliverAndReject(other);
-  other.store.updateStageRun(keptRun, { agent_token_id: null, updated_at: new Date().toISOString() });
+  other.store.runs.updateStageRun(keptRun, { agent_token_id: null, updated_at: new Date().toISOString() });
   other.store.auth.insertRunToken({
     id: "rtok_ambiguous", stage_run_id: keptRun, task_id: other.id, token_hash: "c".repeat(64),
     actor_name: "extra", created_at: new Date().toISOString(), revoked_at: new Date().toISOString(),
@@ -492,7 +493,7 @@ it("rechecks reuse after an unconfirmed model switch and after a process restart
   const engine = new WorkflowEngine(restarted.store, restarted.bridge, "http://folio.test", 30, { timerPollMs: 0 });
   try {
     await engine.start();
-    await expect.poll(() => restarted.store.getStageRun(restarted.store.tasks.getTask(restarted.id)!.current_run_id!)?.paseo_agent_id).toBe(kept);
+    await expect.poll(() => restarted.store.runs.getStageRun(restarted.store.tasks.getTask(restarted.id)!.current_run_id!)?.paseo_agent_id).toBe(kept);
     expect(restarted.session.creates).toHaveLength(3);
   } finally {
     await engine.close();
@@ -509,7 +510,7 @@ it("does not pull the previous agent back when the retried candidate finishes", 
   expect(created).not.toBe(previous);
   await f.engine.deliverStage(f.id, f.current().id, human, { summary: "候选 0 完成" });
   expect(f.session.creates).toHaveLength(3);
-  expect(f.store.getStageRun(f.store.listStageRuns(f.id).find((run) => run.paseo_agent_id === created)?.id ?? "")?.paseo_agent_id).toBe(created);
+  expect(f.store.runs.getStageRun(f.store.runs.listStageRuns(f.id).find((run) => run.paseo_agent_id === created)?.id ?? "")?.paseo_agent_id).toBe(created);
   expect(f.session.sends.map((item) => item.id)).not.toContain(previous);
 });
 
@@ -600,7 +601,7 @@ it("skips an agent archived at delivery and waits while that archive is still ru
   await archived.engine.deliverStage(archived.id, archived.current().id, human, { summary: "本轮交付" });
   await archived.bridge.drain();
   await drainWaits(archived.session);
-  await archived.engine.rejectStage(archived.id, archived.store.listStageRuns(archived.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: archived.current().id });
+  await archived.engine.rejectStage(archived.id, archived.store.runs.listStageRuns(archived.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: archived.current().id });
   await expect.poll(() => archived.session.creates.length).toBe(3);
   releaseQuota(archived.session);
   await settleSwitch(archived, 4);
@@ -615,7 +616,7 @@ it("skips an agent archived at delivery and waits while that archive is still ru
   pending.session.archiveAgentHook = async () => { await gate.promise; };
   await pending.engine.deliverStage(pending.id, pending.current().id, human, { summary: "本轮交付" });
   await drainWaits(pending.session);
-  await pending.engine.rejectStage(pending.id, pending.store.listStageRuns(pending.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: pending.current().id });
+  await pending.engine.rejectStage(pending.id, pending.store.runs.listStageRuns(pending.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: pending.current().id });
   await expect.poll(() => pending.session.creates.length).toBe(3);
   releaseQuota(pending.session);
   await expect.poll(() => pending.current().status).toBe("starting");

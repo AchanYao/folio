@@ -57,7 +57,7 @@ describe("schedule run import", () => {
     expect(created.body.task.projectId).toBe(projectId);
     expect(created.body.task.description).not.toContain("客户端伪造");
     expect(created.body.task.description).not.toContain("伪造输出");
-    expect(desk.store.taskHasStages(created.body.task.id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(created.body.task.id)).toBe(false);
     expect(desk.store.tasks.getTask(created.body.task.id)?.external_ref).toContain("paseo-schedule:");
     expect(desk.store.tasks.getTask(created.body.task.id)?.external_namespace).toBeNull();
     expect(session.creates).toHaveLength(0);
@@ -95,13 +95,13 @@ describe("schedule run import", () => {
     const templateId = (await template.json() as { template: { id: string } }).template.id;
     const created = await confirm(desk, auth, live, "run_ok", { projectId });
     expect(session.creates).toHaveLength(0);
-    expect(desk.store.taskHasStages(created.body.task.id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(created.body.task.id)).toBe(false);
 
     const started = await human(desk, auth, "POST", `/api/tasks/${created.body.task.id}/start`, { templateId });
     expect(started.status).toBe(200);
     const task = (await started.json() as { task: TaskDto }).task;
     expect(task.workflowState).not.toBe("idle");
-    expect(desk.store.taskHasStages(task.id)).toBe(true);
+    expect(desk.store.workflow.taskHasStages(task.id)).toBe(true);
     expect(session.creates).toHaveLength(0);
   });
 

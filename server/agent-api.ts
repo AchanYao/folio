@@ -398,7 +398,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，不能再次提交成完成。");
-      if (opts.store.taskHasStages(task.id)) {
+      if (opts.store.workflow.taskHasStages(task.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务不能用旧提交入口改成待验收。");
       }
       opts.store.tasks.updateTask(task.id, { status: "awaiting_review", updated_at: now });
@@ -411,7 +411,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     if (actor.kind === "agent") {
       const runId = opts.store.tasks.getTask(c.req.param("id"))?.current_run_id;
-      if (runId && opts.store.getStageRun(runId)?.paseo_unreachable_at) {
+      if (runId && opts.store.runs.getStageRun(runId)?.paseo_unreachable_at) {
         throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
       }
     }
@@ -464,7 +464,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/templates", (c) => {
     requireAdmin(c);
-    return c.json({ templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
+    return c.json({ templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
   });
 
   app.post("/api/agent/v1/templates/seed-defaults", (c) => {
@@ -481,14 +481,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/templates/:id", (c) => {
     requireAdmin(c, "forbidden");
-    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
   app.get("/api/agent/v1/templates/:id/references", (c) => {
     requireAdmin(c, "forbidden");
-    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    const preview = opts.store.templates.previewWorkflowTemplateReferences(c.req.param("id"));
     if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json(preview);
   });
@@ -502,7 +502,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/templates/:id/audits", (c) => {
     requireAdmin(c, "forbidden");
     const id = c.req.param("id");
-    if (!opts.store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+    if (!opts.store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
@@ -654,8 +654,8 @@ function assertSetupProposalActor(store: DeskStore, actor: FolioActor, taskId: s
   if (actor.kind !== "run" || actor.taskId !== taskId) {
     throw new HttpError(403, "forbidden", "当前令牌不能提交初始化方案。", undefined, "This token cannot submit a setup proposal.");
   }
-  const run = store.getStageRun(actor.stageRunId);
-  const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+  const run = store.runs.getStageRun(actor.stageRunId);
+  const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   if (!stage || stage.task_id !== taskId || stage.allow_agent_submit_setup_proposal !== 1) {
     throw new HttpError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。", undefined, "This stage cannot submit a setup proposal.");
   }
@@ -671,9 +671,9 @@ function taskDetail(store: DeskStore, id: string) {
   const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   const evidences = listEvidence(store, id);
-  const stages = store.listTaskStages(id);
-  const archivedStages = store.listArchivedTaskStages(id);
-  const runs = store.listStageRuns(id);
+  const stages = store.workflow.listTaskStages(id);
+  const archivedStages = store.workflow.listArchivedTaskStages(id);
+  const runs = store.runs.listStageRuns(id);
   return {
     task: presentTask(task),
     evidences,

@@ -30,7 +30,7 @@ async function setup(options: { maxConcurrency?: number; nextStage?: boolean; no
   const taskId: string = task.id;
   const human = { kind: "human", name: "Owner" } as const;
   await engine.startWorkflow(taskId, human);
-  const run = store.getStageRun(store.tasks.getTask(taskId)!.current_run_id!)!;
+  const run = store.runs.getStageRun(store.tasks.getTask(taskId)!.current_run_id!)!;
   const deadline = new Date(Date.parse(run.started_at) + 60_000);
   const agentToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
   return { ...desk, request, taskId, run, deadline, agentToken, human, projectId: project.id as string, templateId: template.id as string };
@@ -44,7 +44,7 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
     await engine.processDueTimers(new Date(deadline.getTime() - 1));
     expect(buildInbox(store)).toEqual([]);
     await engine.processDueTimers(deadline);
-    expect(store.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: deadline.toISOString(), timeout_escalation_count: 1 });
+    expect(store.runs.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: deadline.toISOString(), timeout_escalation_count: 1 });
     expect(store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", current_run_id: run.id });
     expect(buildInbox(store)).toMatchObject([{ taskId, reason: "stage_timeout",
       waitingSince: deadline.toISOString(), waitingActor: { kind: "stage_agent", label: run.paseo_agent_title ?? "Execution" } }]);
@@ -60,21 +60,21 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
       body: JSON.stringify({ summary: "Completed the work." }),
     });
     expect(response.status).toBe(200);
-    expect(store.getStageRun(run.id)).toMatchObject({ status: "delivered", timeout_escalated_at: null, timeout_escalation_count: 1 });
+    expect(store.runs.getStageRun(run.id)).toMatchObject({ status: "delivered", timeout_escalated_at: null, timeout_escalation_count: 1 });
     expect(buildInbox(store)).toEqual([]);
   } finally { off(); }
 });
 
 it.each(["disconnect", "blocked", "permission"])("does not mislabel %s as running too long", async (blocker) => {
   const { engine, run, deadline, store, taskId, session } = await setup();
-  if (blocker === "disconnect") store.updateStageRun(run.id, { paseo_unreachable_at: run.started_at, updated_at: run.updated_at });
+  if (blocker === "disconnect") store.runs.updateStageRun(run.id, { paseo_unreachable_at: run.started_at, updated_at: run.updated_at });
   else if (blocker === "blocked") store.tasks.updateTask(taskId, { workflow_state: "blocked", updated_at: run.updated_at });
   else {
     session.agents[0]!.pendingPermissions = [{ id: "approval", kind: "other", name: "approval", title: null, description: null }];
     session.emitAgents();
   }
   await engine.processDueTimers(deadline);
-  expect(store.getStageRun(run.id)).toMatchObject({ timeout_escalated_at: null, timeout_escalation_count: 0 });
+  expect(store.runs.getStageRun(run.id)).toMatchObject({ timeout_escalated_at: null, timeout_escalation_count: 0 });
   expect(buildInbox(store)).toMatchObject([{ taskId, reason: blocker === "disconnect" ? "paseo_unreachable" : "permission" }]);
 });
 
@@ -86,20 +86,20 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
   try {
     await clocked.snoozeTimeout(taskId, run.task_stage_id, human, { expectedRunId: run.id });
     const until = new Date(snoozedAt.getTime() + 60_000);
-    expect(store.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: null, timeout_snoozed_until: until.toISOString() });
+    expect(store.runs.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: null, timeout_snoozed_until: until.toISOString() });
     expect(store.collaboration.listActivity(taskId).map(({ kind }) => kind)).toContain("stage_timeout_snoozed");
     expect(session.creates).toHaveLength(1);
     if (respawn) {
       session.releaseWait({ status: "error", error: "429 quota exceeded", lastMessage: null });
-      await vi.waitFor(() => expect(store.getStageRun(run.id)).toMatchObject({ status: "running", candidate_index: 1 }));
+      await vi.waitFor(() => expect(store.runs.getStageRun(run.id)).toMatchObject({ status: "running", candidate_index: 1 }));
       expect(store.tasks.getTask(taskId)?.current_run_id).toBe(run.id);
-      expect(store.getStageRun(run.id)?.timeout_snoozed_until).toBe(until.toISOString());
+      expect(store.runs.getStageRun(run.id)?.timeout_snoozed_until).toBe(until.toISOString());
     }
     await clocked.processDueTimers(new Date(until.getTime() - 1));
     expect(buildInbox(store)).toEqual([]);
     await clocked.processDueTimers(until);
     expect(buildInbox(store)).toMatchObject([{ taskId, reason: "stage_timeout", timeout: { runId: run.id, escalatedAt: until.toISOString() } }]);
-    expect(store.getStageRun(run.id)).toMatchObject({ timeout_escalation_count: 2, timeout_snoozed_until: null });
+    expect(store.runs.getStageRun(run.id)).toMatchObject({ timeout_escalation_count: 2, timeout_snoozed_until: null });
     expect(session.creates).toHaveLength(respawn ? 2 : 1);
   } finally { await clocked.close(); }
 });
@@ -107,9 +107,9 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
 it("defers to a later outage without removing the persisted reminder", async () => {
   const { taskId, run, deadline, store, engine } = await setup();
   await engine.processDueTimers(deadline);
-  store.updateStageRun(run.id, { paseo_unreachable_at: deadline.toISOString(), updated_at: deadline.toISOString() });
+  store.runs.updateStageRun(run.id, { paseo_unreachable_at: deadline.toISOString(), updated_at: deadline.toISOString() });
   expect(buildInbox(store)).toMatchObject([{ taskId, reason: "paseo_unreachable" }]);
-  expect(store.getStageRun(run.id)?.timeout_escalated_at).toBe(deadline.toISOString());
+  expect(store.runs.getStageRun(run.id)?.timeout_escalated_at).toBe(deadline.toISOString());
 });
 
 it("does not charge time spent queuing the next stage against its runtime limit", async () => {
@@ -125,12 +125,12 @@ it("does not charge time spent queuing the next stage against its runtime limit"
   const queueEnteredAt = new Date(Date.now() - 120_000).toISOString();
   store.db.prepare("UPDATE stage_runs SET started_at = ? WHERE id = ?").run(queueEnteredAt, nextId);
   await engine.closeTask(occupying.id, human, { reason: "free the fixture slot", expectedRunId: occupyingRunId });
-  await vi.waitFor(() => expect(store.getStageRun(nextId)?.status).toBe("running"));
-  const started = store.getStageRun(nextId)!;
+  await vi.waitFor(() => expect(store.runs.getStageRun(nextId)?.status).toBe("running"));
+  const started = store.runs.getStageRun(nextId)!;
   await engine.processDueTimers();
-  expect(store.getStageRun(nextId)?.timeout_escalated_at).toBeNull();
+  expect(store.runs.getStageRun(nextId)?.timeout_escalated_at).toBeNull();
   await engine.processDueTimers(new Date(Date.parse(started.started_at) + 60_000));
-  expect(store.getStageRun(nextId)?.timeout_escalated_at).toBeTruthy();
+  expect(store.runs.getStageRun(nextId)?.timeout_escalated_at).toBeTruthy();
 });
 
 it("starts the timeout clock only when the first create is confirmed", async () => {
@@ -145,14 +145,14 @@ it("starts the timeout clock only when the first create is confirmed", async () 
     const runId = f.store.tasks.getTask(task.id)!.current_run_id!;
     now = new Date("2026-12-01T08:01:01Z");
     await f.engine.processDueTimers();
-    expect(f.store.getStageRun(runId)).toMatchObject({ status: "starting", timeout_escalated_at: null });
+    expect(f.store.runs.getStageRun(runId)).toMatchObject({ status: "starting", timeout_escalated_at: null });
     create.resolve();
     await start;
     await f.engine.processDueTimers();
-    expect(f.store.getStageRun(runId)).toMatchObject({ status: "running", timeout_escalated_at: null });
+    expect(f.store.runs.getStageRun(runId)).toMatchObject({ status: "running", timeout_escalated_at: null });
     await f.engine.processDueTimers(new Date("2026-12-01T08:02:00.999Z"));
-    expect(f.store.getStageRun(runId)?.timeout_escalated_at).toBeNull();
+    expect(f.store.runs.getStageRun(runId)?.timeout_escalated_at).toBeNull();
     await f.engine.processDueTimers(new Date("2026-12-01T08:02:01Z"));
-    expect(f.store.getStageRun(runId)?.timeout_escalated_at).toBe("2026-12-01T08:02:01.000Z");
+    expect(f.store.runs.getStageRun(runId)?.timeout_escalated_at).toBe("2026-12-01T08:02:01.000Z");
   } finally { create.resolve(); await start; }
 });

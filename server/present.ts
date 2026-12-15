@@ -1,3 +1,4 @@
+import { isUnreconciledRun } from "./db.js";
 import type {
   ActivityDto,
   ArtifactDto,
@@ -24,11 +25,14 @@ import type {
 import { TASK_STATUSES } from "@shared/types.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore, StageRunRow, TaskStageRow, EventSourceRow, ExternalEventRow, WorkflowStageRow, WorkflowTemplateRow } from "./db.js";
+import type { DeskStore, EventSourceRow, ExternalEventRow } from "./db.js";
+import type { TaskStageRow } from "./store/workflow.js";
+import type { StageRunRow } from "./store/stage-runs.js";
+import type { WorkflowStageRow, WorkflowTemplateRow } from "./store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "./store/collaboration.js";
 import type { TokenRow } from "./store/auth.js";
-import { isUnreconciledRun } from "./db.js";
+
 import { stageRunUsage } from "./domain/task-cost.js";
 
 export function presentTask(row: TaskRow): TaskDto {
@@ -156,7 +160,7 @@ export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): Wor
     reuseStageAgent: row.reuse_stage_agent === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    stages: store.listWorkflowStages(row.id).map(presentWorkflowStage),
+    stages: store.templates.listWorkflowStages(row.id).map(presentWorkflowStage),
   };
 }
 
@@ -301,8 +305,8 @@ export function presentAttachment(row: AttachmentRow): AttachmentDto {
 export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
   const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
   const peer = store.tasks.getTask(peerId);
-  const stage = peer?.current_stage_id ? store.getTaskStage(peer.current_stage_id) : null;
-  const unlock = row.unlock_stage_id ? store.getTaskStage(row.unlock_stage_id) : null;
+  const stage = peer?.current_stage_id ? store.workflow.getTaskStage(peer.current_stage_id) : null;
+  const unlock = row.unlock_stage_id ? store.workflow.getTaskStage(row.unlock_stage_id) : null;
   return {
     id: row.id,
     sourceTaskId: row.source_task_id,

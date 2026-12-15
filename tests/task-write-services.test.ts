@@ -340,15 +340,15 @@ describe("task update, delete, and start write the same rows from every entry", 
       stages: [humanStage("不该绑定", 0)],
     });
     expect(failureOf(conflict.status, conflict.body).code).toBe("bad_field");
-    expect(desk.store.taskHasStages(adminConflict)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(adminConflict)).toBe(false);
     const adminPatches = await makeTask(desk, auth, projectId, "管理拒绝补丁", templateId);
     const badRest = await start(desk, auth, token, "admin", adminPatches, { stagePatches: "nope" });
     expect(failureOf(badRest.status, badRest.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches 需要是列表。" });
-    expect(desk.store.taskHasStages(adminPatches)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(adminPatches)).toBe(false);
     const toolPatches = await makeTask(desk, auth, projectId, "工具拒绝补丁", templateId);
     const badTool = await start(desk, auth, token, "tool", toolPatches, { stagePatches: "nope" });
     expect(failureOf(badTool.status, badTool.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches类型不对。" });
-    expect(desk.store.taskHasStages(toolPatches)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(toolPatches)).toBe(false);
 
     const custom = await makeTask(desk, auth, projectId, "管理自定义");
     const customStart = await start(desk, auth, token, "admin", custom, {
@@ -564,7 +564,7 @@ function updatedActivity(store: DeskStore, taskId: string) {
 }
 
 function stageShape(store: DeskStore, taskId: string) {
-  return store.listTaskStages(taskId).map((stage) => ({
+  return store.workflow.listTaskStages(taskId).map((stage) => ({
     position: stage.position,
     name: stage.name,
     kind: stage.kind,
@@ -584,7 +584,7 @@ function activityShape(store: DeskStore, taskId: string) {
 }
 
 function templateStageId(store: DeskStore, templateId: string, name: string): string {
-  const stage = store.listWorkflowStages(templateId).find((item) => item.name === name);
+  const stage = store.templates.listWorkflowStages(templateId).find((item) => item.name === name);
   if (!stage) throw new Error(name);
   return stage.id;
 }

@@ -41,17 +41,17 @@ describe("agent edit task content", () => {
     const store = new DeskStore(file);
     expect(columnDefault(store, "workflow_stages")).toBe(0);
     expect(columnDefault(store, "task_stages")).toBe(0);
-    expect(store.listWorkflowStages("tpl_old")[0]?.allow_agent_edit_task).toBe(0);
-    expect(store.listTaskStages("tsk_old")[0]?.allow_agent_edit_task).toBe(0);
+    expect(store.templates.listWorkflowStages("tpl_old")[0]?.allow_agent_edit_task).toBe(0);
+    expect(store.workflow.listTaskStages("tsk_old")[0]?.allow_agent_edit_task).toBe(0);
     store.close();
     const again = new DeskStore(file);
-    expect(again.listWorkflowStages("tpl_old")[0]?.allow_agent_edit_task).toBe(0);
+    expect(again.templates.listWorkflowStages("tpl_old")[0]?.allow_agent_edit_task).toBe(0);
     again.close();
     rmSync(root, { recursive: true, force: true });
 
     const fresh = new DeskStore(":memory:");
     expect(seedStandardWorkflowTemplate(fresh).created).toBe(true);
-    expect(fresh.listWorkflowStages(STANDARD_TEMPLATE_ID).every((stage) => stage.allow_agent_edit_task === 0)).toBe(true);
+    expect(fresh.templates.listWorkflowStages(STANDARD_TEMPLATE_ID).every((stage) => stage.allow_agent_edit_task === 0)).toBe(true);
     fresh.close();
 
     const session = new FakeSession();
@@ -70,7 +70,7 @@ describe("agent edit task content", () => {
     });
     expect(turnedOn.status).toBe(200);
     expect(((await turnedOn.json()) as { template: { stages: Array<{ allowAgentEditTask: boolean }> } }).template.stages[0]?.allowAgentEditTask).toBe(true);
-    const before = desk.store.listWorkflowStages(template.template.id).map((item) => item.allow_agent_edit_task);
+    const before = desk.store.templates.listWorkflowStages(template.template.id).map((item) => item.allow_agent_edit_task);
     for (const allowAgentEditTask of ["true", 1, null]) {
       const rejected = await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, {
         stages: [{ ...stage("评审", 0), allowAgentEditTask }, stage("开发", 1)],
@@ -78,20 +78,20 @@ describe("agent edit task content", () => {
       expect(rejected.status).toBe(400);
       expect(((await rejected.json()) as { error: { code: string } }).error.code).toBe("bad_field");
     }
-    expect(desk.store.listWorkflowStages(template.template.id).map((item) => item.allow_agent_edit_task)).toEqual(before);
+    expect(desk.store.templates.listWorkflowStages(template.template.id).map((item) => item.allow_agent_edit_task)).toEqual(before);
 
     const connectionId = await connect(desk, auth);
     const projectId = await makeProject(desk, auth, connectionId);
     const taskId = await makeTask(desk, auth, projectId, "深拷贝", template.template.id, "原说明", "原验收");
     bindTaskSnapshot(desk.store, taskId, template.template.id);
-    expect(desk.store.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
+    expect(desk.store.workflow.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
     expect((await json(desk, auth, "PATCH", `/api/templates/${template.template.id}`, {
       stages: [stage("评审", 0), stage("开发", 1)],
     })).status).toBe(200);
-    expect(desk.store.listWorkflowStages(template.template.id)[0]?.allow_agent_edit_task).toBe(0);
-    expect(desk.store.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
+    expect(desk.store.templates.listWorkflowStages(template.template.id)[0]?.allow_agent_edit_task).toBe(0);
+    expect(desk.store.workflow.listTaskStages(taskId)[0]?.allow_agent_edit_task).toBe(1);
 
-    const reviewId = desk.store.listTaskStages(taskId)[1]?.id ?? "";
+    const reviewId = desk.store.workflow.listTaskStages(taskId)[1]?.id ?? "";
     const onlyEdit = await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentEditTask: true });
     expect(onlyEdit.status).toBe(200);
     const onlyBody = (await onlyEdit.json()) as { stage: { allowAgentEditTask: boolean } };
@@ -100,10 +100,10 @@ describe("agent edit task content", () => {
     const both = await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentReject: false, allowAgentEditTask: false });
     expect(both.status).toBe(200);
     expect(((await both.json()) as { stage: object }).stage).not.toHaveProperty("allowAgentReject");
-    expect(desk.store.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
+    expect(desk.store.workflow.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, {})).status).toBe(400);
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentEditTask: "true" })).status).toBe(400);
-    expect(desk.store.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
+    expect(desk.store.workflow.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
     const missingCsrf = await desk.app.request(`http://localhost/api/tasks/${taskId}/stages/${reviewId}`, {
       method: "PATCH",
       headers: { cookie: auth.cookie, origin: "http://localhost", "content-type": "application/json" },
@@ -114,7 +114,7 @@ describe("agent edit task content", () => {
     const agentPatch = await agent(desk, client, "PATCH", `/api/tasks/${taskId}/stages/${reviewId}`, { allowAgentEditTask: true });
     expect(agentPatch.status).toBe(401);
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}/stages/tstg_missing`, { allowAgentEditTask: true })).status).toBe(404);
-    expect(desk.store.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
+    expect(desk.store.workflow.getTaskStage(reviewId)?.allow_agent_edit_task).toBe(0);
   });
 
   it("hides and refuses the tool while the stage switch is off, and leaves admin and human updates alone", async () => {
@@ -359,7 +359,7 @@ describe("agent edit task content", () => {
     const nextView = toolPayload(await mcp(desk, nextToken, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } }));
     expect(nextView).toMatchObject({ task: { title: "定稿标题", description: after }, historySummary: { commentsTotal: 2 } });
     expect(JSON.stringify(nextView)).not.toMatch(/\[需求正文变更\]|BEFORE-END/);
-    expect(desk.store.getStageRun(runId)?.status).toBe("delivered");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("delivered");
     const finished = await mcpResponse(desk, token, "tools/call", { name: "update_task", arguments: { title: "结束后", reason: "晚了" } });
     const finishedBody = await finished.json() as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
     expect(finished.status === 401 || toolError(finishedBody).status === 401).toBe(true);

@@ -1,6 +1,7 @@
 import type { StageWaitDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageWaitConditionRow, StageWaitRow, TaskStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow, StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";
 import type { TaskLinkRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
@@ -44,7 +45,7 @@ function dependencyWouldCycle(
   for (const link of store.tasks.listBlockLinks()) {
     if (blockStillOpen(store, link)) add(link.source_task_id, link.target_task_id);
   }
-  for (const edge of store.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
+  for (const edge of store.workflow.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
   for (const edge of edges) add(edge.upstreamId, edge.downstreamId);
   const visiting = new Set<string>();
   const visited = new Set<string>();
@@ -74,7 +75,7 @@ type RegisteredCondition = {
 function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
   const target = store.tasks.getTask(condition.targetTaskId);
   if (!target) throw new HttpError(404, "not_found", "要等待的任务不存在。", undefined, "The task to wait for does not exist.");
-  const stage = condition.targetStageId ? store.getActiveTaskStage(condition.targetStageId) : null;
+  const stage = condition.targetStageId ? store.workflow.getActiveTaskStage(condition.targetStageId) : null;
   if (condition.targetStageId && (!stage || stage.task_id !== target.id)) {
     throw new HttpError(400, "bad_stage", "等待的阶段不属于目标任务。", undefined, "The stage to wait for does not belong to that task.");
   }
@@ -149,7 +150,7 @@ export function buildWaitRows(
 }
 
 export function presentStageWait(store: DeskStore, wait: StageWaitRow): StageWaitDto {
-  const conditions = store.stageWaitConditions(wait.id).map((row) => {
+  const conditions = store.workflow.stageWaitConditions(wait.id).map((row) => {
     const blocked = conditionBlocked(store, row);
     return toConditionDto(store, row, blocked);
   });
@@ -162,16 +163,16 @@ export function presentStageWait(store: DeskStore, wait: StageWaitRow): StageWai
 }
 
 export function blockedStageWait(store: DeskStore, taskId: string): StageWaitDto | null {
-  const wait = store.activeStageWait(taskId);
+  const wait = store.workflow.activeStageWait(taskId);
   if (!wait) return null;
   const presented = presentStageWait(store, wait);
   return presented.blocked ? presented : null;
 }
 
 export function waitResumeText(store: DeskStore, runId: string): string | null {
-  const wait = store.stageWaitForRun(runId);
+  const wait = store.workflow.stageWaitForRun(runId);
   if (!wait || wait.status !== "satisfied") return null;
-  const lines = store.stageWaitConditions(wait.id).map((row) => {
+  const lines = store.workflow.stageWaitConditions(wait.id).map((row) => {
     const summary = parseSummary(row.summary_json);
     return `- ${summary.eventType ?? row.event_type} task ${summary.targetTaskId ?? row.target_task_id} stage ${summary.targetStageId ?? row.target_stage_id ?? "-"} ${summary.stageName ? `(${summary.stageName}) ` : ""}seq ${summary.eventSeq ?? row.event_seq ?? "-"} at ${summary.at ?? row.event_at ?? row.satisfied_at ?? ""}`;
   });
@@ -190,13 +191,13 @@ function conditionBlocked(store: DeskStore, row: StageWaitConditionRow): boolean
   if (row.event_type === "task.closed") return false;
   if (isTaskClosed(target)) return true;
   if (!row.target_stage_id) return false;
-  const stage = store.getActiveTaskStage(row.target_stage_id);
+  const stage = store.workflow.getActiveTaskStage(row.target_stage_id);
   return !stage || stage.task_id !== target.id;
 }
 
 function toConditionDto(store: DeskStore, row: StageWaitConditionRow, blocked: boolean): StageWaitDto["conditions"][number] {
   const target = store.tasks.getTask(row.target_task_id);
-  const stage = row.target_stage_id ? store.getTaskStage(row.target_stage_id) : null;
+  const stage = row.target_stage_id ? store.workflow.getTaskStage(row.target_stage_id) : null;
   const summary = parseSummary(row.summary_json);
   const storedTitle = row.target_title.trim();
   return {
@@ -271,6 +272,6 @@ function blockStillOpen(store: DeskStore, link: TaskLinkRow): boolean {
   const source = store.tasks.getTask(link.source_task_id);
   if (!source || source.status === "done") return false;
   if (!link.unlock_stage_id) return true;
-  const stage = store.getActiveTaskStage(link.unlock_stage_id);
+  const stage = store.workflow.getActiveTaskStage(link.unlock_stage_id);
   return !(stage?.task_id === source.id && stage.status === "delivered");
 }

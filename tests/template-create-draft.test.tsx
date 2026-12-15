@@ -85,7 +85,7 @@ describe("template create draft", () => {
         setControl("阶段类型", "human_only");
       });
       await act(async () => button("创建模板").click());
-      const template = desk.store.listWorkflowTemplates().find(({ name }) => name === "待删除模板");
+      const template = desk.store.templates.listWorkflowTemplates().find(({ name }) => name === "待删除模板");
       expect(template).toBeDefined();
       expect(host.querySelector(".page-head p")).toBeNull();
       await act(async () => button("编辑模板").click());
@@ -97,11 +97,11 @@ describe("template create draft", () => {
       expect(deletes).toEqual([]);
       await act(async () => dialogButton("取消").click());
       expect(dialogOrNull()).toBeNull();
-      expect(desk.store.getWorkflowTemplate(template!.id)).toBeTruthy();
+      expect(desk.store.templates.getWorkflowTemplate(template!.id)).toBeTruthy();
       await act(async () => button("删除模板").click());
       await act(async () => dialogButton("确认删除").click());
       expect(deletes).toEqual([`/api/templates/${template?.id}`]);
-      expect(desk.store.listWorkflowTemplates()).not.toContainEqual(expect.objectContaining({ id: template?.id }));
+      expect(desk.store.templates.listWorkflowTemplates()).not.toContainEqual(expect.objectContaining({ id: template?.id }));
     } finally {
       vi.unstubAllGlobals();
     }
@@ -134,7 +134,7 @@ describe("template create draft", () => {
       setControl("阶段类型", "human_only");
     });
     await act(async () => button("创建模板").click());
-    const template = desk.store.listWorkflowTemplates().find(({ name }) => name === "查看态模板");
+    const template = desk.store.templates.listWorkflowTemplates().find(({ name }) => name === "查看态模板");
     expect(template).toBeDefined();
     changed.mockClear();
     const now = new Date().toISOString();
@@ -149,11 +149,11 @@ describe("template create draft", () => {
     expect(dialog().textContent).toContain("会被清空的项目");
     expect(dialog().textContent).toContain("将清空项目");
     await act(async () => dialogButton("取消").click());
-    expect(desk.store.getWorkflowTemplate(template!.id)).toBeTruthy();
+    expect(desk.store.templates.getWorkflowTemplate(template!.id)).toBeTruthy();
     expect(changed).not.toHaveBeenCalled();
     await act(async () => button("删除模板").click());
     await act(async () => dialogButton("确认删除").click());
-    expect(desk.store.getWorkflowTemplate(template!.id)).toBeNull();
+    expect(desk.store.templates.getWorkflowTemplate(template!.id)).toBeNull();
     expect(changed).toHaveBeenCalledOnce();
     expect(JSON.stringify(notices)).toContain("模板已删除");
     expect(host.textContent).not.toContain("查看态模板");
@@ -244,7 +244,7 @@ describe("template create draft", () => {
     expect(host.textContent).toContain("阶段交付后自动归档 Agent");
     expect(host.textContent).toContain("优先复用同阶段 Agent");
     expect(host.textContent).not.toContain("完成或关闭后自动归档 Workspace");
-    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+    expect(desk.store.templates.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 1 },
     ]);
     await act(async () => { button("编辑模板").click(); });
@@ -252,13 +252,13 @@ describe("template create draft", () => {
     await act(async () => { agent().click(); workspace().click(); });
     await act(async () => { button("保存模板").click(); });
     expect(host.textContent).toContain("完成或关闭后自动归档 Workspace");
-    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+    expect(desk.store.templates.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
     ]);
     await act(async () => { button("编辑模板").click(); });
     await act(async () => { agent().click(); });
     await act(async () => { button("保存模板").click(); });
-    expect(desk.store.listWorkflowTemplates()).toMatchObject([
+    expect(desk.store.templates.listWorkflowTemplates()).toMatchObject([
       { archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 },
     ]);
     await act(async () => { button("编辑模板").click(); });
@@ -281,9 +281,9 @@ describe("template create draft", () => {
       ] }),
     });
     expect(seed.status).toBe(201);
-    const [before] = desk.store.listWorkflowTemplates();
+    const [before] = desk.store.templates.listWorkflowTemplates();
     if (!before) throw new Error("missing seeded template");
-    const [first, second] = desk.store.listWorkflowStages(before.id);
+    const [first, second] = desk.store.templates.listWorkflowStages(before.id);
     if (!first || !second) throw new Error("missing seeded stages");
     const methods: string[] = [];
     globalThis.fetch = window.fetch = (input, init) => {
@@ -314,9 +314,9 @@ describe("template create draft", () => {
     expect(methods.filter((method) => method === "PATCH")).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).not.toContain("需修正");
-    const saved = desk.store.listWorkflowTemplates().find((template) => template.id === before.id);
+    const saved = desk.store.templates.listWorkflowTemplates().find((template) => template.id === before.id);
     expect(saved).toMatchObject({ name: "双阶段模板（已修改）" });
-    expect(desk.store.listWorkflowStages(before.id)).toMatchObject([
+    expect(desk.store.templates.listWorkflowStages(before.id)).toMatchObject([
       { id: first.id, name: "核对" }, { id: second.id, name: "等一会", delay_seconds: 1 },
     ]);
   });
@@ -444,7 +444,7 @@ describe("template create draft", () => {
     expect(document.querySelector(".note")?.textContent ?? "").toBe("");
     expect(button("保存模板").textContent?.trim()).toBe("保存模板");
     expect(control("模板名称").value).toBe("后写的标题");
-    expect(desk.store.listWorkflowTemplates().map((item) => item.name)).toEqual(["先写的标题"]);
+    expect(desk.store.templates.listWorkflowTemplates().map((item) => item.name)).toEqual(["先写的标题"]);
 
     await act(async () => {
       button("保存模板").click();
@@ -457,7 +457,7 @@ describe("template create draft", () => {
     expect(writes[1]?.method).toBe("PATCH");
     expect(writes[1]?.path).toMatch(/^\/api\/templates\/tpl_/);
     expect(writes[1]?.body?.name).toBe("后写的标题");
-    expect(desk.store.listWorkflowTemplates().map((item) => item.name)).toEqual(["后写的标题"]);
+    expect(desk.store.templates.listWorkflowTemplates().map((item) => item.name)).toEqual(["后写的标题"]);
     expect(posts).toBe(1);
   });
 
@@ -541,7 +541,7 @@ describe("template create draft", () => {
     const active = document.querySelector("button.row-link[data-active='true']");
     expect(active?.textContent ?? "").toContain("已有流程");
     expect(active?.textContent ?? "").not.toContain("先写的标题");
-    expect(desk.store.listWorkflowTemplates().map((item) => item.name).sort()).toEqual(["先写的标题", "已有流程"]);
+    expect(desk.store.templates.listWorkflowTemplates().map((item) => item.name).sort()).toEqual(["先写的标题", "已有流程"]);
     expect(calls.filter((call) => call.method === "POST" && call.path === "/api/templates")).toHaveLength(1);
     expect(posts).toBe(1);
   });

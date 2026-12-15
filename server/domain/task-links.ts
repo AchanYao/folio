@@ -22,7 +22,7 @@ export function unlockOf(store: DeskStore, relation: LinkRelation, sourceTaskId:
   }
   if (relation !== "blocks") throw new HttpError(400, "bad_unlock_stage", "只有阻塞关联可以指定解锁阶段。");
   const id = text(value, "解锁阶段", 1, 80);
-  const stage = store.getActiveTaskStage(id);
+  const stage = store.workflow.getActiveTaskStage(id);
   if (!stage || stage.task_id !== sourceTaskId) {
     throw new HttpError(400, "bad_unlock_stage", "解锁阶段必须属于上游任务。");
   }

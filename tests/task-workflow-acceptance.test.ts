@@ -95,7 +95,7 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
   const mcpStart = await mcp(desk, stale.token, "tools/call", { name: "start_workflow", arguments: { taskId: unboundId, stages: customStages } });
   expect(mcpStart.status).toBe(200);
   expect(toolJson(mcpStart.body)).toMatchObject({ status: 403, code: "forbidden" });
-  expect(desk.store.taskHasStages(unboundId)).toBe(false);
+  expect(desk.store.workflow.taskHasStages(unboundId)).toBe(false);
   expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
 
   const worker = await json(desk, auth, "POST", "/api/tokens", { name: "工作者", scope: "task_worker" });
@@ -126,7 +126,7 @@ it("leaves the running session alone when a patch detaches a task, then applies 
   expect(created.status).toBe(201);
   const task = (await created.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
   expect(session.creates).toHaveLength(1);
-  const review = desk.store.listTaskStages(task.id).find((stage) => stage.name === "审查")!;
+  const review = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "审查")!;
   const configBefore = await readConfig(desk, auth);
 
   const patched = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${task.id}/workflow/patch`, {
@@ -141,20 +141,20 @@ it("leaves the running session alone when a patch detaches a task, then applies 
   expect(session.creates[0]?.options.provider).toBe("omp/a");
   expect(session.switches).toEqual([]);
   expect(session.sends).toEqual([]);
-  expect(desk.store.getStageRun(task.currentRunId)).toMatchObject({ provider: "omp/a", candidate_index: 0 });
+  expect(desk.store.runs.getStageRun(task.currentRunId)).toMatchObject({ provider: "omp/a", candidate_index: 0 });
   expect(await readConfig(desk, auth)).toEqual(configBefore);
 
   await configure(desk, auth, (config) => {
     config.mappings = [{ id: "msm_exact00001", enabled: true, sourcePattern: "omp/a", targets: [{ provider: "omp/outside", modeId: null, thinkingOptionId: null }] }];
   });
   session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
-  await until(() => desk.store.getStageRun(task.currentRunId)?.provider === "omp/outside");
-  const switched = desk.store.getStageRun(task.currentRunId)!;
+  await until(() => desk.store.runs.getStageRun(task.currentRunId)?.provider === "omp/outside");
+  const switched = desk.store.runs.getStageRun(task.currentRunId)!;
   expect(switched.candidate_index).toBe(0);
   expect(JSON.parse(switched.fallback_history_json)).toMatchObject([{ source: "mapping", toProvider: "omp/outside" }]);
   expect(session.creates).toHaveLength(1);
   expect(session.switches.map((item) => item.options.provider)).toEqual(["omp/outside"]);
-  expect(desk.store.getTaskStage(review.id)?.model_candidates_json).toContain("omp/cheap/next");
+  expect(desk.store.workflow.getTaskStage(review.id)?.model_candidates_json).toContain("omp/cheap/next");
 
   const delivered = await mcp(desk, admin, "tools/call", { name: "deliver_stage", arguments: { taskId: task.id, summary: "开发完成" } });
   expect(delivered.status).toBe(200);
@@ -163,7 +163,7 @@ it("leaves the running session alone when a patch detaches a task, then applies 
   expect(session.creates[1]?.options).toMatchObject({ provider: "omp/cheap/next", modeId: "fast", thinkingOptionId: "low" });
   const next = desk.store.tasks.getTask(task.id)!;
   expect(next.current_stage_id).toBe(review.id);
-  expect(desk.store.getStageRun(next.current_run_id!)?.provider).toBe("omp/cheap/next");
+  expect(desk.store.runs.getStageRun(next.current_run_id!)?.provider).toBe("omp/cheap/next");
 });
 
 it("uses the site resolution order, global fallback, disabled switch, and timeout on a custom start", async () => {
@@ -174,9 +174,9 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
     config.mappings = [{ id: "msm_exact00001", enabled: true, sourcePattern: "omp/a", targets: [{ provider: "codex/mapped", modeId: null, thinkingOptionId: null }] }];
   });
   stageFirst.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
-  await until(() => first.desk.store.getStageRun(first.runId)?.candidate_index === 1);
-  expect(first.desk.store.getStageRun(first.runId)).toMatchObject({ provider: "omp/b", candidate_index: 1 });
-  expect(JSON.parse(first.desk.store.getStageRun(first.runId)!.fallback_history_json)).toMatchObject([{ source: "stage_candidate", toProvider: "omp/b" }]);
+  await until(() => first.desk.store.runs.getStageRun(first.runId)?.candidate_index === 1);
+  expect(first.desk.store.runs.getStageRun(first.runId)).toMatchObject({ provider: "omp/b", candidate_index: 1 });
+  expect(JSON.parse(first.desk.store.runs.getStageRun(first.runId)!.fallback_history_json)).toMatchObject([{ source: "stage_candidate", toProvider: "omp/b" }]);
   expect(stageFirst.creates).toHaveLength(1);
 
   const fallback = new FakeSession();
@@ -186,9 +186,9 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   });
   fallback.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
   await until(() => fallback.creates.length === 2);
-  await until(() => second.desk.store.getStageRun(second.runId)?.provider === "codex/global");
-  expect(second.desk.store.getStageRun(second.runId)?.candidate_index).toBe(0);
-  expect(JSON.parse(second.desk.store.getStageRun(second.runId)!.fallback_history_json)).toMatchObject([{ source: "global_fallback", toProvider: "codex/global" }]);
+  await until(() => second.desk.store.runs.getStageRun(second.runId)?.provider === "codex/global");
+  expect(second.desk.store.runs.getStageRun(second.runId)?.candidate_index).toBe(0);
+  expect(JSON.parse(second.desk.store.runs.getStageRun(second.runId)!.fallback_history_json)).toMatchObject([{ source: "global_fallback", toProvider: "codex/global" }]);
 
   const disabled = new FakeSession();
   const third = await customPair(disabled, "总开关关闭");
@@ -197,7 +197,7 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   await until(() => third.desk.store.tasks.getTask(third.taskId)?.workflow_state !== "running");
   expect(disabled.switches).toEqual([]);
   expect(disabled.creates).toHaveLength(1);
-  expect(third.desk.store.getStageRun(third.runId)?.error ?? "").toContain("自动切模型已关闭");
+  expect(third.desk.store.runs.getStageRun(third.runId)?.error ?? "").toContain("自动切模型已关闭");
 
   const timeout = new FakeSession();
   const fourth = await customPair(timeout, "只超时");
@@ -205,7 +205,7 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   await until(() => fourth.desk.store.collaboration.listActivity(fourth.taskId).some((item) => item.kind === "stage_timeout"));
   expect(timeout.switches).toEqual([]);
   expect(timeout.creates).toHaveLength(1);
-  expect(fourth.desk.store.getStageRun(fourth.runId)?.provider).toBe("omp/a");
+  expect(fourth.desk.store.runs.getStageRun(fourth.runId)?.provider).toBe("omp/a");
 });
 
 async function observed(session: FakeSession) {
@@ -257,7 +257,7 @@ async function runningTask(desk: OpenedDesk, admin: string, projectId: string, t
   const created = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title, templateId, autoStart: true });
   expect(created.status).toBe(201);
   const task = (await created.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
-  const develop = desk.store.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
+  const develop = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
   return { id: task.id, stageId: task.currentStageId, runId: task.currentRunId, token: bindRunToken(desk.store, task.currentRunId), developId: develop.id };
 }
 
@@ -271,7 +271,7 @@ function patchBody(task: { stageId: string; runId: string; developId: string }, 
 function fingerprint(desk: OpenedDesk, taskId: string) {
   return {
     templateId: desk.store.tasks.getTask(taskId)?.template_id ?? null,
-    stages: desk.store.listTaskStages(taskId).map((stage) => ({
+    stages: desk.store.workflow.listTaskStages(taskId).map((stage) => ({
       name: stage.name,
       kind: stage.kind,
       model: stage.model_candidates_json,

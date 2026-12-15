@@ -177,7 +177,7 @@ describe("current paseo workspace", () => {
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startTask(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const runId = (await load(desk, auth, taskId)).task.currentRunId ?? "";
-    desk.store.updateStageRun(runId, { paseo_workspace_id: null, updated_at: new Date().toISOString() });
+    desk.store.runs.updateStageRun(runId, { paseo_workspace_id: null, updated_at: new Date().toISOString() });
     const cached = await load(desk, auth, taskId);
     expect(cached.runs[0]?.paseoWorkspaceId).toBeNull();
     expect(cached.currentWorkspace?.workspaceId).toBe("ws_obs");
@@ -318,12 +318,12 @@ describe("current paseo workspace", () => {
     expect(parkedTokens).toHaveLength(1);
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
+    expect(desk.store.runs.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
     expect(desk.store.auth.activeRunTokens(parkedRun).map((row) => row.id)).toEqual(parkedTokens);
     expect((await load(desk, auth, taskId)).currentWorkspace?.workspaceId).toBe("ws_1");
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_retry";
-    const stageId = desk.store.getStageRun(parkedRun)!.task_stage_id;
+    const stageId = desk.store.runs.getStageRun(parkedRun)!.task_stage_id;
     const rejecting = json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/reject`, {
       reason: "交付需要重做", expectedRunId: parkedRun,
     });
@@ -492,7 +492,7 @@ describe("current paseo workspace", () => {
     const pending = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
     await until(() => {
       const runId = desk.store.tasks.getTask(taskId)?.current_run_id;
-      const run = runId ? desk.store.getStageRun(runId) : null;
+      const run = runId ? desk.store.runs.getStageRun(runId) : null;
       return Boolean(run && run.status === "starting" && run.spawn_nonce);
     });
     session.serverId = "srv_B";
@@ -504,7 +504,7 @@ describe("current paseo workspace", () => {
     const detail = await load(desk, auth, taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    const run = desk.store.getStageRun(detail.task.currentRunId ?? "");
+    const run = desk.store.runs.getStageRun(detail.task.currentRunId ?? "");
     expect(run?.paseo_agent_id ?? null).toBeNull();
     expect(run?.paseo_workspace_id ?? null).toBeNull();
   });
@@ -525,7 +525,7 @@ describe("current paseo workspace", () => {
     session.createdWorkspaceId = "ws_created_on_A";
     session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(() => {
-      const run = desk.store.getStageRun(before.task.currentRunId ?? "");
+      const run = desk.store.runs.getStageRun(before.task.currentRunId ?? "");
       return run?.status === "starting" && !run.paseo_agent_id && run.paseo_workspace_id === "ws_anchor";
     });
     session.serverId = "srv_B";
@@ -537,7 +537,7 @@ describe("current paseo workspace", () => {
     const detail = await load(desk, auth, taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    const run = desk.store.getStageRun(before.task.currentRunId ?? "");
+    const run = desk.store.runs.getStageRun(before.task.currentRunId ?? "");
     expect(run?.paseo_agent_id ?? null).toBeNull();
     expect(run?.paseo_workspace_id).toBe("ws_anchor");
   });
@@ -558,10 +558,10 @@ describe("current paseo workspace", () => {
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
     const failed = await load(desk, auth, taskId);
     expect(failed.currentWorkspace).toBeNull();
-    expect(desk.store.getStageRun(runId)?.paseo_agent_id ?? null).toBeNull();
-    expect(desk.store.getStageRun(runId)?.paseo_workspace_id).toBe("ws_anchor");
+    expect(desk.store.runs.getStageRun(runId)?.paseo_agent_id ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(runId)?.paseo_workspace_id).toBe("ws_anchor");
     session.failCreate = null;
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.getStageRun(runId)!.task_stage_id}/reject`, {
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${desk.store.runs.getStageRun(runId)!.task_stage_id}/reject`, {
       reason: "恢复执行环境后重做", expectedRunId: runId,
     })).status).toBe(200);
     await until(() => session.creates.length === 2);
@@ -579,7 +579,7 @@ describe("current paseo workspace", () => {
     const taskId = await startTask(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const before = await load(desk, auth, taskId);
     const runId = before.task.currentRunId ?? "";
-    desk.store.updateStageRun(runId, {
+    desk.store.runs.updateStageRun(runId, {
       paseo_workspace_id: null,
       paseo_endpoint_generation: null,
       updated_at: new Date().toISOString(),
@@ -613,7 +613,7 @@ describe("current paseo workspace", () => {
     ]);
     const first = await load(desk, auth, taskId);
     const firstRun = first.task.currentRunId ?? "";
-    const connectionId = desk.store.getStageRun(firstRun)?.connection_id ?? "";
+    const connectionId = desk.store.runs.getStageRun(firstRun)?.connection_id ?? "";
     const delivering = desk.engine.deliverStage(taskId, firstRun, { kind: "agent", name: "开发 #1", stageRunId: firstRun }, { summary: "交给审查" });
     await until(() => session.refreshCalls >= 1);
     session.serverId = "srv_B";
@@ -624,7 +624,7 @@ describe("current paseo workspace", () => {
     const after = await load(desk, auth, taskId);
     expect(after.currentWorkspace).toBeNull();
     expect(after.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_from_A");
-    expect(desk.store.getStageRun(firstRun)?.paseo_workspace_id ?? null).not.toBe("ws_from_A");
+    expect(desk.store.runs.getStageRun(firstRun)?.paseo_workspace_id ?? null).not.toBe("ws_from_A");
   });
 });
 
@@ -856,7 +856,7 @@ describe("paseo server id", () => {
     const detail = await load(desk, auth, prepared.taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    expect(desk.store.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_claimed");
+    expect(desk.store.runs.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_claimed");
   });
 
   it("does not claim an agent listed after the endpoint moved", async () => {
@@ -887,7 +887,7 @@ describe("paseo server id", () => {
     const detail = await load(desk, auth, prepared.taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    expect(desk.store.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_listed");
+    expect(desk.store.runs.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_listed");
   });
 });
 
@@ -950,11 +950,11 @@ async function abandonedStart(title: string): Promise<{
   const pending = json(first, auth, "POST", `/api/tasks/${taskId}/start`, {});
   await until(() => {
     const runId = first.store.tasks.getTask(taskId)?.current_run_id;
-    const run = runId ? first.store.getStageRun(runId) : null;
+    const run = runId ? first.store.runs.getStageRun(runId) : null;
     return Boolean(run?.status === "starting" && run.spawn_nonce);
   });
   const runId = first.store.tasks.getTask(taskId)?.current_run_id ?? "";
-  const nonce = first.store.getStageRun(runId)?.spawn_nonce ?? "";
+  const nonce = first.store.runs.getStageRun(runId)?.spawn_nonce ?? "";
   const saved = { root: first.root, dataDir: first.dataDir, passphrase: first.passphrase, connectionId, taskId, runId, nonce };
   await first.close();
   opened.pop();

@@ -1,6 +1,8 @@
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskStageRow } from "../../db.js";
+import type { DeskStore } from "../../db.js";
+import type { TaskStageRow } from "../../store/workflow.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import { HttpError } from "../../errors.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
@@ -111,7 +113,7 @@ export function resolveWorkflowClose(
     return { kind: "ready", stage: last, run: null };
   }
   if (!task.current_run_id || task.current_stage_id !== last.id) return { kind: "stages_open" };
-  const run = input.currentRun === undefined ? store.getStageRun(task.current_run_id) : input.currentRun;
+  const run = input.currentRun === undefined ? store.runs.getStageRun(task.current_run_id) : input.currentRun;
   if (
     !run
     || run.id !== task.current_run_id
@@ -183,7 +185,7 @@ export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
   if (!source) return true;
   if (source.status === "done") return true;
   if (!link.unlock_stage_id) return false;
-  const stage = store.getActiveTaskStage(link.unlock_stage_id);
+  const stage = store.workflow.getActiveTaskStage(link.unlock_stage_id);
   return stage?.task_id === source.id && stage.status === "delivered";
 }
 
@@ -208,7 +210,7 @@ export function blocksWouldCycle(store: DeskStore, sourceId: string, targetId: s
     if (link.id === ignoreLinkId) continue;
     add(link.source_task_id, link.target_task_id);
   }
-  for (const edge of store.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
+  for (const edge of store.workflow.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
   add(sourceId, targetId);
   const seen = new Set<string>();
   const stack = [targetId];

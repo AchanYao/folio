@@ -346,17 +346,17 @@ describe("agent mcp and admin", () => {
       return { status: toolStatus(body), data: toolJson(body) };
     };
     const fields = { name: "复用策略", stages: [stage("验收", "human_only", 0)] };
-    const before = desk.store.listWorkflowTemplates();
+    const before = desk.store.templates.listWorkflowTemplates();
     expect(await save({ ...fields, reuseStageAgent: "true" })).toMatchObject({ status: 400 });
-    expect(desk.store.listWorkflowTemplates()).toEqual(before);
+    expect(desk.store.templates.listWorkflowTemplates()).toEqual(before);
     const created = await save(fields);
     expect(created).toMatchObject({ status: surface === "REST" ? 201 : 200, data: { template: { reuseStageAgent: false } } });
     const id = created.data.template.id as string;
     expect((await save({ reuseStageAgent: true }, id)).data).toMatchObject({ template: { reuseStageAgent: true } });
     expect((await save({ name: "更新名称" }, id)).data).toMatchObject({ template: { name: "更新名称", reuseStageAgent: true } });
-    const saved = desk.store.getWorkflowTemplate(id);
+    const saved = desk.store.templates.getWorkflowTemplate(id);
     expect(await save({ name: "不能写入", reuseStageAgent: null }, id)).toMatchObject({ status: 400 });
-    expect(desk.store.getWorkflowTemplate(id)).toEqual(saved);
+    expect(desk.store.templates.getWorkflowTemplate(id)).toEqual(saved);
     expect((await save({ reuseStageAgent: false }, id)).data).toMatchObject({ template: { reuseStageAgent: false } });
   });
 
@@ -437,7 +437,7 @@ describe("agent mcp and admin", () => {
     const taskId = await makeTask(desk, auth, project, "No longer needed", template);
     const admin = await issueToken(desk, auth, "Archive on close");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const run = desk.store.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
+    const run = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     expect(run.paseo_workspace_id).toBeTruthy();
     const args = { taskId, expectedRunId: run.id, reason: "Vendor shipped it" };
     let result: unknown;
@@ -507,7 +507,7 @@ describe("agent mcp and admin", () => {
     session.failCreate = null;
     const failed = desk.store.tasks.getTask(taskId)!;
     expect(failed.workflow_state).toBe("failed");
-    const before = desk.store.listStageRuns(taskId);
+    const before = desk.store.runs.listStageRuns(taskId);
     expect(before.map(({ status, attempt }) => [status, attempt])).toEqual([["delivered", 1], ["error", 1]]);
 
     if (entry === "admin MCP") {
@@ -524,7 +524,7 @@ describe("agent mcp and admin", () => {
       } });
     }
     expect(desk.store.tasks.getTask(taskId)).toEqual(failed);
-    expect(desk.store.listStageRuns(taskId)).toEqual(before);
+    expect(desk.store.runs.listStageRuns(taskId)).toEqual(before);
     expect(desk.store.collaboration.listComments(taskId)).toEqual([]);
     expect(session.creates).toHaveLength(1);
 
@@ -533,7 +533,7 @@ describe("agent mcp and admin", () => {
     });
     expect(redo.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", auto_reject_count: 1 });
-    expect(desk.store.listStageRuns(taskId).at(-1)).toMatchObject({ status: "running", attempt: 2, task_stage_id: failed.current_stage_id });
+    expect(desk.store.runs.listStageRuns(taskId).at(-1)).toMatchObject({ status: "running", attempt: 2, task_stage_id: failed.current_stage_id });
     expect(session.creates).toHaveLength(2);
   });
 
@@ -549,14 +549,14 @@ describe("agent mcp and admin", () => {
 
     expect((await humanJson(desk, { ...auth, csrf: "expired" }, "POST", route, {})).status).toBe(403);
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
-    expect(desk.store.listStageRuns(taskId)).toEqual([]);
+    expect(desk.store.runs.listStageRuns(taskId)).toEqual([]);
     session.failCreate = new Error("首次运行被 Paseo 拒绝");
     expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(200);
     session.failCreate = null;
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("failed");
-    expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
+    expect(desk.store.runs.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
     expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(409);
-    expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
+    expect(desk.store.runs.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
     expect(session.creates).toEqual([]);
   });
 
@@ -583,7 +583,7 @@ describe("agent mcp and admin", () => {
       expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "没有这个工具：retry_stage" } } });
     }
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
-    expect(desk.store.getStageRun(run)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(run)?.status).toBe("running");
     expect(desk.store.auth.activeRunTokens(run)).toHaveLength(1);
     expect(session.creates).toHaveLength(1);
   });
@@ -1075,7 +1075,7 @@ describe("agent mcp and admin", () => {
     const restBody = await rest.json() as { task: { id: string; templateId: string | null }; started: boolean };
     const restId = restBody.task.id;
     expect(restBody).toMatchObject({ task: { templateId: null }, started: false });
-    expect(desk.store.listTaskStages(restId)).toEqual([]);
+    expect(desk.store.workflow.listTaskStages(restId)).toEqual([]);
     const preference = await agentJson(desk, admin, "PATCH", `/api/agent/v1/tasks/${restId}`, { templateId: first });
     expect(await preference.json()).toMatchObject({ task: { templateId: first } });
     const restStart = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${restId}/start`, { templateId: second });
@@ -1087,10 +1087,10 @@ describe("agent mcp and admin", () => {
     const mcp = payload(await call("create_task", { projectId, title: "MCP 未绑定", templateId: first }));
     expect(mcp).toMatchObject({ task: { templateId: first }, started: false });
     const taskId: string = mcp.task.id;
-    expect(desk.store.listTaskStages(taskId)).toEqual([]);
+    expect(desk.store.workflow.listTaskStages(taskId)).toEqual([]);
     expect(payload(await call("update_task", { taskId, templateId: null }))).toMatchObject({ task: { templateId: null } });
     expect(payload(await call("start_workflow", { taskId, templateId: second }))).toMatchObject({ task: { templateId: second, workflowState: "waiting_human" } });
-    expect(desk.store.listTaskStages(taskId)[0]?.name).toBe("新模板");
+    expect(desk.store.workflow.listTaskStages(taskId)[0]?.name).toBe("新模板");
     expect(toolStatus((await call("update_task", { taskId, templateId: first })).body)).toBe(409);
 
     const token = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
@@ -1134,7 +1134,7 @@ describe("agent mcp and admin", () => {
     const idleBody = await idle.json() as { started: boolean; task: { id: string; workflowState: string } };
     expect(idleBody.started).toBe(false);
     expect(idleBody.task.workflowState).toBe("idle");
-    expect(desk.store.listTaskStages(idleBody.task.id)).toEqual([]);
+    expect(desk.store.workflow.listTaskStages(idleBody.task.id)).toEqual([]);
 
     const bad = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,
@@ -1227,7 +1227,7 @@ describe("agent mcp and admin", () => {
     expect(offlineBody.task.workflowState).toBe("blocked");
     expect(offlineBody.startError ?? "").toBe("");
     expect(session.creates).toHaveLength(offlineCreates);
-    const offlineRun = desk.store.getStageRun(desk.store.tasks.getTask(offlineBody.task.id)?.current_run_id ?? "");
+    const offlineRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(offlineBody.task.id)?.current_run_id ?? "");
     expect(offlineRun?.status).toBe("starting");
     expect(offlineRun?.paseo_unreachable_at ?? null).toBeTruthy();
     expect(desk.store.auth.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);

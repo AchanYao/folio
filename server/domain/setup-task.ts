@@ -2,7 +2,9 @@ import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioLanguage, ModelCandidate } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import type { WorkflowStageInput } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
@@ -60,7 +62,7 @@ export async function createOrReuseSetupTask(
       created_at: now,
       updated_at: now,
     }));
-    store.insertCustomTaskStages(id, stagesFor(language, resolved), now);
+    store.workflow.insertCustomTaskStages(id, stagesFor(language, resolved), now);
     const task = store.tasks.getTask(id);
     if (!task) throw new HttpError(500, "internal", "初始化任务没有写上。");
     return { task, created: true };
@@ -109,7 +111,7 @@ async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort
   const task = store.tasks.getTask(taskId);
   if (!task || task.project_id !== DEFAULT_PROJECT_ID || task.workflow_state !== "idle") return;
   const stage = setupStage(store, task.id);
-  if (!stage || store.listStageRuns(task.id).length > 0) return;
+  if (!stage || store.runs.listStageRuns(task.id).length > 0) return;
   const project = store.tasks.getProject(task.project_id);
   if (!project) return;
   const resolved = await resolveSetupEnv(store, bridge, project, {
@@ -117,7 +119,7 @@ async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort
     cwd: stage.cwd ?? undefined,
     modelCandidates: candidatesOf(stage),
   });
-  const current = store.getTaskStage(stage.id);
+  const current = store.workflow.getTaskStage(stage.id);
   if (!current || current.archived_at !== null) return;
   const patch: {
     connection_id?: string;
@@ -137,7 +139,7 @@ async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort
     patch.thinking_option_id = first.thinkingOptionId ?? null;
   }
   if (Object.keys(patch).length === 0) return;
-  store.patchTaskStageEnv(current.id, { ...patch, updated_at: new Date().toISOString() });
+  store.workflow.patchTaskStageEnv(current.id, { ...patch, updated_at: new Date().toISOString() });
 }
 
 async function resolveSetupEnv(
@@ -212,7 +214,7 @@ function openSetupTask(store: DeskStore): TaskRow | null {
 }
 
 function setupStage(store: DeskStore, taskId: string): TaskStageRow | null {
-  return store.listTaskStages(taskId).find((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1) ?? null;
+  return store.workflow.listTaskStages(taskId).find((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1) ?? null;
 }
 
 function missingOf(store: DeskStore, taskId: string): StageEnvGap[] {

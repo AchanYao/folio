@@ -81,7 +81,7 @@ describe("stage timeout API", () => {
       { timeoutSeconds: 600, timeoutEscalation: "inbox" },
       { timeoutSeconds: null, timeoutEscalation: null },
     ]);
-    expect(desk.store.listWorkflowStages(template.id).map((row) => [row.timeout_seconds, row.timeout_escalation])).toEqual([
+    expect(desk.store.templates.listWorkflowStages(template.id).map((row) => [row.timeout_seconds, row.timeout_escalation])).toEqual([
       [7200, "inbox_and_notify"],
       [600, "inbox"],
       [null, null],
@@ -115,7 +115,7 @@ describe("stage timeout API", () => {
     expect(await patchedStage.json()).toMatchObject({
       stage: { timeoutSeconds: 3600, timeoutEscalation: "inbox_and_notify", allowAgentEditTask: true },
     });
-    expect(desk.store.getTaskStage(detail.stages[0]!.id)).toMatchObject({
+    expect(desk.store.workflow.getTaskStage(detail.stages[0]!.id)).toMatchObject({
       timeout_seconds: 3600,
       timeout_escalation: "inbox_and_notify",
     });
@@ -131,12 +131,12 @@ describe("stage timeout API", () => {
     expect(await cleared.json()).toMatchObject({
       template: { stages: [{ timeoutSeconds: null, timeoutEscalation: null }, { timeoutSeconds: null, timeoutEscalation: null }, { timeoutSeconds: null, timeoutEscalation: null }] },
     });
-    expect(desk.store.getTaskStage(detail.stages[0]!.id)).toMatchObject({ timeout_seconds: 3600, timeout_escalation: "inbox_and_notify" });
+    expect(desk.store.workflow.getTaskStage(detail.stages[0]!.id)).toMatchObject({ timeout_seconds: 3600, timeout_escalation: "inbox_and_notify" });
   });
 
   it("rejects illegal timeout configurations on human create and update with bad_field", async () => {
     const desk = await bootDesk();
-    const before = desk.store.listWorkflowTemplates().length;
+    const before = desk.store.templates.listWorkflowTemplates().length;
     const invalid: Array<[string, StageIn]> = [
       ["human_only with a threshold", { ...humanStage("人工", 0), timeoutSeconds: 7200 }],
       ["delay with a threshold", { name: "等待", kind: "delay", position: 0, delaySeconds: 60, timeoutSeconds: 7200 }],
@@ -153,12 +153,12 @@ describe("stage timeout API", () => {
       expect(response.status, label).toBe(400);
       expect(await errorCode(response), label).toBe("bad_field");
     }
-    expect(desk.store.listWorkflowTemplates()).toHaveLength(before);
+    expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(before);
 
     const created = await createTemplate(desk, [{ ...agentStage("开发", 0), timeoutSeconds: 7200 }]);
     expect(created.status).toBe(201);
     const template = (await bodyOf<TemplateBody>(created)).template;
-    const original = desk.store.listWorkflowStages(template.id);
+    const original = desk.store.templates.listWorkflowStages(template.id);
     for (const stage of [
       { id: template.stages[0]!.id, ...humanStage("开发", 0), timeoutSeconds: 7200 },
       { id: template.stages[0]!.id, ...agentStage("开发", 0), timeoutSeconds: 10 },
@@ -168,7 +168,7 @@ describe("stage timeout API", () => {
       expect(response.status).toBe(400);
       expect(await errorCode(response)).toBe("bad_field");
     }
-    expect(desk.store.listWorkflowStages(template.id)).toEqual(original);
+    expect(desk.store.templates.listWorkflowStages(template.id)).toEqual(original);
   });
 
   it.each(["REST", "MCP"] as const)("validates and persists timeout policy through Admin %s", async (surface) => {
@@ -209,7 +209,7 @@ describe("stage timeout API", () => {
     expect(tooSmall.status).toBe(400);
     const orphanMode = await save([{ id: created.data.template.stages[0]!.id, ...agentStage("开发", 0), timeoutSeconds: null, timeoutEscalation: "inbox" }], id);
     expect(orphanMode.status).toBe(400);
-    expect(desk.store.listWorkflowStages(id)[0]).toMatchObject({ timeout_seconds: 900, timeout_escalation: "inbox" });
+    expect(desk.store.templates.listWorkflowStages(id)[0]).toMatchObject({ timeout_seconds: 900, timeout_escalation: "inbox" });
 
     const listed = await rpc(desk, admin, 2, "tools/list", {});
     const updateTemplate = (listed.body.result?.tools ?? []).find((tool) => tool.name === "update_template");
@@ -227,7 +227,7 @@ describe("stage timeout API", () => {
     desk.session.failCreate = new Error("fixture launch failure");
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/start`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(task.id)?.workflow_state).toBe("failed");
-    expect(desk.store.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 7200, timeout_escalation: "inbox" });
+    expect(desk.store.workflow.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 7200, timeout_escalation: "inbox" });
 
     const edited = await humanJson(desk, "PATCH", `/api/templates/${template.id}`, {
       stages: [{ id: template.stages[0]!.id, ...agentStage("开发", 0), timeoutSeconds: 10800, timeoutEscalation: "inbox_and_notify" }],
@@ -243,11 +243,11 @@ describe("stage timeout API", () => {
     expect(preview.canMigrate).toBe(true);
     expect(preview.hasChanges).toBe(true);
     expect(preview.stageDiff[0]).toMatchObject({ configurationChanged: true, otherConfigurationChanged: true });
-    expect(desk.store.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 7200 });
+    expect(desk.store.workflow.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 7200 });
 
     const migrated = await humanJson(desk, "POST", `/api/tasks/${task.id}/template-migration`, { planToken: preview.planToken });
     expect(migrated.status).toBe(200);
-    expect(desk.store.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 10800, timeout_escalation: "inbox_and_notify" });
+    expect(desk.store.workflow.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 10800, timeout_escalation: "inbox_and_notify" });
     const detail = await taskDetail(desk, task.id);
     expect(detail.stages[0]).toMatchObject({ timeoutSeconds: 10800, timeoutEscalation: "inbox_and_notify" });
   });
@@ -264,7 +264,7 @@ describe("stage timeout API", () => {
     const started = await taskDetail(desk, task.id);
     const stageId = started.task.currentStageId!;
     const runId = started.task.currentRunId!;
-    expect(desk.store.getStageRun(runId)?.status).toBe("running");
+    expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
     const route = `/api/tasks/${task.id}/stages/${stageId}/timeout/snooze`;
 
     const cookieOnly = await desk.app.request(`http://localhost${route}`, {
@@ -301,7 +301,7 @@ describe("stage timeout API", () => {
     const snoozed = await humanJson(desk, "POST", route, { expectedRunId: runId });
     expect(snoozed.status).toBe(200);
     expect(await snoozed.json()).toMatchObject({ task: { id: task.id, currentStageId: stageId } });
-    const afterSnooze = desk.store.getStageRun(runId)!;
+    const afterSnooze = desk.store.runs.getStageRun(runId)!;
     expect(afterSnooze.timeout_escalated_at).toBeNull();
     expect(Date.parse(afterSnooze.timeout_snoozed_until ?? "") - before).toBeGreaterThanOrEqual(7200_000 - 5_000);
     expect(desk.store.collaboration.listActivity(task.id).some((item) => item.kind === "stage_timeout_snoozed")).toBe(true);
@@ -314,12 +314,12 @@ describe("stage timeout API", () => {
     markEscalated(desk, runId);
     const explicit = await humanJson(desk, "POST", route, { expectedRunId: runId, extendSeconds: 60 });
     expect(explicit.status).toBe(200);
-    expect(Date.parse(desk.store.getStageRun(runId)!.timeout_snoozed_until ?? "") - Date.now()).toBeLessThanOrEqual(61_000);
+    expect(Date.parse(desk.store.runs.getStageRun(runId)!.timeout_snoozed_until ?? "") - Date.now()).toBeLessThanOrEqual(61_000);
 
     markEscalated(desk, runId);
     const stale = await humanJson(desk, "POST", route, { expectedRunId: "run_expired" });
     expect(stale.status).toBe(409);
-    expect(desk.store.getStageRun(runId)?.timeout_escalated_at).toBeTruthy();
+    expect(desk.store.runs.getStageRun(runId)?.timeout_escalated_at).toBeTruthy();
 
     desk.store.db.prepare("UPDATE stage_runs SET paseo_unreachable_at = ?, paseo_unreachable_reason = ?, updated_at = ? WHERE id = ?")
       .run(new Date().toISOString(), "与 Paseo 通信中断：测试", new Date().toISOString(), runId);
@@ -330,7 +330,7 @@ describe("stage timeout API", () => {
     });
     expect(rejectDuringOutage.status).toBe(409);
     expect(await errorCode(rejectDuringOutage)).toBe("paseo_unreachable");
-    expect(desk.store.getStageRun(runId)?.timeout_escalated_at).toBeTruthy();
+    expect(desk.store.runs.getStageRun(runId)?.timeout_escalated_at).toBeTruthy();
   });
 
   it("validates candidateIndex bounds and only lets a human re-dispatch the current agent stage", async () => {
@@ -342,9 +342,9 @@ describe("stage timeout API", () => {
     const template = (await bodyOf<TemplateBody>(created)).template;
     const task = await createTask(desk, project, "换模型重派", template.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/start`, {})).status).toBe(200);
-    const devStage = desk.store.listTaskStages(task.id)[0]!;
+    const devStage = desk.store.workflow.listTaskStages(task.id)[0]!;
     const firstRun = desk.store.tasks.getTask(task.id)!.current_run_id!;
-    expect(desk.store.getStageRun(firstRun)?.candidate_index).toBe(0);
+    expect(desk.store.runs.getStageRun(firstRun)?.candidate_index).toBe(0);
     const rejectPath = `/api/tasks/${task.id}/stages/${devStage.id}/reject`;
 
     for (const candidateIndex of [-1, 1.5, "1", null]) {
@@ -360,7 +360,7 @@ describe("stage timeout API", () => {
     expect(rejected.status).toBe(200);
     const secondRun = desk.store.tasks.getTask(task.id)!.current_run_id!;
     expect(secondRun).not.toBe(firstRun);
-    expect(desk.store.getStageRun(secondRun)?.candidate_index).toBe(1);
+    expect(desk.store.runs.getStageRun(secondRun)?.candidate_index).toBe(1);
     expect(session.creates.at(-1)?.options.provider).toBe("omp/viate/gpt-5.5");
     expect(desk.store.collaboration.listComments(task.id).some((item) => item.body === "换成第二个候选")).toBe(true);
 
@@ -368,7 +368,7 @@ describe("stage timeout API", () => {
     const humanTemplate = (await bodyOf<TemplateBody>(humanCreated)).template;
     const humanTask = await createTask(desk, project, "人工阶段", humanTemplate.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${humanTask.id}/start`, {})).status).toBe(200);
-    const humanStageId = desk.store.listTaskStages(humanTask.id)[0]!.id;
+    const humanStageId = desk.store.workflow.listTaskStages(humanTask.id)[0]!.id;
     const humanReject = await humanJson(desk, "POST", `/api/tasks/${humanTask.id}/stages/${humanStageId}/reject`, {
       reason: "人工阶段换模型", expectedRunId: null, candidateIndex: 0,
     });
@@ -379,10 +379,10 @@ describe("stage timeout API", () => {
     expect((await humanJson(desk, "POST", `/api/tasks/${waitingTask.id}/start`, {})).status).toBe(200);
     const firstDevRun = desk.store.tasks.getTask(waitingTask.id)!.current_run_id!;
     await desk.engine.deliverStage(waitingTask.id, firstDevRun, { kind: "agent", name: "开发 #1", stageRunId: firstDevRun }, { summary: "交给审查" });
-    const reviewStage = desk.store.listTaskStages(waitingTask.id)[1]!;
+    const reviewStage = desk.store.workflow.listTaskStages(waitingTask.id)[1]!;
     const reviewRun = desk.store.tasks.getTask(waitingTask.id)!.current_run_id!;
     const earlier = await humanJson(desk, "POST", `/api/tasks/${waitingTask.id}/stages/${reviewStage.id}/reject`, {
-      reason: "打回更早阶段", targetStageId: desk.store.listTaskStages(waitingTask.id)[0]!.id, expectedRunId: reviewRun, candidateIndex: 1,
+      reason: "打回更早阶段", targetStageId: desk.store.workflow.listTaskStages(waitingTask.id)[0]!.id, expectedRunId: reviewRun, candidateIndex: 1,
     });
     expect(earlier.status).toBe(400);
     expect(await errorCode(earlier)).toBe("bad_field");

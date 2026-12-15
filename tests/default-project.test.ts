@@ -164,8 +164,8 @@ it("names every missing launch setting and does not block a save, a human stage,
   expect(failure.error.message).toContain("流程模板");
   expect(failure.error.message).toContain("移到已配好环境的其他项目");
   expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "idle" });
-  expect(desk.store.listStageRuns(taskId)).toEqual([]);
-  expect(desk.store.taskHasStages(taskId)).toBe(false);
+  expect(desk.store.runs.listStageRuns(taskId)).toEqual([]);
+  expect(desk.store.workflow.taskHasStages(taskId)).toBe(false);
 
   const english = await desk.app.request(`http://localhost/api/tasks/${taskId}/start`, authed(auth, {
     method: "POST",
@@ -190,7 +190,7 @@ it("names every missing launch setting and does not block a save, a human stage,
   expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, { targetTaskId: blocked, relation: "blocks" })).status).toBe(201);
   expect((await json(desk, auth, "POST", `/api/tasks/${blocked}/start`, {})).status).toBe(200);
   expect(desk.store.tasks.getTask(blocked)?.workflow_state).toBe("waiting_dependencies");
-  expect(desk.store.listStageRuns(blocked)).toEqual([]);
+  expect(desk.store.runs.listStageRuns(blocked)).toEqual([]);
 
   const connectionId = (await readJson<{ connection: { id: string } }>(await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:9/ws" }))).connection.id;
   expect((await json(desk, auth, "PATCH", `/api/projects/${DEFAULT_PROJECT_ID}`, { defaultConnectionId: connectionId })).status).toBe(200);
@@ -226,7 +226,7 @@ it("names every missing launch setting and does not block a save, a human stage,
     await Promise.resolve();
   }
   expect(desk.store.tasks.getTask(followTask)?.workflow_state).toBe("failed");
-  const error = desk.store.listStageRuns(followTask).find((run) => run.error)?.error ?? "";
+  const error = desk.store.runs.listStageRuns(followTask).find((run) => run.error)?.error ?? "";
   expect(error).toContain("缺工作目录");
   expect(error).toContain("缺模型");
   expect(error).not.toContain("缺宿主机连接");

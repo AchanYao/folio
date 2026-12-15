@@ -275,7 +275,7 @@ describe("workflow human API", () => {
     const start = await jsonRequest(desk, auth, `/api/tasks/${danglingTask.id}/start`, {});
     expect(start.status).toBe(400);
     expect(await start.json()).toMatchObject({ error: { code: "bad_template" } });
-    expect(desk.store.listTaskStages(danglingTask.id)).toEqual([]);
+    expect(desk.store.workflow.listTaskStages(danglingTask.id)).toEqual([]);
   });
   it("rejects an invalid template update without writing any of it", async () => {
     const desk = await boot();
@@ -307,7 +307,7 @@ describe("workflow human API", () => {
     const empty = await jsonRequest(desk, auth, "/api/templates", { name: "空列表", stages: [] });
     expect(empty.status).toBe(400);
     const now = new Date().toISOString();
-    desk.store.insertWorkflowTemplate({
+    desk.store.templates.insertWorkflowTemplate({
       id: "tpl_empty",
       name: "空模板",
       description: "",
@@ -506,7 +506,7 @@ describe("workflow human API", () => {
     })).json();
     const templateId = again.template.id as string;
     const stamp = again.template.updatedAt as string;
-    expect(() => desk.store.updateWorkflowTemplate(templateId, {
+    expect(() => desk.store.templates.updateWorkflowTemplate(templateId, {
       name: "不该留下",
       description: "不该留下",
       updated_at: "2099-01-01T00:00:00.000Z",

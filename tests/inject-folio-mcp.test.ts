@@ -63,7 +63,7 @@ describe("inject folio mcp", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/links`, { targetTaskId: linked, relation: "relates_to" })).status).toBe(201);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/artifacts`, { label: "外链探针", href: "https://example.test/external-probe-9f3a" })).status).toBe(201);
     const admin = await issue(desk, auth, "预配管理员");
-    const [target, source] = desk.store.listTaskStages(taskId);
+    const [target, source] = desk.store.workflow.listTaskStages(taskId);
     const current = () => desk.store.tasks.getTask(taskId)!.current_run_id!;
     const contextPath = `/api/agent/v1/tasks/${taskId}/context?mode=stage`;
     const args = { taskId, mode: "stage" };
@@ -86,9 +86,9 @@ describe("inject folio mcp", () => {
       ? tool(runToken ?? admin, "deliver_stage", { ...(runToken ? {} : { taskId }), summary })
       : rest(runToken ?? admin, deliverPath, summary);
     const assertCreate = (stageId: string, worktree: boolean) => {
-      const run = desk.store.getStageRun(current())!;
+      const run = desk.store.runs.getStageRun(current())!;
       const options = session.creates.at(-1)!.options;
-      const stageName = desk.store.listTaskStages(taskId).find((row) => row.id === stageId)!.name;
+      const stageName = desk.store.workflow.listTaskStages(taskId).find((row) => row.id === stageId)!.name;
       assertStartupPrompt(options.prompt, taskId, title, marked(stageName));
       expect(options.prompt).not.toMatch(/任务说明原文|验收条件原文|只通过 Folio|task-history|Attachments:|External artifacts:|Linked tasks:|Tools:|MCP folio|REJECT THRESHOLD|Current stage:|nextAction|首读验证|上一模型内容|429 rate limit|folio_run_|desk_|external-probe-9f3a/);
       expect(options).toMatchObject({
@@ -156,11 +156,11 @@ describe("inject folio mcp", () => {
     for (let i = 1; i < session.creates.length; i++) session.releaseWait({ status: "idle", error: null, lastMessage: null });
     let replaceToken: string | undefined;
     for (let candidate = 1; candidate <= 2; candidate++) {
-      const previousAgentId = desk.store.getStageRun(finalRun)!.paseo_agent_id;
+      const previousAgentId = desk.store.runs.getStageRun(finalRun)!.paseo_agent_id;
       const reason = `429 rate limit ${candidate} ${"中断原因。".repeat(120)}`;
       const lastMessage = `第 ${candidate} 个输出 ${"上一模型内容。".repeat(480)}`;
       session.releaseWait({ status: "error", error: `${reason} Bearer desk_fixture_secret`, lastMessage: `${lastMessage} Bearer folio_run_fixture_secret` });
-      await until(() => desk.store.getStageRun(finalRun)?.candidate_index === candidate);
+      await until(() => desk.store.runs.getStageRun(finalRun)?.candidate_index === candidate);
       replaceToken = assertCreate(source!.id, false);
       const result = await tool(admin, "get_task_context", args);
       expect(result).toMatchObject({
@@ -170,8 +170,8 @@ describe("inject folio mcp", () => {
       expect(await rest(replaceToken ?? admin)).toEqual(result);
     }
     await deliver("换模型交付", replaceToken);
-    expect(desk.store.getStageRun(finalRun)?.delivery_summary).toBe("换模型交付");
-    assertCreate(desk.store.listTaskStages(taskId)[2]!.id, false);
+    expect(desk.store.runs.getStageRun(finalRun)?.delivery_summary).toBe("换模型交付");
+    assertCreate(desk.store.workflow.listTaskStages(taskId)[2]!.id, false);
     expect(await tool(admin, "get_task_context", args)).toMatchObject({ currentStage: { name: "交接后下一阶段" }, handoff: null });
   });
 
@@ -271,7 +271,7 @@ describe("inject folio mcp", () => {
           });
           expect(await mcp()).toEqual(bounded);
           vi.useFakeTimers({ toFake: ["Date"] });
-          vi.setSystemTime(new Date(desk.store.getStageRun(runId!)!.started_at));
+          vi.setSystemTime(new Date(desk.store.runs.getStageRun(runId!)!.started_at));
           try {
             const full = await rest("full");
             fullBaseline ??= full;
@@ -342,7 +342,7 @@ describe("inject folio mcp", () => {
     const taskId = await makeTask(desk, auth, project, title, template);
     const occupying = await makeTask(desk, auth, project, "占用槽位", template);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const [target, source] = desk.store.listTaskStages(taskId);
+    const [target, source] = desk.store.workflow.listTaskStages(taskId);
     const original = desk.store.tasks.getTask(taskId)!.current_run_id!;
     await desk.engine.deliverStage(taskId, original, { kind: "human", name: "验收人" }, { summary: "交审查" });
     const sourceRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
@@ -373,7 +373,7 @@ describe("inject folio mcp", () => {
     const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const delivered = await rpc(desk, token, "tools/call", { name: "deliver_stage", arguments: { taskId, summary: "出队后交付" } });
     expect(delivered.status).toBe(200);
-    expect(desk.store.getStageRun(runId)?.delivery_summary).toBe("出队后交付");
+    expect(desk.store.runs.getStageRun(runId)?.delivery_summary).toBe("出队后交付");
   });
 
   it.each([true, false])("keeps a redacted handoff through an unsent respawn and restart (injection: %s)", async (inject) => {
@@ -393,16 +393,16 @@ describe("inject folio mcp", () => {
     const admin = await issue(desk, auth, "断联恢复检验");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
-    const previousAgentId = desk.store.getStageRun(runId)!.paseo_agent_id;
+    const previousAgentId = desk.store.runs.getStageRun(runId)!.paseo_agent_id;
     const lastMessage = "切换前已经完成的工作。".repeat(300);
     session.failCreate = new Error("Transport not connected");
     session.releaseWait({ status: "error", error: `429 rate limit ${knownSecret}`, lastMessage: `${lastMessage} ${knownSecret} https://user:example@host.test` });
     await until(() => {
-      const run = desk.store.getStageRun(runId);
+      const run = desk.store.runs.getStageRun(runId);
       return Boolean(run?.pending_switch_json && !run.spawn_nonce && run.paseo_unreachable_at);
     });
     const expected = { previousAgentId, fromCandidateIndex: 0, toCandidateIndex: 1, reason: "429 rate limit [REDACTED]", lastMessage: `${lastMessage} [REDACTED] https://[REDACTED]@host.test` };
-    const armed = desk.store.getStageRun(runId)!;
+    const armed = desk.store.runs.getStageRun(runId)!;
     expect(JSON.parse(armed.pending_switch_json!)).toMatchObject({ reason: expected.reason, lastMessage: expected.lastMessage });
     expect(JSON.parse(armed.handoff_json!)).toMatchObject(expected);
     await desk.engine.close();
@@ -411,8 +411,8 @@ describe("inject folio mcp", () => {
     const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await engine.start();
-      await until(() => desk.store.getStageRun(runId)?.status === "running" && desk.store.getStageRun(runId)?.candidate_index === 1);
-      expect(desk.store.getStageRun(runId)?.pending_switch_json).toBeNull();
+      await until(() => desk.store.runs.getStageRun(runId)?.status === "running" && desk.store.runs.getStageRun(runId)?.candidate_index === 1);
+      expect(desk.store.runs.getStageRun(runId)?.pending_switch_json).toBeNull();
       expect(session.creates).toHaveLength(2);
       const next = session.creates[1]!.options;
       expect(next.prompt).not.toMatch(/429|切换前已经完成的工作|fixture-connection-credential/);
@@ -428,7 +428,7 @@ describe("inject folio mcp", () => {
         body: JSON.stringify({ summary: "恢复后交付" }),
       });
       expect(response.status).toBe(200);
-      expect(desk.store.getStageRun(runId)?.delivery_summary).toBe("恢复后交付");
+      expect(desk.store.runs.getStageRun(runId)?.delivery_summary).toBe("恢复后交付");
     } finally {
       await engine.close();
     }
@@ -528,12 +528,12 @@ describe("inject folio mcp", () => {
     let beforeCreate: { handoff: unknown; pending: unknown } | undefined;
     const create = session.createAgent.bind(session);
     session.createAgent = (options) => {
-      const run = desk.store.getStageRun(runId)!;
+      const run = desk.store.runs.getStageRun(runId)!;
       beforeCreate = { handoff: JSON.parse(run.handoff_json!), pending: JSON.parse(run.pending_switch_json!) };
       return create(options);
     };
     session.releaseWait({ status: "error", error: `429 rate limit (${input}) retry later`, lastMessage: `${output}\n${input}\nNext: verify the changes.` });
-    await until(() => desk.store.getStageRun(runId)?.status === "running" && desk.store.getStageRun(runId)?.candidate_index === 1);
+    await until(() => desk.store.runs.getStageRun(runId)?.status === "running" && desk.store.runs.getStageRun(runId)?.candidate_index === 1);
 
     const token = session.creates[1]!.options.env!.FOLIO_TOKEN!;
     const rest = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?mode=stage`, { headers: { authorization: `Bearer ${token}` } });
@@ -542,7 +542,7 @@ describe("inject folio mcp", () => {
     expect(mcp.status).toBe(200);
     expect({
       atCreate: beforeCreate,
-      persisted: JSON.parse(desk.store.getStageRun(runId)!.handoff_json!),
+      persisted: JSON.parse(desk.store.runs.getStageRun(runId)!.handoff_json!),
       rest: await rest.json(),
       mcp: toolJson(mcp.body),
     }).toMatchObject({ atCreate: { handoff: expected, pending: expected }, persisted: expected, rest: { handoff: expected }, mcp: { handoff: expected } });
@@ -565,7 +565,7 @@ describe("inject folio mcp", () => {
     const taskId = await makeTask(desk, auth, project, "旧版已写入切换计划", template);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
-    const previousAgentId = desk.store.getStageRun(runId)!.paseo_agent_id;
+    const previousAgentId = desk.store.runs.getStageRun(runId)!.paseo_agent_id;
 
     const create = session.createAgent.bind(session);
     const attempts: Parameters<FakeSession["createAgent"]>[0][] = [];
@@ -577,10 +577,10 @@ describe("inject folio mcp", () => {
     const reason = `429 rate limit ${"限流中断详情。".repeat(120)}`;
     const ambiguousLastMessage = "旧版通用列：可能是本次输出，也可能是上次普通停顿。".repeat(120);
     session.releaseWait({ status: "error", error: reason, lastMessage: dispatch === "unsent" ? ambiguousLastMessage : null });
-    await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
+    await until(() => Boolean(desk.store.runs.getStageRun(runId)?.paseo_unreachable_at));
     await desk.engine.close();
     expect(attempts).toHaveLength(1);
-    const armed = desk.store.getStageRun(runId)!;
+    const armed = desk.store.runs.getStageRun(runId)!;
     expect(armed.status).toBe("starting");
     expect(armed.spawn_nonce).toBe(dispatch === "unsent" ? null : attempts[0]!.labels?.["folio.spawn_nonce"]);
 
@@ -618,15 +618,15 @@ describe("inject folio mcp", () => {
     };
     let beforeCreate: unknown;
     session.createAgent = async (options) => {
-      const run = upgraded.store.getStageRun(runId)!;
+      const run = upgraded.store.runs.getStageRun(runId)!;
       beforeCreate = run.handoff_json && JSON.parse(run.handoff_json);
       return create(options);
     };
     try {
-      expect(upgraded.store.getStageRun(runId)?.handoff_json).toBeNull();
+      expect(upgraded.store.runs.getStageRun(runId)?.handoff_json).toBeNull();
       await upgraded.start();
-      await until(() => upgraded.store.getStageRun(runId)?.status === "running" && upgraded.store.getStageRun(runId)?.candidate_index === 1);
-      const bound = upgraded.store.getStageRun(runId)!;
+      await until(() => upgraded.store.runs.getStageRun(runId)?.status === "running" && upgraded.store.runs.getStageRun(runId)?.candidate_index === 1);
+      const bound = upgraded.store.runs.getStageRun(runId)!;
       expect(bound).toMatchObject({ pending_switch_json: null, last_message: ambiguousLastMessage });
       expect(session.creates).toHaveLength(2);
       const replacement = session.creates[1]!;
@@ -1055,15 +1055,15 @@ describe("inject folio mcp", () => {
     const project = await makeProject(desk, auth, "原宿主", connectionA);
     const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
     const taskId = await makeTask(desk, auth, project, "对账重建", templateId);
-    expect(desk.store.listTaskStages(taskId)[0]?.connection_id).toBeNull();
+    expect(desk.store.workflow.listTaskStages(taskId)[0]?.connection_id).toBeNull();
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(hostA.creates).toHaveLength(1);
     expect(hostB.creates).toHaveLength(0);
     assertNotInjected(hostA.creates[0]?.options, "对账重建", "开发角色");
-    const first = desk.store.listStageRuns(taskId)[0]!;
+    const first = desk.store.runs.listStageRuns(taskId)[0]!;
     const reason = "恢复后的替代运行仍绑定原打回。".repeat(50);
     await desk.engine.rejectStage(taskId, first.task_stage_id, { kind: "human", name: "验收" }, { reason, expectedRunId: first.id });
-    const original = desk.store.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!);
+    const original = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect(original?.connection_id).toBe(connectionA);
     await desk.engine.close();
     desk.store.auth.revokeRunTokens(original?.id ?? "", new Date().toISOString());
@@ -1084,7 +1084,7 @@ describe("inject folio mcp", () => {
       expect(rebuildB.creates).toHaveLength(0);
       expect(rebuildA.creates).toHaveLength(1);
       assertNotInjected(rebuildA.creates[0]?.options, "对账重建", "开发角色");
-      const runs = desk.store.listStageRuns(taskId);
+      const runs = desk.store.runs.listStageRuns(taskId);
       expect(runs.find((run) => run.id === original?.id)?.status).toBe("canceled");
       const revived = runs.find((run) => run.status === "running");
       expect(revived?.connection_id).toBe(connectionA);

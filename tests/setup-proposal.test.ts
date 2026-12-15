@@ -62,7 +62,7 @@ describe("setup proposal", () => {
     const draft = (await submitted.json() as { setupProposal: Proposal }).setupProposal;
     expect(JSON.stringify(draft)).not.toContain(secret);
     expect(desk.store.tasks.listProjects()).toHaveLength(before);
-    expect(desk.store.listWorkflowTemplates().some((item) => item.name === "建议流程")).toBe(false);
+    expect(desk.store.templates.listWorkflowTemplates().some((item) => item.name === "建议流程")).toBe(false);
 
     const running = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
       proposalId: draft.id, revision: draft.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
@@ -113,7 +113,7 @@ describe("setup proposal", () => {
     expect(again.status).toBe(200);
     const still = (await again.json() as { proposal: Proposal }).proposal;
     expect(still.templates.filter((item) => item.result?.status === "created")).toHaveLength(1);
-    expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
+    expect(desk.store.templates.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
 
     insertHost(desk.store, "第二台", hostB);
     const retried = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/retry`, {
@@ -125,7 +125,7 @@ describe("setup proposal", () => {
     expect(done.advanced).toBe(true);
     expect(done.proposal.templates.filter((item) => item.result?.status === "created")).toHaveLength(2);
     expect(done.proposal.projects.find((item) => item.key === "remote")?.result?.status).toBe("created");
-    expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程" || item.name === "另一流程")).toHaveLength(2);
+    expect(desk.store.templates.listWorkflowTemplates().filter((item) => item.name === "建议流程" || item.name === "另一流程")).toHaveLength(2);
     expect((await detail(desk, auth, taskId)).task.status).toBe("done");
 
     const share = await send(desk, auth, "POST", `/api/tasks/${taskId}/shares`, { preset: "1h", includeComments: true, includeWorkflow: true });
@@ -214,7 +214,7 @@ describe("setup proposal", () => {
     ]);
     const statuses = raced.map((response) => response.status).sort();
     expect(statuses).toEqual([200, 409]);
-    expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
+    expect(desk.store.templates.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
     expect(desk.store.tasks.listProjects().filter((item) => item.name === "新项目")).toHaveLength(1);
   });
 
@@ -256,7 +256,7 @@ describe("setup proposal", () => {
     const after = await retried.json() as { proposal: Proposal };
     expect(after.proposal.projects.find((item) => item.key === "app")?.result?.status).toBe("created");
     expect(desk.store.tasks.listProjects().filter((item) => item.name === "新项目")).toHaveLength(beforeRetry.length);
-    expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
+    expect(desk.store.templates.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
     const columns = desk.store.db.prepare("PRAGMA table_info(workflow_stages)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "allow_agent_submit_setup_proposal")).toBe(true);
   });

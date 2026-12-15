@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
 import type { OpenedDesk } from "../server/open.js";
-import { STANDARD_TEMPLATE_ID, type DeskStore, type WorkflowStageInput } from "../server/db.js";
+import { STANDARD_TEMPLATE_ID, type DeskStore } from "../server/db.js";
+import { type WorkflowStageInput } from "../server/store/templates.js";
 import { insertSpawnedChildren } from "../server/domain/child-tasks.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
@@ -115,7 +116,7 @@ describe("task row persistence", () => {
       worktree_enabled: 0,
       worktree_base: "/repo/base",
     }));
-    expect(desk.store.taskHasStages(id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(id)).toBe(false);
   });
 
   it("stores every default column when an admin token creates a task with only a title", async () => {
@@ -167,7 +168,7 @@ describe("task row persistence", () => {
       worktree_enabled: 1,
       worktree_base: "/admin/base",
     }));
-    expect(desk.store.taskHasStages(id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(id)).toBe(false);
   });
 
   it("stores an inbound event as a fresh task and ignores the event priority", async () => {
@@ -228,10 +229,10 @@ describe("task row persistence", () => {
       archive_workspace_on_workflow_complete: 1,
       reuse_stage_agent: 1,
     });
-    desk.store.transaction(() => desk.store.bindTaskTemplate(parentId, "tpl_child_row", STAMP));
-    const stage = desk.store.listTaskStages(parentId)[0];
+    desk.store.transaction(() => desk.store.workflow.bindTaskTemplate(parentId, "tpl_child_row", STAMP));
+    const stage = desk.store.workflow.listTaskStages(parentId)[0];
     if (!stage) throw new Error("missing parent stage");
-    desk.store.insertStageRun({
+    desk.store.runs.insertStageRun({
       id: "run_parent",
       task_id: parentId,
       task_stage_id: stage.id,
@@ -346,7 +347,7 @@ describe("task row persistence", () => {
       reviewer_name: HUMAN_ACTOR_NAME,
       external_ref: `paseo-schedule:${encodeURIComponent(connectionId)}/${encodeURIComponent("sch_morning")}/${encodeURIComponent("run_ok")}`,
     }));
-    expect(desk.store.taskHasStages(id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(id)).toBe(false);
   });
 
   it("stores every demo seed task column", async () => {
@@ -370,8 +371,8 @@ describe("task row persistence", () => {
     const sourceId = sources[0]!.id;
     const flow = byTitle.get("把标准研发流程挂到任务详情上");
     if (!flow || typeof flow.id !== "string") throw new Error("missing flow task");
-    const humanStage = desk.store.listTaskStages(flow.id).find((stage) => stage.kind === "human_only");
-    const humanRun = desk.store.listStageRuns(flow.id).find((run) => run.kind === "human_only");
+    const humanStage = desk.store.workflow.listTaskStages(flow.id).find((stage) => stage.kind === "human_only");
+    const humanRun = desk.store.runs.listStageRuns(flow.id).find((run) => run.kind === "human_only");
     if (!humanStage || !humanRun) throw new Error("missing demo human stage");
 
     expect(byTitle.get("核对空状态是否会假装有代理在线")).toEqual(demoTask(folio.id, {
@@ -648,7 +649,7 @@ function insertTemplate(store: DeskStore, id: string, policy: {
     allow_agent_edit_task: 0,
     allow_agent_edit_future_stages: 0,
   };
-  store.insertWorkflowTemplate({
+  store.templates.insertWorkflowTemplate({
     id,
     name: id,
     description: "",

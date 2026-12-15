@@ -197,7 +197,7 @@ describe("workflow reject and tokens", () => {
         await engine2.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
         expect(session2.creates).toHaveLength(0);
-        const pending = desk.store.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
+        const pending = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
         await engine2.rejectStage(taskId, pending.task_stage_id, { kind: "human", name: "人" }, {
           reason: "确认远端未启动，打回第二阶段",
           expectedRunId: pending.id,
@@ -269,7 +269,7 @@ describe("workflow reject and tokens", () => {
       const firstRun = (await load(versionDesk, versionAuth, runTask)).runs[0]!.id;
       versionSession.releaseWait({ status: "error", error: "boom", lastMessage: null });
       await until(async () => (await load(versionDesk, versionAuth, runTask)).task.workflowState === "awaiting_delivery");
-      expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${versionDesk.store.getStageRun(firstRun)!.task_stage_id}/reject`, {
+      expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${versionDesk.store.runs.getStageRun(firstRun)!.task_stage_id}/reject`, {
         reason: "原尝试失败，重新交付", expectedRunId: firstRun,
       })).status).toBe(200);
       const current = versionDesk.store.tasks.getTask(runTask)?.current_run_id ?? "";
@@ -440,7 +440,7 @@ describe("workflow reject and tokens", () => {
       ]);
       const taskId = await makeTask(desk, auth, project, "打回", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const first = desk.store.listTaskStages(taskId)[0];
+      const first = desk.store.workflow.listTaskStages(taskId)[0];
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${first?.id}/approve`, {
         summary: "过",
         expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
@@ -462,7 +462,7 @@ describe("workflow reject and tokens", () => {
         desk.store.transaction = original;
       }
       const saved = desk.store.tasks.getTask(taskId);
-      const reopened = saved?.current_run_id ? desk.store.getStageRun(saved.current_run_id) : null;
+      const reopened = saved?.current_run_id ? desk.store.runs.getStageRun(saved.current_run_id) : null;
       expect(reopened?.status).toBe("waiting_human");
       expect(reopened?.task_stage_id).toBe(first?.id);
     });
@@ -767,9 +767,9 @@ describe("workflow reject and tokens", () => {
       await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "waiting_human");
       const resumed = desk.store.tasks.getTask(taskId);
       expect(resumed?.current_stage_id).toBe(stage1?.current_stage_id);
-      expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.task_stage_id).toBe(stage1?.current_stage_id);
-      expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.status).toBe("waiting_human");
-      const resumedRun = desk.store.getStageRun(resumed!.current_run_id!)!;
+      expect(desk.store.runs.getStageRun(resumed?.current_run_id ?? "")?.task_stage_id).toBe(stage1?.current_stage_id);
+      expect(desk.store.runs.getStageRun(resumed?.current_run_id ?? "")?.status).toBe("waiting_human");
+      const resumedRun = desk.store.runs.getStageRun(resumed!.current_run_id!)!;
       expect(JSON.parse(resumedRun.rejection_json ?? "null")).toMatchObject({ reason, sourceRunId: stage2?.current_run_id, sourceStageName: "第二段" });
       expect(resumed?.pending_stage_rejection_json).toBeNull();
     });
@@ -826,17 +826,17 @@ describe("workflow reject and tokens", () => {
         await engine.start();
         await until(() => buildInbox(hidden.desk.store).some((item) => item.taskId === hidden.taskId && item.reason === "needs_check"));
         expect(hidden.requests).toHaveLength(1);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("starting");
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.status).toBe("starting");
         expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(originalToken))?.revoked_at ?? null).toBeNull();
-        const current = hidden.desk.store.getStageRun(hidden.runId)!;
+        const current = hidden.desk.store.runs.getStageRun(hidden.runId)!;
         await engine.rejectStage(hidden.taskId, current.task_stage_id, { kind: "human", name: "验收人" }, {
           reason: "核实远端后打回重做",
           expectedRunId: current.id,
         });
         const replacement = hidden.desk.store.tasks.getTask(hidden.taskId)!.current_run_id!;
         expect(replacement).not.toBe(hidden.runId);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("rejected");
-        await until(() => hidden.requests.length >= 2 && hidden.desk.store.getStageRun(replacement)?.status === "running");
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.status).toBe("rejected");
+        await until(() => hidden.requests.length >= 2 && hidden.desk.store.runs.getStageRun(replacement)?.status === "running");
         const first = hidden.requests[0];
         const latest = hidden.requests[1];
         const nonce = latest?.labels?.["folio.spawn_nonce"] ?? "";
@@ -849,9 +849,9 @@ describe("workflow reject and tokens", () => {
         expect(latest?.worktree).toBeUndefined();
         expect(first?.workspaceId).toBe("workspace_1");
         expect(latest?.workspaceId).toBe("workspace_1");
-        expect(hidden.desk.store.getStageRun(replacement)?.paseo_agent_id).not.toBe(hidden.hiddenId);
-        expect(hidden.desk.store.getStageRun(replacement)?.candidate_index).toBe(0);
-        expect(hidden.desk.store.getStageRun(replacement)?.spawn_nonce).toBe(nonce);
+        expect(hidden.desk.store.runs.getStageRun(replacement)?.paseo_agent_id).not.toBe(hidden.hiddenId);
+        expect(hidden.desk.store.runs.getStageRun(replacement)?.candidate_index).toBe(0);
+        expect(hidden.desk.store.runs.getStageRun(replacement)?.spawn_nonce).toBe(nonce);
         expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(originalToken))).toBeNull();
         expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(0);
         expect(hidden.desk.store.auth.activeRunTokens(replacement)).toHaveLength(1);
@@ -896,14 +896,14 @@ describe("workflow reject and tokens", () => {
       try {
         await engine.start();
         await until(() => {
-          const run = hidden.desk.store.getStageRun(hidden.runId);
+          const run = hidden.desk.store.runs.getStageRun(hidden.runId);
           return Boolean(run && run.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce);
         });
         expect(buildInbox(hidden.desk.store).some((item) => item.taskId === hidden.taskId && item.reason === "needs_check")).toBe(true);
         hidden.session.listAgents = list;
         hidden.session.emitAgents();
-        await until(() => hidden.desk.store.getStageRun(hidden.runId)?.status === "running");
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.unreconciled_nonce ?? null).toBeNull();
+        await until(() => hidden.desk.store.runs.getStageRun(hidden.runId)?.status === "running");
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.unreconciled_nonce ?? null).toBeNull();
         const oldToken = hidden.requests[0]?.env?.FOLIO_TOKEN ?? "";
         const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
@@ -926,7 +926,7 @@ describe("workflow reject and tokens", () => {
         });
         await until(() => hidden.session.creates.length === before + 1);
         const freshId = hidden.desk.store.tasks.getTask(hidden.taskId)?.current_run_id ?? "";
-        const freshRun = hidden.desk.store.getStageRun(freshId);
+        const freshRun = hidden.desk.store.runs.getStageRun(freshId);
         expect(freshRun?.status).toBe("starting");
         expect(freshRun?.unreconciled_nonce ?? null).toBeNull();
         expect(freshId).not.toBe(hidden.runId);
@@ -937,12 +937,12 @@ describe("workflow reject and tokens", () => {
           code: "already_starting",
         });
         expect(hidden.session.creates).toHaveLength(before + 1);
-        expect(hidden.desk.store.getStageRun(freshId)?.status).toBe("starting");
+        expect(hidden.desk.store.runs.getStageRun(freshId)?.status).toBe("starting");
         expect(buildInbox(hidden.desk.store).some((item) => item.taskId === hidden.taskId && item.detail.includes("对账"))).toBe(false);
         const freshToken = hidden.session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
         releaseFresh();
         await rejecting;
-        await until(() => hidden.desk.store.getStageRun(freshId)?.status === "running");
+        await until(() => hidden.desk.store.runs.getStageRun(freshId)?.status === "running");
         expect(hidden.session.creates).toHaveLength(before + 1);
         const again = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
@@ -967,13 +967,13 @@ describe("workflow reject and tokens", () => {
       const taskId = await makeTask(desk, auth, project, "待对账", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
       await until(() => {
-        const run = desk.store.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
+        const run = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
         return session.creates.length === 1 && run?.status === "running" && Boolean(run.spawn_nonce);
       });
       const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-      const nonce = desk.store.getStageRun(runId)?.spawn_nonce ?? "";
+      const nonce = desk.store.runs.getStageRun(runId)?.spawn_nonce ?? "";
       const oldToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-      desk.store.updateStageRun(runId, {
+      desk.store.runs.updateStageRun(runId, {
         status: "starting",
         paseo_agent_id: null,
         paseo_agent_title: null,
@@ -982,13 +982,13 @@ describe("workflow reject and tokens", () => {
       });
       session.agents = [];
       const before = session.creates.length;
-      const stageId = desk.store.getStageRun(runId)!.task_stage_id;
+      const stageId = desk.store.runs.getStageRun(runId)!.task_stage_id;
       const route = `/api/tasks/${taskId}/stages/${stageId}/reject`;
       const denied = await json(desk, auth, "POST", route, { expectedRunId: runId, reason: " " });
       expect(denied.status).toBe(400);
       expect(await errorCode(denied)).toBe("bad_field");
       expect(session.creates).toHaveLength(before);
-      expect(desk.store.getStageRun(runId)?.status).toBe("starting");
+      expect(desk.store.runs.getStageRun(runId)?.status).toBe("starting");
       expect(desk.store.auth.findRunTokenByHash(hashToken(oldToken))?.revoked_at ?? null).toBeNull();
       const stale = await json(desk, auth, "POST", route, {
         reason: "旧运行需要重做",
@@ -1003,7 +1003,7 @@ describe("workflow reject and tokens", () => {
         expectedRunId: runId,
       });
       expect(rejected.status).toBe(200);
-      expect(desk.store.getStageRun(runId)?.status).toBe("rejected");
+      expect(desk.store.runs.getStageRun(runId)?.status).toBe("rejected");
       await until(() => session.creates.length === before + 1);
       const newToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
       expect(newToken).not.toBe("");
@@ -1016,7 +1016,7 @@ describe("workflow reject and tokens", () => {
       expect(staleDeliver.status).toBe(401);
       await until(() => {
         const current = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
-        return current !== runId && desk.store.getStageRun(current)?.status === "running";
+        return current !== runId && desk.store.runs.getStageRun(current)?.status === "running";
       });
       const again = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
         method: "POST",

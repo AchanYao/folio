@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, type ReactElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { LanguageProvider } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";

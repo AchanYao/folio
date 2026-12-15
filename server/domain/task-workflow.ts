@@ -1,6 +1,9 @@
 import type { WorkflowPatchSummary } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageRunRow, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import type { StageRunRow } from "../store/stage-runs.js";
+import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import {
@@ -83,7 +86,7 @@ export function patchTaskWorkflow(
       assertOpenRun(store, taskId, caller.stageRunId, caller.tokenId);
       assertRunMayPatchFuture(store, task, caller.stageRunId, request.ops);
     }
-    const beforeStages = store.listTaskStages(taskId);
+    const beforeStages = store.workflow.listTaskStages(taskId);
     const compiled = tryCompileWorkflowPatch(store, taskId, request.ops);
     if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
     const detached = task.template_id != null;
@@ -109,19 +112,19 @@ export function patchTaskWorkflow(
         created_at: new Date().toISOString(),
       });
     }
-    return { task: store.tasks.getTask(taskId)!, stages: store.listTaskStages(taskId) };
+    return { task: store.tasks.getTask(taskId)!, stages: store.workflow.listTaskStages(taskId) };
   });
 }
 
 function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: string, ops: WorkflowPatchOp[]): void {
-  const run = store.getStageRun(stageRunId);
-  const current = run ? store.getTaskStage(run.task_stage_id) : null;
+  const run = store.runs.getStageRun(stageRunId);
+  const current = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   if (!current || current.task_id !== task.id || current.allow_agent_edit_future_stages !== 1) {
     throw new HttpError(403, "agent_edit_future_disabled", "当前阶段未允许 Agent 调整后续未开始阶段。", undefined,
       "This stage is not allowed to change later stages that have not started.");
   }
-  const stages = store.listTaskStages(task.id);
-  const runs = store.listStageRuns(task.id);
+  const stages = store.workflow.listTaskStages(task.id);
+  const runs = store.runs.listStageRuns(task.id);
   const byId = new Map(stages.map((stage) => [stage.id, stage]));
   const future = (stage: TaskStageRow | undefined): TaskStageRow => {
     if (!stage || stage.position <= current.position || stage.status !== "pending" || protectedStage(runs, stage.id)) {
@@ -183,7 +186,7 @@ function protectedStage(runs: StageRunRow[], stageId: string): boolean {
 function assertOpenRun(store: DeskStore, taskId: string, stageRunId: string, tokenId: string): void {
   const token = store.auth.getRunToken(tokenId);
   const task = store.tasks.getTask(taskId);
-  const run = store.getStageRun(stageRunId);
+  const run = store.runs.getStageRun(stageRunId);
   const open = run != null && OPEN_RUNS[run.status] === true;
   if (
     !token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== stageRunId

@@ -1,4 +1,5 @@
-import type { DeskStore, StageRunRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/types.js";
@@ -19,7 +20,7 @@ export function resolveCurrentWorkspace(input: {
   if (task.status === "done" || task.workflow_state === "completed" || task.status === "closed" || task.workflow_state === "closed") return null;
   if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") return null;
   if (!task.current_run_id) return null;
-  const run = input.store.getStageRun(task.current_run_id);
+  const run = input.store.runs.getStageRun(task.current_run_id);
   if (!run || run.task_id !== task.id) return null;
   if (run.kind === "human_only" || run.kind === "delay") return null;
   // No bound agent means there is nothing to open. A leftover workspace id is only

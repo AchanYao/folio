@@ -43,8 +43,8 @@ export function mountShareApi<E extends { Variables: object }>(
     }
     const task = opts.store.tasks.getTask(link.task_id);
     if (!task) throw shareUnavailable();
-    const stages = opts.store.listTaskStages(task.id);
-    const runs = opts.store.listStageRuns(task.id);
+    const stages = opts.store.workflow.listTaskStages(task.id);
+    const runs = opts.store.runs.listStageRuns(task.id);
     const comments = link.include_comments === 1 ? opts.store.collaboration.listComments(task.id) : [];
     return c.json(presentShareView(task, stages, runs, comments, link));
   });

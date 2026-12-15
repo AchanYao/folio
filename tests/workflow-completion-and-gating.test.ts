@@ -278,17 +278,17 @@ describe("workflow completion and gating", () => {
         expectedRunId: before?.current_run_id,
       })).status).toBe(200);
       const parked = desk.store.tasks.getTask(taskId);
-      const second = desk.store.listTaskStages(taskId).find((item) => item.position === 1);
+      const second = desk.store.workflow.listTaskStages(taskId).find((item) => item.position === 1);
       expect(parked).toMatchObject({ workflow_state: "waiting_dependencies", status: legacyDone ? "backlog" : "in_progress", current_run_id: null });
       expect(parked?.current_stage_id).toBe(second?.id);
-      expect(desk.store.listStageRuns(taskId).some((run) => run.task_stage_id === second?.id && run.status === "waiting_human")).toBe(false);
+      expect(desk.store.runs.listStageRuns(taskId).some((run) => run.task_stage_id === second?.id && run.status === "waiting_human")).toBe(false);
       expect(desk.store.tasks.getTask(upstream)?.status).toBe("backlog");
       expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
       await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "waiting_human");
       const unlocked = desk.store.tasks.getTask(taskId);
       expect(unlocked?.current_stage_id).toBe(second?.id);
-      expect(desk.store.getStageRun(unlocked?.current_run_id ?? "")?.status).toBe("waiting_human");
+      expect(desk.store.runs.getStageRun(unlocked?.current_run_id ?? "")?.status).toBe("waiting_human");
     });
     it.each([false, true])("moves a queued slot claim to waiting_dependencies when an inbound block appears (legacy Done status: %s)", async (legacyDone) => {
       const session = new FakeSession();
@@ -315,15 +315,15 @@ describe("workflow completion and gating", () => {
         expectedRunId: desk.store.tasks.getTask(queued)?.current_run_id,
       })).status).toBe(200);
       expect(desk.store.tasks.getTask(queued)).toMatchObject({ workflow_state: "waiting_slot", status: legacyDone ? "backlog" : "in_progress" });
-      expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting")).toBe(true);
+      expect(desk.store.runs.listStageRuns(queued).some((run) => run.status === "starting")).toBe(true);
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
         targetTaskId: queued,
         relation: "blocks",
       })).status).toBe(201);
-      const running = desk.store.listStageRuns(holder)[0];
+      const running = desk.store.runs.listStageRuns(holder)[0];
       await desk.engine.deliverStage(holder, running?.id ?? "", { kind: "agent", name: "占槽 #1", stageRunId: running?.id }, { summary: "让出槽" });
       expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_dependencies");
-      expect(desk.store.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
+      expect(desk.store.runs.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
     });
     it("rejects direct start of an idle legacy Done task without changing the terminal record", async () => {
       const session = new FakeSession();
@@ -341,7 +341,7 @@ describe("workflow completion and gating", () => {
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "already_done" } });
       expect(desk.store.tasks.getTask(id)).toEqual(before);
-      expect(desk.store.listStageRuns(id)).toEqual([]);
+      expect(desk.store.runs.listStageRuns(id)).toEqual([]);
     });
     it("queues a legacy Done task after its dependency clears, then starts it once in FIFO order", async () => {
       const session = new FakeSession();
@@ -362,14 +362,14 @@ describe("workflow completion and gating", () => {
       })).status).toBe(201);
       for (const id of [holder, legacy, next]) await desk.engine.startWorkflow(id, actor);
       expect(desk.store.tasks.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_dependencies", current_run_id: null });
-      expect(desk.store.listStageRuns(legacy)).toEqual([]);
+      expect(desk.store.runs.listStageRuns(legacy)).toEqual([]);
       // Older rows can be marked Done even though a workflow is already waiting.
       desk.store.tasks.updateTask(legacy, { status: "done", updated_at: desk.store.tasks.getTask(legacy)!.updated_at });
       expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
       await until(() => desk.store.tasks.getTask(legacy)?.workflow_state === "waiting_slot");
       expect(desk.store.tasks.getTask(legacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
-      expect(desk.store.listStageRuns(legacy)).toEqual([]);
+      expect(desk.store.runs.listStageRuns(legacy)).toEqual([]);
       expect(desk.store.tasks.getTask(next)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot" });
       expect(session.creates).toHaveLength(1);
 
@@ -382,7 +382,7 @@ describe("workflow completion and gating", () => {
       expect(desk.store.tasks.getTask(next)?.workflow_state).toBe("waiting_slot");
       await release(legacy);
       expect(desk.store.tasks.getTask(next)).toMatchObject({ status: "in_progress", workflow_state: "running" });
-      expect(desk.store.listStageRuns(legacy)).toMatchObject([{ attempt: 1, status: "delivered" }]);
+      expect(desk.store.runs.listStageRuns(legacy)).toMatchObject([{ attempt: 1, status: "delivered" }]);
       expect(session.creates).toHaveLength(3);
     });
     it("merges two deliveries from two WAL connections onto one task", async () => {
@@ -879,7 +879,7 @@ describe("workflow completion and gating", () => {
       expect(await errorCode(stale)).toBe("stale_run");
       expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/accept`, { expectedRunId: fresh?.current_run_id })).status).toBe(200);
-      expect(desk.store.getStageRun(fresh?.current_run_id ?? "")?.status).toBe("delivered");
+      expect(desk.store.runs.getStageRun(fresh?.current_run_id ?? "")?.status).toBe("delivered");
       expect(desk.store.tasks.getTask(taskId)?.status).toBe("done");
       expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("completed");
 

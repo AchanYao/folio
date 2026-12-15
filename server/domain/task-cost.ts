@@ -1,6 +1,6 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { AgentUsageDto, StageRunUsageDto, TaskCostSummaryDto } from "@shared/types.js";
-import type { StageRunRow } from "../db.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 
 const totals = ["inputTokens", "cachedInputTokens", "outputTokens", "totalCostUsd"] as const;

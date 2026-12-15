@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken, newId } from "../server/crypto.js";
-import { DeskStore, type StageRunRow } from "../server/db.js";
+import { DeskStore } from "../server/db.js";
+import { type StageRunRow } from "../server/store/stage-runs.js";
 import { type OpenedDesk, openDesk } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait, type CreateAgentOptions } from "../server/paseo/official.js";
@@ -50,7 +51,7 @@ describe("workflow recovery and failover", () => {
         expect((await load(desk, auth, taskId)).task.workflowState).toBe("blocked");
         releaseConnect();
         await restore;
-        await until(() => desk.store.getStageRun(runId)?.paseo_unreachable_at == null);
+        await until(() => desk.store.runs.getStageRun(runId)?.paseo_unreachable_at == null);
         await engine2.deliverStage(taskId, runId, { kind: "agent", name: "开发 #1", stageRunId: runId }, { summary: "慢连接后交付" });
         expect((await load(desk, auth, taskId)).runs[0]?.status).toBe("delivered");
       } finally {
@@ -69,7 +70,7 @@ describe("workflow recovery and failover", () => {
       const missingTemplate = await makeTemplate(missingDesk, missingAuth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
       const missingTask = await makeTask(missingDesk, missingAuth, missingProject, "没有远端", missingTemplate);
       expect((await json(missingDesk, missingAuth, "POST", `/api/tasks/${missingTask}/start`, {})).status).toBe(200);
-      const missingRun = missingDesk.store.listStageRuns(missingTask)[0]!;
+      const missingRun = missingDesk.store.runs.listStageRuns(missingTask)[0]!;
       const missingToken = missing.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
       await missingDesk.engine.close();
       missingDesk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(missingRun.id);
@@ -82,7 +83,7 @@ describe("workflow recovery and failover", () => {
         await blankEngine.start();
         await until(() => buildInbox(missingDesk.store).some((item) => item.taskId === missingTask && item.reason === "needs_check"));
         expect(blank.creates).toHaveLength(0);
-        expect(missingDesk.store.getStageRun(missingRun.id)?.status).toBe("starting");
+        expect(missingDesk.store.runs.getStageRun(missingRun.id)?.status).toBe("starting");
         expect(missingDesk.store.auth.findRunTokenByHash(hashToken(missingToken))?.revoked_at ?? null).toBeNull();
         await blankEngine.rejectStage(missingTask, missingRun.task_stage_id, { kind: "human", name: "人" }, {
           reason: "确认远端未启动，打回当前阶段",
@@ -120,7 +121,7 @@ describe("workflow recovery and failover", () => {
       if (!remote) throw new Error("missing agent");
       await adoptDesk.engine.close();
       adoptDesk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(adoptRun.id);
-      const adoptNonce = adoptDesk.store.getStageRun(adoptRun.id)?.spawn_nonce ?? "";
+      const adoptNonce = adoptDesk.store.runs.getStageRun(adoptRun.id)?.spawn_nonce ?? "";
       const adoptSession = new FakeSession();
       adoptSession.holdWaits = true;
       adoptSession.agents = [sampleAgent({ ...remote, labels: { "folio.run_id": adoptRun.id, "folio.spawn_nonce": adoptNonce }, status: "running" })];
@@ -193,11 +194,11 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
       const taskId = await makeTask(desk, auth, project, "多开", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const older = desk.store.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
+      const older = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
       if (!older) throw new Error("missing run");
       const newerId = newId("run");
       const newer: StageRunRow = { ...older, id: newerId, attempt: older.attempt + 1, started_at: "2099-01-01T00:00:00.000Z", paseo_agent_id: null };
-      desk.store.insertStageRun(newer);
+      desk.store.runs.insertStageRun(newer);
       const newerToken = newId("rtok");
       desk.store.auth.insertRunToken({
         id: newerToken,
@@ -213,8 +214,8 @@ describe("workflow recovery and failover", () => {
       const reopened = new DeskStore(path.join(dataDir, "desk.sqlite"));
       try {
         expect(reopened.tasks.getTask(taskId)?.current_run_id).toBe(newerId);
-        expect(reopened.getStageRun(older.id)?.status).toBe("canceled");
-        expect(reopened.getStageRun(newerId)?.status).toBe("running");
+        expect(reopened.runs.getStageRun(older.id)?.status).toBe("canceled");
+        expect(reopened.runs.getStageRun(newerId)?.status).toBe("running");
         const oldRow = reopened.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(olderToken)) as { revoked_at: string | null };
         const newRow = reopened.db.prepare("SELECT revoked_at FROM run_tokens WHERE id = ?").get(newerToken) as { revoked_at: string | null };
         expect(oldRow.revoked_at).toBeTruthy();
@@ -365,8 +366,8 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
-        expect(desk.store.getStageRun(runId)?.paseo_agent_id).toBe(exact?.id);
-        expect(desk.store.getStageRun(runId)?.status).toBe("running");
+        expect(desk.store.runs.getStageRun(runId)?.paseo_agent_id).toBe(exact?.id);
+        expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
         const delivered = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
           method: "POST",
           headers: { authorization: `Bearer ${currentToken}`, "content-type": "application/json" },
@@ -387,7 +388,7 @@ describe("workflow recovery and failover", () => {
       const brokenTemplate = await makeTemplate(brokenDesk, brokenAuth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
       const brokenTask = await makeTask(brokenDesk, brokenAuth, brokenProject, "查不到目录", brokenTemplate);
       expect((await json(brokenDesk, brokenAuth, "POST", `/api/tasks/${brokenTask}/start`, {})).status).toBe(200);
-      const brokenRun = brokenDesk.store.listStageRuns(brokenTask)[0];
+      const brokenRun = brokenDesk.store.runs.listStageRuns(brokenTask)[0];
       const brokenToken = broken.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
       await brokenDesk.engine.close();
       brokenDesk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(brokenRun?.id);
@@ -397,7 +398,7 @@ describe("workflow recovery and failover", () => {
         await brokenEngine.start();
         await new Promise((resolve) => setTimeout(resolve, 40));
         expect(broken.creates).toHaveLength(1);
-        expect(brokenDesk.store.getStageRun(brokenRun?.id ?? "")?.status).toBe("starting");
+        expect(brokenDesk.store.runs.getStageRun(brokenRun?.id ?? "")?.status).toBe("starting");
         expect(brokenDesk.store.auth.findRunTokenByHash(hashToken(brokenToken))?.revoked_at).toBeNull();
       } finally {
         await brokenEngine.close();
@@ -413,7 +414,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
       const taskId = await makeTask(desk, auth, project, "不要立刻失败", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.listStageRuns(taskId)[0]?.id ?? "";
+      const runId = desk.store.runs.listStageRuns(taskId)[0]?.id ?? "";
       await desk.engine.close();
       await desk.bridge.shutdown();
       const timingOut = new FakeSession();
@@ -424,7 +425,7 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0, connectionGraceMs: 60_000 });
       try {
         await engine.start();
-        expect(desk.store.getStageRun(runId)?.status).toBe("running");
+        expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
         expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       } finally {
         await engine.close();
@@ -448,7 +449,7 @@ describe("workflow recovery and failover", () => {
       remote.updatedAt = "2026-11-23T00:00:01.000Z";
       remote.lastError = "429 rate limit";
       session.emitAgents();
-      await until(() => (desk.store.listStageRuns(taskId)[0]?.candidate_index ?? 0) === 1);
+      await until(() => (desk.store.runs.listStageRuns(taskId)[0]?.candidate_index ?? 0) === 1);
       session.releaseWait({ status: "timeout", error: null, lastMessage: null });
       const late = finishFromWait({
         status: "idle",
@@ -464,7 +465,7 @@ describe("workflow recovery and failover", () => {
       });
       session.releaseWait(late);
       await new Promise((resolve) => setTimeout(resolve, 80));
-      expect(desk.store.listStageRuns(taskId)[0]?.candidate_index).toBe(1);
+      expect(desk.store.runs.listStageRuns(taskId)[0]?.candidate_index).toBe(1);
       expect(late.turnId).toBe("turn-1");
     });
     it("returns from cold start while the first remote create is hung, and still starts the next event and due timer", async () => {
@@ -515,7 +516,7 @@ describe("workflow recovery and failover", () => {
         expect(desk.store.getExternalEvent("evt_cold_a")?.start_status).not.toBe("pending");
         expect(desk.store.getExternalEvent("evt_cold_b")?.start_status).not.toBe("pending");
         expect(desk.store.tasks.getTask(pendingB)?.workflow_state).not.toBe("idle");
-        expect(desk.store.listStageRuns(due)[0]?.status).toBe("delivered");
+        expect(desk.store.runs.listStageRuns(due)[0]?.status).toBe("delivered");
       } finally {
         releaseCreate();
         await engine.close();
@@ -701,7 +702,7 @@ describe("workflow recovery and failover", () => {
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
       opened.push({ root, close: second.close });
-      expect(second.store.getStageRun(second.store.listStageRuns(taskId)[0]!.id)?.status).toBe("running");
+      expect(second.store.runs.getStageRun(second.store.runs.listStageRuns(taskId)[0]!.id)?.status).toBe("running");
       await second.start();
       const detail = await load(second, auth, taskId);
       expect(detail.task.workflowState).toBe("running");
@@ -885,7 +886,7 @@ describe("workflow recovery and failover", () => {
       const replacement = session.agents.at(-1);
       const newToken = session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
       const runId = saved?.current_run_id ?? "";
-      expect(desk.store.getStageRun(runId)?.status).toBe("starting");
+      expect(desk.store.runs.getStageRun(runId)?.status).toBe("starting");
       expect(oldAgent?.labels?.["folio.run_id"]).toBe(replacement?.labels?.["folio.run_id"]);
       expect(replacement?.labels?.["folio.spawn_nonce"]).toBeTruthy();
       expect(replacement?.labels?.["folio.spawn_nonce"]).not.toBe(oldAgent?.labels?.["folio.spawn_nonce"]);
@@ -901,11 +902,11 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
-        expect(desk.store.getStageRun(runId)?.status).toBe("starting");
-        expect(desk.store.getStageRun(runId)?.paseo_agent_id).toBeNull();
+        expect(desk.store.runs.getStageRun(runId)?.status).toBe("starting");
+        expect(desk.store.runs.getStageRun(runId)?.paseo_agent_id).toBeNull();
         failReads = false;
-        await until(() => desk.store.getStageRun(runId)?.paseo_agent_id === replacement?.id);
-        const run = desk.store.getStageRun(runId);
+        await until(() => desk.store.runs.getStageRun(runId)?.paseo_agent_id === replacement?.id);
+        const run = desk.store.runs.getStageRun(runId);
         expect(run?.candidate_index).toBe(1);
         expect(run?.paseo_agent_id).toBe(replacement?.id);
         expect(JSON.parse(run?.fallback_history_json ?? "[]")).toEqual([
@@ -950,7 +951,7 @@ describe("workflow recovery and failover", () => {
       remote.updatedAt = "2026-11-23T00:00:01.000Z";
       remote.lastError = "429 rate limit";
       session.emitAgents();
-      await until(() => desk.store.getStageRun(runId)?.candidate_index === 1);
+      await until(() => desk.store.runs.getStageRun(runId)?.candidate_index === 1);
       session.releaseWait({ status: "timeout", error: null, lastMessage: null });
       session.releaseWait(finishFromWait({
         status: "idle",
@@ -966,17 +967,17 @@ describe("workflow recovery and failover", () => {
       }));
       // Late 429 is applied on a later turn of the event loop. A fixed wait is the observation that it was ignored, not merely not yet applied.
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(desk.store.getStageRun(runId)?.status).toBe("running");
-      expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
+      expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
+      expect(desk.store.runs.getStageRun(runId)?.candidate_index).toBe(1);
       expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       remote.activeTurn = { turnId: "turn-2", startedAt: "2026-11-23T00:00:02.000Z" };
       remote.updatedAt = "2026-11-23T00:00:03.000Z";
       remote.lastError = "429 rate limit";
       session.emitAgents();
-      await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+      await until(() => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
       expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
-      expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
-      expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
+      expect(desk.store.runs.getStageRun(runId)?.candidate_index).toBe(1);
+      expect(desk.store.runs.getStageRun(runId)?.error ?? "").toContain("429");
     });
     it("keeps a cold autoStart at launching until the remote create fails", async () => {
       const session = new FakeSession();
@@ -1020,7 +1021,7 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
-        expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("starting");
+        expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("starting");
         expect(desk.store.getExternalEvent("evt_launch")?.start_status).toBe("launching");
         releaseCreate();
         await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "failed");
@@ -1059,19 +1060,19 @@ describe("workflow recovery and failover", () => {
         return originalCreate(options);
       };
       session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "prior-turn" });
-      await until(() => blockedReplacement && Boolean(desk.store.getStageRun(runId)?.pending_switch_json));
+      await until(() => blockedReplacement && Boolean(desk.store.runs.getStageRun(runId)?.pending_switch_json));
       const seeded = [{ fromProvider: "seed/old", toProvider: "omp/first", reason: "earlier", switchedAt: "2000-01-01T00:00:00.000Z", mode: "in_place" }];
-      desk.store.updateStageRun(runId, { fallback_history_json: JSON.stringify(seeded), updated_at: new Date().toISOString() });
-      expect(JSON.parse(desk.store.getStageRun(runId)?.pending_switch_json ?? "{}").targetCandidateIndex).toBe(1);
+      desk.store.runs.updateStageRun(runId, { fallback_history_json: JSON.stringify(seeded), updated_at: new Date().toISOString() });
+      expect(JSON.parse(desk.store.runs.getStageRun(runId)?.pending_switch_json ?? "{}").targetCandidateIndex).toBe(1);
       expect(session.agents).toHaveLength(1);
       await desk.engine.close();
       const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5, missingStartRetries: 2 });
       try {
         await engine.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
-        const saved = desk.store.getStageRun(runId);
+        const saved = desk.store.runs.getStageRun(runId);
         expect(desk.store.tasks.getTask(taskId)?.current_run_id).toBe(runId);
-        expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
+        expect(desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
         expect(saved?.status).toBe("starting");
         expect(saved?.paseo_agent_id).toBeNull();
         expect(saved?.candidate_index).toBe(0);
@@ -1084,9 +1085,9 @@ describe("workflow recovery and failover", () => {
         });
         const replacement = desk.store.tasks.getTask(taskId)!.current_run_id!;
         expect(replacement).not.toBe(runId);
-        expect(desk.store.getStageRun(runId)?.status).toBe("rejected");
+        expect(desk.store.runs.getStageRun(runId)?.status).toBe("rejected");
         expect(session.creates.at(-1)?.options.provider).toBe("omp/first");
-        expect(desk.store.getStageRun(replacement)).toMatchObject({ status: "running", candidate_index: 0, provider: "omp/first" });
+        expect(desk.store.runs.getStageRun(replacement)).toMatchObject({ status: "running", candidate_index: 0, provider: "omp/first" });
         expect(session.creates).toHaveLength(2);
       } finally {
         releaseHung();
@@ -1111,7 +1112,7 @@ describe("workflow recovery and failover", () => {
       remote.updatedAt = "2026-11-24T00:00:01.000Z";
       remote.lastError = "429 rate limit";
       session.emitAgents();
-      await until(() => desk.store.getStageRun(runId)?.candidate_index === 1);
+      await until(() => desk.store.runs.getStageRun(runId)?.candidate_index === 1);
       const stale = finishFromWait({
         status: "error",
         error: "429 rate limit",
@@ -1128,14 +1129,14 @@ describe("workflow recovery and failover", () => {
       session.releaseWait(stale);
       // The stale receipt is applied on a later turn. A fixed wait is the observation that it was ignored, not merely not yet applied.
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(desk.store.getStageRun(runId)?.status).toBe("running");
-      expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
+      expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
+      expect(desk.store.runs.getStageRun(runId)?.candidate_index).toBe(1);
       expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: null });
-      await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+      await until(() => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
       expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
-      expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
-      expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
+      expect(desk.store.runs.getStageRun(runId)?.candidate_index).toBe(1);
+      expect(desk.store.runs.getStageRun(runId)?.error ?? "").toContain("429");
     });
     it("settles a launching external event when delivery beats the create receipt", async () => {
       const session = new FakeSession();
@@ -1190,12 +1191,12 @@ describe("workflow recovery and failover", () => {
           body: JSON.stringify({ summary: "先交付" }),
         });
         expect(delivered.status).toBe(200);
-        expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("delivered");
+        expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
         expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         releaseCreate();
         await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
         expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
-        expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("delivered");
+        expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
       } finally {
         releaseCreate();
         await engine.close();
@@ -1213,15 +1214,15 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5 });
       try {
         await engine.start();
-        await until(() => hidden.desk.store.getStageRun(hidden.runId)?.candidate_index === 1 && hidden.desk.store.getStageRun(hidden.runId)?.status === "running");
+        await until(() => hidden.desk.store.runs.getStageRun(hidden.runId)?.candidate_index === 1 && hidden.desk.store.runs.getStageRun(hidden.runId)?.status === "running");
         const first = hidden.requests[0];
         const token = first?.env?.FOLIO_TOKEN ?? "";
         const nonce = first?.labels?.["folio.spawn_nonce"] ?? "";
         expect(hidden.requests).toHaveLength(1);
         expect(reads).toBeGreaterThanOrEqual(2);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
         expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(1);
         expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
@@ -1254,7 +1255,7 @@ describe("workflow recovery and failover", () => {
       try {
         await engine.start();
         await until(() => {
-          const run = hidden.desk.store.getStageRun(hidden.runId);
+          const run = hidden.desk.store.runs.getStageRun(hidden.runId);
           return run?.status === "starting"
             && !run.paseo_agent_id
             && buildInbox(hidden.desk.store).some((item) => item.taskId === hidden.taskId && item.reason === "needs_check");
@@ -1263,17 +1264,17 @@ describe("workflow recovery and failover", () => {
         const nonce = hidden.requests[0]?.labels?.["folio.spawn_nonce"] ?? "";
         expect(reads).toBe(3);
         expect(hidden.requests).toHaveLength(1);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toContain("\"targetCandidateIndex\":1");
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.pending_switch_json).toContain("\"targetCandidateIndex\":1");
         expect(hidden.desk.store.auth.activeRunTokens(hidden.runId)).toHaveLength(1);
         expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         hidden.session.listAgents = list;
         hidden.session.emitAgents();
-        await until(() => hidden.desk.store.getStageRun(hidden.runId)?.status === "running" && hidden.desk.store.getStageRun(hidden.runId)?.candidate_index === 1);
+        await until(() => hidden.desk.store.runs.getStageRun(hidden.runId)?.status === "running" && hidden.desk.store.runs.getStageRun(hidden.runId)?.candidate_index === 1);
         expect(hidden.requests).toHaveLength(1);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
-        expect(hidden.desk.store.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.paseo_agent_id).toBe(hidden.hiddenId);
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.spawn_nonce).toBe(nonce);
+        expect(hidden.desk.store.runs.getStageRun(hidden.runId)?.pending_switch_json).toBeNull();
         expect(hidden.desk.store.auth.findRunTokenByHash(hashToken(token))?.revoked_at ?? null).toBeNull();
         const delivered = await hidden.desk.app.request(`http://localhost/api/agent/v1/tasks/${hidden.taskId}/deliver`, {
           method: "POST",
@@ -1339,7 +1340,7 @@ describe("workflow recovery and failover", () => {
           body: JSON.stringify({ summary: "首段真实交付" }),
         });
         expect(delivered.status).toBe(200);
-        expect(desk.store.listStageRuns(taskId).map((row) => row.status)).toEqual(["delivered", "error"]);
+        expect(desk.store.runs.listStageRuns(taskId).map((row) => row.status)).toEqual(["delivered", "error"]);
         releaseFirst();
         await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
         const event = desk.store.getExternalEvent("evt_i6_phase");

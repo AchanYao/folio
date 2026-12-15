@@ -6,8 +6,7 @@ import { ApiError, api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Templates } from "../client/src/views/templates.js";
-import type { StageRunDto, TaskDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "../shared/types.js";
-import type { TaskTemplateMigrationPreview } from "../shared/types.js";
+import type { StageRunDto, TaskDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto, TaskTemplateMigrationPreview } from "../shared/types.js";
 
 type Call = { method: string; path: string; body: { planToken?: string; stages?: Array<Record<string, unknown>> } | null };
 type Preview = TaskTemplateMigrationPreview;

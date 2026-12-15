@@ -2,7 +2,10 @@ import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageRunRow, TaskStageRow, WorkflowStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import type { StageRunRow } from "../store/stage-runs.js";
+import type { WorkflowStageRow } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
@@ -55,7 +58,7 @@ export async function performAttachExternalSession(
   const project = ctx.store.tasks.getProject(task.project_id);
   if (!project) throw new HttpError(404, "not_found", "项目不存在。", undefined, "Project not found.");
   assertNoUnmetBlocks(ctx.store, task);
-  assertEnterable(task, ctx.store.listStageRuns(task.id));
+  assertEnterable(task, ctx.store.runs.listStageRuns(task.id));
   assertWorktreeMutable(task, input.worktree);
   const plan = resolveTarget(ctx.store, task, project, input);
   const connection = ctx.store.connections.getConnection(input.connectionId);
@@ -70,11 +73,11 @@ export async function performAttachExternalSession(
   assertSessionEligible(agent);
   const endpointGeneration = connection.endpoint_generation;
   const knownSource = await assertWorkspace(ctx, project, plan, input.connectionId, agent, worktreeEnabledFor(task, project, input.worktree));
-  if (ctx.store.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === input.agentId)) {
+  if (ctx.store.runs.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === input.agentId)) {
     throw bound();
   }
 
-  const usage = reuseUsageBaseline(ctx.store.listStageRuns(task.id), {
+  const usage = reuseUsageBaseline(ctx.store.runs.listStageRuns(task.id), {
     agentId: agent.id, connectionId: input.connectionId, endpointGeneration,
   }, agent);
   const reserved = ctx.store.transaction(() => reserve(ctx, taskId, actor, input, plan, agent, endpointGeneration, usage, knownSource));
@@ -104,53 +107,53 @@ function reserve(
   assertWorktreeMutable(task, input.worktree);
   const worktreeEnabled = worktreeEnabledFor(task, project, input.worktree);
   if (plan.kind === "template") {
-    if (store.taskHasStages(taskId)) {
+    if (store.workflow.taskHasStages(taskId)) {
       throw new HttpError(409, "workflow_busy", "任务流程已经变化，请重新选择阶段。", undefined, "The task workflow changed. Choose the stage again.");
     }
     const resolvedId = input.templateId || task.template_id || project.default_template_id;
     if (resolvedId !== plan.templateId) {
       throw new HttpError(409, "workflow_busy", "模板偏好已经变化，请重新选择。", undefined, "The template preference changed. Choose again.");
     }
-    const first = store.listWorkflowStages(resolvedId)[0];
+    const first = store.templates.listWorkflowStages(resolvedId)[0];
     if (!first || first.id !== plan.templateStageId || first.kind !== "agent") {
       throw new HttpError(409, "workflow_busy", "模板的当前阶段已经变化，请重新选择。", undefined, "The template's current stage changed. Choose again.");
     }
   } else if (currentStage(store, task)?.id !== plan.stageId) {
     throw new HttpError(409, "workflow_busy", "任务流程已经变化，请重新选择阶段。", undefined, "The task workflow changed. Choose the stage again.");
   }
-  const placeholder = assertEnterable(task, store.listStageRuns(taskId));
-  if (store.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === agent.id)) throw bound();
+  const placeholder = assertEnterable(task, store.runs.listStageRuns(taskId));
+  if (store.runs.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === agent.id)) throw bound();
   const now = ctx.stamp();
   if (task.workflow_state === "idle") freezeWorktree(store, task, project, input.worktree, now);
   assertWorkspaceCurrent(store, task, project, plan, input.connectionId, agent, knownSource, worktreeEnabled);
 
   let stage: TaskStageRow;
   if (plan.kind === "template") {
-    store.bindTaskTemplate(taskId, plan.templateId, now);
-    const created = store.listTaskStages(taskId).find((item) => item.source_stage_id === plan.templateStageId);
+    store.workflow.bindTaskTemplate(taskId, plan.templateId, now);
+    const created = store.workflow.listTaskStages(taskId).find((item) => item.source_stage_id === plan.templateStageId);
     if (!created || created.kind !== "agent") {
       throw new HttpError(400, "bad_stage", "模板里没有这个 Agent 阶段。", undefined, "That Agent stage is not in the template.");
     }
     stage = created;
   } else {
-    const current = store.getActiveTaskStage(plan.stageId);
+    const current = store.workflow.getActiveTaskStage(plan.stageId);
     if (!current || current.task_id !== taskId) {
       throw new HttpError(400, "bad_stage", "目标阶段不存在。", undefined, "The target stage does not exist.");
     }
     assertStageBindable(current);
     stage = current;
   }
-  store.updateTaskStage(stage.id, { status: "active", updated_at: now });
+  store.workflow.updateTaskStage(stage.id, { status: "active", updated_at: now });
   if (placeholder) {
-    store.updateStageRun(placeholder.id, { status: "canceled", finished_at: now, updated_at: now });
+    store.runs.updateStageRun(placeholder.id, { status: "canceled", finished_at: now, updated_at: now });
   }
   const runId = newId("run");
   const rejectionJson = task.current_stage_id === stage.id ? task.pending_stage_rejection_json ?? null : null;
-  store.insertStageRun({
+  store.runs.insertStageRun({
     id: runId,
     task_id: taskId,
     task_stage_id: stage.id,
-    attempt: store.maxStageAttempt(stage.id) + 1,
+    attempt: store.workflow.maxStageAttempt(stage.id) + 1,
     kind: "agent",
     status: "awaiting_delivery",
     connection_id: input.connectionId,
@@ -176,7 +179,7 @@ function reserve(
     updated_at: now,
     auto_reject_parked: 0,
   });
-  store.markExternalSession(runId);
+  store.runs.markExternalSession(runId);
   const held = humanHeld(store, task);
   store.tasks.updateTask(taskId, {
     current_stage_id: stage.id,
@@ -186,13 +189,13 @@ function reserve(
     pending_stage_rejection_json: null,
     updated_at: now,
   });
-  const inserted = store.getStageRun(runId);
+  const inserted = store.runs.getStageRun(runId);
   const history = inserted ? updateUsageHistory(
     { ...inserted, paseo_agent_id: agent.id, connection_id: input.connectionId, paseo_endpoint_generation: endpointGeneration },
     null,
     { baseline: usage.baseline, updatedAt: usage.updatedAt },
   ) : null;
-  store.updateStageRun(runId, {
+  store.runs.updateStageRun(runId, {
     paseo_runtime_collected: agent.status === "closed" ? 1 : 0,
     ...(history ? { usage_json: history } : {}),
     updated_at: now,
@@ -207,7 +210,7 @@ function reserve(
 
 function response(ctx: AttachContext, taskId: string, runId: string): AttachSessionResult {
   const task = ctx.store.tasks.getTask(taskId);
-  const run = ctx.store.getStageRun(runId);
+  const run = ctx.store.runs.getStageRun(runId);
   if (!task || !run) throw new HttpError(404, "not_found", "任务不存在。", undefined, "Task not found.");
   return { task, run };
 }
@@ -217,7 +220,7 @@ type TargetPlan =
   | { kind: "template"; templateId: string; templateStageId: string; stages: WorkflowStageRow[] };
 
 function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, input: AttachSessionInput): TargetPlan {
-  if (store.taskHasStages(task.id)) {
+  if (store.workflow.taskHasStages(task.id)) {
     if (input.templateStageId) throw new HttpError(400, "bad_field", "已有流程不能再传模板阶段。", undefined, "A task that already has stages cannot take a template stage.");
     if (input.templateId && input.templateId !== task.template_id) {
       throw new HttpError(409, "already_bound", "任务已经绑定了流程，不能改用另一张模板。", undefined, "This task already has a workflow and cannot switch templates.");
@@ -228,13 +231,13 @@ function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, inp
       throw new HttpError(400, "invalid_stage_kind", "当前应进入的阶段不是 Agent 阶段。", undefined, "The stage that should be entered next is not an Agent stage.");
     }
     if (input.stageId && input.stageId !== stage.id) {
-      const named = store.getActiveTaskStage(input.stageId);
+      const named = store.workflow.getActiveTaskStage(input.stageId);
       if (!named || named.task_id !== task.id) throw new HttpError(400, "bad_stage", "目标阶段不存在。", undefined, "The target stage does not exist.");
       if (named.kind !== "agent") throw new HttpError(400, "invalid_stage_kind", "只能关联到 Agent 阶段。", undefined, "Only an Agent stage can be linked.");
       if (named.status === "delivered" || named.status === "skipped") throw new HttpError(400, "bad_stage", "这个阶段已经结束，不能再关联会话。", undefined, "That stage is already finished and cannot be linked.");
       throw new HttpError(409, "not_current_stage", "只能关联到当前应进入的阶段。", undefined, "Only the stage that should be entered next can be linked.");
     }
-    return { kind: "existing", stageId: stage.id, stageIds: store.listTaskStages(task.id).map((item) => `${item.id}:${item.status}`).join("\0") };
+    return { kind: "existing", stageId: stage.id, stageIds: store.workflow.listTaskStages(task.id).map((item) => `${item.id}:${item.status}`).join("\0") };
   }
   if (task.workflow_state !== "idle") {
     throw new HttpError(409, "workflow_busy", "任务不是未开始状态，不能按模板关联。", undefined, "Only an idle task without stages can be linked from a template.");
@@ -244,7 +247,7 @@ function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, inp
   if (!templateId) {
     throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
   }
-  const { stages } = store.requireTaskTemplate(templateId);
+  const { stages } = store.workflow.requireTaskTemplate(templateId);
   const first = stages[0];
   if (!first) throw new HttpError(400, "bad_stage", "模板里没有阶段。", undefined, "The template has no stages.");
   if (first.kind !== "agent") {
@@ -260,7 +263,7 @@ function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, inp
 }
 
 function currentStage(store: DeskStore, task: TaskRow): TaskStageRow | null {
-  return selectPendingStage(task.current_stage_id, store.listTaskStages(task.id));
+  return selectPendingStage(task.current_stage_id, store.workflow.listTaskStages(task.id));
 }
 
 function assertStageBindable(stage: TaskStageRow): void {
@@ -395,11 +398,11 @@ function assertFirstOwner(
 }
 
 function workspaceSource(store: DeskStore, taskId: string, owner: TaskStageRow): StageRunRow | null {
-  const rows = store.listStageRuns(taskId)
+  const rows = store.runs.listStageRuns(taskId)
     .filter((run) => run.task_stage_id === owner.id && (run.paseo_agent_id || run.paseo_workspace_id))
     .sort((left, right) => right.started_at.localeCompare(left.started_at) || right.id.localeCompare(left.id));
   if (rows[0]) return rows[0];
-  const carried = owner.carried_workspace_run_id ? store.getStageRun(owner.carried_workspace_run_id) : null;
+  const carried = owner.carried_workspace_run_id ? store.runs.getStageRun(owner.carried_workspace_run_id) : null;
   return carried?.task_id === taskId && carried.paseo_workspace_id ? carried : null;
 }
 
@@ -414,7 +417,7 @@ function assertWorkspaceCurrent(
   worktreeEnabled: boolean,
 ): void {
   if (plan.kind === "template") {
-    const stages = store.listWorkflowStages(plan.templateId);
+    const stages = store.templates.listWorkflowStages(plan.templateId);
     const target = stages.find((stage) => stage.id === plan.templateStageId);
     if (!target || target.kind !== "agent") {
       throw new HttpError(400, "bad_stage", "模板里没有这个 Agent 阶段。", undefined, "That Agent stage is not in the template.");
@@ -422,7 +425,7 @@ function assertWorkspaceCurrent(
     workspaceDecision(store, project, stages, target, null, connectionId, agent, null, worktreeEnabled);
     return;
   }
-  const stages = store.listTaskStages(task.id);
+  const stages = store.workflow.listTaskStages(task.id);
   const target = stages.find((stage) => stage.id === plan.stageId);
   if (!target) throw new HttpError(400, "bad_stage", "目标阶段不存在。", undefined, "The target stage does not exist.");
   workspaceDecision(store, project, stages, target, task.id, connectionId, agent, known, worktreeEnabled);
@@ -536,9 +539,9 @@ function goneStage(): HttpError {
 }
 
 function listExistingStages(store: DeskStore, stageId: string): TaskStageRow[] {
-  const stage = store.getActiveTaskStage(stageId);
+  const stage = store.workflow.getActiveTaskStage(stageId);
   if (!stage) throw goneStage();
-  return store.listTaskStages(stage.task_id);
+  return store.workflow.listTaskStages(stage.task_id);
 }
 
 function bound(): HttpError {

@@ -54,7 +54,7 @@ describe("stage stop reason", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     session.releaseWait({ status: "idle", error: null, lastMessage: "回合说完了\n第二行" });
     await until(async () => (await detail(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    const run = desk.store.listStageRuns(taskId)[0]!;
+    const run = desk.store.runs.listStageRuns(taskId)[0]!;
     const agentId = run.paseo_agent_id!;
     expect(await reason(desk, auth, taskId)).toEqual({
       kind: "turn_finished", text: "回合说完了\n第二行", message: null, collected: false,
@@ -63,30 +63,30 @@ describe("stage stop reason", () => {
 
     const at = new Date().toISOString();
     observe(desk, connectionId, agentId, { status: "idle", attentionReason: "finished", pendingPermissions: [] });
-    desk.store.updateStageRun(run.id, { last_message: null, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { last_message: null, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "turn_finished", text: null, message: null, collected: false });
 
     desk.store.connections.updateConnection(connectionId, { endpoint_generation: 4, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "unrecorded", text: null, message: null, collected: false });
     desk.store.connections.updateConnection(connectionId, { endpoint_generation: run.paseo_endpoint_generation ?? 0, updated_at: at });
 
-    desk.store.updateStageRun(run.id, { last_message: "回收前的说明", paseo_runtime_collected: 1, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { last_message: "回收前的说明", paseo_runtime_collected: 1, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({
       kind: "runtime_collected", text: "回收前的说明", message: null, collected: true,
     });
-    desk.store.updateStageRun(run.id, { last_message: null, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { last_message: null, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "runtime_collected", text: null, message: null, collected: true });
 
-    desk.store.updateStageRun(run.id, { error: "disk full\n第二行", last_message: "报错前的输出", paseo_runtime_collected: 1, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { error: "disk full\n第二行", last_message: "报错前的输出", paseo_runtime_collected: 1, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({
       kind: "execution_error", text: "disk full\n第二行", message: "报错前的输出", collected: true,
     });
-    desk.store.updateStageRun(run.id, { last_message: null, paseo_runtime_collected: 0, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { last_message: null, paseo_runtime_collected: 0, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({
       kind: "execution_error", text: "disk full\n第二行", message: null, collected: false,
     });
 
-    desk.store.updateStageRun(run.id, { status: "running", error: null, last_message: "不应显示", paseo_runtime_collected: 0, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "running", error: null, last_message: "不应显示", paseo_runtime_collected: 0, updated_at: at });
     desk.store.tasks.updateTask(taskId, { status: "blocked", workflow_state: "blocked", updated_at: at });
     observe(desk, connectionId, agentId, {
       status: "running",
@@ -121,31 +121,31 @@ describe("stage stop reason", () => {
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "permission", text: "批准运行测试", message: null, collected: false });
 
     observe(desk, connectionId, agentId, { status: "idle", attentionReason: "finished", pendingPermissions: [] });
-    desk.store.updateStageRun(run.id, { status: "running", error: null, last_message: "执行中的旧消息", paseo_unreachable_at: at, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "running", error: null, last_message: "执行中的旧消息", paseo_unreachable_at: at, updated_at: at });
     desk.store.tasks.updateTask(taskId, { status: "blocked", workflow_state: "blocked", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
-    desk.store.updateStageRun(run.id, { paseo_unreachable_at: null, status: "running", updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, status: "running", updated_at: at });
     desk.store.tasks.updateTask(taskId, { status: "in_progress", workflow_state: "running", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
-    desk.store.updateStageRun(run.id, { timeout_escalated_at: at, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { timeout_escalated_at: at, updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
     desk.store.tasks.updateTask(taskId, { status: "blocked", workflow_state: "running", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
-    desk.store.updateStageRun(run.id, {
+    desk.store.runs.updateStageRun(run.id, {
       status: "starting", spawn_nonce: "nonce", unreconciled_nonce: "nonce", timeout_escalated_at: null, updated_at: at,
     });
     desk.store.tasks.updateTask(taskId, { status: "in_progress", workflow_state: "running", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
-    desk.store.updateStageRun(run.id, { status: "waiting_human", auto_reject_parked: 1, last_message: "挂起旧消息", updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "waiting_human", auto_reject_parked: 1, last_message: "挂起旧消息", updated_at: at });
     desk.store.tasks.updateTask(taskId, { workflow_state: "waiting_human", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
-    desk.store.updateStageRun(run.id, { status: "waiting_timer", auto_reject_parked: 0, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "waiting_timer", auto_reject_parked: 0, updated_at: at });
     desk.store.tasks.updateTask(taskId, { workflow_state: "waiting_timer", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
 
@@ -157,7 +157,7 @@ describe("stage stop reason", () => {
     expect(await reason(desk, auth, taskId)).toBeNull();
 
     desk.store.db.prepare("UPDATE task_stages SET kind = 'human_only', updated_at = ? WHERE task_id = ?").run(at, taskId);
-    desk.store.updateStageRun(run.id, { status: "awaiting_delivery", error: "不应显示", auto_reject_parked: 0, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: "不应显示", auto_reject_parked: 0, updated_at: at });
     desk.store.tasks.updateTask(taskId, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: at });
     expect(await reason(desk, auth, taskId)).toBeNull();
     expect(desk.store.collaboration.listComments(taskId).map((comment) => comment.body)).not.toContain("回合说完了\n第二行");
@@ -183,35 +183,35 @@ describe("stage stop reason", () => {
     agent.updatedAt = "2026-12-07T00:00:01.000Z";
     agent.activeTurn = { turnId: "turn-2", startedAt: agent.updatedAt };
     session.emitAgents();
-    await until(async () => desk.store.getStageRun(runId)?.status === "running");
-    expect(desk.store.getStageRun(runId)?.last_message).toBeNull();
+    await until(async () => desk.store.runs.getStageRun(runId)?.status === "running");
+    expect(desk.store.runs.getStageRun(runId)?.last_message).toBeNull();
 
     session.releaseWait({ status: "idle", error: null, lastMessage: null, turnId: "turn-2" });
-    await until(async () => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
-    expect(desk.store.getStageRun(runId)?.last_message).toBeNull();
+    await until(async () => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
+    expect(desk.store.runs.getStageRun(runId)?.last_message).toBeNull();
     expect((await reason(desk, auth, taskId))?.text).not.toBe("第一回合");
 
     const legacyAt = "2026-12-07T00:00:02.000Z";
-    desk.store.updateStageRun(runId, { status: "waiting_human", last_message: "旧的人工停顿", updated_at: legacyAt });
+    desk.store.runs.updateStageRun(runId, { status: "waiting_human", last_message: "旧的人工停顿", updated_at: legacyAt });
     desk.store.tasks.updateTask(taskId, { workflow_state: "waiting_human", updated_at: legacyAt });
     agent.status = "running";
     agent.updatedAt = "2026-12-07T00:00:03.000Z";
     session.emitAgents();
-    await until(async () => desk.store.getStageRun(runId)?.status === "running");
-    expect(desk.store.getStageRun(runId)?.last_message).toBeNull();
+    await until(async () => desk.store.runs.getStageRun(runId)?.status === "running");
+    expect(desk.store.runs.getStageRun(runId)?.last_message).toBeNull();
 
     session.releaseWait({ status: "idle", error: null, lastMessage: "切换前的输出" });
-    await until(async () => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
+    await until(async () => desk.store.runs.getStageRun(runId)?.status === "awaiting_delivery");
     agent.status = "error";
     agent.lastError = "429 insufficient_quota";
     agent.activeTurn = null;
     agent.updatedAt = "2026-12-07T00:00:04.000Z";
     session.emitAgents();
     await until(async () => {
-      const run = desk.store.getStageRun(runId);
+      const run = desk.store.runs.getStageRun(runId);
       return Boolean(run?.handoff_json || run?.pending_switch_json || run?.candidate_index === 1);
     });
-    expect(desk.store.getStageRun(runId)?.last_message).toBe("切换前的输出");
+    expect(desk.store.runs.getStageRun(runId)?.last_message).toBe("切换前的输出");
   });
 
   it("redacts credentials in the stored stop text and keeps them off comments and share links", async () => {
@@ -261,7 +261,7 @@ describe("stage stop reason", () => {
     const taskId = await makeTask(desk, auth, project, "名称回退", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     await until(async () => (await detail(desk, auth, taskId)).task.workflowState === "running");
-    const run = desk.store.listStageRuns(taskId)[0]!;
+    const run = desk.store.runs.listStageRuns(taskId)[0]!;
     const oldSecret = ["sk", "live", "oldobservationsecret"].join("_");
     observe(desk, connectionId, run.paseo_agent_id!, {
       status: "running",
@@ -287,7 +287,7 @@ describe("stage stop reason", () => {
     expect(live?.text ?? "").not.toContain(password);
 
     const at = new Date().toISOString();
-    desk.store.updateStageRun(run.id, { status: "awaiting_delivery", error: "password=share-plain-secret", updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: "password=share-plain-secret", updated_at: at });
     desk.store.tasks.updateTask(taskId, { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: at });
     const shared = await json(desk, auth, "POST", `/api/tasks/${taskId}/shares`, { preset: "1d", includeComments: true, includeWorkflow: true });
     expect(shared.status).toBe(201);
@@ -321,10 +321,10 @@ describe("stage stop reason", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await detail(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    const run = desk.store.listStageRuns(taskId)[0]!;
+    const run = desk.store.runs.listStageRuns(taskId)[0]!;
     const at = new Date().toISOString();
     const leaked = `disk full ${password}`;
-    desk.store.updateStageRun(run.id, { error: leaked, last_message: `输出 ${password}`, updated_at: at });
+    desk.store.runs.updateStageRun(run.id, { error: leaked, last_message: `输出 ${password}`, updated_at: at });
     desk.store.collaboration.insertActivity({
       id: "act_old_error", task_id: taskId, actor_type: "system", actor_name: "Folio", kind: "execution_error",
       body: leaked, created_at: at,

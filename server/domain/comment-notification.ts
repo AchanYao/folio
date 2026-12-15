@@ -1,5 +1,7 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
@@ -30,7 +32,7 @@ export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, c
     receipts[index] = { stageId, stageName, stagePosition, ...status };
   };
   for (const [index, stage] of stages.entries()) {
-    const run = ctx.store.latestBoundStageAgent(task.id, stage.id);
+    const run = ctx.store.runs.latestBoundStageAgent(task.id, stage.id);
     if (!run?.paseo_agent_id) {
       update(index, skipped("no_agent"));
       continue;
@@ -92,8 +94,8 @@ async function deliverCommentGroup(
   const unbound: BoundStage[] = [];
   const changed: BoundStage[] = [];
   for (const entry of group) {
-    const stage = store.getTaskStage(entry.stage.id);
-    const latest = stage?.archived_at === null && store.latestBoundStageAgent(task.id, stage.id);
+    const stage = store.workflow.getTaskStage(entry.stage.id);
+    const latest = stage?.archived_at === null && store.runs.latestBoundStageAgent(task.id, stage.id);
     if (latest === null) unbound.push(entry);
     else if (latest && latest.id === entry.run.id && latest.paseo_agent_id === run.paseo_agent_id && sameEndpoint(latest, connection)) eligible.push(entry);
     else changed.push(entry);
@@ -101,7 +103,7 @@ async function deliverCommentGroup(
   if (unbound.length) publish(unbound, skipped("no_agent"));
   if (changed.length) publish(changed, skipped("target_changed"));
   if (!eligible.length) return skipped("target_changed");
-  const current = currentTask.current_run_id ? store.getStageRun(currentTask.current_run_id) : null;
+  const current = currentTask.current_run_id ? store.runs.getStageRun(currentTask.current_run_id) : null;
   const guardedRun = current && current.paseo_agent_id === run.paseo_agent_id && sameEndpoint(current, connection) ? current : null;
   if (eligible.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
     || (guardedRun && engine.hasPendingAgentArchive(guardedRun.id))) return skipped("archiving");

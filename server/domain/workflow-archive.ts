@@ -2,7 +2,8 @@ import { setImmediate } from "node:timers/promises";
 import { isolationGroupKey } from "@shared/workspace-isolation.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageRunRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
@@ -44,7 +45,7 @@ export class WorkflowArchive {
     const scope = { taskId };
     const task = this.taskForArchive(scope);
     if (!task) return;
-    const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.getStageRun(deliveredRunId) : null;
+    const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.runs.getStageRun(deliveredRunId) : null;
     const agent = delivered?.kind === "agent" && delivered.status === "delivered" ? delivered : null;
     if (response && task.archive_workspace_on_workflow_complete === 1) this.protectDelivery(taskId, response);
 
@@ -63,8 +64,8 @@ export class WorkflowArchive {
     }
 
     if (!completionId || task.archive_workspace_on_workflow_complete !== 1) return;
-    const sources = this.store.listStageRuns(taskId).filter((run) => run.kind === "agent");
-    const lastStage = task.current_stage_id ? this.store.getTaskStage(task.current_stage_id) : null;
+    const sources = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent");
+    const lastStage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
     const requiresAgent = task.archive_agent_on_stage_deliver === 1 && lastStage?.kind === "agent";
     let terminalAgentRunId: string | undefined;
     if (requiresAgent) {
@@ -103,7 +104,7 @@ export class WorkflowArchive {
     const scope = { taskId, onClose: true } as const;
     if (this.taskForArchive(scope)?.archive_workspace_on_workflow_complete !== 1) return;
     // Snapshot known bindings now; a late create ACK is not evidence for this job.
-    const sources = this.store.listStageRuns(taskId).filter((run) => run.kind === "agent" && (run.paseo_workspace_id || run.paseo_agent_id));
+    const sources = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent" && (run.paseo_workspace_id || run.paseo_agent_id));
     if (!sources.length) return;
     const interrupt = () => this.skip(scope, "Workspace", "Folio 停机，尚未处理完的归档结果未确认");
     this.interruptWrites.add(interrupt);
@@ -148,16 +149,16 @@ export class WorkflowArchive {
     const scope = { taskId };
     const task = this.taskForArchive(scope);
     if (!task) return false;
-    const stage = this.store.getTaskStage(delivered.task_stage_id);
+    const stage = this.store.workflow.getTaskStage(delivered.task_stage_id);
     const name = `${stage?.name ?? "阶段"} Agent${agentId ? ` ${agentId}` : ""}`;
     try {
       if (!connectionId || !agentId) throw new ArchiveSkip("缺少运行关联的连接或 Agent");
       const generation = this.onlineGeneration(delivered);
-      const fresh = this.store.getStageRun(delivered.id) ?? delivered;
+      const fresh = this.store.runs.getStageRun(delivered.id) ?? delivered;
       const project = this.store.tasks.getProject(task.project_id);
       const enabled = effectiveWorktreeEnabled(task, project);
       const group = stage && isolationGroupKey(stage.connection_id ?? project?.default_connection_id ?? null, stage.cwd || project?.default_cwd || null);
-      const laterReuse = enabled && stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
+      const laterReuse = enabled && stage?.isolate_workspace === 1 && this.store.workflow.listTaskStages(taskId).some((later) =>
         later.position > stage.position && later.kind === "agent" && group === isolationGroupKey(later.connection_id ?? project?.default_connection_id ?? null, later.cwd || project?.default_cwd || null));
       if (!fresh.paseo_workspace_id && (laterReuse || archiveWorkspaces)) {
         const bound = await this.resolveWorkspace(fresh, connectionId, () => Boolean(this.taskForArchive(scope)));
@@ -186,7 +187,7 @@ export class WorkflowArchive {
     const candidates = new Map<string, StageRunRow>();
     for (const source of sources) {
       if (!checkCurrent()) return;
-      const current = this.store.getStageRun(source.id);
+      const current = this.store.runs.getStageRun(source.id);
       if (!current || current.spawn_nonce !== source.spawn_nonce || current.connection_id !== source.connection_id) continue;
       if (!current.paseo_workspace_id && !current.paseo_agent_id) continue;
       if (!current.connection_id) {
@@ -211,7 +212,7 @@ export class WorkflowArchive {
       try {
         const generation = this.onlineGeneration(run);
         if (run.workspace_created_by_folio !== 1) throw new ArchiveSkip("没有本任务创建此 Workspace 的记录");
-        if (this.store.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
+        if (this.store.runs.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
         const agents = await archiveRead(this.bridge.listAgentsForWorkspaceArchive(connectionId, generation)).catch((error: unknown) => {
           if (error instanceof ArchiveSkip) throw error;
           if (error instanceof IncompleteArchiveDirectory) throw new ArchiveSkip(error.message);
@@ -227,7 +228,7 @@ export class WorkflowArchive {
         }
         if (unknownWorkspace) throw new ArchiveSkip("Paseo Agent 目录缺少 Workspace 关联，无法确认是否共享");
         // A local reference can be added while the remote directory is being read.
-        if (this.store.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
+        if (this.store.runs.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
         await this.archiveOnce(scope, name, async () => {
           const result = await this.bridge.archiveWorkspace(connectionId, workspaceId, generation);
           if (result.error === `Workspace not found: ${workspaceId}`) throw new ArchiveSkip("Paseo 中找不到此 Workspace");
@@ -263,12 +264,12 @@ export class WorkflowArchive {
       const cached = this.bridge.cachedAgent(connectionId, run.paseo_agent_id)?.workspaceId?.trim();
       const workspaceId = cached || (await archiveRead(this.bridge.inspect(connectionId, run.paseo_agent_id)))?.workspaceId?.trim();
       if (!canBind()) return run;
-      const current = this.store.getStageRun(run.id);
+      const current = this.store.runs.getStageRun(run.id);
       if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.spawn_nonce !== run.spawn_nonce
         || !sameEndpoint(current, this.store.connections.getConnection(connectionId))) return run;
       if (!current.paseo_workspace_id && workspaceId) {
         const binding = spawnWorkspaceBinding(current, workspaceId);
-        this.store.updateStageRun(run.id, { ...binding, updated_at: this.stamp() });
+        this.store.runs.updateStageRun(run.id, { ...binding, updated_at: this.stamp() });
         return { ...current, ...binding };
       }
       return current;

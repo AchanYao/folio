@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER, type InboxItemDto, type TaskStatus, type WorkflowState } from "../shared/types.js";
-import type { DeskStore, StageRunRow, TaskStageRow } from "../server/db.js";
+import type { DeskStore } from "../server/db.js";
+import type { TaskStageRow } from "../server/store/workflow.js";
+import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { DispatchRow } from "../server/store/tasks.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
@@ -39,7 +41,7 @@ describe("attention inbox triage", () => {
       VALUES (?, ?, 0, ?, 'Workflow stage', ?, 0, ?, ?)`).run(stage, id, kind, status === "delivered" ? "delivered" : "active", start, start);
     store.db.prepare(`INSERT INTO stage_runs (id, task_id, task_stage_id, kind, status, attempt, started_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`).run(runId, id, stage, kind, status, start, recent);
-    if (Object.keys(patch).length) store.updateStageRun(runId, { ...patch, updated_at: patch.updated_at ?? recent });
+    if (Object.keys(patch).length) store.runs.updateStageRun(runId, { ...patch, updated_at: patch.updated_at ?? recent });
     store.tasks.updateTask(id, { current_run_id: runId, current_stage_id: stage, updated_at: edited });
     return stage;
   }

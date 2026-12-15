@@ -120,7 +120,7 @@ function array(value: unknown, field: string, max: number): unknown[] {
 }
 
 export function insertEvidence(store: DeskStore, task: TaskRow, actorName: string, stageRunId: string | null, body: Record<string, unknown>, knownSecrets: string[]): TaskEvidenceDto {
-  const run = stageRunId ? store.getStageRun(stageRunId) : null;
+  const run = stageRunId ? store.runs.getStageRun(stageRunId) : null;
   if (stageRunId && (!run || run.task_id !== task.id)) bad("stageRunId");
   const safe = (value: string, max: number) => redactSensitiveText(value, knownSecrets).slice(0, max);
   const kind = enumValue(body.kind, "kind", EVIDENCE_KINDS);
@@ -155,7 +155,7 @@ export function insertEvidence(store: DeskStore, task: TaskRow, actorName: strin
   };
   const row: EvidenceRow = {
     id: newId("evd"), task_id: task.id, task_stage_id: run?.task_stage_id ?? null, stage_run_id: stageRunId,
-    stage_name: run ? store.getTaskStage(run.task_stage_id)?.name ?? null : null, run_attempt: run?.attempt ?? null,
+    stage_name: run ? store.workflow.getTaskStage(run.task_stage_id)?.name ?? null : null, run_attempt: run?.attempt ?? null,
     actor_type: "agent", actor_name: safe(actorName, 160), kind, status, payload_json: JSON.stringify(payload), created_at: new Date().toISOString(),
   };
   const links = criteriaRefs.map((ref) => ref.itemKey);

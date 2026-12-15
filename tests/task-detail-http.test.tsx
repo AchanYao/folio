@@ -241,7 +241,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
     const runId = details.get(path)!.task.currentRunId!;
     if (scenario !== "no MCP") {
       const updated_at = new Date().toISOString();
-      store.updateStageRun(runId, { status: "awaiting_delivery", error: scenario === "execution error" ? "disk full" : null, updated_at });
+      store.runs.updateStageRun(runId, { status: "awaiting_delivery", error: scenario === "execution error" ? "disk full" : null, updated_at });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", updated_at });
       await mount();
     }
@@ -354,16 +354,16 @@ it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale r
   const runId = details.get(path)!.task.currentRunId!;
   const updated_at = new Date().toISOString();
   if (scenario === "failed") {
-    store.updateStageRun(runId, { status: "error", error: "disk full", finished_at: updated_at, updated_at });
+    store.runs.updateStageRun(runId, { status: "error", error: "disk full", finished_at: updated_at, updated_at });
     store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "failed", updated_at });
   }
   if (scenario === "blocked" || scenario === "disconnected") store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at });
-  if (scenario === "disconnected") store.updateStageRun(runId, { paseo_unreachable_at: updated_at, updated_at });
+  if (scenario === "disconnected") store.runs.updateStageRun(runId, { paseo_unreachable_at: updated_at, updated_at });
   if (scenario === "unreconciled") {
-    store.updateStageRun(runId, { status: "starting", spawn_nonce: "preview_nonce", unreconciled_nonce: "preview_nonce", updated_at });
+    store.runs.updateStageRun(runId, { status: "starting", spawn_nonce: "preview_nonce", unreconciled_nonce: "preview_nonce", updated_at });
   }
   if (scenario === "parked") {
-    store.updateStageRun(runId, { status: "waiting_human", auto_reject_parked: 1, updated_at });
+    store.runs.updateStageRun(runId, { status: "waiting_human", auto_reject_parked: 1, updated_at });
     store.tasks.updateTask(task.id, { workflow_state: "waiting_human", updated_at });
   }
   await mount();
@@ -401,7 +401,7 @@ it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale r
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "旧对账状态下的打回理由");
       reason.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    store.updateStageRun(runId, { status: "starting", spawn_nonce: "new_nonce", unreconciled_nonce: "new_nonce", updated_at });
+    store.runs.updateStageRun(runId, { status: "starting", spawn_nonce: "new_nonce", unreconciled_nonce: "new_nonce", updated_at });
   }
   await click(() => button(approve ? "确认人工完成" : "确认打回"));
   await until(() => expect(panel.querySelector("[role=alert]")?.textContent).toContain("已重新读取当前状态"));
@@ -433,7 +433,7 @@ it("creates an incoming link, loads only the selected upstream stages, and edits
   expect(button("添加关联")?.disabled).toBe(true);
   await selectOption(target, tasks.middle.id);
   const createUnlock = ".links-panel form select[name='unlockStageId']";
-  const stageId = store.listTaskStages(tasks.middle.id)[1]!.id;
+  const stageId = store.workflow.listTaskStages(tasks.middle.id)[1]!.id;
   await selectOption(createUnlock, stageId);
   await act(async () => release());
   expect(document.querySelector<HTMLSelectElement>(createUnlock)?.value).toBe(stageId);
@@ -599,7 +599,7 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
 it("posts inline mention offsets and renders the saved mention range", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id, stageId } = tasks.unreachable;
-  const stage = store.listTaskStages(id).find((row) => row.id === stageId)!;
+  const stage = store.workflow.listTaskStages(id).find((row) => row.id === stageId)!;
   const label = `@#${stage.position + 1} ${stage.name}`;
   const body = `Note ${label}`;
   await openBoardTask(tasks.unreachable);
@@ -1025,7 +1025,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   store.tasks.updateTask(task.id, { acceptance_criteria: bodyCriteria, updated_at: new Date().toISOString() });
   await openBoardTask(task);
   await until(() => expect(document.querySelector(".decision-panel")).not.toBeNull());
-  const runError = store.getStageRun(task.runId)?.error ?? "";
+  const runError = store.runs.getStageRun(task.runId)?.error ?? "";
   expect(runError).toContain("upstream exploded");
   const comment = "打回原因 Reject reason：保留原文 100%";
   const description = "说明 Description：切换前后逐字一致。";

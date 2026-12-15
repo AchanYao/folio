@@ -74,8 +74,8 @@ it("closes idle, scoped, and unstaged work without implementation, acceptance or
     }
   }
   expect(events).toEqual(["task.closed", "task.closed", "task.closed"]);
-  expect(f.store.listStageRuns(scoped).map((r) => r.status)).toEqual(["canceled"]);
-  expect(f.store.listStageRuns(idle)).toEqual([]);
+  expect(f.store.runs.listStageRuns(scoped).map((r) => r.status)).toEqual(["canceled"]);
+  expect(f.store.runs.listStageRuns(idle)).toEqual([]);
   expect(f.session.creates).toEqual([]);
   expect(f.session.archivedAgents).toEqual([]);
   expect(f.session.archivedWorkspaces).toEqual([]);
@@ -110,15 +110,15 @@ it.each(["running", "awaiting_delivery"] as const)("closes an Agent scoping stag
     hadActiveAgent: true, remoteStopped: false, workspaceArchiveOnClose: true,
   } });
   await f.bridge.drain();
-  expect(f.store.listTaskStages(id).map((stage) => stage.status)).toEqual(["skipped", "pending"]);
-  expect(f.store.listStageRuns(id)).toMatchObject([{ id: runId, status: "canceled" }]);
+  expect(f.store.workflow.listTaskStages(id).map((stage) => stage.status)).toEqual(["skipped", "pending"]);
+  expect(f.store.runs.listStageRuns(id)).toMatchObject([{ id: runId, status: "canceled" }]);
   expect(f.session.creates).toHaveLength(1);
   const kinds = f.store.collaboration.listActivity(id).map((activity) => activity.kind);
   expect(kinds).not.toContain("accepted");
   expect(kinds).not.toContain("stage_delivered");
   expect(events).toEqual(["task.closed"]);
   expect(f.session.archivedAgents).toEqual([]);
-  expect(f.session.archivedWorkspaces).toEqual([f.store.getStageRun(runId)?.paseo_workspace_id]);
+  expect(f.session.archivedWorkspaces).toEqual([f.store.runs.getStageRun(runId)?.paseo_workspace_id]);
   expect(kinds).toContain("paseo_workspace_archived");
 });
 
@@ -128,7 +128,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
   await f.post(`/tasks/${id}/start`, {});
   await f.post(`/tasks/${id}/comments`, { body: "Existing record" });
   const before = f.store.tasks.getTask(id);
-  const runs = f.store.listStageRuns(id);
+  const runs = f.store.runs.listStageRuns(id);
   const comments = f.store.collaboration.listComments(id);
   const database = path.join(f.root, "old.sqlite");
   await f.store.db.backup(database);
@@ -141,7 +141,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
     try {
       expect(migrated.tasks.getTask(id)).toEqual(before);
       expect(presentTask(migrated.tasks.getTask(id)!)).toMatchObject({ closedAt: null, closedBy: null, closeReason: null });
-      expect(migrated.listStageRuns(id)).toEqual(runs);
+      expect(migrated.runs.listStageRuns(id)).toEqual(runs);
       expect(migrated.collaboration.listComments(id)).toEqual(comments);
       expect(migrated.db.pragma("foreign_key_check")).toEqual([]);
     } finally { migrated.close(); }
@@ -175,7 +175,7 @@ it("keeps an unfulfilled dependency visible until a human removes it", async () 
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ blockedDependents: [{ taskId: target, title: "Waiting downstream", workflowState: "waiting_dependencies", unlockStageName: null }] });
   expect(f.store.tasks.getTask(target)?.workflow_state).toBe("waiting_dependencies");
-  expect(f.store.listStageRuns(target)).toEqual([]);
+  expect(f.store.runs.listStageRuns(target)).toEqual([]);
   const inbox = await (await f.req("/inbox")).json();
   expect(inbox.items).toEqual([expect.objectContaining({ taskId: target, detail: expect.stringContaining("Canceled prerequisite") })]);
   const link = f.store.tasks.listTaskLinks(source)[0]!;
@@ -194,7 +194,7 @@ it("keeps an already delivered unlock satisfied after closure", async () => {
   const response = await f.close(source, { reason: "Skip the rest", expectedRunId: f.store.tasks.getTask(source)!.current_run_id });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ blockedDependents: [] });
-  expect(f.store.listTaskStages(source).map((stage) => stage.status)).toEqual(["delivered", "skipped"]);
+  expect(f.store.workflow.listTaskStages(source).map((stage) => stage.status)).toEqual(["delivered", "skipped"]);
   await f.post(`/tasks/${target}/start`, {});
   expect(f.store.tasks.getTask(target)?.workflow_state).toBe("waiting_human");
 });
@@ -215,7 +215,7 @@ it("settles pending external starts and merges redelivery without reopening the 
   expect(merged.task).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });
   expect(f.store.collaboration.listComments(id).map((row) => row.body).join("\n")).toContain("New external fact");
   expect(f.store.tasks.listTasks({ projectId: f.projectId })).toHaveLength(1);
-  expect(f.store.listStageRuns(id)).toEqual([]);
+  expect(f.store.runs.listStageRuns(id)).toEqual([]);
   expect(f.session.creates).toEqual([]);
 });
 
@@ -237,7 +237,7 @@ it("does not resurrect a closed waiter when timers, dependencies or slots clear"
   await f.engine.processDueTimers(new Date(Date.now() + 60_000));
   await f.engine.drainWaitingSlots(f.projectId);
   expect([source, slot, dep, timer].map((id) => f.store.tasks.getTask(id)?.workflow_state)).toEqual(Array(4).fill("closed"));
-  expect([source, slot, dep, timer].map((id) => f.store.listStageRuns(id).map((r) => r.status))).toEqual([["canceled"], [], [], ["canceled"]]);
+  expect([source, slot, dep, timer].map((id) => f.store.runs.listStageRuns(id).map((r) => r.status))).toEqual([["canceled"], [], [], ["canceled"]]);
   expect(f.store.countRunningTasks(f.projectId)).toBe(0);
   expect(f.session.creates).toHaveLength(1);
   expect((await (await f.req("/inbox")).json()).items).toEqual([]);

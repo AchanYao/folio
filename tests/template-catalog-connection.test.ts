@@ -41,13 +41,13 @@ describe("template catalog connection", () => {
     raw.close();
 
     const store = new DeskStore(file);
-    const row = store.getWorkflowTemplate("tpl_old");
+    const row = store.templates.getWorkflowTemplate("tpl_old");
     expect(row?.catalog_connection_id).toBeNull();
     expect(presentTemplate(store, row!).catalogConnectionId).toBeNull();
     store.close();
 
     const again = new DeskStore(file);
-    expect(again.getWorkflowTemplate("tpl_old")?.catalog_connection_id).toBeNull();
+    expect(again.templates.getWorkflowTemplate("tpl_old")?.catalog_connection_id).toBeNull();
     again.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -134,7 +134,7 @@ describe("template catalog connection", () => {
     const auth = await login(desk.app, desk.passphrase);
     const mac = await connect(desk, auth, "Mac 本机");
     const now = "2026-11-27T00:00:00.000Z";
-    desk.store.insertWorkflowTemplate({
+    desk.store.templates.insertWorkflowTemplate({
       id: "tpl_legacy",
       name: "旧流程",
       description: "未选",
@@ -168,8 +168,8 @@ describe("template catalog connection", () => {
     const rejected = await json(desk, auth, "PATCH", "/api/templates/tpl_legacy", { name: "只改名字" });
     expect(rejected.status).toBe(400);
     expect((await rejected.json()).error.code).toBe("catalog_connection_required");
-    expect(desk.store.getWorkflowTemplate("tpl_legacy")).toMatchObject({ name: "旧流程", updated_at: now, catalog_connection_id: null });
-    expect(desk.store.listWorkflowStages("tpl_legacy")[0]?.prompt_template).toBe("别动");
+    expect(desk.store.templates.getWorkflowTemplate("tpl_legacy")).toMatchObject({ name: "旧流程", updated_at: now, catalog_connection_id: null });
+    expect(desk.store.templates.listWorkflowStages("tpl_legacy")[0]?.prompt_template).toBe("别动");
 
     const saved = await json(desk, auth, "PATCH", "/api/templates/tpl_legacy", {
       name: "只改名字",
@@ -201,8 +201,8 @@ describe("template catalog connection", () => {
     const keptId = ((await kept.json()) as TemplateBody).template.id;
 
     expect((await json(desk, auth, "DELETE", `/api/connections/${remote}`)).status).toBe(200);
-    expect(desk.store.getWorkflowTemplate(droppedId)?.catalog_connection_id).toBeNull();
-    expect(desk.store.getWorkflowTemplate(keptId)?.catalog_connection_id).toBe(mac);
+    expect(desk.store.templates.getWorkflowTemplate(droppedId)?.catalog_connection_id).toBeNull();
+    expect(desk.store.templates.getWorkflowTemplate(keptId)?.catalog_connection_id).toBe(mac);
 
     const again = await json(desk, auth, "PATCH", `/api/templates/${droppedId}`, { catalogConnectionId: mac });
     expect(again.status).toBe(200);
@@ -219,12 +219,12 @@ describe("template catalog connection", () => {
     expect(seededBody.created).toBe(true);
     expect(seededBody.template.id).toBe(STANDARD_TEMPLATE_ID);
     expect(seededBody.template.catalogConnectionId).toBeNull();
-    const before = desk.store.getWorkflowTemplate(STANDARD_TEMPLATE_ID);
+    const before = desk.store.templates.getWorkflowTemplate(STANDARD_TEMPLATE_ID);
 
     const blocked = await json(desk, auth, "PATCH", `/api/templates/${STANDARD_TEMPLATE_ID}`, { name: "改预设" });
     expect(blocked.status).toBe(400);
     expect((await blocked.json()).error.code).toBe("catalog_connection_required");
-    expect(desk.store.getWorkflowTemplate(STANDARD_TEMPLATE_ID)).toMatchObject({
+    expect(desk.store.templates.getWorkflowTemplate(STANDARD_TEMPLATE_ID)).toMatchObject({
       name: before?.name,
       updated_at: before?.updated_at,
       catalog_connection_id: null,
@@ -267,7 +267,7 @@ describe("template catalog connection", () => {
     const explicitNull = await agentJson(desk, admin, "PATCH", `/api/agent/v1/templates/${createdBody.template.id}`, { catalogConnectionId: null });
     expect(explicitNull.status).toBe(400);
     expect((await explicitNull.json()).error.code).toBe("bad_catalog_connection");
-    expect(desk.store.getWorkflowTemplate(createdBody.template.id)?.catalog_connection_id).toBeNull();
+    expect(desk.store.templates.getWorkflowTemplate(createdBody.template.id)?.catalog_connection_id).toBeNull();
 
     const missing = await agentJson(desk, admin, "PATCH", `/api/agent/v1/templates/${createdBody.template.id}`, { catalogConnectionId: "con_missing" });
     expect(missing.status).toBe(400);
@@ -386,8 +386,8 @@ describe("template catalog connection", () => {
     const detail = await json(desk, auth, "GET", `/api/tasks/${taskId}`);
     const runs = ((await detail.json()) as { runs: Array<{ connectionId: string | null }> }).runs;
     expect(runs.map((run) => run.connectionId)).toEqual([mac]);
-    expect(desk.store.listWorkflowStages(templateId).every((stage) => stage.connection_id === null)).toBe(true);
-    expect(desk.store.getWorkflowTemplate(templateId)?.catalog_connection_id).toBe(remote);
+    expect(desk.store.templates.listWorkflowStages(templateId).every((stage) => stage.connection_id === null)).toBe(true);
+    expect(desk.store.templates.getWorkflowTemplate(templateId)?.catalog_connection_id).toBe(remote);
   });
 
   it("starts the agent on the stage override, ahead of the project default and the catalog host", async () => {

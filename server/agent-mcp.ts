@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
-import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/types.js";
+import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, MAX_JSON_BYTES } from "@shared/types.js";
 import type { FolioActor, FolioVariables } from "./actors.js";
 import {
   approveTaskStage,
@@ -39,7 +39,6 @@ import { createOrReuseSetupTask } from "./domain/setup-task.js";
 import { HttpError } from "./errors.js";
 import { requiredText } from "./http/validate.js";
 import { responseFinished } from "./response-finished.js";
-import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readBoundedBody } from "./http-body.js";
 import { presentArtifact, presentCloseTaskResult, presentComment, presentExternalEvent, presentExternalEventIngest, presentProject, presentRunTaskContentUpdate, presentTask, presentTaskLink, presentTaskStage, presentTemplate } from "./present.js";
 import type { ConnectionSecrets } from "./secrets.js";
@@ -248,7 +247,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
     return { ...outcome, task: presentTask(outcome.task) };
   }
-  if (name === "list_templates") return { templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
+  if (name === "list_templates") return { templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"))) };
   if (name === "update_template") {
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
@@ -372,8 +371,8 @@ function workflowActor(actor: FolioActor) {
 
 function runSpawnListed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
-  const run = store.getStageRun(actor.stageRunId);
-  const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+  const run = store.runs.getStageRun(actor.stageRunId);
+  const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   return stage?.allow_agent_spawn_tasks === 1 && stage.task_id === actor.taskId;
 }
 
@@ -410,46 +409,46 @@ function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
 function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
-  const run = store.getStageRun(actor.stageRunId);
+  const run = store.runs.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
   if (!open) return false;
-  const stage = store.getTaskStage(run.task_stage_id);
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
   if (!stage) return false;
-  return store.listTaskStages(task.id).some((item) => item.position < stage.position);
+  return store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position);
 }
 
 function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
-  const run = store.getStageRun(actor.stageRunId);
+  const run = store.runs.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
   if (!open) return false;
   if (task.status === "done" || task.workflow_state === "completed") return false;
-  const stage = store.getTaskStage(run.task_stage_id);
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_task === 1);
 }
 
 function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
-  const run = store.getStageRun(actor.stageRunId);
+  const run = store.runs.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
   if (!open) return false;
-  const stage = store.getTaskStage(run.task_stage_id);
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_future_stages === 1);
 }
 
 function runSetupProposalAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
-  const run = store.getStageRun(actor.stageRunId);
+  const run = store.runs.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
   if (!open) return false;
-  const stage = store.getTaskStage(run.task_stage_id);
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_submit_setup_proposal === 1);
 }
 

@@ -1,10 +1,12 @@
+import { isUnreconciledRun } from "../db.js";
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { classifyExecution } from "@shared/liveness.js";
 import type { NormalizedAgent, TaskCurrentAgentDto, TaskCurrentAgentState } from "@shared/types.js";
-import type { DeskStore, StageRunRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
-import { isUnreconciledRun } from "../db.js";
+
 import { redactSensitiveText } from "../redact.js";
 import { resolveServerId } from "./current-workspace.js";
 import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
@@ -58,7 +60,7 @@ function projectTask(
 ): { taskId: string; agent: TaskCurrentAgentDto | null } {
   if (HIDDEN_TASK_STATUS[task.status] || HIDDEN_WORKFLOW[task.workflow_state]) return { taskId: task.id, agent: null };
   if (!task.current_run_id) return { taskId: task.id, agent: null };
-  const run = store.getStageRun(task.current_run_id);
+  const run = store.runs.getStageRun(task.current_run_id);
   if (!run || run.task_id !== task.id || run.task_stage_id !== task.current_stage_id || run.kind !== "agent") {
     return { taskId: task.id, agent: null };
   }

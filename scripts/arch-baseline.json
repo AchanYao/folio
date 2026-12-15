@@ -19,11 +19,10 @@
     "paseoToDomain": []
   },
   "over800": {
-    "server/agent-mcp.ts": 973,
+    "server/agent-mcp.ts": 972,
     "server/app.ts": 1117,
-    "server/db.ts": 1738,
-    "server/domain/setup-proposal.ts": 907,
-    "server/domain/workflow.ts": 5530,
+    "server/domain/setup-proposal.ts": 901,
+    "server/domain/workflow.ts": 5528,
     "server/paseo/bridge.ts": 1414,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102

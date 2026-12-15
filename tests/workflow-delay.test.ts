@@ -62,10 +62,10 @@ describe("delay stage migration", () => {
     expect(store.db.pragma("foreign_key_check")).toEqual([]);
     expect(store.db.pragma("foreign_keys", { simple: true })).toBe(1);
     expect(store.tasks.getTask("tsk_old")?.description).toBe("保留");
-    expect(store.getWorkflowTemplate("tpl_old")?.description).toBe("说明");
-    expect(store.listWorkflowStages("tpl_old").map((stage) => stage.name)).toEqual(["开发"]);
-    expect(store.getTaskStage("tstg_old")?.prompt_template).toBe("留下");
-    expect(store.getStageRun("run_old")?.status).toBe("running");
+    expect(store.templates.getWorkflowTemplate("tpl_old")?.description).toBe("说明");
+    expect(store.templates.listWorkflowStages("tpl_old").map((stage) => stage.name)).toEqual(["开发"]);
+    expect(store.workflow.getTaskStage("tstg_old")?.prompt_template).toBe("留下");
+    expect(store.runs.getStageRun("run_old")?.status).toBe("running");
     expect(store.collaboration.getComment("cmt_old")?.stage_run_id).toBe("run_old");
     expect(store.auth.listRunTokens("run_old")).toHaveLength(1);
     expect(store.tasks.getTaskLink("lnk_old")?.unlock_stage_id).toBe("tstg_old");
@@ -102,7 +102,7 @@ describe("delay stage migration", () => {
       id, task_id, task_stage_id, attempt, kind, status, candidate_index, fallback_history_json, wake_at, started_at, updated_at
     ) VALUES ('run_future', 'tsk_old', 'tstg_delay', 3, 'delay', 'waiting_timer', 0, '[]', '2099-01-01T00:00:00.000Z', 't1', 't1')`).run();
     expect(store.db.pragma("foreign_key_check")).toEqual([]);
-    expect(store.listDueTimerStageRuns("2026-03-01T00:00:00.000Z").map((run) => run.id)).toEqual(["run_sooner", "run_later"]);
+    expect(store.runs.listDueTimerStageRuns("2026-03-01T00:00:00.000Z").map((run) => run.id)).toEqual(["run_sooner", "run_later"]);
     store.db.exec("CREATE INDEX idx_delay_idempotency_probe ON workflow_stages(name)");
     store.close();
 
@@ -110,13 +110,13 @@ describe("delay stage migration", () => {
     expect(again.db.pragma("foreign_key_check")).toEqual([]);
     expect(again.tasks.getTask("tsk_old")?.description).toBe("保留");
     expect(again.tasks.getTask("tsk_old")?.current_run_id).toBe("run_sooner");
-    expect(again.getStageRun("run_sooner")?.status).toBe("waiting_timer");
-    expect(again.getStageRun("run_old")?.status).toBe("canceled");
-    expect(again.getStageRun("run_later")?.status).toBe("canceled");
-    expect(again.getStageRun("run_future")?.status).toBe("canceled");
+    expect(again.runs.getStageRun("run_sooner")?.status).toBe("waiting_timer");
+    expect(again.runs.getStageRun("run_old")?.status).toBe("canceled");
+    expect(again.runs.getStageRun("run_later")?.status).toBe("canceled");
+    expect(again.runs.getStageRun("run_future")?.status).toBe("canceled");
     expect(again.collaboration.getComment("cmt_old")?.body).toBe("还在");
-    expect(again.listWorkflowStages("tpl_old").map((stage) => stage.id)).toEqual(["stg_old", "stg_delay"]);
-    expect(again.listDueTimerStageRuns("2026-03-01T00:00:00.000Z").map((run) => run.id)).toEqual(["run_sooner"]);
+    expect(again.templates.listWorkflowStages("tpl_old").map((stage) => stage.id)).toEqual(["stg_old", "stg_delay"]);
+    expect(again.runs.listDueTimerStageRuns("2026-03-01T00:00:00.000Z").map((run) => run.id)).toEqual(["run_sooner"]);
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_delay_idempotency_probe'").get()).toEqual({
       name: "idx_delay_idempotency_probe",
     });

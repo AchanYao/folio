@@ -107,7 +107,7 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>, 
   const now = new Date().toISOString();
   const id = newId("tpl");
   const stages = parseStages(body.stages);
-  store.insertWorkflowTemplate({
+  store.templates.insertWorkflowTemplate({
     id,
     name: text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
@@ -120,15 +120,15 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>, 
     created_at: now,
     updated_at: now,
   }, stages, audit);
-  const row = store.getWorkflowTemplate(id);
+  const row = store.templates.getWorkflowTemplate(id);
   if (!row) throw new HttpError(500, "internal", "模板没有写上。");
   return row;
 }
 
 export function updateTemplate(store: DeskStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
-  if (!store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
-  const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(store.listWorkflowStages(id), body.stages), { preserveIds: true });
-  const updated = store.updateWorkflowTemplate(id, {
+  if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(store.templates.listWorkflowStages(id), body.stages), { preserveIds: true });
+  const updated = store.templates.updateWorkflowTemplate(id, {
     name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
     description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
     catalog_connection_id: body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId),
@@ -145,12 +145,12 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
 }
 
 export function deleteTemplate(store: DeskStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
-  return deletedTemplateOrThrow(store.deleteWorkflowTemplate(id, audit));
+  return deletedTemplateOrThrow(store.templates.deleteWorkflowTemplate(id, audit));
 }
 
 export function seedTemplates(store: DeskStore) {
   const seeded = seedStandardWorkflowTemplate(store);
-  const row = store.getWorkflowTemplate(seeded.id);
+  const row = store.templates.getWorkflowTemplate(seeded.id);
   if (!row) throw new HttpError(500, "internal", "预设模板没有写上。");
   return { row, created: seeded.created };
 }
@@ -168,7 +168,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     if (!project?.default_template_id) {
       throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
     }
-    opts.store.requireTaskTemplate(project.default_template_id);
+    opts.store.workflow.requireTaskTemplate(project.default_template_id);
   }
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
@@ -313,8 +313,8 @@ function projectRef(store: DeskStore, value: unknown, kind: "template" | "connec
   if (value == null || value === "") return null;
   const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
   if (kind === "template") {
-    if (!store.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
-    if (store.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
+    if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
+    if (store.templates.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
   }
   if (kind === "connection" && !store.connections.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
   return id;
@@ -334,6 +334,6 @@ function startFailureText(opts: AdminOptions, error: unknown): string {
 }
 
 function failedStartReason(opts: AdminOptions, taskId: string): string {
-  const reason = [...opts.store.listStageRuns(taskId)].reverse().find((run) => run.error)?.error;
+  const reason = [...opts.store.runs.listStageRuns(taskId)].reverse().find((run) => run.error)?.error;
   return redactSensitiveText(reason || "流程启动失败。", opts.bridge.knownSecrets());
 }

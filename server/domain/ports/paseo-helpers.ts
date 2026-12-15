@@ -1,4 +1,4 @@
-import type { StageRunRow } from "../../db.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ConnectionRow } from "../../store/connections.js";
 
 export function sameEndpoint(run: StageRunRow, connection: ConnectionRow | null): connection is ConnectionRow {

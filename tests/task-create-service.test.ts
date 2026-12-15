@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { OpenedDesk } from "../server/open.js";
-import type { DeskStore, WorkflowStageInput } from "../server/db.js";
+import type { DeskStore } from "../server/db.js";
+import type { WorkflowStageInput } from "../server/store/templates.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
 const STAMP = "2026-08-15T03:04:05.000Z";
@@ -84,9 +85,9 @@ describe("unified task creation", () => {
     const toolRow = stored(desk.store, toolTask.id);
     expect(withoutIdentity(adminRow)).toEqual(withoutIdentity(humanRow));
     expect(withoutIdentity(toolRow)).toEqual(withoutIdentity(humanRow));
-    expect(desk.store.taskHasStages(humanTask.id)).toBe(false);
-    expect(desk.store.taskHasStages(adminTask.id)).toBe(false);
-    expect(desk.store.taskHasStages(toolTask.id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(humanTask.id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(adminTask.id)).toBe(false);
+    expect(desk.store.workflow.taskHasStages(toolTask.id)).toBe(false);
 
     expect(createdActivity(desk.store, humanTask.id)).toEqual({
       actor_type: "human",
@@ -234,7 +235,7 @@ function insertTemplate(store: DeskStore, id: string): void {
     allow_agent_edit_task: 0,
     allow_agent_edit_future_stages: 0,
   };
-  store.insertWorkflowTemplate({
+  store.templates.insertWorkflowTemplate({
     id,
     name: id,
     description: "",

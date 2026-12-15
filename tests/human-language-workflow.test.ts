@@ -37,7 +37,7 @@ describe("human language workflow", () => {
     expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
     const now = new Date().toISOString();
     opened.store.tasks.updateTask(taskId, { auto_reject_count: count, updated_at: now });
-    opened.store.updateStageRun(opened.store.tasks.getTask(taskId)!.current_run_id!, { auto_reject_parked: 1, updated_at: now });
+    opened.store.runs.updateStageRun(opened.store.tasks.getTask(taskId)!.current_run_id!, { auto_reject_parked: 1, updated_at: now });
 
     const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
     expect(inboxItem(await en.json(), taskId)).toMatchObject({ detail: english, detailByLanguage: { "zh-CN": chinese, en: english } });
@@ -166,7 +166,7 @@ describe("human language workflow", () => {
     expect(runId).not.toBe("");
     const rawError = "Paseo 原始错误 raw-500";
     const now = new Date().toISOString();
-    opened.store.updateStageRun(runId, { status: "awaiting_delivery", error: rawError, updated_at: now });
+    opened.store.runs.updateStageRun(runId, { status: "awaiting_delivery", error: rawError, updated_at: now });
     opened.store.tasks.updateTask(taskId, { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
 
     const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
@@ -185,7 +185,7 @@ describe("human language workflow", () => {
     const legacyItem = inboxItem(await legacy.json(), taskId);
     expect(legacyItem.detail).toBe(zhItem.detail);
     expect(legacyItem.detailByLanguage).toBeUndefined();
-    expect(opened.store.getStageRun(runId)?.error).toBe(rawError);
+    expect(opened.store.runs.getStageRun(runId)?.error).toBe(rawError);
 
     const external = "接続できません / upstream 502";
     for (const [reason, expected] of [
@@ -197,7 +197,7 @@ describe("human language workflow", () => {
       [external, external],
     ]) {
       const now = new Date().toISOString();
-      opened.store.updateStageRun(runId, { status: "running", paseo_unreachable_at: now, paseo_unreachable_reason: `与 Paseo 通信中断：${reason}`, updated_at: now });
+      opened.store.runs.updateStageRun(runId, { status: "running", paseo_unreachable_at: now, paseo_unreachable_reason: `与 Paseo 通信中断：${reason}`, updated_at: now });
       const result = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
       const detail = inboxItem(await result.json(), taskId).detail;
       expect(detail).toContain("Until then, you cannot approve or send back.");

@@ -1,5 +1,6 @@
 import { newId } from "../crypto.js";
-import type { DeskStore, TaskStageRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
@@ -47,7 +48,7 @@ export function insertSpawnedChildren(
     if (!templateId) {
       throw new HttpError(400, "no_template", "子任务没有可用流程模板。", undefined, "A child task needs a workflow template.");
     }
-    store.requireTaskTemplate(templateId);
+    store.workflow.requireTaskTemplate(templateId);
     const id = newId("tsk");
     store.tasks.insertTask(buildTaskRow({
       id,
@@ -62,7 +63,7 @@ export function insertSpawnedChildren(
       created_at: at,
       updated_at: at,
     }));
-    store.bindTaskTemplate(id, templateId, at);
+    store.workflow.bindTaskTemplate(id, templateId, at);
     store.tasks.insertTaskLink({
       id: newId("lnk"),
       source_task_id: parent.id,
@@ -83,7 +84,7 @@ export function insertSpawnedChildren(
         created_at: at,
       });
     }
-    store.insertRunChild(stageRunId, id, at);
+    store.runs.insertRunChild(stageRunId, id, at);
     ids.push(id);
   }
   const body = redactSensitiveText(`阶段「${stage.name}」创建了子任务：${ids.join("、")}。`, secrets);

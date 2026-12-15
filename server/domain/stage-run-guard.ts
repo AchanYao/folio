@@ -5,7 +5,7 @@ import { HttpError } from "../errors.js";
 export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
   const token = tokenId ? store.auth.getRunToken(tokenId) : null;
   const task = store.tasks.getTask(taskId);
-  const run = store.getStageRun(stageRunId);
+  const run = store.runs.getStageRun(stageRunId);
   const open = run != null && isOpenStageRunStatus(run.status);
   if (
     !token ||

@@ -143,7 +143,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: now,
   });
   const flow = newId("tsk");
-  store.insertTaskWithTemplate(buildTaskRow({
+  store.workflow.insertTaskWithTemplate(buildTaskRow({
     id: flow,
     project_id: desk,
     title: "把标准研发流程挂到任务详情上",
@@ -160,15 +160,15 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     external_source_id: sourceId,
     external_namespace: `src:${sourceId}`,
   }), standard.id);
-  const stages = store.listTaskStages(flow);
+  const stages = store.workflow.listTaskStages(flow);
   for (const stage of stages) {
-    store.updateTaskStage(stage.id, { status: stage.position < 4 ? "delivered" : "active", updated_at: now });
+    store.workflow.updateTaskStage(stage.id, { status: stage.position < 4 ? "delivered" : "active", updated_at: now });
   }
   const reviewStage = stages.find((stage) => stage.name === "独立审查");
   const human = stages.find((stage) => stage.kind === "human_only");
   const humanRun = newId("run");
   if (reviewStage) {
-    store.insertStageRun({
+    store.runs.insertStageRun({
       id: newId("run"),
       task_id: flow,
       task_stage_id: reviewStage.id,
@@ -205,7 +205,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     });
   }
   if (human) {
-    store.insertStageRun({
+    store.runs.insertStageRun({
       id: humanRun,
       task_id: flow,
       task_stage_id: human.id,

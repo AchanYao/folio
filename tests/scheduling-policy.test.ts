@@ -168,7 +168,7 @@ describe("earlier submitted tasks get the slot", () => {
     expect(fx.session.creates).toHaveLength(creates + 1);
     expect(fx.desk.store.tasks.getTask(later)).toMatchObject({ workflow_state: "running", current_stage_id: stage(fx, later, "第二").id });
     expect(fx.desk.store.tasks.getTask(older)).toMatchObject({ workflow_state: "waiting_slot" });
-    expect(fx.desk.store.getStageRun(runId!)?.status).toBe("delivered");
+    expect(fx.desk.store.runs.getStageRun(runId!)?.status).toBe("delivered");
   });
 
   it("does not cancel a live run when the rule changes, and applies the new rule on the next agent stage", async () => {
@@ -180,7 +180,7 @@ describe("earlier submitted tasks get the slot", () => {
     const runId = fx.desk.store.tasks.getTask(later)!.current_run_id!;
     const creates = fx.session.creates.length;
     expect((await setScheduling(fx.desk, fx.auth, "earlier_first")).status).toBe(200);
-    expect(fx.desk.store.getStageRun(runId)?.status).not.toBe("canceled");
+    expect(fx.desk.store.runs.getStageRun(runId)?.status).not.toBe("canceled");
     expect(fx.desk.store.tasks.getTask(later)?.current_run_id).toBe(runId);
     expect(fx.session.creates).toHaveLength(creates);
     await deliver(fx, later);
@@ -195,7 +195,7 @@ describe("earlier submitted tasks get the slot", () => {
     const live = back.desk.store.tasks.getTask(running)!.current_run_id!;
     const before = back.session.creates.length;
     expect((await setScheduling(back.desk, back.auth, "continue_current")).status).toBe(200);
-    expect(back.desk.store.getStageRun(live)?.status).not.toBe("canceled");
+    expect(back.desk.store.runs.getStageRun(live)?.status).not.toBe("canceled");
     expect(back.session.creates).toHaveLength(before);
     await deliver(back, running);
     expect(back.desk.store.tasks.getTask(running)).toMatchObject({ workflow_state: "running", current_stage_id: stage(back, running, "第二").id });
@@ -350,7 +350,7 @@ describe("earlier submitted tasks get the slot", () => {
       candidateIndex: 1,
     });
     await deliver(rejected, older);
-    const restarted = rejected.desk.store.getStageRun(rejected.desk.store.tasks.getTask(later)!.current_run_id!)!;
+    const restarted = rejected.desk.store.runs.getStageRun(rejected.desk.store.tasks.getTask(later)!.current_run_id!)!;
     expect(restarted.candidate_index).toBe(1);
     expect(["starting", "running"]).toContain(restarted.status);
     expect(JSON.parse(restarted.rejection_json ?? "{}")).toMatchObject({ reason: "换一个模型", candidateIndex: 1 });
@@ -435,8 +435,8 @@ describe("earlier submitted tasks get the slot", () => {
       status: "in_progress",
       updated_at: new Date().toISOString(),
     });
-    for (const run of approved.desk.store.listStageRuns(queued)) {
-      approved.desk.store.updateStageRun(run.id, { status: "canceled", finished_at: run.updated_at, updated_at: run.updated_at });
+    for (const run of approved.desk.store.runs.listStageRuns(queued)) {
+      approved.desk.store.runs.updateStageRun(run.id, { status: "canceled", finished_at: run.updated_at, updated_at: run.updated_at });
     }
     const expected = approved.desk.store.tasks.getTask(gate)!.current_run_id;
     expect((await json(approved.desk, approved.auth, "POST", `/api/tasks/${gate}/stages/${stage(approved, gate, "实现").id}/approve`, {
@@ -669,7 +669,7 @@ describe("earlier submitted tasks get the slot", () => {
     fx.desk.store.tasks.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2 });
     await deliver(fx, younger);
     expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
-    expect(fx.desk.store.getStageRun(fx.desk.store.tasks.getTask(younger)!.current_run_id!)?.status).toBe("starting");
+    expect(fx.desk.store.runs.getStageRun(fx.desk.store.tasks.getTask(younger)!.current_run_id!)?.status).toBe("starting");
     await linkBlock(fx, source, later, "实现", "2020-07-01T00:00:00.000Z");
     await linkBlock(fx, source, early, "实现", "2020-07-02T00:00:00.000Z");
     await start(fx, later);
@@ -730,7 +730,7 @@ describe("earlier submitted tasks get the slot", () => {
     expect(fx.desk.store.tasks.getTask(fresh)?.workflow_state).toBe("running");
     expect(fx.session.creates).toHaveLength(createdBefore + 1);
     expect([holder, reserved, early].map((id) => fx.desk.store.tasks.getTask(id)!.current_run_id)).toEqual(live);
-    for (const runId of live) expect(fx.desk.store.getStageRun(runId!)?.status).not.toBe("canceled");
+    for (const runId of live) expect(fx.desk.store.runs.getStageRun(runId!)?.status).not.toBe("canceled");
     gates[0]!.release();
     gates[1]!.release();
     await delivering;
@@ -864,7 +864,7 @@ async function deliver(fx: { desk: OpenedDesk }, taskId: string): Promise<void> 
 }
 
 function stage(fx: { desk: OpenedDesk }, taskId: string, name: string) {
-  const found = fx.desk.store.listTaskStages(taskId).find((item) => item.name === name);
+  const found = fx.desk.store.workflow.listTaskStages(taskId).find((item) => item.name === name);
   if (!found) throw new Error(`missing stage ${name}`);
   return found;
 }

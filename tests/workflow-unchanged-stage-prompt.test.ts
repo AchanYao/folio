@@ -57,7 +57,7 @@ async function setup(prompt: string, extra: { reuse?: boolean; stages?: object[]
   const { task } = await (await request("/tasks", "POST", { title: "原任务", projectId: project.id, templateId: template.id })).json();
   const id = task.id as string;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
+  const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const reject = (reason = "重做") => engine.rejectStage(id, current().task_stage_id, human, { reason, expectedRunId: current().id, ...(current().unreconciled_nonce ? { expectedUnreconciled: true } : {}) });
   return { ...desk, request, connectionId, id, template, current, reject, auth };
 }
@@ -81,7 +81,7 @@ it("omits an unchanged prompt on later reuses and sends the new text after it ch
   const third = f.current();
   expect(f.session.creates).toHaveLength(1);
   expect(f.session.sends.map((item) => item.text)).toEqual([
-    expectedReusePrompt("执行", 2, f.store.listStageRuns(f.id)[1]!.id, true, ""),
+    expectedReusePrompt("执行", 2, f.store.runs.listStageRuns(f.id)[1]!.id, true, ""),
     expectedReusePrompt("执行", 3, third.id, true, ""),
   ]);
   for (const text of f.session.sends.map((item) => item.text)) {
@@ -114,20 +114,20 @@ it("treats a blank prompt as no stage block, then sends the text that replaces i
 
 it.each(["", "   \n  "])("sends the previous text again after confirming a blank prompt %j", async (blank) => {
   const f = await setup("KEEP");
-  const stageId = f.store.listTaskStages(f.id)[0]!.id;
+  const stageId = f.store.workflow.listTaskStages(f.id)[0]!.id;
   const now = new Date().toISOString();
-  f.store.updateActiveStagePrompt(f.id, stageId, blank, now);
+  f.store.workflow.updateActiveStagePrompt(f.id, stageId, blank, now);
   await f.reject();
   expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", 2, f.current().id, true, ""));
   expect(f.session.sends[0]!.text).not.toContain("Stage instructions:");
-  f.store.updateActiveStagePrompt(f.id, stageId, "KEEP", now);
+  f.store.workflow.updateActiveStagePrompt(f.id, stageId, "KEEP", now);
   await f.reject("改回");
   expect(f.session.sends[1]!.text).toBe(expectedReusePrompt("执行", f.current().attempt, f.current().id, true, "KEEP"));
 });
 
 it("sends a trailing-space change and does not treat it as the previous text", async () => {
   const f = await setup("NEW");
-  f.store.updateActiveStagePrompt(f.id, f.store.listTaskStages(f.id)[0]!.id, "NEW ", new Date().toISOString());
+  f.store.workflow.updateActiveStagePrompt(f.id, f.store.workflow.listTaskStages(f.id)[0]!.id, "NEW ", new Date().toISOString());
   await f.reject();
   expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", 2, f.current().id, true, "NEW "));
 });
@@ -196,7 +196,7 @@ it("omits an unchanged prompt after a full stage remap and still sends the same 
   const plan = await preview.json() as { canMigrate: boolean; planToken: string | null };
   expect(plan.canMigrate).toBe(true);
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
-  const mapped = f.store.listTaskStages(f.id);
+  const mapped = f.store.workflow.listTaskStages(f.id);
   expect(mapped[0]?.prompt_template).toBe(same);
   expect((await f.request(`/tasks/${f.id}/stages/${mapped[0]!.id}/approve`, "POST", { expectedRunId: first.id })).status).toBe(200);
   expect(f.session.creates.at(-1)!.options.prompt).toBe(expectedStartupPrompt(f.id, "原任务", same));
@@ -310,9 +310,9 @@ it("deletes confirmed stage prompts with the task and with the project", async (
   expect(removed.status).toBe(200);
   expect(await removed.json()).toEqual({ ok: true });
   expect(taskDesk.store.tasks.getTask(taskDesk.id)).toBeNull();
-  expect(taskDesk.store.listStageRuns(taskDesk.id)).toEqual([]);
+  expect(taskDesk.store.runs.listStageRuns(taskDesk.id)).toEqual([]);
   expect(confirmationCount(taskDesk.store, taskDesk.id, marker)).toBe(0);
-  expect(taskDesk.store.getWorkflowTemplate(taskDesk.template.id)).toBeTruthy();
+  expect(taskDesk.store.templates.getWorkflowTemplate(taskDesk.template.id)).toBeTruthy();
 
   const projectDesk = await setup(marker);
   const projectId = projectDesk.store.tasks.getTask(projectDesk.id)!.project_id;
@@ -324,10 +324,10 @@ it("deletes confirmed stage prompts with the task and with the project", async (
   expect(await removedProject.json()).toEqual({ ok: true });
   expect(projectDesk.store.tasks.getProject(projectId)).toBeNull();
   expect(projectDesk.store.tasks.getTask(projectDesk.id)).toBeNull();
-  expect(projectDesk.store.listStageRuns(projectDesk.id)).toEqual([]);
+  expect(projectDesk.store.runs.listStageRuns(projectDesk.id)).toEqual([]);
   expect(confirmationCount(projectDesk.store, projectDesk.id, marker)).toBe(0);
   expect(projectDesk.store.connections.getConnection(connectionId)).toBeTruthy();
-  expect(projectDesk.store.getWorkflowTemplate(projectDesk.template.id)).toBeTruthy();
+  expect(projectDesk.store.templates.getWorkflowTemplate(projectDesk.template.id)).toBeTruthy();
 });
 
 it("deletes a project that has more tasks than SQLite's bound-variable limit", async () => {
@@ -380,12 +380,12 @@ it("confirms the prompt frozen at create, not a migration that landed while crea
   await launching;
   await f.engine.reconcileAfterConnect();
   await expect.poll(() => {
-    const run = f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
+    const run = f.store.runs.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
     return { status: run.status, confirmed: latestConfirmedPrompt(f.store, other.task.id), agent: Boolean(run.paseo_agent_id), unreachable: run.paseo_unreachable_at };
   }).toMatchObject({ status: "running", confirmed: "OLD", agent: true, unreachable: null });
-  const run = f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
+  const run = f.store.runs.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
   await f.engine.rejectStage(other.task.id, run.task_stage_id, human, { reason: "重做", expectedRunId: run.id });
-  expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!.attempt, f.store.tasks.getTask(other.task.id)!.current_run_id!, true, "NEW"));
+  expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", f.store.runs.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!.attempt, f.store.tasks.getTask(other.task.id)!.current_run_id!, true, "NEW"));
 });
 
 it("does not backfill an upgraded run, then omits only after the conservative resend", async () => {
@@ -413,12 +413,12 @@ it("does not backfill an upgraded run, then omits only after the conservative re
   const reopenedColumns = new Set((store.db.prepare("PRAGMA table_info(stage_runs)").all() as { name: string }[]).map((column) => column.name));
   expect(reopenedColumns.has("confirmed_stage_prompt")).toBe(false);
   expect(reopenedColumns.has("stage_prompt_confirmed_at")).toBe(false);
-  expect(store.listTaskStages(id)[0]?.prompt_template).toBe(ROLE);
+  expect(store.workflow.listTaskStages(id)[0]?.prompt_template).toBe(ROLE);
   const auth = await login(desk.app, passphrase);
   const request = (apiPath: string, method: string, body?: unknown) => desk.app.request(`http://localhost/api${apiPath}`,
     authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
-  expect((await request(`/connections/${store.listStageRuns(id)[0]!.connection_id}/watch`, "POST", {})).status).toBe(200);
-  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
+  expect((await request(`/connections/${store.runs.listStageRuns(id)[0]!.connection_id}/watch`, "POST", {})).status).toBe(200);
+  const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "升级后", expectedRunId: current().id });
   expect(session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", current().attempt, current().id, true, ROLE));
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "第二次", expectedRunId: current().id });

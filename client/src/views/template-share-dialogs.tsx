@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { TemplateImportPreview, TemplateShare } from "@shared/template-share";
+import type { TemplateImportPreview, TemplateShare, PortableTemplate } from "@shared/template-share";
 import { MAX_JSON_BYTES, type WorkflowTemplateDto } from "@shared/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -11,7 +11,6 @@ import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { TemplateImportDiff, type TemplateImportImpacts } from "./template-import-diff";
 import type { TemplateDiff } from "@shared/template-diff";
-import type { PortableTemplate } from "@shared/template-share";
 
 type ShareDialogProps = { onClose: () => void; onCloseAutoFocus: (event: Event) => void };
 

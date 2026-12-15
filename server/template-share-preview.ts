@@ -7,11 +7,11 @@ import { presentTemplate } from "./present.js";
 export function importPreviewResponse(store: DeskStore, preview: TemplateImportPreview, targetId: string) {
   const summary = summarizePortable(preview.template);
   if (!targetId) return { ...preview, mode: "create" as const, summary };
-  const row = store.getWorkflowTemplate(targetId);
+  const row = store.templates.getWorkflowTemplate(targetId);
   if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
   const current = presentTemplate(store, row);
   const before = exportTemplateShare(current, new Date(0).toISOString()).template;
-  const references = store.previewWorkflowTemplateReferences(targetId);
+  const references = store.templates.previewWorkflowTemplateReferences(targetId);
   return {
     ...preview,
     mode: "update" as const,

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { DeskStore, StageRunRow, TaskStageRow } from "../server/db.js";
+import type { DeskStore } from "../server/db.js";
+import type { TaskStageRow } from "../server/store/workflow.js";
+import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { TaskRow } from "../server/store/tasks.js";
 import { buildInbox } from "../server/domain/inbox.js";
 
@@ -71,8 +73,12 @@ function inbox(task: Partial<TaskRow>, runPatch: Partial<StageRunRow>) {
       listTasks: () => [taskRow],
       listDispatches: () => [],
     },
-    getStageRun: (id: string) => (id === stageRun.id ? stageRun : null),
-    listTaskStages: () => [stage],
+    runs: {
+      getStageRun: (id: string) => (id === stageRun.id ? stageRun : null),
+    },
+    workflow: {
+      listTaskStages: () => [stage],
+    },
   } as unknown as DeskStore;
   return buildInbox(store);
 }

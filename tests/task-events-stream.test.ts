@@ -307,7 +307,7 @@ describe("task event stream", () => {
     const file = path.join(root, "desk.sqlite");
     const store = new DeskStore(file);
     const templateId = "tpl_old_spawn";
-    store.insertWorkflowTemplate({
+    store.templates.insertWorkflowTemplate({
       id: templateId,
       name: "旧模板",
       description: "",
@@ -346,10 +346,10 @@ describe("task event stream", () => {
     const migrated = new DeskStore(file);
     expect(columnDefault(migrated, "workflow_stages")).toBe("0");
     expect(columnDefault(migrated, "task_stages")).toBe("0");
-    expect(migrated.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
+    expect(migrated.templates.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
     migrated.close();
     const again = new DeskStore(file);
-    expect(again.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
+    expect(again.templates.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
     again.close();
     await cleanup(root);
   });
@@ -651,7 +651,7 @@ describe("task event stream", () => {
     await again.start();
     const resumed = again.store.tasks.getTask(waiterId);
     expect(resumed?.workflow_state).toBe("running");
-    expect(resumed?.current_stage_id).toBe(again.store.listTaskStages(waiterId)[0]?.id);
+    expect(resumed?.current_stage_id).toBe(again.store.workflow.listTaskStages(waiterId)[0]?.id);
     expect(nextSession.creates.some((item) => item.options.env?.FOLIO_TASK_ID === waiterId)).toBe(true);
     expect(nextSession.creates.at(-1)?.options.prompt ?? "").toContain("stage.delivered");
   });

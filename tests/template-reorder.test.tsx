@@ -545,7 +545,7 @@ describe("template drag reorder", () => {
 
     await act(async () => setLabeled("选择宿主机以加载模型列表", connectionId));
     await act(async () => button("创建模板").click());
-    let stages = desk.store.listWorkflowStages(savedId(desk));
+    let stages = desk.store.templates.listWorkflowStages(savedId(desk));
     expect(stages.map((stage) => stage.name)).toEqual(["乙", "甲", "丙"]);
     expect(stages.map((stage) => stage.default_reject_position)).toEqual([null, null, 0]);
     expect(stages.map((stage) => stage.isolate_workspace)).toEqual([0, 1, 0]);
@@ -559,13 +559,13 @@ describe("template drag reorder", () => {
     await drag(handleFor("丙"), 20, 90, 20, 10);
     expect(stageOrder()).toEqual(["1:丙", "2:乙", "3:甲"]);
     await act(async () => button("取消").click());
-    expect(desk.store.listWorkflowStages(savedId(desk)).map((stage) => stage.name)).toEqual(["乙", "甲", "丙"]);
+    expect(desk.store.templates.listWorkflowStages(savedId(desk)).map((stage) => stage.name)).toEqual(["乙", "甲", "丙"]);
     await act(async () => button("编辑模板").click());
     expect(stageOrder()).toEqual(["1:乙", "2:甲", "3:丙"]);
     layoutList(".template-stage-index", ".stage-index-item");
     await drag(handleFor("丙"), 20, 90, 20, 10);
     await act(async () => button("保存模板").click());
-    stages = desk.store.listWorkflowStages(savedId(desk));
+    stages = desk.store.templates.listWorkflowStages(savedId(desk));
     expect(stages.map((stage) => stage.name)).toEqual(["丙", "乙", "甲"]);
     expect(stages.map((stage) => stage.id)).toEqual([ids[2], ids[0], ids[1]]);
     expect(stages.map((stage) => JSON.parse(stage.model_candidates_json))).toEqual([
@@ -747,7 +747,7 @@ function isolationCheckbox(): HTMLInputElement {
 }
 
 function savedId(desk: OpenedDesk): string {
-  const template = desk.store.listWorkflowTemplates().find((item) => item.name === "排序模板");
+  const template = desk.store.templates.listWorkflowTemplates().find((item) => item.name === "排序模板");
   if (!template) throw new Error("missing saved template");
   return template.id;
 }

@@ -261,7 +261,7 @@ describe("unified agent stage", () => {
     session.emitAgents();
     await drainQueue();
     await expectHeld(rig);
-    expect(desk.store.getStageRun((await load(desk, auth, first)).runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun((await load(desk, auth, first)).runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
 
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
@@ -284,7 +284,7 @@ describe("unified agent stage", () => {
     session.releaseWait({ status: "idle", error: null, lastMessage: "没有回合号", turnId: null });
     await drainQueue();
     await expectHeld(rig);
-    expect(desk.store.getStageRun((await load(desk, auth, first)).runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun((await load(desk, auth, first)).runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
 
     session.releaseWait({ status: "idle", error: null, lastMessage: "更旧的回合", turnId: "turn-1" });
     await drainQueue();
@@ -339,7 +339,7 @@ describe("unified agent stage", () => {
     expect(desk.store.countRunningTasks(project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
-    expect(desk.store.getStageRun(held.runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(held.runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
 
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
@@ -384,8 +384,8 @@ describe("unified agent stage", () => {
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
-    expect(desk.store.getStageRun(runId)?.last_message ?? null).toBeNull();
-    expect(desk.store.getStageRun(runId)?.error ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(runId)?.last_message ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(runId)?.error ?? null).toBeNull();
 
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
@@ -431,8 +431,8 @@ describe("unified agent stage", () => {
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
-    expect(desk.store.getStageRun(runId)?.last_message ?? null).toBeNull();
-    expect(desk.store.getStageRun(runId)?.error ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(runId)?.last_message ?? null).toBeNull();
+    expect(desk.store.runs.getStageRun(runId)?.error ?? null).toBeNull();
 
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
@@ -531,15 +531,15 @@ describe("unified agent stage", () => {
     failedAgent.lastError = "429 insufficient_quota";
     failedAgent.updatedAt = "2026-11-23T02:00:00.000Z";
     failedSession.emitAgents();
-    await until(() => (failedDesk.store.getStageRun(failedRun)?.error ?? null) !== null);
+    await until(() => (failedDesk.store.runs.getStageRun(failedRun)?.error ?? null) !== null);
     const exhausted = await load(failedDesk, failedAuth, failedTask);
     expect(exhausted.task.workflowState).toBe("awaiting_delivery");
     expect(exhausted.runs[0]?.status).toBe("awaiting_delivery");
-    expect(failedDesk.store.getStageRun(failedRun)).toMatchObject({
+    expect(failedDesk.store.runs.getStageRun(failedRun)).toMatchObject({
       status: "awaiting_delivery",
       candidate_index: 0,
     });
-    const exhaustedError = failedDesk.store.getStageRun(failedRun)?.error ?? "";
+    const exhaustedError = failedDesk.store.runs.getStageRun(failedRun)?.error ?? "";
     expect(exhaustedError).toContain("429 insufficient_quota");
     expect(exhaustedError).toContain("没有可切换的目标模型");
     expect(failedDesk.store.auth.activeRunTokens(failedRun).map((row) => row.id)).toEqual(failedTokens);
@@ -608,7 +608,7 @@ describe("unified agent stage", () => {
     const parked = await load(desk, auth, taskId);
     expect(parked.task.workflowState).toBe("waiting_human");
     expect(parked.runs.find((run) => run.id === reviewRun.id)?.status).toBe("waiting_human");
-    expect(desk.store.getStageRun(reviewRun.id)?.auto_reject_parked).toBe(1);
+    expect(desk.store.runs.getStageRun(reviewRun.id)?.auto_reject_parked).toBe(1);
 
     const agent = session.agents.at(-1);
     if (!agent) throw new Error("missing review agent");
@@ -626,8 +626,8 @@ describe("unified agent stage", () => {
     const frozen = await load(desk, auth, taskId);
     expect(frozen.task.workflowState).toBe("waiting_human");
     expect(frozen.task.status).toBe("awaiting_review");
-    expect(desk.store.getStageRun(reviewRun.id)?.status).toBe("waiting_human");
-    expect(desk.store.getStageRun(reviewRun.id)?.auto_reject_parked).toBe(1);
+    expect(desk.store.runs.getStageRun(reviewRun.id)?.status).toBe("waiting_human");
+    expect(desk.store.runs.getStageRun(reviewRun.id)?.auto_reject_parked).toBe(1);
     expect(session.creates).toHaveLength(creates);
     expect(session.switches).toHaveLength(0);
 
@@ -775,12 +775,12 @@ describe("unified agent stage", () => {
     assertKindMapped(before.stages, store.db.prepare("SELECT * FROM workflow_stages ORDER BY id").all() as Array<Record<string, unknown>>);
     assertKindMapped(before.taskStages, store.db.prepare("SELECT * FROM task_stages ORDER BY id").all() as Array<Record<string, unknown>>);
     assertKindMapped(before.runs, store.db.prepare("SELECT * FROM stage_runs ORDER BY id").all() as Array<Record<string, unknown>>);
-    expect(store.getStageRun("run_wait")?.status).toBe("waiting_human");
-    expect(store.getStageRun("run_wait")?.auto_reject_parked).toBe(0);
-    expect(store.getStageRun("run_parked")?.status).toBe("waiting_human");
-    expect(store.getStageRun("run_parked")?.auto_reject_parked).toBe(1);
-    expect(store.getStageRun("run_timer")?.wake_at).toBe("2026-12-01T00:00:00.000Z");
-    expect(store.listWorkflowStages("tpl_old").find((stage) => stage.position === 1)?.prompt_template).toBe("不要改写角色指令");
+    expect(store.runs.getStageRun("run_wait")?.status).toBe("waiting_human");
+    expect(store.runs.getStageRun("run_wait")?.auto_reject_parked).toBe(0);
+    expect(store.runs.getStageRun("run_parked")?.status).toBe("waiting_human");
+    expect(store.runs.getStageRun("run_parked")?.auto_reject_parked).toBe(1);
+    expect(store.runs.getStageRun("run_timer")?.wake_at).toBe("2026-12-01T00:00:00.000Z");
+    expect(store.templates.listWorkflowStages("tpl_old").find((stage) => stage.position === 1)?.prompt_template).toBe("不要改写角色指令");
     expect(() => store.db.prepare(`INSERT INTO workflow_stages(
       id, template_id, position, name, kind, created_at, updated_at
     ) VALUES ('stg_nope', 'tpl_old', 9, '坏', 'agent_auto', 't9', 't9')`).run()).toThrow(/CHECK constraint failed/);
@@ -789,9 +789,9 @@ describe("unified agent stage", () => {
 
     const again = new DeskStore(file);
     expect(again.db.pragma("foreign_key_check")).toEqual([]);
-    expect(again.getStageRun("run_running")?.status).toBe("running");
-    expect(again.getStageRun("run_done")?.status).toBe("delivered");
-    expect(again.getStageRun("run_await")?.kind).toBe("agent");
+    expect(again.runs.getStageRun("run_running")?.status).toBe("running");
+    expect(again.runs.getStageRun("run_done")?.status).toBe("delivered");
+    expect(again.runs.getStageRun("run_await")?.kind).toBe("agent");
     expect(again.collaboration.getComment("cmt_old")?.body).toBe("还在");
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_kind_probe'").get()).toEqual({
       name: "idx_agent_kind_probe",
@@ -816,7 +816,7 @@ describe("unified agent stage", () => {
     const runId = (await load(desk, auth, taskId)).runs[0]!.id;
     desk.store.db.prepare("UPDATE stage_runs SET status = 'waiting_human' WHERE id = ?").run(runId);
     desk.store.db.prepare("UPDATE tasks SET workflow_state = 'waiting_human', status = 'awaiting_review' WHERE id = ?").run(taskId);
-    expect(desk.store.getStageRun(runId)?.kind).toBe("agent");
+    expect(desk.store.runs.getStageRun(runId)?.kind).toBe("agent");
     expect(desk.store.countRunningTasks(project)).toBe(0);
     const inbox = await inboxItems(desk, auth);
     expect(inbox.find((item) => item.taskId === taskId)).toMatchObject({
@@ -858,7 +858,7 @@ describe("unified agent stage", () => {
     const session = new FakeSession();
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
-    const before = desk.store.listWorkflowTemplates().length;
+    const before = desk.store.templates.listWorkflowTemplates().length;
     for (const kind of ["agent_auto", "agent_human"]) {
       const response = await json(desk, auth, "POST", "/api/templates", {
         name: `旧类型-${kind}`,
@@ -869,7 +869,7 @@ describe("unified agent stage", () => {
         error: { code: "bad_kind", message: "阶段类型只能是 agent、human_only 或 delay。" },
       });
     }
-    expect(desk.store.listWorkflowTemplates()).toHaveLength(before);
+    expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(before);
 
     const created = await json(desk, auth, "POST", "/api/templates", {
       name: "新 Agent",
@@ -896,7 +896,7 @@ describe("unified agent stage", () => {
       expect(mcp.isError).toBe(true);
       expect(mcp.body).toMatchObject({ status: 400, code: "bad_kind" });
     }
-    expect(desk.store.listWorkflowTemplates().filter((item) => item.name.startsWith("MCP-") || item.name.startsWith("旧类型-"))).toEqual([]);
+    expect(desk.store.templates.listWorkflowTemplates().filter((item) => item.name.startsWith("MCP-") || item.name.startsWith("旧类型-"))).toEqual([]);
     const ok = await mcpCall(desk, secret, {
       name: "MCP Agent",
       catalogConnectionId: catalogConnectionFor(desk.store),
@@ -956,13 +956,13 @@ describe("unified agent stage", () => {
     const store = new DeskStore(":memory:");
     const first = seedStandardWorkflowTemplate(store);
     expect(first).toEqual({ id: STANDARD_TEMPLATE_ID, created: true });
-    const stages = store.listWorkflowStages(first.id);
+    const stages = store.templates.listWorkflowStages(first.id);
     expect(stages.map((stage) => stage.kind)).toEqual(["agent", "agent", "agent", "agent", "human_only"]);
     expect(stages[0]?.prompt_template).toBe(CLARIFY_PROMPT);
     expect(stages.slice(1).map((stage) => stage.prompt_template)).toEqual(["", "", "", ""]);
     store.db.prepare("UPDATE workflow_stages SET prompt_template = '别回写' WHERE template_id = ? AND position = 0").run(first.id);
     expect(seedStandardWorkflowTemplate(store)).toEqual({ id: STANDARD_TEMPLATE_ID, created: false });
-    expect(store.listWorkflowStages(first.id)[0]?.prompt_template).toBe("别回写");
+    expect(store.templates.listWorkflowStages(first.id)[0]?.prompt_template).toBe("别回写");
     store.close();
   });
 });

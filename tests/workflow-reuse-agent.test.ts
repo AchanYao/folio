@@ -30,7 +30,7 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   const id = task.id as string;
   const human = { kind: "human", name: "Owner" } as const;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
+  const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const first = current();
   const agentId = first.paseo_agent_id!;
   const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
@@ -86,7 +86,7 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   const longComment = `混合 & ${"字".repeat(194)}😀结尾`;
   for (let i = 0; i < 21; i++) {
     const stamp = `2025-01-01T00:${String(i).padStart(2, "0")}:00.000Z`;
-    f.store.insertStageRun({ ...earlier, id: `run_fixture_${i}`, attempt: i + 10, status: "delivered", delivery_summary: `历史 Run ${i}`,
+    f.store.runs.insertStageRun({ ...earlier, id: `run_fixture_${i}`, attempt: i + 10, status: "delivered", delivery_summary: `历史 Run ${i}`,
       started_at: stamp, finished_at: stamp, updated_at: stamp });
     f.store.collaboration.insertComment({ id: `cmt_fixture_${i}`, task_id: id, stage_run_id: null, actor_type: "human", actor_name: "Reviewer",
       body: i === 20 ? longComment : `historical comment ${i}`, created_at: stamp });
@@ -126,7 +126,7 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
     expect(context.currentStage.promptTemplate).toBe(role);
     await f.engine.deliverStage(id, resumed.id, human, { summary: "复用后交付" });
   }
-  expect(f.store.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");
+  expect(f.store.runs.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");
 });
 
 it("keeps tool names out of the uninjected reuse message", async () => {
@@ -268,7 +268,7 @@ it.each(["missing", "archived", "permission", "nonresumable", "rejected", "disab
   if (kind === "scope") f.remote({ labels: { "folio.task_id": "other", "folio.mcp": "1" } });
   if (kind === "provider") f.remote({ provider: "omp/gpt" });
   if (kind === "injection") f.remote({ labels: {} });
-  if (kind === "endpoint") f.store.updateStageRun(f.first.id, { paseo_endpoint_generation: -1, updated_at: f.first.updated_at });
+  if (kind === "endpoint") f.store.runs.updateStageRun(f.first.id, { paseo_endpoint_generation: -1, updated_at: f.first.updated_at });
   const send = vi.spyOn(f.session, "send");
   if (kind === "rejected") send.mockRejectedValueOnce(new Error("daemon rejected"));
   await f.reject();
@@ -471,7 +471,7 @@ it.each(["can still receive messages", "waiting for permission"])("reconciles an
   const human = { kind: "human", name: "Owner" } as const;
   const { task } = await (await f.request("/tasks", "POST", { projectId: f.project.id, templateId: f.template.id, title: "另一张任务" })).json();
   await f.engine.startWorkflow(task.id, human);
-  const currentB = () => f.store.getStageRun(f.store.tasks.getTask(task.id)!.current_run_id!)!;
+  const currentB = () => f.store.runs.getStageRun(f.store.tasks.getTask(task.id)!.current_run_id!)!;
   const initialB = currentB();
   const agentB = initialB.paseo_agent_id!;
   const tokenB = f.session.creates[1]!.options.env!.FOLIO_TOKEN!;
@@ -553,7 +553,7 @@ it("keeps stage identities isolated, and a reused token can send back to an earl
   const { task } = await (await f.request("/tasks", "POST", { projectId: f.project.id, templateId: f.template.id, title: "其他任务" })).json();
   await f.engine.startWorkflow(task.id, human);
   expect(f.session.creates).toHaveLength(3);
-  expect(f.store.listStageRuns(task.id)[0]?.paseo_agent_id).toBe(f.session.creates[2]?.agentId);
+  expect(f.store.runs.listStageRuns(task.id)[0]?.paseo_agent_id).toBe(f.session.creates[2]?.agentId);
 });
 
 it.each(["applied", "rejected", "unchanged"] as const)("verifies a same-provider config change before sending: %s", async (result) => {
@@ -589,7 +589,7 @@ it("updates a paused stage when the template removes its explicit mode and does 
   expect(preview.canMigrate).toBe(true);
   expect(preview.planToken).toEqual(expect.any(String));
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: preview.planToken })).status).toBe(200);
-  expect(f.store.listTaskStages(f.id)[0]?.mode_id).toBeNull();
+  expect(f.store.workflow.listTaskStages(f.id)[0]?.mode_id).toBeNull();
   const task = f.store.tasks.getTask(f.id)!;
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: task.current_run_id });
   expect(f.current().paseo_agent_id).not.toBe(f.agentId);
@@ -617,7 +617,7 @@ it.each([false, true])("keeps workspace ownership and respects independently ena
   await f.bridge.drain();
   await f.reject();
   expect(f.current()).toMatchObject({ workspace_created_by_folio: 0, paseo_workspace_id: f.first.paseo_workspace_id });
-  expect(f.store.getStageRun(f.first.id)?.workspace_created_by_folio).toBe(1);
+  expect(f.store.runs.getStageRun(f.first.id)?.workspace_created_by_folio).toBe(1);
   expect(f.session.creates).toHaveLength(archiveAgentOnStageDeliver ? 2 : 1);
   expect(f.session.sends).toHaveLength(archiveAgentOnStageDeliver ? 0 : 1);
   const lastToken = f.session.creates.at(-1)!.options.env!.FOLIO_TOKEN!;
@@ -793,7 +793,7 @@ it("recovers a leftover reuse baseline after a later human turn and then allows 
   const now = "2026-12-08T09:59:40.000Z";
   f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: f.session.sends[0]!.messageId, turnId: "folio-dispatch" });
   f.session.submittedPrompts.push({ agentId: f.agentId, clientMessageId: "human-later", turnId: "human-turn" });
-  f.store.updateStageRun(resumed.id, {
+  f.store.runs.updateStageRun(resumed.id, {
     paseo_unreachable_at: now, paseo_unreachable_reason: "与 Paseo 通信中断：Transport closed (code 1006)", updated_at: now,
   });
   f.store.tasks.updateTask(f.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
@@ -830,7 +830,7 @@ it("records an in-place continuation baseline after the reuse fence was already 
   const f = await setup(true, [{ name: "执行", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "codex/second" }] }]);
   await f.reject();
   const resumed = f.current();
-  f.store.updateStageRun(resumed.id, { reuse_baseline_json: null, updated_at: resumed.updated_at });
+  f.store.runs.updateStageRun(resumed.id, { reuse_baseline_json: null, updated_at: resumed.updated_at });
   f.remote({ status: "error", activeTurn: null, lastError: "429 quota", updatedAt: "2026-01-02" });
   f.session.emitAgents();
   await expect.poll(() => f.current().provider).toBe("codex/second");

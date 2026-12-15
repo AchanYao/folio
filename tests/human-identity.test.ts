@@ -108,7 +108,7 @@ describe("human display name", () => {
       reason: "请重做", expectedRunId: running.current_run_id, targetStageId: stageId,
     })).status).toBe(200);
     const rejectedRunId = desk.store.tasks.getTask(flowed.task.id)?.current_run_id;
-    const rejection = JSON.parse(desk.store.getStageRun(rejectedRunId ?? "")?.rejection_json ?? "null") as { actorType: string; actorName: string; reason: string };
+    const rejection = JSON.parse(desk.store.runs.getStageRun(rejectedRunId ?? "")?.rejection_json ?? "null") as { actorType: string; actorName: string; reason: string };
     expect(rejection).toMatchObject({ actorType: "human", actorName: USER, reason: "请重做" });
 
     const approved = await json<{ task: { id: string } }>(desk, auth, "POST", "/api/tasks", {
@@ -119,7 +119,7 @@ describe("human display name", () => {
     expect((await send(desk, auth, "POST", `/api/tasks/${approved.task.id}/stages/${active.current_stage_id}/approve`, {
       summary: "通过", expectedRunId: active.current_run_id,
     })).status).toBe(200);
-    expect(desk.store.listStageRuns(approved.task.id).find((run) => run.status === "delivered")?.delivered_by).toBe(USER);
+    expect(desk.store.runs.listStageRuns(approved.task.id).find((run) => run.status === "delivered")?.delivered_by).toBe(USER);
 
     const closing = await json<{ task: { id: string } }>(desk, auth, "POST", "/api/tasks", { projectId: project.project.id, title: "关闭" });
     const upload = await uploadFile(desk, auth, closing.task.id);
@@ -403,7 +403,7 @@ describe("human display name", () => {
     expect(desk.store.collaboration.listArtifacts(byTitle("核对空状态是否会假装有代理在线")!.id)[0]?.created_by).toBe("记录员");
     expect(desk.store.collaboration.listActivity(byTitle("核对空状态是否会假装有代理在线")!.id)[0]).toMatchObject({ actor_type: "agent", actor_name: "记录员" });
     expect(desk.store.collaboration.listActivity(byTitle("权限请求留在 Paseo 里处理")!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
-    expect(desk.store.listStageRuns(flow!.id).find((run) => run.delivered_by)?.delivered_by).toBe("Folio");
+    expect(desk.store.runs.listStageRuns(flow!.id).find((run) => run.delivered_by)?.delivered_by).toBe("Folio");
     expect(desk.store.db.prepare("SELECT DISTINCT created_by AS name FROM task_links").all()).toEqual([{ name: USER }]);
     expect(desk.store.db.prepare("SELECT author FROM external_events").get()).toEqual({ author: "负责人" });
   });

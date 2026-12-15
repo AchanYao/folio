@@ -56,7 +56,7 @@ it("keeps stage ids and the setup-proposal flag when a portable import is saved,
   expect(plan.blockingReasons.map((item) => item.code), JSON.stringify(plan.blockingReasons)).not.toContain("migration_unaligned");
   expect(plan.canMigrate).toBe(true);
   expect((await send(`/tasks/${task.task.id}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
-  const stages = desk.store.listTaskStages(task.task.id);
+  const stages = desk.store.workflow.listTaskStages(task.task.id);
   expect(stages.find((item) => item.name === "开发")?.prompt_template).toBe("重写后的说明");
 
   const agent = await (await send("/templates", "POST", {

@@ -283,10 +283,10 @@ describe("acceptance evidence and checklist", () => {
     const reviewer = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     // Test the ended-but-not-yet-revoked status separately from a revoked/stale token.
     const reviewing = desk.store.tasks.getTask(taskId)!;
-    const reviewingRun = desk.store.getStageRun(reviewing.current_run_id!)!;
-    desk.store.updateStageRun(reviewingRun.id, { status: "delivered", updated_at: reviewingRun.updated_at });
+    const reviewingRun = desk.store.runs.getStageRun(reviewing.current_run_id!)!;
+    desk.store.runs.updateStageRun(reviewingRun.id, { status: "delivered", updated_at: reviewingRun.updated_at });
     expect((await write(diff, path, reviewer)).status).toBe(409);
-    desk.store.updateStageRun(reviewingRun.id, { status: reviewingRun.status, updated_at: reviewingRun.updated_at });
+    desk.store.runs.updateStageRun(reviewingRun.id, { status: reviewingRun.status, updated_at: reviewingRun.updated_at });
     const beforeReject = await checklist(url);
     await rpc("reject_stage", { targetStageId: started.current_stage_id, reason: "Needs a fresh check" }, reviewer);
     expect((await write(diff, path, reviewer)).status).toBe(401);

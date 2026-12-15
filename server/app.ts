@@ -381,7 +381,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    if (opts.store.taskHasStages(task.id)) {
+    if (opts.store.workflow.taskHasStages(task.id)) {
       const body = await readBody(c);
       const expectedRunId = requiredRunId(body.expectedRunId);
       await opts.engine.acceptTask(task.id, { kind: "human", name: actor.name }, expectedRunId);
@@ -391,7 +391,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     opts.store.transaction(() => {
       const fresh = requireTask(opts.store, task.id);
       assertTaskNotClosed(fresh);
-      if (opts.store.taskHasStages(fresh.id)) {
+      if (opts.store.workflow.taskHasStages(fresh.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务请按当前阶段验收。", undefined, "Accept this task through its current workflow stage.");
       }
       if (!canAcceptUnstagedTask(fresh)) {
@@ -415,7 +415,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       const task = requireTask(opts.store, id);
       assertTaskNotClosed(task);
       if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
-      if (opts.store.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
+      if (opts.store.workflow.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
       opts.store.tasks.updateTask(task.id, { status: "in_progress", updated_at: now });
       opts.store.tasks.resetAcceptanceChecks(task.id);
       record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
@@ -485,7 +485,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    if (opts.store.taskHasStages(task.id)) {
+    if (opts.store.workflow.taskHasStages(task.id)) {
       throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
     }
     const body = await readBody(c);
@@ -785,9 +785,9 @@ function mountClient(app: Hono<AppEnv>, clientDir: string): void {
 function taskDetail(opts: DeskAppOptions, id: string) {
   const store = opts.store;
   const task = requireTask(store, id);
-  const stages = store.listTaskStages(id);
-  const archivedStages = store.listArchivedTaskStages(id);
-  const runs = store.listStageRuns(id);
+  const stages = store.workflow.listTaskStages(id);
+  const archivedStages = store.workflow.listArchivedTaskStages(id);
+  const runs = store.runs.listStageRuns(id);
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
   const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const artifacts = store.collaboration.listArtifacts(id);
@@ -822,7 +822,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     associations: store.tasks.listAssociations(id).map(presentAssociation),
     dispatches: store.tasks.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
-    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
+    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.runs.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map((row) => {
       const run = { ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id };
@@ -832,7 +832,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     attachments: attachments.map(presentAttachment),
     links: store.tasks.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     stageWait: (() => {
-      const wait = store.activeStageWait(id);
+      const wait = store.workflow.activeStageWait(id);
       return wait ? presentStageWait(store, wait) : null;
     })(),
     currentWorkspace: resolveCurrentWorkspace({
@@ -845,16 +845,16 @@ function taskDetail(opts: DeskAppOptions, id: string) {
 }
 
 function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
-  const stages = store.listTaskStages(row.id);
+  const stages = store.workflow.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
-  const currentRun = row.current_run_id ? store.getStageRun(row.current_run_id) : null;
+  const currentRun = row.current_run_id ? store.runs.getStageRun(row.current_run_id) : null;
   const links = store.tasks.listTaskLinks(row.id);
   const waitingOn = row.workflow_state === "waiting_dependencies" ? links
     .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
     .map((link) => ({
       taskId: link.source_task_id,
       title: store.tasks.getTask(link.source_task_id)?.title ?? link.source_task_id,
-      unlockStageName: link.unlock_stage_id ? store.getTaskStage(link.unlock_stage_id)?.name ?? null : null,
+      unlockStageName: link.unlock_stage_id ? store.workflow.getTaskStage(link.unlock_stage_id)?.name ?? null : null,
     })) : undefined;
   return {
     ...presentTask(row),
@@ -880,7 +880,7 @@ function presentConnection(opts: Pick<DeskAppOptions, "bridge" | "store">, id: s
 
 function withStageBindings(store: DeskStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
   const generation = store.connections.getConnection(connectionId)?.endpoint_generation;
-  const bindings = generation === undefined ? [] : store.openStageBindings(connectionId, generation);
+  const bindings = generation === undefined ? [] : store.runs.openStageBindings(connectionId, generation);
   const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
     taskId: binding.taskId,
     taskTitle: binding.taskTitle,
@@ -895,8 +895,8 @@ function projectRef(store: DeskStore, value: unknown, kind: "template" | "connec
   if (value == null || value === "") return null;
   const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
   if (kind === "template") {
-    if (!store.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
-    if (store.listWorkflowStages(id).length === 0) {
+    if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
+    if (store.templates.listWorkflowStages(id).length === 0) {
       throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
     }
   }

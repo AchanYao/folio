@@ -190,8 +190,8 @@ describe("workflow security and mcp cli", () => {
       const taskId = await makeTask(desk, auth, project, "限流", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
       session.releaseWait({ status: "error", error: `429 rate limit ${SECRET}`, lastMessage: `尾输出 ${SECRET}` });
-      await until(() => (desk.store.listStageRuns(taskId)[0]?.candidate_index ?? 0) >= 1);
-      const run = desk.store.listStageRuns(taskId)[0];
+      await until(() => (desk.store.runs.listStageRuns(taskId)[0]?.candidate_index ?? 0) >= 1);
+      const run = desk.store.runs.listStageRuns(taskId)[0];
       const detail = await load(desk, auth, taskId);
       const activity = desk.store.collaboration.listActivity(taskId).map((row) => row.body).join("\n");
       const continuation = session.sends.map((item) => item.text).join("\n");

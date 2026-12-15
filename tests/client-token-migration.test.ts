@@ -225,7 +225,7 @@ function legacyState(desk: OpenedDesk) {
     links: desk.store.tasks.listTaskLinks("tsk_legacy_owner")
       .filter((row) => row.id === "lnk_legacy")
       .map((row) => ({ id: row.id, created_by: row.created_by })),
-    runs: desk.store.listStageRuns("tsk_legacy_closed")
+    runs: desk.store.runs.listStageRuns("tsk_legacy_closed")
       .filter((row) => row.id === "run_legacy")
       .map((row) => ({ id: row.id, delivered_by: row.delivered_by, delivery_summary: row.delivery_summary })),
     identityTable: desk.store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_identities'").get(),

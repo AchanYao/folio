@@ -1,0 +1,313 @@
+import type Database from "better-sqlite3";
+import type { StageKind, TimeoutEscalationMode } from "@shared/types.js";
+import { insertAdminAudit, type TemplateChangeAudit } from "../admin-audit.js";
+import { newId } from "../crypto.js";
+import { HttpError } from "../errors.js";
+import {
+  logWorkflowTemplateDeleted,
+  stripTemplateIdFromRules,
+  type TemplateDeleteAudit,
+  type TemplateDeleteResult,
+  type TemplateReferencePreview,
+  type TemplateReferences,
+} from "../template-deletion.js";
+
+export type WorkflowTemplateRow = {
+  id: string;
+  name: string;
+  description: string;
+  catalog_connection_id: string | null;
+  max_rejects: number;
+  reject_limit_prompt: string;
+  archive_agent_on_stage_deliver: number;
+  archive_workspace_on_workflow_complete: number;
+  reuse_stage_agent: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkflowStageRow = {
+  id: string;
+  template_id: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
+  max_concurrency: number | null;
+  concurrency_key: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkflowStageInput = {
+  id?: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  timeout_seconds?: number | null;
+  timeout_escalation?: TimeoutEscalationMode | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  allow_agent_spawn_tasks?: number;
+  allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal?: number;
+  max_concurrency?: number | null;
+  concurrency_key?: string | null;
+};
+
+export const STAGE_CONFIG_COLUMNS = [
+  "name", "kind", "prompt_template", "connection_id", "cwd", "provider", "mode_id", "thinking_option_id",
+  "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
+  "timeout_seconds", "timeout_escalation",
+  "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
+  "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "max_concurrency", "concurrency_key",
+] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
+
+type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">>;
+
+/** Workflow templates and their stage definitions. */
+export class TemplatesStore {
+  constructor(private readonly db: Database.Database) {}
+
+  listWorkflowTemplates(): WorkflowTemplateRow[] {
+    return this.db.prepare("SELECT * FROM workflow_templates ORDER BY created_at ASC").all() as WorkflowTemplateRow[];
+  }
+
+  getWorkflowTemplate(id: string): WorkflowTemplateRow | null {
+    return (this.db.prepare("SELECT * FROM workflow_templates WHERE id = ?").get(id) as WorkflowTemplateRow | undefined) ?? null;
+  }
+
+  insertWorkflowTemplate(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput> & WorkflowPolicyInput, stages?: WorkflowStageInput[], audit?: TemplateChangeAudit): void {
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(`INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at,
+          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
+          row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0);
+      if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      if (audit) insertAdminAudit(this.db, "workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
+    });
+    tx();
+  }
+
+  updateWorkflowTemplate(
+    id: string,
+    patch: {
+      name?: string;
+      description?: string;
+      catalog_connection_id?: string | null;
+      max_rejects?: number;
+      reject_limit_prompt?: string;
+      updated_at: string;
+      stages?: WorkflowStageInput[] | null;
+    } & WorkflowPolicyInput, audit?: TemplateChangeAudit): WorkflowTemplateRow | null {
+    let saved: WorkflowTemplateRow | null = null;
+    const tx = this.db.transaction(() => {
+      const current = this.getWorkflowTemplate(id);
+      if (!current) return;
+      const beforeStages = audit ? this.listWorkflowStages(id) : null;
+      // A second save, even with identical content within one millisecond, invalidates outstanding previews.
+      const previous = Date.parse(current.updated_at);
+      const timestamp = Date.parse(patch.updated_at) <= previous ? new Date(previous + 1).toISOString() : patch.updated_at;
+      if (patch.stages != null) {
+        const retained = new Set<string>();
+        const existing = this.listWorkflowStages(id);
+        const existingIds = new Set(existing.map((stage) => stage.id));
+        for (const stage of patch.stages) {
+          if (stage.id === undefined) continue;
+          if (!existingIds.has(stage.id) || retained.has(stage.id)) {
+            throw new HttpError(400, "bad_stages", "阶段 ID 必须属于当前模板，且不能重复。");
+          }
+          retained.add(stage.id);
+        }
+        // Keep tombstones so a deliberate remove/recreate is never mistaken for a legacy ID rotation.
+        const remove = this.db.prepare("UPDATE workflow_stages SET archived_at = ? WHERE id = ?");
+        for (const stage of existing) if (!retained.has(stage.id)) remove.run(timestamp, stage.id);
+        this.insertWorkflowStageRows(id, patch.stages, timestamp, true);
+      }
+      this.db
+        .prepare(`UPDATE workflow_templates SET name = ?, description = ?, catalog_connection_id = ?, max_rejects = ?, reject_limit_prompt = ?, updated_at = ?,
+          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ? WHERE id = ?`)
+        .run(
+          patch.name === undefined ? current.name : patch.name,
+          patch.description === undefined ? current.description : patch.description,
+          patch.catalog_connection_id === undefined ? current.catalog_connection_id : patch.catalog_connection_id,
+          patch.max_rejects ?? current.max_rejects,
+          patch.reject_limit_prompt ?? current.reject_limit_prompt,
+          timestamp,
+          patch.archive_agent_on_stage_deliver ?? current.archive_agent_on_stage_deliver,
+          patch.archive_workspace_on_workflow_complete ?? current.archive_workspace_on_workflow_complete,
+          patch.reuse_stage_agent ?? current.reuse_stage_agent,
+          id,
+        );
+      saved = this.getWorkflowTemplate(id);
+      if (audit && beforeStages && saved) insertAdminAudit(this.db, "workflow_template.updated", { id, name: saved.name }, audit.actor, audit.affected({ before: { row: current, stages: beforeStages }, after: { row: saved, stages: this.listWorkflowStages(id) } }), timestamp);
+    });
+    tx.immediate();
+    return saved;
+  }
+
+  previewWorkflowTemplateReferences(id: string): TemplateReferencePreview | null {
+    const template = this.getWorkflowTemplate(id);
+    if (!template) return null;
+    return { template: { id: template.id, name: template.name }, references: this.templateReferences(id) };
+  }
+
+  // IMMEDIATE so two deletes serialize: the loser sees the row gone and writes no audit.
+  deleteWorkflowTemplate(id: string, audit: TemplateDeleteAudit): TemplateDeleteResult | null {
+    const tx = this.db.transaction(() => {
+      const current = this.getWorkflowTemplate(id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const references = this.templateReferences(id);
+      this.db.prepare("UPDATE projects SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      this.db.prepare("UPDATE event_sources SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      const readRules = this.db.prepare("SELECT routing_rules_json FROM event_sources WHERE id = ?");
+      const writeRules = this.db.prepare("UPDATE event_sources SET routing_rules_json = ?, updated_at = ? WHERE id = ?");
+      for (const source of references.eventSourceRoutingRules) {
+        const row = readRules.get(source.id) as { routing_rules_json: string } | undefined;
+        if (!row) continue;
+        const stripped = stripTemplateIdFromRules(row.routing_rules_json, id);
+        if (!stripped) continue;
+        writeRules.run(stripped.json, now, source.id);
+      }
+      this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
+      const affected = {
+        clearedProjects: references.projectDefaults,
+        clearedEventSourceDefaults: references.eventSourceDefaults,
+        clearedEventSourceRoutingRules: references.eventSourceRoutingRules.map((source) => ({
+          id: source.id,
+          name: source.name,
+          clearedRulesCount: source.matchedRulesCount,
+        })),
+        unboundPreferenceTaskCount: references.unboundPreferenceTaskCount,
+        boundTaskCount: references.boundTaskCount,
+      };
+      const auditId = insertAdminAudit(this.db, "workflow_template.deleted", { id: current.id, name: current.name }, audit, affected, now);
+      return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
+    });
+    const result = tx.immediate() ?? null;
+    if (result == null) return null;
+    logWorkflowTemplateDeleted({
+      auditId: result.auditId,
+      templateId: result.deleted.id,
+      templateName: result.deleted.name,
+      actorType: audit.actorType,
+      actorName: audit.actorName,
+      actorTokenId: audit.actorTokenId,
+      entry: audit.entry,
+      affected: result.affected,
+      createdAt: result.createdAt,
+    });
+    return { deleted: result.deleted, affected: result.affected, auditId: result.auditId };
+  }
+
+  private templateReferences(id: string): TemplateReferences {
+    const projectDefaults = this.db.prepare(
+      "SELECT id, name FROM projects WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const eventSourceDefaults = this.db.prepare(
+      "SELECT id, name FROM event_sources WHERE default_template_id = ? ORDER BY id",
+    ).all(id) as Array<{ id: string; name: string }>;
+    const sources = this.db.prepare("SELECT id, name, routing_rules_json FROM event_sources ORDER BY id").all() as Array<{
+      id: string;
+      name: string;
+      routing_rules_json: string;
+    }>;
+    const eventSourceRoutingRules = [];
+    for (const source of sources) {
+      const stripped = stripTemplateIdFromRules(source.routing_rules_json, id);
+      if (!stripped) continue;
+      eventSourceRoutingRules.push({ id: source.id, name: source.name, matchedRulesCount: stripped.cleared });
+    }
+    const unbound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ? AND status NOT IN ('done', 'closed')
+         AND NOT EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    const bound = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM tasks
+       WHERE template_id = ?
+         AND EXISTS (SELECT 1 FROM task_stages WHERE task_id = tasks.id AND archived_at IS NULL)`,
+    ).get(id) as { n: number };
+    return {
+      projectDefaults,
+      eventSourceDefaults,
+      eventSourceRoutingRules,
+      unboundPreferenceTaskCount: unbound.n,
+      boundTaskCount: bound.n,
+    };
+  }
+
+  listWorkflowStages(templateId: string): WorkflowStageRow[] {
+    return this.db
+      .prepare("SELECT * FROM workflow_stages WHERE template_id = ? AND archived_at IS NULL ORDER BY position ASC")
+      .all(templateId) as WorkflowStageRow[];
+  }
+
+  listRemovedWorkflowStageIds(templateId: string): string[] {
+    return (this.db.prepare("SELECT id FROM workflow_stages WHERE template_id = ? AND archived_at IS NOT NULL ORDER BY id")
+      .all(templateId) as { id: string }[]).map(({ id }) => id);
+  }
+
+  insertWorkflowTemplateIfAbsent(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput>, stages: WorkflowStageInput[]): boolean {
+    let created = false;
+    const tx = this.db.transaction(() => {
+      const info = this.db
+        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at);
+      if (info.changes !== 1) return;
+      this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      created = true;
+    });
+    tx();
+    return created;
+  }
+
+  private insertWorkflowStageRows(templateId: string, stages: WorkflowStageInput[], timestamp: string, preserveIds = false): void {
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO workflow_stages(id, template_id, ${columns.join(", ")}, created_at, updated_at)
+       VALUES (@id, @templateId, ${columns.map((column) => `@${column}`).join(", ")}, @timestamp, @timestamp)
+       ON CONFLICT(id) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}, updated_at = excluded.updated_at`,
+    );
+    for (const stage of stages) {
+      insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
+        max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
+        allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
+        id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
+    }
+  }
+}

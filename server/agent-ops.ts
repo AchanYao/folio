@@ -1,7 +1,8 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow } from "./db.js";
+import type { DeskStore } from "./db.js";
+import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "./store/stage-runs.js";
 import type { TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
 import { rejectLimitGuidance } from "./domain/reject-guidance.js";
@@ -79,7 +80,7 @@ export function readTaskContext(
   }
   if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full");
   const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
-  const found = selectedRunId ? store.getStageRun(selectedRunId) : null;
+  const found = selectedRunId ? store.runs.getStageRun(selectedRunId) : null;
   const run = found?.task_id === task.id ? found : null;
   if (runId !== undefined && !run) throw new HttpError(404, "not_found", "阶段运行不存在。");
   return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
@@ -87,8 +88,8 @@ export function readTaskContext(
 
 function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | null) {
   const stageId = run?.task_stage_id ?? task.current_stage_id;
-  const stage = stageId ? store.getTaskStage(stageId) : null;
-  const stages = store.listTaskStages(task.id);
+  const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
+  const stages = store.workflow.listTaskStages(task.id);
   const canReject = stage != null && stages.some(({ position }) => position < stage.position);
   const defaultReject = stage?.default_reject_position != null
     ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
@@ -200,8 +201,8 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
   const taskId = task.id;
   const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
   const commentRows = store.collaboration.listComments(taskId);
-  const runRows = store.listStageRuns(taskId);
-  const stages = store.listTaskStages(taskId);
+  const runRows = store.runs.listStageRuns(taskId);
+  const stages = store.workflow.listTaskStages(taskId);
   const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   const context = {
@@ -219,7 +220,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
         const link = presentTaskLink(store, row, taskId);
         if (linkedFrom) return link; // Do not embed more task details in a one-hop view.
         const peerId = link.peer.id;
-        const latest = store.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
+        const latest = store.runs.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
         const delivery = latest?.delivery_summary ?? null;
         if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.collaboration.listAttachments(peerId).map(presentAttachment) };
         const preview = fieldPreview(delivery, false);
@@ -239,7 +240,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     },
   };
   if (full) {
-    const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.listArchivedTaskStages(taskId)], new Date());
+    const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.workflow.listArchivedTaskStages(taskId)], new Date());
     if (linkedFrom && !linkedFrom.allowEvidence) return { ...context, costSummary };
     const evidences = listEvidence(store, taskId);
     return { ...context, costSummary, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
@@ -410,11 +411,11 @@ export function readStageRuns(
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   const runId = optionalRequiredText(query.runId, "id ");
   if (runId) {
-    const row = store.getStageRun(runId);
+    const row = store.runs.getStageRun(runId);
     if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
     return { run: namedRun(store, row, true) };
   }
-  const rows = store.listStageRuns(task.id);
+  const rows = store.runs.listStageRuns(task.id);
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw new HttpError(404, "not_found", "阶段运行不存在。");
   const full = historyFull(query.full);
@@ -442,8 +443,8 @@ export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: stri
   const row = store.transaction(() => {
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
     if (actor.kind === "run") {
-      const run = store.getStageRun(actor.stageRunId);
-      const stage = run ? store.getTaskStage(run.task_stage_id) : null;
+      const run = store.runs.getStageRun(actor.stageRunId);
+      const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
       if (stage?.allow_agent_submit_setup_proposal === 1) commentBody = redactSensitiveText(commentBody, knownSecrets);
     }
     const saved = {
@@ -499,7 +500,7 @@ export async function deliverForActor(
     await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, responseFinished });
     return store.tasks.getTask(task.id) ?? task;
   }
-  const run = requested ? store.getStageRun(requested) : activeRun(store, task.id);
+  const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
   await engine.deliverStage(task.id, run.id, {
     kind: "agent",
@@ -512,7 +513,7 @@ export async function deliverForActor(
 }
 
 function activeRun(store: DeskStore, taskId: string, stageId?: string) {
-  return store.listStageRuns(taskId).filter((run) => (!stageId || run.task_stage_id === stageId) && OPEN_RUN[run.status] === true).at(-1) ?? null;
+  return store.runs.listStageRuns(taskId).filter((run) => (!stageId || run.task_stage_id === stageId) && OPEN_RUN[run.status] === true).at(-1) ?? null;
 }
 
 function historyMeta(total: number, shown: Array<{ truncated: boolean }>) {
@@ -543,7 +544,7 @@ function hostOf(store: DeskStore, connectionId: string | null): string | null {
 
 function commentOrigin(store: DeskStore, stageRunId: string | null): { paseoAgentId: string | null; hostName: string | null } {
   if (!stageRunId) return { paseoAgentId: null, hostName: null };
-  const run = store.getStageRun(stageRunId);
+  const run = store.runs.getStageRun(stageRunId);
   if (!run) return { paseoAgentId: null, hostName: null };
   return { paseoAgentId: run.paseo_agent_id, hostName: hostOf(store, run.connection_id) };
 }
@@ -585,7 +586,7 @@ function runView(store: DeskStore, row: StageRunRow, full: boolean) {
 }
 
 function namedRun(store: DeskStore, row: StageRunRow, full: boolean) {
-  const stage = store.getTaskStage(row.task_stage_id);
+  const stage = store.workflow.getTaskStage(row.task_stage_id);
   return { ...runView(store, row, full), stageName: stage?.name ?? row.task_stage_id };
 }
 

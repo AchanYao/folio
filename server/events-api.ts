@@ -222,7 +222,7 @@ function checkedRules(store: DeskStore, value: unknown): RoutingRule[] {
   const rules = parseRoutingRules(value);
   for (const rule of rules) {
     if (rule.projectId && !store.tasks.getProject(rule.projectId)) throw new HttpError(400, "bad_project", "路由项目不存在。");
-    if (rule.templateId && !store.getWorkflowTemplate(rule.templateId)) throw new HttpError(400, "bad_template", "路由模板不存在。");
+    if (rule.templateId && !store.templates.getWorkflowTemplate(rule.templateId)) throw new HttpError(400, "bad_template", "路由模板不存在。");
   }
   return rules;
 }
@@ -232,8 +232,8 @@ function refId(store: DeskStore, value: unknown, kind: "project" | "template"): 
   const id = text(value, kind === "project" ? "默认项目" : "默认模板", 1, 80);
   if (kind === "project" && !store.tasks.getProject(id)) throw new HttpError(400, "bad_project", "项目不存在。");
   if (kind === "template") {
-    if (!store.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
-    if (store.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
+    if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
+    if (store.templates.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
   }
   return id;
 }

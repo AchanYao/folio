@@ -1,0 +1,390 @@
+import type Database from "better-sqlite3";
+import type { StageKind, TaskStageStatus, TimeoutEscalationMode } from "@shared/types.js";
+import type * as vocab from "@shared/vocab.js";
+import { newId } from "../crypto.js";
+import { HttpError } from "../errors.js";
+import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
+import type { TaskInsert, TasksStore } from "./tasks.js";
+
+export type StageWaitRow = {
+  id: string;
+  task_id: string;
+  task_stage_id: string;
+  stage_run_id: string;
+  reason: string;
+  status: vocab.StageWaitStatus;
+  created_after_seq: number;
+  resumed_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+  satisfied_at: string | null;
+  canceled_at: string | null;
+};
+
+export type StageWaitConditionRow = {
+  id: string;
+  wait_id: string;
+  target_task_id: string;
+  target_title: string;
+  target_stage_id: string | null;
+  event_type: string;
+  satisfied_at: string | null;
+  event_seq: number | null;
+  event_at: string | null;
+  summary_json: string | null;
+};
+
+export type TaskStageRow = {
+  id: string;
+  task_id: string;
+  source_stage_id: string | null;
+  position: number;
+  name: string;
+  kind: StageKind;
+  prompt_template: string;
+  connection_id: string | null;
+  cwd: string | null;
+  provider: string | null;
+  mode_id: string | null;
+  thinking_option_id: string | null;
+  model_candidates_json: string;
+  isolate_workspace: number;
+  delay_seconds: number | null;
+  timeout_seconds: number | null;
+  timeout_escalation: TimeoutEscalationMode | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  auto_advance: number;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
+  max_concurrency: number | null;
+  concurrency_key: string | null;
+  status: TaskStageStatus;
+  archived_at: string | null;
+  carried_workspace_run_id: string | null;
+  previous_agent_stage_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkflowStoreHooks = {
+  /** Workflow rows and the task row they rebind must commit together. */
+  transaction<T>(fn: () => T): T;
+};
+
+/** Per-task workflow stages and the wait rows that resume them. */
+export class WorkflowStore {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly templates: TemplatesStore,
+    private readonly tasks: TasksStore,
+    private readonly hooks: WorkflowStoreHooks,
+  ) {}
+
+  listTaskStages(taskId: string): TaskStageRow[] {
+    return this.db.prepare("SELECT * FROM task_stages WHERE task_id = ? AND archived_at IS NULL ORDER BY position ASC").all(taskId) as TaskStageRow[];
+  }
+
+  listArchivedTaskStages(taskId: string): TaskStageRow[] {
+    return this.db.prepare(`SELECT * FROM task_stages WHERE task_id = ? AND archived_at IS NOT NULL
+      AND EXISTS (SELECT 1 FROM stage_runs WHERE task_stage_id = task_stages.id)
+      ORDER BY archived_at DESC, position ASC, id ASC`).all(taskId) as TaskStageRow[];
+  }
+
+  getTaskStage(id: string): TaskStageRow | null {
+    return (this.db.prepare("SELECT * FROM task_stages WHERE id = ?").get(id) as TaskStageRow | undefined) ?? null;
+  }
+
+  getActiveTaskStage(id: string): TaskStageRow | null {
+    const stage = this.getTaskStage(id);
+    return stage?.archived_at === null ? stage : null;
+  }
+
+  updateActiveStagePrompt(taskId: string, stageId: string, prompt: string, timestamp: string): void {
+    this.db.prepare("UPDATE task_stages SET prompt_template = ?, updated_at = ? WHERE task_id = ? AND id = ? AND archived_at IS NULL")
+      .run(prompt, timestamp, taskId, stageId);
+  }
+
+  insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
+    this.hooks.transaction(() => {
+      this.tasks.insertTask(row);
+      if (templateId) this.bindTaskTemplate(row.id, templateId, row.updated_at);
+    });
+  }
+
+  // The caller owns an IMMEDIATE transaction and has checked for an existing snapshot.
+  bindTaskTemplate(taskId: string, templateId: string, timestamp: string): void {
+    const { template, stages } = this.requireTaskTemplate(templateId);
+    this.tasks.updateTask(taskId, {
+      template_id: template.id,
+      max_rejects: template.max_rejects,
+      reject_limit_prompt: template.reject_limit_prompt,
+      archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
+      archive_workspace_on_workflow_complete: template.archive_workspace_on_workflow_complete,
+      reuse_stage_agent: template.reuse_stage_agent,
+      updated_at: timestamp,
+    });
+    this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp);
+  }
+
+  // Caller holds the IMMEDIATE transaction. Custom stages stay detached from any template.
+  insertCustomTaskStages(taskId: string, stages: WorkflowStageInput[], timestamp: string): void {
+    if (!this.db.inTransaction) throw new Error("insertCustomTaskStages requires an open transaction");
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, NULL, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, NULL, @timestamp, @timestamp)`,
+    );
+    for (const stage of stages) {
+      insert.run({
+        ...stage,
+        timeout_seconds: stage.timeout_seconds ?? null,
+        timeout_escalation: stage.timeout_escalation ?? null,
+        max_concurrency: stage.max_concurrency ?? null,
+        concurrency_key: stage.concurrency_key ?? null,
+        allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
+        id: newId("tstg"),
+        taskId,
+        timestamp,
+      });
+    }
+  }
+
+  requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {
+    const template = this.templates.getWorkflowTemplate(id);
+    if (!template) {
+      throw new HttpError(400, "bad_template", "流程模板不存在或已删除，请重新选择。", undefined,
+        "The workflow template does not exist or was deleted. Choose another template.");
+    }
+    const stages = this.templates.listWorkflowStages(id);
+    if (!stages.length) {
+      throw new HttpError(400, "empty_template", "流程模板没有可用阶段。", undefined, "The workflow template has no available stages.");
+    }
+    return { template, stages };
+  }
+
+  private insertTaskStageSnapshot(
+    taskId: string,
+    stages: WorkflowStageRow[],
+    createdAt: string,
+    updatedAt: string,
+    delivered = new Map<string, string | null>(),
+    previousAgentStages = new Map<string, string>(),
+  ): Map<string, string> {
+    const columns: readonly (keyof TaskStageRow)[] = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, @status, @workspaceRunId, @previousAgentStageId, @createdAt, @updatedAt)`,
+    );
+    const ids = new Map<string, string>();
+    for (const stage of stages) {
+      const id = newId("tstg");
+      insert.run({ ...stage, id, taskId, sourceId: stage.id, createdAt, updatedAt,
+        status: delivered.has(stage.id) ? "delivered" : "pending", workspaceRunId: delivered.get(stage.id) ?? null,
+        previousAgentStageId: previousAgentStages.get(stage.id) ?? null });
+      ids.set(stage.id, id);
+    }
+    return ids;
+  }
+
+  // Caller holds the IMMEDIATE transaction. Does not touch current_run_id or send anything to Paseo.
+  writeWorkflowPatch(input: {
+    taskId: string;
+    timestamp: string;
+    updates: { id: string; values: Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>> }[];
+    archiveIds: string[];
+    inserts: {
+      id: string;
+      source_stage_id: string | null;
+      previous_agent_stage_id: string | null;
+      position: number;
+      values: Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>;
+    }[];
+    layout: { id: string; position: number; default_reject_position: number | null }[];
+    policy: {
+      max_rejects: number;
+      reject_limit_prompt: string;
+      archive_agent_on_stage_deliver: number;
+      archive_workspace_on_workflow_complete: number;
+      reuse_stage_agent: number;
+    } | null;
+  }): void {
+    if (!this.db.inTransaction) throw new Error("writeWorkflowPatch requires an open transaction");
+    const archive = this.db.prepare("UPDATE task_stages SET archived_at = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
+    for (const id of input.archiveIds) archive.run(input.timestamp, input.timestamp, id, input.taskId);
+    for (const update of input.updates) {
+      const keys = STAGE_CONFIG_COLUMNS.filter((column) => column !== "default_reject_position" && column !== "kind" && Object.hasOwn(update.values, column));
+      if (!keys.length) continue;
+      this.db.prepare(`UPDATE task_stages SET ${keys.map((column) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL`)
+        .run(...keys.map((column) => update.values[column]), input.timestamp, update.id, input.taskId);
+    }
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, @previousAgentStageId, @timestamp, @timestamp)`,
+    );
+    for (const row of input.inserts) {
+      insert.run({
+        ...row.values, id: row.id, taskId: input.taskId, sourceId: row.source_stage_id,
+        previousAgentStageId: row.previous_agent_stage_id, position: row.position, timestamp: input.timestamp,
+      });
+    }
+    const place = this.db.prepare("UPDATE task_stages SET position = ?, default_reject_position = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
+    for (const row of input.layout) place.run(row.position, row.default_reject_position, input.timestamp, row.id, input.taskId);
+    if (input.policy) this.tasks.updateTask(input.taskId, { ...input.policy, updated_at: input.timestamp });
+  }
+
+  taskHasStages(taskId: string): boolean {
+    const row = this.db.prepare("SELECT 1 AS n FROM task_stages WHERE task_id = ? AND archived_at IS NULL LIMIT 1").get(taskId) as { n: number } | undefined;
+    return Boolean(row);
+  }
+
+  maxStageAttempt(taskStageId: string): number {
+    const row = this.db
+      .prepare("SELECT COALESCE(MAX(attempt), 0) AS n FROM stage_runs WHERE task_stage_id = ?")
+      .get(taskStageId) as { n: number };
+    return row.n;
+  }
+
+  updateTaskStage(id: string, patch: Partial<Pick<TaskStageRow, "status">> & { updated_at: string }): void {
+    const current = this.getTaskStage(id);
+    if (!current) return;
+    this.db
+      .prepare("UPDATE task_stages SET status = ?, updated_at = ? WHERE id = ?")
+      .run(patch.status ?? current.status, patch.updated_at, id);
+  }
+
+  resetTaskStagesFrom(taskId: string, position: number, updatedAt: string): void {
+    this.db
+      .prepare("UPDATE task_stages SET status = 'pending', updated_at = ? WHERE task_id = ? AND position >= ? AND archived_at IS NULL")
+      .run(updatedAt, taskId, position);
+  }
+
+  patchTaskStagePolicy(
+    id: string,
+    patch: { allow_agent_edit_task?: number; allow_agent_edit_future_stages?: number; updated_at: string },
+  ): void {
+    const sets: string[] = [];
+    const values: Array<string | number> = [];
+    if (patch.allow_agent_edit_task !== undefined) {
+      sets.push("allow_agent_edit_task = ?");
+      values.push(patch.allow_agent_edit_task);
+    }
+    if (patch.allow_agent_edit_future_stages !== undefined) {
+      sets.push("allow_agent_edit_future_stages = ?");
+      values.push(patch.allow_agent_edit_future_stages);
+    }
+    if (!sets.length) return;
+    this.db.prepare(`UPDATE task_stages SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`)
+      .run(...values, patch.updated_at, id);
+  }
+
+  patchTaskStageEnv(
+    id: string,
+    patch: {
+      connection_id?: string | null;
+      cwd?: string | null;
+      provider?: string | null;
+      mode_id?: string | null;
+      thinking_option_id?: string | null;
+      model_candidates_json?: string;
+      updated_at: string;
+    },
+  ): void {
+    const fields = ["connection_id", "cwd", "provider", "mode_id", "thinking_option_id", "model_candidates_json"] as const;
+    const sets: string[] = [];
+    const values: Array<string | null> = [];
+    for (const field of fields) {
+      if (patch[field] !== undefined) {
+        sets.push(`${field} = ?`);
+        values.push(patch[field] ?? null);
+      }
+    }
+    if (!sets.length) return;
+    this.db.prepare(`UPDATE task_stages SET ${sets.join(", ")}, updated_at = ? WHERE id = ? AND archived_at IS NULL`)
+      .run(...values, patch.updated_at, id);
+  }
+
+  activeStageWait(taskId: string): StageWaitRow | null {
+    return (this.db.prepare("SELECT * FROM stage_waits WHERE task_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1").get(taskId) as StageWaitRow | undefined) ?? null;
+  }
+
+  stageWaitConditions(waitId: string): StageWaitConditionRow[] {
+    return this.db.prepare("SELECT * FROM stage_wait_conditions WHERE wait_id = ? ORDER BY rowid ASC").all(waitId) as StageWaitConditionRow[];
+  }
+
+  stageWaitForRun(runId: string): StageWaitRow | null {
+    return (this.db.prepare("SELECT * FROM stage_waits WHERE resumed_run_id = ? ORDER BY satisfied_at DESC LIMIT 1").get(runId) as StageWaitRow | undefined) ?? null;
+  }
+
+  insertStageWait(wait: StageWaitRow, conditions: StageWaitConditionRow[]): void {
+    this.db.prepare(
+      `INSERT INTO stage_waits(id, task_id, task_stage_id, stage_run_id, reason, status, created_after_seq, resumed_run_id, created_at, updated_at, satisfied_at, canceled_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(wait.id, wait.task_id, wait.task_stage_id, wait.stage_run_id, wait.reason, wait.status, wait.created_after_seq, wait.resumed_run_id, wait.created_at, wait.updated_at, wait.satisfied_at, wait.canceled_at);
+    const insert = this.db.prepare(
+      `INSERT INTO stage_wait_conditions(id, wait_id, target_task_id, target_title, target_stage_id, event_type, satisfied_at, event_seq, event_at, summary_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const condition of conditions) {
+      insert.run(condition.id, condition.wait_id, condition.target_task_id, condition.target_title, condition.target_stage_id, condition.event_type, condition.satisfied_at, condition.event_seq, condition.event_at, condition.summary_json);
+    }
+  }
+
+  markStageWait(id: string, status: StageWaitRow["status"], at: string, resumedRunId?: string | null): void {
+    this.db.prepare(
+      `UPDATE stage_waits SET status = ?, updated_at = ?,
+         satisfied_at = CASE WHEN ? = 'satisfied' THEN ? ELSE satisfied_at END,
+         canceled_at = CASE WHEN ? = 'canceled' THEN ? ELSE canceled_at END,
+         resumed_run_id = COALESCE(?, resumed_run_id)
+       WHERE id = ?`,
+    ).run(status, at, status, at, status, at, resumedRunId ?? null, id);
+  }
+
+  cancelActiveStageWaits(taskId: string, at: string): void {
+    this.db.prepare(
+      "UPDATE stage_waits SET status = 'canceled', canceled_at = ?, updated_at = ? WHERE task_id = ? AND status = 'active'",
+    ).run(at, at, taskId);
+  }
+
+  hasUnsatisfiedStageWait(taskId: string): boolean {
+    const row = this.db.prepare(
+      `SELECT 1 AS n FROM stage_waits w
+       WHERE w.task_id = ? AND w.status = 'active'
+         AND EXISTS (SELECT 1 FROM stage_wait_conditions c WHERE c.wait_id = w.id AND c.satisfied_at IS NULL)
+       LIMIT 1`,
+    ).get(taskId) as { n: number } | undefined;
+    return Boolean(row);
+  }
+
+  activeWaitFullySatisfied(taskId: string): boolean {
+    const wait = this.activeStageWait(taskId);
+    if (!wait) return false;
+    return !this.hasUnsatisfiedStageWait(taskId);
+  }
+
+  listActiveWaitEdges(): Array<{ upstreamId: string; downstreamId: string }> {
+    return this.db.prepare(
+      `SELECT c.target_task_id AS upstreamId, w.task_id AS downstreamId
+       FROM stage_wait_conditions c
+       JOIN stage_waits w ON w.id = c.wait_id
+       WHERE w.status = 'active' AND c.satisfied_at IS NULL`,
+    ).all() as Array<{ upstreamId: string; downstreamId: string }>;
+  }
+
+
+  bindSatisfiedWaitRun(taskId: string, stageId: string, runId: string): void {
+    this.db.prepare(
+      `UPDATE stage_waits SET resumed_run_id = ?
+       WHERE id = (
+         SELECT id FROM stage_waits
+         WHERE task_id = ? AND task_stage_id = ? AND status = 'satisfied' AND resumed_run_id IS NULL
+         ORDER BY satisfied_at DESC LIMIT 1
+       )`,
+    ).run(runId, taskId, stageId);
+  }
+}

@@ -19,7 +19,7 @@ const STALE_EN = "The preview expired because the template, task state, or unloc
 type Actor = { kind: "human" | "agent" | "system"; name: string };
 
 export function planTemplateTaskMigration(store: DeskStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
-  if (!store.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!store.templates.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
   const results: TemplateTaskMigrationPlanItem[] = [];
   for (const task of store.tasks.listTasksByTemplate(templateId)) {
     const item = classifyTask(store, task.id, task.title, language);
@@ -44,7 +44,7 @@ export function migrateTemplateTasks(store: DeskStore, templateId: string, actor
 }
 
 export function applyTemplateTaskMigration(store: DeskStore, templateId: string, rawEntries: unknown, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
-  if (!store.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!store.templates.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
   const entries = parseEntries(rawEntries);
   const results = new Map<string, TemplateTaskMigrationResult>();
   const runnable: typeof entries = [];

@@ -3,7 +3,10 @@ import type {
   FolioLanguage, MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary,
 } from "@shared/types.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
-import { STAGE_CONFIG_COLUMNS, type DeskStore, type StageRunRow, type TaskStageRow, type WorkflowStageRow } from "../db.js";
+import { type DeskStore } from "../db.js";
+import { type TaskStageRow } from "../store/workflow.js";
+import { type StageRunRow } from "../store/stage-runs.js";
+import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -64,11 +67,11 @@ function stalePlan(): HttpError {
 function planMigration(store: DeskStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
   const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-  const previous = store.listTaskStages(taskId);
-  const runs = store.listStageRuns(taskId);
-  const template = task.template_id ? store.getWorkflowTemplate(task.template_id) : null;
-  const next = template ? store.listWorkflowStages(template.id) : [];
-  const removedIds = template ? new Set(store.listRemovedWorkflowStageIds(template.id)) : new Set<string>();
+  const previous = store.workflow.listTaskStages(taskId);
+  const runs = store.runs.listStageRuns(taskId);
+  const template = task.template_id ? store.templates.getWorkflowTemplate(task.template_id) : null;
+  const next = template ? store.templates.listWorkflowStages(template.id) : [];
+  const removedIds = template ? new Set(store.templates.listRemovedWorkflowStageIds(template.id)) : new Set<string>();
   const completed = task.status === "done" || task.workflow_state === "completed";
   const zones = partitionTaskStages(task, previous, runs);
   const taskCategory = completed ? "completed" : zones.delivered.length === 0 && task.current_stage_id == null ? "unstarted" : "in_progress";
@@ -414,7 +417,7 @@ function mapReject(next: WorkflowStageRow[], stage: WorkflowStageRow, position: 
 }
 
 function policyOp(task: TaskRow, store: DeskStore): Extract<WorkflowPatchOp, { op: "update_policy" }> | null {
-  const template = task.template_id ? store.getWorkflowTemplate(task.template_id) : null;
+  const template = task.template_id ? store.templates.getWorkflowTemplate(task.template_id) : null;
   if (!template) return null;
   const op: Extract<WorkflowPatchOp, { op: "update_policy" }> = { op: "update_policy" };
   let changed = false;

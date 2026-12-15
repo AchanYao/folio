@@ -56,7 +56,7 @@ it("exports only the committed portable definition and imports it into a second 
   const { template: legacy } = await result<{ template: WorkflowTemplateDto }>(await source.post("/templates", { ...portable, stages: [baseStage] }), 201);
   const { task: historical } = await result<{ task: { id: string } }>(await source.post("/tasks", { title: "源端私密历史任务", projectId: srcProject.id, templateId: legacy.id }), 201);
   await result(await source.post(`/tasks/${historical.id}/start`), 200);
-  const sourceRun = source.store.listStageRuns(historical.id)[0]!;
+  const sourceRun = source.store.runs.listStageRuns(historical.id)[0]!;
   const runToken = bindRunToken(source.store, sourceRun.id);
   await result(await source.post(`/tasks/${historical.id}/comments`, { body: "源端私密评论" }), 201);
 
@@ -79,15 +79,15 @@ it("exports only the committed portable definition and imports it into a second 
   const { project } = await result<{ project: { id: string } }>(await target.post("/projects", { name: "目标项目" }), 201);
   const { task: existing } = await result<{ task: { id: string } }>(await target.post("/tasks", { projectId: project.id, title: "本地原任务", templateId: sameName.id }), 201);
   await result(await target.post(`/tasks/${existing.id}/start`), 200);
-  const priorStages = target.store.listTaskStages(existing.id);
-  const priorRuns = target.store.listStageRuns(existing.id);
-  const before = target.store.listWorkflowTemplates();
+  const priorStages = target.store.workflow.listTaskStages(existing.id);
+  const priorRuns = target.store.runs.listStageRuns(existing.id);
+  const before = target.store.templates.listWorkflowTemplates();
   const preview = await result<{ template: typeof envelope.template; isolationReducedPositions: number[] }>(await target.post(previewPath, exported), 200);
   const { summary, mode, ...portablePreview } = preview as typeof preview & { mode?: string; summary?: { stageCount?: number } };
   expect(portablePreview).toEqual({ template: expected, isolationReducedPositions: [] });
   expect(mode).toBe("create");
   expect(summary?.stageCount).toBe(expected.stages.length);
-  expect(target.store.listWorkflowTemplates()).toEqual(before);
+  expect(target.store.templates.listWorkflowTemplates()).toEqual(before);
   await result(await target.post("/templates", preview.template), 400);
   const { template: imported } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", { ...preview.template, catalogConnectionId: localHost.id }), 201);
   expect(imported.id).not.toBe(original.id);
@@ -97,14 +97,14 @@ it("exports only the committed portable definition and imports it into a second 
   const reExport = await result<typeof envelope>(await target.post(`/templates/${imported.id}/export`), 200);
   expect(reExport.template).toEqual({ ...expected, stages: [exportedAgent, ...sharedRest] });
   expect((await result<{ template: WorkflowTemplateDto }>(await target.get(`/templates/${sameName.id}`), 200)).template).toEqual(sameName);
-  expect(target.store.listTaskStages(existing.id)).toEqual(priorStages);
-  expect(target.store.listStageRuns(existing.id)).toEqual(priorRuns);
+  expect(target.store.workflow.listTaskStages(existing.id)).toEqual(priorStages);
+  expect(target.store.runs.listStageRuns(existing.id)).toEqual(priorRuns);
   expect(target.session.creates).toEqual([]);
   const { tasks } = await result<{ tasks: Array<{ id: string }> }>(await target.get("/tasks"), 200);
   expect(tasks.map((task) => task.id)).toEqual([existing.id]);
 
   const { task } = await result<{ task: { id: string } }>(await target.post("/tasks", { projectId: project.id, title: "使用导入模板", templateId: imported.id }), 201);
-  expect(target.store.listTaskStages(task.id)).toEqual([]);
+  expect(target.store.workflow.listTaskStages(task.id)).toEqual([]);
   await result(await target.post(`/tasks/${existing.id}/links`, { targetTaskId: task.id, relation: "blocks" }), 201);
   await result(await target.post(`/tasks/${task.id}/start`), 200);
   expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
@@ -115,7 +115,7 @@ it("exports only the committed portable definition and imports it into a second 
     expect(detail.stages[index]).toMatchObject({ ...fields, sourceStageId: id });
   }
   expect(target.store.tasks.getTask(task.id)).toMatchObject({ max_rejects: 5, reject_limit_prompt: portable.rejectLimitPrompt, archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 });
-  expect(target.store.listStageRuns(task.id)).toEqual([]);
+  expect(target.store.runs.listStageRuns(task.id)).toEqual([]);
   expect(target.session.creates).toEqual([]);
 });
 
@@ -148,7 +148,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   await result(await preview(`${exchange} `), 413);
   const checked = await result<{ template: typeof definition }>(await preview(exchange), 200);
   expect(checked.template).toEqual(definition);
-  expect(target.store.listWorkflowTemplates()).toEqual([]);
+  expect(target.store.templates.listWorkflowTemplates()).toEqual([]);
 
   // Match the editor's draft shape, including explicit nulls for unset stage overrides.
   const draft = { ...checked.template, stages: checked.template.stages.map((stage) => ({ ...stage, connectionId: null, cwd: null })) };
@@ -159,7 +159,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   const badStages = confirm.stages.map((stage, index) => index === 1 ? { ...stage, isolateWorkspace: true } : stage);
   const badIsolation = await result<{ error: { code: string } }>(await target.post("/templates", { ...confirm, stages: badStages }), 400);
   expect(badIsolation.error.code).toBe("bad_isolation");
-  expect(target.store.listWorkflowTemplates()).toEqual([]);
+  expect(target.store.templates.listWorkflowTemplates()).toEqual([]);
 
   const { template: imported } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", confirm), 201);
   expect(imported.id).not.toBe(saved.id);
@@ -174,7 +174,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   const oversizedDraft = `${JSON.stringify(edit)}${" ".repeat(MAX_JSON_BYTES)}`;
   await result(await patch(oversizedDraft), 413);
   await result(await target.send("/templates", authed(target.auth, { method: "POST", body: oversizedDraft })), 413);
-  expect(target.store.listWorkflowTemplates().map(({ id }) => id)).toEqual([imported.id]);
+  expect(target.store.templates.listWorkflowTemplates().map(({ id }) => id)).toEqual([imported.id]);
 
   const { project } = await result<{ project: { id: string } }>(await target.post("/projects", { name: "目标项目" }), 201);
   const { tasks } = await result<{ tasks: unknown[] }>(await target.get("/tasks"), 200);
@@ -182,19 +182,19 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   const { task: upstream } = await result<{ task: { id: string } }>(await target.post("/tasks", { title: "上游任务", projectId: project.id }), 201);
   const { task } = await result<{ task: { id: string; workflowState: string } }>(await target.post("/tasks", { title: "使用边界模板", projectId: project.id, templateId: imported.id }), 201);
   expect(task.workflowState).toBe("idle");
-  expect(target.store.listTaskStages(task.id)).toEqual([]);
+  expect(target.store.workflow.listTaskStages(task.id)).toEqual([]);
   await result(await target.post(`/tasks/${upstream.id}/links`, { targetTaskId: task.id, relation: "blocks" }), 201);
   await result(await target.post(`/tasks/${task.id}/start`), 200);
   expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
-  expect(target.store.listTaskStages(task.id).map(({ source_stage_id, prompt_template }) => [source_stage_id, prompt_template]))
+  expect(target.store.workflow.listTaskStages(task.id).map(({ source_stage_id, prompt_template }) => [source_stage_id, prompt_template]))
     .toEqual(imported.stages.map(({ id, promptTemplate }) => [id, promptTemplate]));
-  expect(target.store.listStageRuns(task.id)).toEqual([]);
+  expect(target.store.runs.listStageRuns(task.id)).toEqual([]);
   expect(target.session.creates).toEqual([]);
 });
 
 it("rejects malformed, oversized, unauthorized or source-bound packages without writing templates", async () => {
   const target = await instance();
-  const before = target.store.listWorkflowTemplates();
+  const before = target.store.templates.listWorkflowTemplates();
   const stageWith = (fields: object) => ({ ...envelope, template: { ...envelope.template, stages: [{ ...baseStage, ...fields }] } });
   const set = (fields: object) => ({ ...envelope, template: { ...envelope.template, ...fields } });
   const agent = { kind: "agent", autoAdvance: true, isolateWorkspace: false, modelCandidates: [{ provider: "codex/model", modeId: null, thinkingOptionId: null }] };
@@ -218,7 +218,7 @@ it("rejects malformed, oversized, unauthorized or source-bound packages without 
   for (const [body, status] of [["{", 400], ["[]", 400], [`${JSON.stringify(envelope)}${" ".repeat(MAX_JSON_BYTES)}`, 413]] as const) {
     await result(await target.send(previewPath, authed(target.auth, { method: "POST", body })), status);
   }
-  expect(target.store.listWorkflowTemplates()).toEqual(before);
+  expect(target.store.templates.listWorkflowTemplates()).toEqual(before);
 
   const { template } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", envelope.template), 201);
   for (const path of [previewPath, `/templates/${template.id}/export`]) {
@@ -243,7 +243,7 @@ it("reports collapsed isolation, keeps original order and rejects over-limit exp
 
   // Populate a legitimate template larger than the HTTP body budget using the store path.
   const { template } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", envelope.template), 201);
-  const storedStage = target.store.listWorkflowStages(template.id)[0]!;
+  const storedStage = target.store.templates.listWorkflowStages(template.id)[0]!;
   target.store.db.prepare("UPDATE workflow_stages SET prompt_template = ? WHERE id = ?").run("中".repeat(MAX_JSON_BYTES / 2), storedStage.id);
   const oversized = await result<{ error: { code: string } }>(await target.post(`/templates/${template.id}/export`), 413);
   expect(oversized.error.code).toBe("too_large");

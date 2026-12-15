@@ -83,7 +83,7 @@ describe("workflow template deletion", () => {
     bindTaskSnapshot(desk.store, closedId, templateId);
     desk.store.tasks.updateTask(closedId, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试负责人", close_reason: "结束", updated_at: now });
     const boundIds = [runningId, waitingId, doneId, closedId];
-    const beforeStages = Object.fromEntries(boundIds.map((id) => [id, desk.store.listTaskStages(id)]));
+    const beforeStages = Object.fromEntries(boundIds.map((id) => [id, desk.store.workflow.listTaskStages(id)]));
 
     const preview = await human(desk, auth, "GET", `/api/templates/${templateId}/references`);
     expect(preview.status).toBe(200);
@@ -114,7 +114,7 @@ describe("workflow template deletion", () => {
     expect(body.affected.unboundPreferenceTaskCount).toBe(1);
     expect(body.affected.boundTaskCount).toBe(4);
 
-    expect(desk.store.getWorkflowTemplate(templateId)).toBeNull();
+    expect(desk.store.templates.getWorkflowTemplate(templateId)).toBeNull();
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM workflow_stages WHERE template_id = ?").get(templateId)).toEqual({ n: 0 });
     expect(desk.store.tasks.getProject(projectId)?.default_template_id).toBeNull();
     expect(desk.store.tasks.getProject(otherProjectId)?.default_template_id).toBe(otherId);
@@ -137,7 +137,7 @@ describe("workflow template deletion", () => {
     expect(desk.store.getEventSource(cleanId)?.updated_at).toBe(now);
     expect(desk.store.getEventSource(corruptId)?.updated_at).toBe(now);
     for (const id of boundIds) {
-      expect(desk.store.listTaskStages(id)).toEqual(beforeStages[id]);
+      expect(desk.store.workflow.listTaskStages(id)).toEqual(beforeStages[id]);
       expect(desk.store.tasks.getTask(id)?.template_id).toBe(templateId);
     }
     expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
@@ -161,7 +161,7 @@ describe("workflow template deletion", () => {
     expect(blockedStart.status).toBe(400);
     expect(await blockedStart.json()).toMatchObject({ error: { code: "bad_template" } });
     expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
-    expect(desk.store.listTaskStages(unboundId)).toEqual([]);
+    expect(desk.store.workflow.listTaskStages(unboundId)).toEqual([]);
     expect((await human(desk, auth, "POST", `/api/tasks/${unboundId}/start`, { templateId: replacementId })).status).toBe(200);
 
     const running = desk.store.tasks.getTask(runningId)!;
@@ -170,7 +170,7 @@ describe("workflow template deletion", () => {
       expectedRunId: running.current_run_id,
     });
     expect(approved.status).toBe(200);
-    expect(desk.store.listTaskStages(runningId)[0]?.status).toBe("delivered");
+    expect(desk.store.workflow.listTaskStages(runningId)[0]?.status).toBe("delivered");
     expect((await human(desk, auth, "PATCH", `/api/tasks/${upstreamId}`, { status: "awaiting_review" })).status).toBe(200);
     expect((await human(desk, auth, "POST", `/api/tasks/${upstreamId}/accept`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(waitingId)?.workflow_state).toBe("waiting_human");
@@ -286,7 +286,7 @@ describe("workflow template deletion", () => {
     expect(await readTemplate.json()).toMatchObject({ error: { code: "forbidden" } });
     expect(await removeTemplate.json()).toMatchObject({ error: { code: "forbidden" } });
     expect(await readReferences.json()).toMatchObject({ error: { code: "forbidden" } });
-    expect(desk.store.getWorkflowTemplate(templateId)?.name).toBe("不能删");
+    expect(desk.store.templates.getWorkflowTemplate(templateId)?.name).toBe("不能删");
     expect(auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted")).toEqual([]);
     expect(deletionLogs()).toEqual([]);
   });

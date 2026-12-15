@@ -63,7 +63,7 @@ async function runDispatch(input: {
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   assertTaskNotClosed(task);
   if (task.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
-  if (input.store.taskHasStages(task.id)) {
+  if (input.store.workflow.taskHasStages(task.id)) {
     throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
   }
   const association = input.store.tasks.getAssociation(task.id, input.connectionId, input.agentId);
@@ -83,7 +83,7 @@ async function runDispatch(input: {
   if (!afterInspect) throw new HttpError(404, "not_found", "任务不存在。");
   assertTaskNotClosed(afterInspect);
   if (afterInspect.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
-  if (input.store.taskHasStages(afterInspect.id)) {
+  if (input.store.workflow.taskHasStages(afterInspect.id)) {
     throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
   }
   if (!agent) throw new HttpError(404, "agent_missing", "实时目录里没有这个会话。没有发送。");
@@ -177,7 +177,7 @@ async function runDispatch(input: {
   const fresh = input.store.tasks.getTask(task.id);
   if (fresh) assertTaskNotClosed(fresh);
   input.store.tasks.updateDispatch(row.id, { state: "running", error: null, updated_at: acceptedAt });
-  if (fresh && fresh.status !== "done" && fresh.workflow_state !== "completed" && !input.store.taskHasStages(fresh.id)) {
+  if (fresh && fresh.status !== "done" && fresh.workflow_state !== "completed" && !input.store.workflow.taskHasStages(fresh.id)) {
     input.store.tasks.updateTask(fresh.id, { status: "in_progress", updated_at: acceptedAt });
   }
   addActivity(input.store, task.id, `已把提示派发给「${row.agent_title}」。这是一次发送，不是验收。`);
@@ -281,7 +281,7 @@ function applyResult(
       error: result.error,
       updated_at: now,
     });
-    if (store.taskHasStages(task.id)) {
+    if (store.workflow.taskHasStages(task.id)) {
       addActivity(store, task.id, "旧派发结果已记入历史；任务已由流程接管，任务状态未更改。", false);
       return;
     }

@@ -11,20 +11,14 @@ import type {
   SetupProposalTemplateView,
 } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, SetupProposalRow, WorkflowStageInput, WorkflowTemplateRow } from "../db.js";
+import type { DeskStore, SetupProposalRow } from "../db.js";
+import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
 import { HttpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
 import { humanAcceptanceAction, type WorkflowActor } from "./workflow/rules.js";
-import {
-  maxRejectsOf,
-  parseCatalogConnectionId,
-  parseStages,
-  parseWorkflowFlag,
-  rejectLimitPromptOf,
-  templateNeedsCatalogConnection,
-} from "./templates/stages.js";
+import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, templateNeedsCatalogConnection } from "./templates/stages.js";
 
 const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 const OPEN_AGENT: Record<string, true> = { starting: true, running: true };
@@ -177,7 +171,7 @@ export function setupContext(store: DeskStore, taskId: string, connectionStatus:
       defaultCwd: project.default_cwd,
       defaultTemplateId: project.default_template_id,
     })),
-    existingTemplates: store.listWorkflowTemplates().map((template) => ({ id: template.id, name: template.name })),
+    existingTemplates: store.templates.listWorkflowTemplates().map((template) => ({ id: template.id, name: template.name })),
     setupProposal: proposal ? presentSetupProposal(store, proposal) : null,
   };
 }
@@ -432,7 +426,7 @@ function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string
     created_at: now,
     updated_at: now,
   };
-  store.insertWorkflowTemplate(row, stages);
+  store.templates.insertWorkflowTemplate(row, stages);
   return id;
 }
 
@@ -466,14 +460,14 @@ function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, project
   if (item.templateKey) {
     const template = results.templates.find((result) => result.key === item.templateKey);
     if (!template || template.status === "unselected") return { status: "skipped_unselected_template" };
-    if (template.status !== "created" || !template.templateId || !store.getWorkflowTemplate(template.templateId)) {
+    if (template.status !== "created" || !template.templateId || !store.templates.getWorkflowTemplate(template.templateId)) {
       return { status: "failed", errorCode: "template_failed", errorMessage: "默认流程没有创建成功，项目已导入但未绑定。" };
     }
     writeDefaultTemplate(store, projectId, template.templateId, now);
     return { status: "bound", templateId: template.templateId };
   }
   if (item.existingTemplateId) {
-    if (!store.getWorkflowTemplate(item.existingTemplateId)) {
+    if (!store.templates.getWorkflowTemplate(item.existingTemplateId)) {
       return { status: "failed", errorCode: "template_missing", errorMessage: "要绑定的已有流程已不存在。" };
     }
     writeDefaultTemplate(store, projectId, item.existingTemplateId, now);
@@ -503,8 +497,8 @@ async function completeConfirmation(
   try {
     const task = store.tasks.getTask(taskId);
     if (!task) return { advanced: false, warning: null };
-    const stages = store.listTaskStages(taskId);
-    const run = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
+    const stages = store.workflow.listTaskStages(taskId);
+    const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
     if (run && run.kind === "human_only" && OPEN_RUN[run.status] && run.task_stage_id === task.current_stage_id) {
       await engine.approveStage(taskId, run.task_stage_id, actor, { summary: "确认并创建所选项", expectedRunId });
       return { advanced: true, warning: null };
@@ -542,7 +536,7 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
   if ((task.current_run_id ?? null) !== expectedRunId) {
     throw fail(409, "stale_run", "这次运行已经不是当前阶段。", "That run is no longer current.");
   }
-  const run = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
+  const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
   if (run && run.kind === "agent" && OPEN_AGENT[run.status]) {
     throw fail(409, "stage_running", "当前代理阶段还在运行，确认创建需要等它停下。", "The agent stage is still running. Wait until it stops before creating the selection.");
   }
@@ -640,7 +634,7 @@ function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<st
   if (templateKey && !templateKeys.has(templateKey)) {
     throw fail(400, "bad_field", "项目引用的新建流程不在这份方案里。", "The project refers to a new workflow that is not in this proposal.");
   }
-  if (existingTemplateId && !store.getWorkflowTemplate(existingTemplateId)) {
+  if (existingTemplateId && !store.templates.getWorkflowTemplate(existingTemplateId)) {
     throw fail(400, "bad_field", "项目要绑定的已有流程不存在。", "The existing workflow to bind does not exist.");
   }
   return {
@@ -740,7 +734,7 @@ function presentProject(
   const connection = store.connections.getConnection(item.connectionId);
   const root = catalogRootKey(item.defaultCwd);
   const existing = store.tasks.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
-  const existingTemplate = item.existingTemplateId ? store.getWorkflowTemplate(item.existingTemplateId) : null;
+  const existingTemplate = item.existingTemplateId ? store.templates.getWorkflowTemplate(item.existingTemplateId) : null;
   return {
     key: item.key,
     connectionId: item.connectionId,

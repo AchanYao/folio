@@ -1,6 +1,5 @@
 import { rm } from "node:fs/promises";
-import type { Context } from "hono";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import {
   FOLIO_LANGUAGE_HEADER,
   MAX_JSON_BYTES,
@@ -19,7 +18,8 @@ import { previewTemplateImport } from "./template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, WorkflowTemplateRow } from "./db.js";
+import type { DeskStore } from "./db.js";
+import type { WorkflowTemplateRow } from "./store/templates.js";
 import type { TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
@@ -77,7 +77,7 @@ const MAX_TEMPLATE_DRAFT_BYTES = 2 * MAX_JSON_BYTES;
 const TEMPLATE_DRAFT_SIZE_ERROR = "模板草稿 JSON 不能超过 2 MiB。";
 
 function linkStages(store: DeskStore, taskId: string): LinkStageDto[] {
-  return store.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
+  return store.workflow.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
 }
 
 export function presentHumanTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
@@ -96,13 +96,13 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 ): void {
   app.get("/api/templates", (c) => {
     human(c);
-    return c.json({ templates: opts.store.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
+    return c.json({ templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
   });
 
   app.post("/api/templates/seed-defaults", (c) => {
     human(c);
     const seeded = seedStandardWorkflowTemplate(opts.store);
-    const row = opts.store.getWorkflowTemplate(seeded.id);
+    const row = opts.store.templates.getWorkflowTemplate(seeded.id);
     if (!row) throw new HttpError(500, "internal", "预设模板没有写上。");
     return c.json({ template: presentTemplate(opts.store, row), created: seeded.created }, seeded.created ? 201 : 200);
   });
@@ -111,7 +111,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.post("/api/templates/:id/export", (c) => {
     rejectRunShare(c);
     human(c);
-    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
     const share = exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString());
     const yaml = wantsYaml(c.req.query("format"), c.req.header("accept"));
@@ -152,24 +152,24 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertWorkflowTemplate(created, stages, templateChangeAudit({
+    opts.store.templates.insertWorkflowTemplate(created, stages, templateChangeAudit({
       actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest",
     }, "human_rest"));
-    const row = opts.store.getWorkflowTemplate(id);
+    const row = opts.store.templates.getWorkflowTemplate(id);
     if (!row) throw new HttpError(500, "internal", "模板没有写上。");
     return c.json({ template: presentTemplate(opts.store, row) }, 201);
   });
 
   app.get("/api/templates/:id", (c) => {
     human(c);
-    const row = opts.store.getWorkflowTemplate(c.req.param("id"));
+    const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
   app.get("/api/templates/:id/references", (c) => {
     human(c);
-    const preview = opts.store.previewWorkflowTemplateReferences(c.req.param("id"));
+    const preview = opts.store.templates.previewWorkflowTemplateReferences(c.req.param("id"));
     if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json(preview);
   });
@@ -178,16 +178,16 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const actor = human(c);
     const id = c.req.param("id");
     const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, TEMPLATE_DRAFT_SIZE_ERROR);
-    const current = opts.store.getWorkflowTemplate(id);
+    const current = opts.store.templates.getWorkflowTemplate(id);
     if (!current) throw new HttpError(404, "not_found", "流程模板不存在。");
-    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(opts.store.listWorkflowStages(id), body.stages), { preserveIds: true });
+    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(opts.store.templates.listWorkflowStages(id), body.stages), { preserveIds: true });
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
-    const effectiveStages = stages ?? opts.store.listWorkflowStages(id);
+    const effectiveStages = stages ?? opts.store.templates.listWorkflowStages(id);
     const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
     if (templateNeedsCatalogConnection(effectiveStages) && !effectiveCatalog) {
       throw new HttpError(400, "catalog_connection_required", "含 Agent 阶段的模板必须选择加载模型列表的宿主机。");
     }
-    const updated = opts.store.updateWorkflowTemplate(id, {
+    const updated = opts.store.templates.updateWorkflowTemplate(id, {
       name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
       description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
       catalog_connection_id: catalogConnectionId,
@@ -208,7 +208,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.get("/api/templates/:id/audits", (c) => {
     human(c);
     const id = c.req.param("id");
-    if (!opts.store.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+    if (!opts.store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
     return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
@@ -230,7 +230,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 
   app.delete("/api/templates/:id", (c) => {
     const actor = human(c);
-    const deleted = deletedTemplateOrThrow(opts.store.deleteWorkflowTemplate(c.req.param("id"), humanTemplateDeleteAudit(actor.name)));
+    const deleted = deletedTemplateOrThrow(opts.store.templates.deleteWorkflowTemplate(c.req.param("id"), humanTemplateDeleteAudit(actor.name)));
     return c.json({ ok: true, ...deleted });
   });
 
@@ -254,7 +254,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       }
       assertTaskNotClosed(task);
       const stages = notifyStageIds.map((id) => {
-        const stage = opts.store.getTaskStage(id);
+        const stage = opts.store.workflow.getTaskStage(id);
         if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || stage.archived_at !== null) {
           throw new HttpError(400, "invalid_notify_stage", "请选择本任务的 Agent 阶段。", undefined, "Select an Agent stage on this task.");
         }
@@ -456,7 +456,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       : text(body.targetStageId, "打回阶段", 1, 80);
     const candidateIndex = candidateIndexOf(body.candidateIndex);
     if (candidateIndex !== undefined) {
-      const current = opts.store.getActiveTaskStage(c.req.param("stageId"));
+      const current = opts.store.workflow.getActiveTaskStage(c.req.param("stageId"));
       if (targetStageId !== c.req.param("stageId") || current?.kind !== "agent") {
         throw new HttpError(400, "bad_field", "只有重派当前 Agent 阶段才能指定候选模型序号。");
       }
@@ -492,11 +492,11 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    const stage = opts.store.getActiveTaskStage(c.req.param("stageId"));
+    const stage = opts.store.workflow.getActiveTaskStage(c.req.param("stageId"));
     if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
     const patch = parseTaskStagePolicy(body, stage.kind);
-    opts.store.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
-    const saved = opts.store.getTaskStage(stage.id);
+    opts.store.workflow.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
+    const saved = opts.store.workflow.getTaskStage(stage.id);
     if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
     return c.json({ stage: presentTaskStage(saved) });
   });

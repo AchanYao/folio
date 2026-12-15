@@ -45,8 +45,8 @@ async function setup({ archive = false, start = true }: { archive?: boolean; sta
   const detail = `/api/tasks/${id}`;
   const commentPath = `${detail}/comments`;
   return {
-    ...desk, id, request, connectionId, detail, commentPath, stages: store.listTaskStages(id),
-    run: () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!,
+    ...desk, id, request, connectionId, detail, commentPath, stages: store.workflow.listTaskStages(id),
+    run: () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!,
     post: (stageId?: string, submissionId?: string) => request("POST", commentPath, { body, notifyStageIds: stageId ? [stageId] : undefined, submissionId }),
     comments: async (): Promise<CommentDto[]> => (await (await request("GET", detail)).json()).comments,
     patchAgent: (id: string, patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === id ? { ...agent, ...patch } : agent); },
@@ -141,13 +141,13 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
   expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
-  const before = [f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length];
+  const before = [f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length];
   const comment = await saved(await f.post(first.task_stage_id));
   expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}:${first.task_stage_id}`, behavior: "steer", text: expect.any(String) }]);
   for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
   expect(comment.notifications).toEqual([{ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" }]);
   expect(await f.comments()).toContainEqual(comment);
-  expect([f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
+  expect([f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
 });
 
 it.each([false, true])("delivers to the latest selected bindings, coalescing shared sessions (shared: %s)", async (shared) => {
@@ -157,9 +157,9 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   const latest = f.run();
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
   const current = f.run();
-  if (shared) f.store.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
+  if (shared) f.store.runs.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
   const stages = [latest.task_stage_id, current.task_stage_id];
-  const before = [f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)];
+  const before = [f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)];
   expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual(stages);
   const firstLabel = "@#1 Review";
   const secondLabel = "@#2 Verify";
@@ -178,7 +178,7 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
     { id: latest.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[0]}` },
     ...(shared ? [] : [{ id: current.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` }]),
   ]);
-  expect([f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)]).toEqual(before);
+  expect([f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)]).toEqual(before);
 });
 
 it("keeps independent receipts when another selected stage has pending permissions; rejects an invalid whole submission", async () => {
@@ -208,7 +208,7 @@ it.each(["permissions", "rejected", "unknown"] as const)("persists all three out
   const active = f.run();
   const thirdStage = f.stages[4]!;
   const archiveId = "archive-fixture";
-  f.store.insertStageRun({ ...initial, id: "run_archived_fixture", task_stage_id: thirdStage.id, status: "delivered", paseo_agent_id: archiveId });
+  f.store.runs.insertStageRun({ ...initial, id: "run_archived_fixture", task_stage_id: thirdStage.id, status: "delivered", paseo_agent_id: archiveId });
   f.session.agents.push({ ...f.session.agents.find((agent) => agent.id === active.paseo_agent_id)!, id: archiveId, archivedAt: "2026-12-05T00:00:00Z" });
   if (fault === "permissions") {
     f.patchAgent(active.paseo_agent_id!, { pendingPermissions: [{ id: "approval", name: "edit", kind: "tool", title: null, description: null }] });

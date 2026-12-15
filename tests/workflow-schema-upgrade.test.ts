@@ -126,7 +126,7 @@ describe("workflow schema upgrade", () => {
         expect(task?.template_id).toBeNull();
         expect(task?.current_stage_id).toBeNull();
         expect(task?.workflow_state).toBe("idle");
-        expect(store.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
+        expect(store.templates.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
         const legacyStage = store.db.prepare("SELECT model_candidates_json FROM workflow_stages WHERE id = 'stg_old'").get() as {
           model_candidates_json: string;
         };
@@ -164,7 +164,7 @@ describe("workflow schema upgrade", () => {
         store.close();
         const again = new DeskStore(file);
         expect(again.tasks.getTask("tsk_old")?.title).toBe("旧任务");
-        expect(again.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
+        expect(again.templates.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
         again.close();
       } finally {
           rmSync(root, { recursive: true, force: true });
@@ -174,13 +174,13 @@ describe("workflow schema upgrade", () => {
       const root = mkdtempSync(path.join(tmpdir(), "folio-workflow-seed-"));
       try {
         const store = new DeskStore(path.join(root, "desk.sqlite"));
-        expect(store.listWorkflowTemplates()).toEqual([]);
+        expect(store.templates.listWorkflowTemplates()).toEqual([]);
         const first = seedStandardWorkflowTemplate(store);
         const second = seedStandardWorkflowTemplate(store);
         expect(second).toEqual({ id: first.id, created: false });
         expect(first.id).toBe(STANDARD_TEMPLATE_ID);
-        expect(store.listWorkflowTemplates()).toHaveLength(1);
-        const stages = store.listWorkflowStages(first.id);
+        expect(store.templates.listWorkflowTemplates()).toHaveLength(1);
+        const stages = store.templates.listWorkflowStages(first.id);
         expect(stages.map((stage) => stage.name)).toEqual(["需求澄清", "方案设计", "开发实现", "独立审查", "人工验收"]);
         expect(stages.map((stage) => stage.kind)).toEqual([
           "agent",
@@ -232,10 +232,10 @@ describe("workflow schema upgrade", () => {
           created_at: now,
           updated_at: now,
         });
-        store.insertTaskWithTemplate(taskRow("tsk_a", "prj_a", now), first.id);
-        store.insertTaskWithTemplate(taskRow("tsk_b", "prj_b", now), null);
-        expect(store.listTaskStages("tsk_a")).toHaveLength(5);
-        expect(store.listTaskStages("tsk_b")).toEqual([]);
+        store.workflow.insertTaskWithTemplate(taskRow("tsk_a", "prj_a", now), first.id);
+        store.workflow.insertTaskWithTemplate(taskRow("tsk_b", "prj_b", now), null);
+        expect(store.workflow.listTaskStages("tsk_a")).toHaveLength(5);
+        expect(store.workflow.listTaskStages("tsk_b")).toEqual([]);
         store.collaboration.insertComment({
           id: "cmt_1",
           task_id: "tsk_a",
@@ -255,14 +255,14 @@ describe("workflow schema upgrade", () => {
           created_by: "负责人",
         });
         store.tasks.deleteTask("tsk_a");
-        expect(store.listTaskStages("tsk_a")).toEqual([]);
+        expect(store.workflow.listTaskStages("tsk_a")).toEqual([]);
         expect(store.collaboration.listComments("tsk_a")).toEqual([]);
         expect(store.tasks.listTaskLinks("tsk_b")).toEqual([]);
         expect(store.tasks.getTask("tsk_b")?.title).toBe("任务");
-        store.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
-        expect(store.listWorkflowStages(first.id)).toEqual([]);
+        store.templates.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
+        expect(store.templates.listWorkflowStages(first.id)).toEqual([]);
         expect(store.tasks.getProject("prj_a")?.default_template_id).toBeNull();
-        expect(store.listTaskStages("tsk_b")).toEqual([]);
+        expect(store.workflow.listTaskStages("tsk_b")).toEqual([]);
         store.close();
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -273,7 +273,7 @@ describe("workflow schema upgrade", () => {
       try {
         const store = new DeskStore(path.join(root, "desk.sqlite"));
         const now = "2026-11-25T00:00:00.000Z";
-        store.insertWorkflowTemplate({
+        store.templates.insertWorkflowTemplate({
           id: "tpl_custom_same_name",
           name: "标准研发流程",
           description: "自定义",
@@ -285,11 +285,11 @@ describe("workflow schema upgrade", () => {
         });
         const seeded = seedStandardWorkflowTemplate(store);
         expect(seeded).toEqual({ id: STANDARD_TEMPLATE_ID, created: true });
-        expect(store.listWorkflowTemplates()).toHaveLength(2);
-        store.updateWorkflowTemplate(seeded.id, { name: "改过的预设", description: "仍是预设", updated_at: now });
+        expect(store.templates.listWorkflowTemplates()).toHaveLength(2);
+        store.templates.updateWorkflowTemplate(seeded.id, { name: "改过的预设", description: "仍是预设", updated_at: now });
         expect(seedStandardWorkflowTemplate(store)).toEqual({ id: STANDARD_TEMPLATE_ID, created: false });
-        expect(store.listWorkflowTemplates()).toHaveLength(2);
-        expect(store.getWorkflowTemplate(STANDARD_TEMPLATE_ID)?.name).toBe("改过的预设");
+        expect(store.templates.listWorkflowTemplates()).toHaveLength(2);
+        expect(store.templates.getWorkflowTemplate(STANDARD_TEMPLATE_ID)?.name).toBe("改过的预设");
         store.close();
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -359,7 +359,7 @@ describe("workflow schema upgrade", () => {
 
         const now = "2026-11-25T00:00:00.000Z";
         const stageId = snap.stages[0].id as string;
-        desk.store.insertStageRun({
+        desk.store.runs.insertStageRun({
           id: "run_up",
           task_id: taskId,
           task_stage_id: stageId,
@@ -427,7 +427,7 @@ describe("workflow schema upgrade", () => {
         desk.store.tasks.deleteTask(taskId);
         expect(desk.store.collaboration.getComment("cmt_up")).toBeNull();
         expect(desk.store.collaboration.getAttachment("att_up")).toBeNull();
-        expect(desk.store.listTaskStages(taskId)).toEqual([]);
+        expect(desk.store.workflow.listTaskStages(taskId)).toEqual([]);
         expect(desk.store.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 
         await desk.close();

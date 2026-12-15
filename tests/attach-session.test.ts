@@ -69,9 +69,9 @@ it("binds an idle session to the template's first agent stage without sending or
   expect(f.session.creates).toEqual([]);
   expect(f.session.sends).toEqual([]);
   expect(f.session.permissionCalls).toBe(0);
-  const stages = f.store.listTaskStages(created.id);
+  const stages = f.store.workflow.listTaskStages(created.id);
   expect(stages.map((stage) => [stage.name, stage.status])).toEqual([["立项", "active"], ["审批", "pending"], ["开发", "pending"]]);
-  const run = f.store.getStageRun(body.run.id)!;
+  const run = f.store.runs.getStageRun(body.run.id)!;
   expect(run).toMatchObject({
     status: "awaiting_delivery", paseo_agent_id: "free-1", workspace_created_by_folio: 0, external_session: 1,
     paseo_runtime_collected: 0, agent_token_id: null, spawn_nonce: null,
@@ -88,7 +88,7 @@ it("binds an idle session to the template's first agent stage without sending or
   const denied = await f.attach(jumped.id, { connectionId: f.connectionId, agentId: "free-2", templateId: template.id, templateStageId: template.stages[2]!.id });
   expect(denied.status).toBe(409);
   expect((await denied.json()).error.code).toBe("not_current_stage");
-  expect(f.store.taskHasStages(jumped.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(jumped.id)).toBe(false);
   const prompt = await f.attach(jumped.id, { connectionId: f.connectionId, agentId: "free-2", templateId: template.id, sendPrompt: true });
   expect(prompt.status).toBe(400);
   expect((await prompt.json()).error.code).toBe("send_prompt_unsupported");
@@ -107,7 +107,7 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
     updatedAt: "2026-12-01T00:00:00.000Z",
   })];
   expect((await f.attach(created.id, { connectionId: f.connectionId, agentId: "free-1", templateId: template.id })).status).toBe(201);
-  const stageId = f.store.listTaskStages(created.id)[0]!.id;
+  const stageId = f.store.workflow.listTaskStages(created.id)[0]!.id;
   const comment = await f.request("POST", `/api/tasks/${created.id}/comments`, { body: "请看一下", notifyStageIds: [stageId] });
   expect(comment.status).toBe(201);
   expect((await comment.json()).comment.notifications).toMatchObject([{ stageId, status: "sent" }]);
@@ -123,7 +123,7 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
   f.session.emitAgents();
   await f.bridge.drain();
   await settle();
-  const running = f.store.getStageRun(f.store.tasks.getTask(created.id)!.current_run_id!)!;
+  const running = f.store.runs.getStageRun(f.store.tasks.getTask(created.id)!.current_run_id!)!;
   expect(running.status).toBe("running");
   const detail = await (await f.request("GET", `/api/tasks/${created.id}`)).json() as { runs: StageRunDto[] };
   expect(detail.runs.find((item) => item.id === running.id)?.usage).toMatchObject({ inputTokens: 300, outputTokens: 60 });
@@ -132,13 +132,13 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
   f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
   await f.bridge.drain();
   await settle();
-  expect(f.store.getStageRun(running.id)?.status).toBe("awaiting_delivery");
+  expect(f.store.runs.getStageRun(running.id)?.status).toBe("awaiting_delivery");
 
   const archived = await f.template([{ name: "收尾", kind: "agent", provider: "codex/gpt", promptTemplate: "收尾", autoAdvance: true }], { archiveWorkspaceOnWorkflowComplete: true });
   const doneTask = await f.task(archived.id, "结单");
   f.session.agents = [agent({ id: "free-archive", workspaceId: "ws_user" })];
   expect((await f.attach(doneTask.id, { connectionId: f.connectionId, agentId: "free-archive", templateStageId: archived.stages[0]!.id })).status).toBe(201);
-  const finalRun = f.store.getStageRun(f.store.tasks.getTask(doneTask.id)!.current_run_id!)!;
+  const finalRun = f.store.runs.getStageRun(f.store.tasks.getTask(doneTask.id)!.current_run_id!)!;
   await f.engine.deliverStage(doneTask.id, finalRun.id, human, { summary: "完成" });
   await f.bridge.drain();
   expect(f.store.tasks.getTask(doneTask.id)).toMatchObject({ status: "done", workflow_state: "completed" });
@@ -148,7 +148,7 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
   const closedTask = await f.task(archived.id, "关闭保护");
   f.session.agents = [agent({ id: "free-close-user", workspaceId: "ws_user_keep", status: "closed", resumable: true })];
   expect((await f.attach(closedTask.id, { connectionId: f.connectionId, agentId: "free-close-user", templateId: archived.id })).status).toBe(201);
-  const closeRun = f.store.getStageRun(f.store.tasks.getTask(closedTask.id)!.current_run_id!)!;
+  const closeRun = f.store.runs.getStageRun(f.store.tasks.getTask(closedTask.id)!.current_run_id!)!;
   expect(closeRun.paseo_runtime_collected).toBe(1);
   await f.engine.closeTask(closedTask.id, human, { reason: "不再需要", expectedRunId: closeRun.id });
   await f.bridge.drain();
@@ -167,9 +167,9 @@ it("refuses to send a stage prompt and still binds without occupying a new agent
   expect(badBool.status).toBe(400);
   expect(f.session.creates).toEqual([]);
   expect(f.session.sends).toEqual([]);
-  expect(f.store.taskHasStages(created.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(created.id)).toBe(false);
   expect((await f.attach(created.id, { connectionId: f.connectionId, agentId: "free-1", templateId: template.id })).status).toBe(201);
-  expect(f.store.getStageRun(f.store.tasks.getTask(created.id)!.current_run_id!)).toMatchObject({ status: "awaiting_delivery", external_session: 1, workspace_created_by_folio: 0 });
+  expect(f.store.runs.getStageRun(f.store.tasks.getTask(created.id)!.current_run_id!)).toMatchObject({ status: "awaiting_delivery", external_session: 1, workspace_created_by_folio: 0 });
   expect(f.session.creates).toEqual([]);
   expect(f.session.sends).toEqual([]);
 });
@@ -190,7 +190,7 @@ it("rejects ineligible sessions and allows a new bind after the previous run end
   const stale = await offline.app.request(`http://localhost/api/tasks/${offlineTask.id}/attach-session`, authed(offlineAuth, { method: "POST", body: JSON.stringify({ connectionId: offlineConnection, agentId: "free-1", templateStageId: offlineTemplate.stages[0]!.id }) }));
   expect(stale.status).toBe(409);
   expect((await stale.json()).error.code).toBe("paseo_unreachable");
-  expect(offline.store.taskHasStages(offlineTask.id)).toBe(false);
+  expect(offline.store.workflow.taskHasStages(offlineTask.id)).toBe(false);
 
   const cases: Array<[Record<string, unknown>, number, string]> = [
     [{ archivedAt: "2026-12-01T00:00:00.000Z" }, 409, "session_not_eligible"],
@@ -208,7 +208,7 @@ it("rejects ineligible sessions and allows a new bind after the previous run end
     const response = await f.attach(created.id, body);
     expect(response.status, JSON.stringify(patch)).toBe(status);
     expect((await response.json()).error.code).toBe(code);
-    expect(f.store.taskHasStages(created.id)).toBe(false);
+    expect(f.store.workflow.taskHasStages(created.id)).toBe(false);
   }
   f.session.agents = [];
   const missing = await f.attach(created.id, body);
@@ -236,7 +236,7 @@ it("rejects ineligible sessions and allows a new bind after the previous run end
   const finished = await f.task(single.id, "结束后再绑");
   f.session.agents = [agent({ id: "free-again" })];
   expect((await f.attach(finished.id, { connectionId: f.connectionId, agentId: "free-again", templateStageId: single.stages[0]!.id })).status).toBe(201);
-  const run = f.store.getStageRun(f.store.tasks.getTask(finished.id)!.current_run_id!)!;
+  const run = f.store.runs.getStageRun(f.store.tasks.getTask(finished.id)!.current_run_id!)!;
   await f.engine.deliverStage(finished.id, run.id, human, { summary: "完成" });
   await f.bridge.drain();
   const again = await f.task(single.id, "再绑");
@@ -252,15 +252,15 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
   ]);
   const created = await f.task(template.id);
   bindTaskSnapshot(f.store, created.id, template.id);
-  const stages = f.store.listTaskStages(created.id);
+  const stages = f.store.workflow.listTaskStages(created.id);
   f.session.agents = [agent()];
   for (const stage of stages.slice(0, 2)) {
     const response = await f.attach(created.id, { connectionId: f.connectionId, agentId: "free-1", stageId: stage.id });
     expect(response.status).toBe(400);
     expect((await response.json()).error.code).toBe("invalid_stage_kind");
   }
-  const dev = f.store.listTaskStages(created.id).find((stage) => stage.name === "开发")!;
-  f.store.updateTaskStage(dev.id, { status: "delivered", updated_at: new Date().toISOString() });
+  const dev = f.store.workflow.listTaskStages(created.id).find((stage) => stage.name === "开发")!;
+  f.store.workflow.updateTaskStage(dev.id, { status: "delivered", updated_at: new Date().toISOString() });
   const delivered = await f.attach(created.id, { connectionId: f.connectionId, agentId: "free-1", stageId: dev.id });
   expect(delivered.status).toBe(400);
   expect((await delivered.json()).error.code).toBe("invalid_stage_kind");
@@ -279,12 +279,12 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
   const waiting = await f.attach(blocked.id, { connectionId: f.connectionId, agentId: "free-1", templateStageId: template.stages[2]!.id });
   expect(waiting.status).toBe(409);
   expect((await waiting.json()).error.code).toBe("waiting_dependencies");
-  expect(f.store.taskHasStages(blocked.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(blocked.id)).toBe(false);
 
   const busy = await f.task(template.id, "已有运行");
   bindTaskSnapshot(f.store, busy.id, template.id);
   await f.engine.startWorkflow(busy.id, human);
-  const busyDev = f.store.listTaskStages(busy.id).find((stage) => stage.kind === "agent")!;
+  const busyDev = f.store.workflow.listTaskStages(busy.id).find((stage) => stage.kind === "agent")!;
   const open = await f.attach(busy.id, { connectionId: f.connectionId, agentId: "free-2", stageId: busyDev.id });
   expect(open.status).toBe(409);
   expect((await open.json()).error.code).toBe("stage_run_open");
@@ -292,13 +292,13 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
   const gateTemplate = await f.template([{ name: "人审门", kind: "human_only" }, { name: "开发", kind: "agent", provider: "codex/gpt" }]);
   const gateTask = await f.task(gateTemplate.id, "门禁起头");
   expect((await f.attach(gateTask.id, { connectionId: f.connectionId, agentId: "free-1", templateId: gateTemplate.id })).status).toBe(400);
-  expect(f.store.taskHasStages(gateTask.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(gateTask.id)).toBe(false);
 
   const manualTemplate = await f.template([{ name: "初审", kind: "agent", provider: "codex/gpt", autoAdvance: false }, { name: "终审", kind: "agent", provider: "codex/gpt" }]);
   const manualTask = await f.task(manualTemplate.id, "等人工确认");
   bindTaskSnapshot(f.store, manualTask.id, manualTemplate.id);
   await f.engine.startWorkflow(manualTask.id, human);
-  const manualRun = f.store.getStageRun(f.store.tasks.getTask(manualTask.id)!.current_run_id!)!;
+  const manualRun = f.store.runs.getStageRun(f.store.tasks.getTask(manualTask.id)!.current_run_id!)!;
   await f.engine.deliverStage(manualTask.id, manualRun.id, { kind: "agent", name: "Agent", stageRunId: manualRun.id, tokenId: f.store.auth.activeRunTokens(manualRun.id)[0]?.id }, { summary: "等人工放行" });
   expect(f.store.tasks.getTask(manualTask.id)?.workflow_state).toBe("waiting_human");
   const held = await f.attach(manualTask.id, { connectionId: f.connectionId, agentId: "free-1" });
@@ -307,10 +307,10 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
 
   const queued = await f.task(template.id, "排队占位");
   bindTaskSnapshot(f.store, queued.id, template.id);
-  const queuedStage = f.store.listTaskStages(queued.id).find((stage) => stage.kind === "agent")!;
+  const queuedStage = f.store.workflow.listTaskStages(queued.id).find((stage) => stage.kind === "agent")!;
   const now = new Date().toISOString();
   const placeholderId = "run_placeholder_slot";
-  f.store.insertStageRun({
+  f.store.runs.insertStageRun({
     id: placeholderId, task_id: queued.id, task_stage_id: queuedStage.id, attempt: 1, kind: "agent", status: "starting",
     connection_id: f.connectionId, paseo_agent_id: null, paseo_agent_title: null, paseo_workspace_id: null, paseo_endpoint_generation: null,
     provider: "codex/gpt", candidate_index: 0, fallback_history_json: "[]", spawn_nonce: null, unreconciled_nonce: null, pending_switch_json: null,
@@ -318,12 +318,12 @@ it("refuses the wrong stage or task and still blocks legacy dispatch", async () 
     started_at: now, finished_at: null, updated_at: now, auto_reject_parked: 0,
   });
   f.store.tasks.updateTask(queued.id, { workflow_state: "waiting_slot", current_stage_id: queuedStage.id, current_run_id: placeholderId, status: "in_progress", updated_at: now });
-  for (const stage of f.store.listTaskStages(queued.id)) {
-    if (stage.id !== queuedStage.id) f.store.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
+  for (const stage of f.store.workflow.listTaskStages(queued.id)) {
+    if (stage.id !== queuedStage.id) f.store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
   }
   f.session.agents = [agent({ id: "free-slot" })];
   expect((await f.attach(queued.id, { connectionId: f.connectionId, agentId: "free-slot", stageId: queuedStage.id })).status).toBe(201);
-  expect(f.store.getStageRun(placeholderId)?.status).toBe("canceled");
+  expect(f.store.runs.getStageRun(placeholderId)?.status).toBe("canceled");
 
   const managed = await f.attach(created.id, { connectionId: f.connectionId, agentId: "free-1", stageId: stages[0]!.id });
   expect(managed.status).toBeGreaterThanOrEqual(400);
@@ -343,21 +343,21 @@ it("rejects a workspace that does not match and reuses a compliant owner workspa
   const followerDenied = await f.attach(skippedOwner.id, { connectionId: f.connectionId, agentId: "free-follow", templateId: isolated.id, templateStageId: isolated.stages[1]!.id });
   expect(followerDenied.status).toBe(409);
   expect((await followerDenied.json()).error.code).toBe("not_current_stage");
-  expect(f.store.taskHasStages(skippedOwner.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(skippedOwner.id)).toBe(false);
   expect(f.session.creates).toEqual([]);
 
   const owned = await f.task(isolated.id, "已有组长");
   bindTaskSnapshot(f.store, owned.id, isolated.id);
   f.session.createdWorkspaceId = "ws_A";
   await f.engine.startWorkflow(owned.id, human);
-  const ownerRun = f.store.getStageRun(f.store.tasks.getTask(owned.id)!.current_run_id!)!;
+  const ownerRun = f.store.runs.getStageRun(f.store.tasks.getTask(owned.id)!.current_run_id!)!;
   await f.engine.deliverStage(owned.id, ownerRun.id, { kind: "agent", name: "Agent", stageRunId: ownerRun.id, tokenId: f.store.auth.activeRunTokens(ownerRun.id)[0]?.id }, { summary: "组长完成" });
   await f.bridge.drain();
-  expect(f.store.listStageRuns(owned.id).some((run) => OPEN_RUN_STATUS_LIKE(run.status))).toBe(false);
-  const follower = f.store.listTaskStages(owned.id)[1]!;
+  expect(f.store.runs.listStageRuns(owned.id).some((run) => OPEN_RUN_STATUS_LIKE(run.status))).toBe(false);
+  const follower = f.store.workflow.listTaskStages(owned.id)[1]!;
   const nowOwned = new Date().toISOString();
-  f.store.updateTaskStage(f.store.listTaskStages(owned.id)[0]!.id, { status: "delivered", updated_at: nowOwned });
-  f.store.updateTaskStage(follower.id, { status: "pending", updated_at: nowOwned });
+  f.store.workflow.updateTaskStage(f.store.workflow.listTaskStages(owned.id)[0]!.id, { status: "delivered", updated_at: nowOwned });
+  f.store.workflow.updateTaskStage(follower.id, { status: "pending", updated_at: nowOwned });
   f.store.tasks.updateTask(owned.id, { workflow_state: "idle", status: "in_progress", current_stage_id: follower.id, current_run_id: null, updated_at: nowOwned });
   for (const patch of [{ workspaceId: "ws_B" }, { workspaceId: "" }, { workspaceId: null }]) {
     f.session.agents = [agent({ id: "free-bad", cwd: "/work/wt", ...patch, workspaceId: patch.workspaceId })];
@@ -381,10 +381,10 @@ it("rejects a workspace that does not match and reuses a compliant owner workspa
   expect((await (await f.attach(fresh.id, { connectionId: f.connectionId, agentId: "free-main", templateStageId: isolated.stages[0]!.id })).json()).error.code).toBe("workspace_mismatch");
   f.session.agents = [agent({ id: "free-empty", cwd: "/work/wt", workspaceId: "" })];
   expect((await (await f.attach(fresh.id, { connectionId: f.connectionId, agentId: "free-empty", templateStageId: isolated.stages[0]!.id })).json()).error.code).toBe("workspace_mismatch");
-  expect(f.store.taskHasStages(fresh.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(fresh.id)).toBe(false);
   f.session.agents = [agent({ id: "free-owner", cwd: "/work/wt", workspaceId: "ws_W" })];
   expect((await f.attach(fresh.id, { connectionId: f.connectionId, agentId: "free-owner", templateStageId: isolated.stages[0]!.id })).status).toBe(201);
-  const ownerBound = f.store.getStageRun(f.store.tasks.getTask(fresh.id)!.current_run_id!)!;
+  const ownerBound = f.store.runs.getStageRun(f.store.tasks.getTask(fresh.id)!.current_run_id!)!;
   const createsBefore = f.session.creates.length;
   await f.engine.deliverStage(fresh.id, ownerBound.id, human, { summary: "进入跟随" });
   await f.bridge.drain();
@@ -443,7 +443,7 @@ it("allows only a signed-in human to attach a session", async () => {
   });
   expect(mcp.status).toBe(200);
   expect(await mcp.text()).not.toContain("attach-session");
-  expect(f.store.taskHasStages(created.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(created.id)).toBe(false);
   expect(f.session.permissionCalls).toBe(0);
 });
 
@@ -460,7 +460,7 @@ it("rechecks the workspace after live verification and leaves stage links untouc
   const response = await pending;
   expect(response.status).toBe(409);
   expect((await response.json()).error.code).toBe("workspace_mismatch");
-  expect(f.store.taskHasStages(moved.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(moved.id)).toBe(false);
   expect(f.session.creates).toEqual([]);
   expect(f.session.sends).toEqual([]);
 
@@ -475,13 +475,13 @@ it("rechecks the workspace after live verification and leaves stage links untouc
   const templateResponse = await templatePending;
   expect(templateResponse.status).toBe(409);
   expect((await templateResponse.json()).error.code).toBe("workspace_mismatch");
-  expect(f.store.taskHasStages(changedTemplate.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(changedTemplate.id)).toBe(false);
 
   const sending = await f.template([{ name: "发送", kind: "agent", provider: "codex/gpt", promptTemplate: prompt }]);
   const reserved = await f.task(sending.id, "补偿");
   f.session.agents = [agent({ id: "free-send", cwd: "/after" })];
   expect((await f.attach(reserved.id, { connectionId: f.connectionId, agentId: "free-send", templateId: sending.id })).status).toBe(201);
-  const stageId = f.store.listTaskStages(reserved.id)[0]!.id;
+  const stageId = f.store.workflow.listTaskStages(reserved.id)[0]!.id;
   const downstream = await f.task(null, "下游");
   const linked = await f.request("POST", `/api/tasks/${reserved.id}/links`, { targetTaskId: downstream.id, relation: "blocks", unlockStageId: stageId });
   expect(linked.status).toBe(201);
@@ -497,8 +497,8 @@ it("rechecks the workspace after live verification and leaves stage links untouc
   const failed = await f.task(local.id, "失败终态");
   bindTaskSnapshot(f.store, failed.id, local.id);
   const now = new Date().toISOString();
-  const failedStageId = f.store.listTaskStages(failed.id)[0]!.id;
-  f.store.insertStageRun({
+  const failedStageId = f.store.workflow.listTaskStages(failed.id)[0]!.id;
+  f.store.runs.insertStageRun({
     id: "run_terminal_error", task_id: failed.id, task_stage_id: failedStageId, attempt: 1, kind: "agent", status: "error",
     connection_id: f.connectionId, paseo_agent_id: "old", paseo_agent_title: null, paseo_workspace_id: null, paseo_endpoint_generation: null,
     provider: "codex/gpt", candidate_index: 0, fallback_history_json: "[]", spawn_nonce: null, unreconciled_nonce: null, pending_switch_json: null,
@@ -531,7 +531,7 @@ it("returns a clear conflict when the target stage disappears during verificatio
   const template = await f.template([{ name: "开发", kind: "agent", provider: "codex/gpt" }]);
   const existing = await f.task(template.id, "阶段消失");
   bindTaskSnapshot(f.store, existing.id, template.id);
-  const target = f.store.listTaskStages(existing.id)[0]!;
+  const target = f.store.workflow.listTaskStages(existing.id)[0]!;
   f.session.agents = [agent({ id: "free-gone" })];
   const release = holdRefresh(f.session, "free-gone");
   const gone = f.attach(existing.id, { connectionId: f.connectionId, agentId: "free-gone", stageId: target.id });
@@ -560,7 +560,7 @@ it("keeps a newer template preference when the request omitted a template", asyn
   expect(response.status).toBe(409);
   expect((await response.json()).error.code).toBe("workflow_busy");
   expect(f.store.tasks.getTask(created.id)?.template_id).toBe(newer.id);
-  expect(f.store.taskHasStages(created.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(created.id)).toBe(false);
   expect(f.session.sends).toEqual([]);
   expect(f.session.creates).toEqual([]);
 
@@ -575,7 +575,7 @@ it("keeps a newer template preference when the request omitted a template", asyn
   const defaultResponse = await defaultPending;
   expect(defaultResponse.status).toBe(409);
   expect(f.store.tasks.getTask(projectTask.id)?.template_id).toBeNull();
-  expect(f.store.taskHasStages(projectTask.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(projectTask.id)).toBe(false);
 
   f.session.agents = [agent({ id: "free-explicit" })];
   const releaseExplicit = holdRefresh(f.session, "free-explicit");
@@ -584,7 +584,7 @@ it("keeps a newer template preference when the request omitted a template", asyn
   expect((await f.request("PATCH", `/api/tasks/${created.id}`, { templateId: newer.id })).status).toBe(200);
   releaseExplicit.done();
   expect((await explicit).status).toBe(201);
-  expect(f.store.listTaskStages(created.id).map((stage) => stage.name)).toEqual(["旧首阶段"]);
+  expect(f.store.workflow.listTaskStages(created.id).map((stage) => stage.name)).toEqual(["旧首阶段"]);
 
   const reordered = await f.template([{ name: "原首阶段", kind: "agent", provider: "codex/gpt" }, { name: "后阶段", kind: "agent", provider: "codex/gpt" }]);
   const reorderTask = await f.task(reordered.id, "重排测试");
@@ -602,7 +602,7 @@ it("keeps a newer template preference when the request omitted a template", asyn
   const reorderResponse = await reorderPending;
   expect(reorderResponse.status).toBe(409);
   expect((await reorderResponse.json()).error.code).toBe("workflow_busy");
-  expect(f.store.taskHasStages(reorderTask.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(reorderTask.id)).toBe(false);
 });
 
 it("freezes an idle worktree choice and rejects an override after the workflow starts", async () => {
@@ -626,7 +626,7 @@ it("freezes an idle worktree choice and rejects an override after the workflow s
   });
   expect(mismatch.status).toBe(409);
   expect((await mismatch.json()).error.code).toBe("workspace_mismatch");
-  expect(f.store.taskHasStages(missed.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(missed.id)).toBe(false);
   expect(f.store.tasks.getTask(missed.id)?.worktree_enabled).toBeNull();
 
   const started = await f.task(isolated.id, "已启动");
@@ -637,7 +637,7 @@ it("freezes an idle worktree choice and rejects an override after the workflow s
   });
   expect(locked.status).toBe(409);
   expect((await locked.json()).error.code).toBe("already_bound");
-  expect(f.store.taskHasStages(started.id)).toBe(false);
+  expect(f.store.workflow.taskHasStages(started.id)).toBe(false);
   expect(f.store.tasks.getTask(started.id)?.worktree_enabled).toBeNull();
   expect(f.session.creates).toEqual([]);
   expect(f.session.sends).toEqual([]);

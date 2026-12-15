@@ -295,7 +295,7 @@ describe("worktree three-layer settings", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${closedId}/close`, { reason: "不再做" })).status).toBe(200);
 
     const boundId = await makeTask(desk, auth, projectId, "已绑定", { worktreeEnabled: true, worktreeBase: "origin/bound" });
-    desk.store.bindTaskTemplate(boundId, templateId, new Date().toISOString());
+    desk.store.workflow.bindTaskTemplate(boundId, templateId, new Date().toISOString());
     const switched = await json(desk, auth, "POST", `/api/tasks/${boundId}/start`, { templateId: otherId, worktreeEnabled: false, worktreeBase: "origin/other" });
     expect(switched.status).toBe(409);
     expect((await errorOf(switched)).code).toBe("already_bound");
@@ -432,7 +432,7 @@ describe("worktree three-layer settings", () => {
     const taskId = await makeTask(desk, auth, projectId, "关闭归档", { templateId, worktreeEnabled: false });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const run = desk.store.tasks.getTask(taskId);
-    const stageRun = desk.store.getStageRun(run!.current_run_id!);
+    const stageRun = desk.store.runs.getStageRun(run!.current_run_id!);
     expect(stageRun).toMatchObject({ paseo_workspace_id: "ws_local", workspace_created_by_folio: 0 });
     expect(session.creates[0]?.options.worktree).toBeUndefined();
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "停掉", expectedRunId: run!.current_run_id })).status).toBe(200);
@@ -495,7 +495,7 @@ describe("worktree three-layer settings", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect(session.creates[0]?.options.worktree).toBeUndefined();
     expect(session.creates[0]?.options.workspaceId).toBeUndefined();
-    const owner = desk.store.listStageRuns(taskId)[0];
+    const owner = desk.store.runs.listStageRuns(taskId)[0];
     expect(owner?.workspace_created_by_folio).toBe(0);
     expect(owner?.paseo_workspace_id).toBeNull();
     await desk.engine.deliverStage(taskId, owner!.id, { kind: "agent", name: "阶段", stageRunId: owner!.id }, { summary: "交付" });

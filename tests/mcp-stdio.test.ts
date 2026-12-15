@@ -122,9 +122,9 @@ describe("mcp stdio", () => {
     const deniedBody = denied as { result?: { isError?: boolean; content?: Array<{ text?: string }> } } | null;
     expect(deniedBody?.result?.isError).toBe(true);
     expect(JSON.parse(deniedBody?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ status: 403, code: "forbidden" });
-    expect(desk.store.getWorkflowTemplate(templateId)).toBeTruthy();
+    expect(desk.store.templates.getWorkflowTemplate(templateId)).toBeTruthy();
     const removed = await ask(adminEnv, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "delete_template", arguments: { templateId } } });
     expect(JSON.parse(removed?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ ok: true, deleted: { id: templateId } });
-    expect(desk.store.getWorkflowTemplate(templateId)).toBeNull();
+    expect(desk.store.templates.getWorkflowTemplate(templateId)).toBeNull();
   });
 });
