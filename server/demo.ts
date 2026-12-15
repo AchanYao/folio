@@ -1,7 +1,8 @@
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { newId } from "./crypto.js";
-import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
+import { type DeskStore } from "./db.js";
+import { seedStandardWorkflowTemplate } from "./store/templates.js";
 import { buildTaskRow } from "./domain/tasks/factory.js";
 
 /** Example rows exist only for an explicit demo database. Never call this on the live store. */
@@ -123,7 +124,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: earlier,
     completed_at: earlier,
   }));
-  const standard = seedStandardWorkflowTemplate(store);
+  const standard = seedStandardWorkflowTemplate(store.templates);
   const sourceId = newId("src");
   store.insertEventSource({
     id: sourceId,

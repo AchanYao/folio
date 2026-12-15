@@ -33,7 +33,7 @@ describe("workflow engine", () => {
     expect({
       task: [task.status, task.workflow_state],
       run: [run.status, run.error],
-      slots: desk.store.countRunningTasks(task.project_id),
+      slots: desk.store.runs.countRunningTasks(task.project_id),
       tokenRevokedAt: desk.store.auth.findRunTokenByHash(hashToken(originalToken))?.revoked_at,
       creates: session.creates.length,
       remote: session.agents[0]?.status,

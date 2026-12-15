@@ -350,7 +350,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   }
   if (name === "list_task_events") {
     const types = typeof args.types === "string" ? args.types.split(",").map((item) => item.trim()).filter(Boolean) : undefined;
-    return opts.store.listTaskEvents({
+    return opts.store.workflow.listTaskEvents({
       taskId: typeof args.taskId === "string" && args.taskId.trim() ? args.taskId.trim() : undefined,
       types,
       afterSeq: typeof args.afterSeq === "number" && Number.isInteger(args.afterSeq) && args.afterSeq >= 0 ? args.afterSeq : 0,

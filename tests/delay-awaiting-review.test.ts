@@ -45,7 +45,7 @@ describe("delay stages count as awaiting acceptance", () => {
     for (const taskId of [started, delivered]) {
       expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
     }
-    expect(desk.store.countRunningTasks(project)).toBe(0);
+    expect(desk.store.runs.countRunningTasks(project)).toBe(0);
     const counts = await projectCounts(desk, auth, project);
     expect(counts).toMatchObject({ awaiting_review: 2, in_progress: 0 });
     expect((await taskIds(desk, auth, project, "awaiting_review")).sort()).toEqual([delivered, started].sort());

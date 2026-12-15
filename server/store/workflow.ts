@@ -3,6 +3,17 @@ import type { StageKind, TaskStageStatus, TimeoutEscalationMode } from "@shared/
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { HttpError } from "../errors.js";
+import {
+  listTaskEventRows,
+  matchStageWaitEvent,
+  maxTaskEventSeq,
+  presentTaskEvent,
+  redactEventPayload,
+  refreshStageWaitStates,
+  type TaskEventDto,
+  type TaskEventFilter,
+  type TaskEventRow,
+} from "../domain/task-events.js";
 import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
 import type { TaskInsert, TasksStore } from "./tasks.js";
 
@@ -74,6 +85,10 @@ export type TaskStageRow = {
 export type WorkflowStoreHooks = {
   /** Workflow rows and the task row they rebind must commit together. */
   transaction<T>(fn: () => T): T;
+  /** Current redaction corpus for task-event payloads. */
+  knownSecrets(): readonly string[];
+  /** Queue an appended event (and satisfied waits) for the caller's commit layer. */
+  noteCommit(event: TaskEventRow | null, readyTaskIds: string[]): void;
 };
 
 /** Per-task workflow stages and the wait rows that resume them. */
@@ -386,5 +401,40 @@ export class WorkflowStore {
          ORDER BY satisfied_at DESC LIMIT 1
        )`,
     ).run(runId, taskId, stageId);
+  }
+
+  appendTaskEvent(input: {
+    type: string;
+    taskId: string;
+    projectId: string;
+    stageId?: string | null;
+    stageRunId?: string | null;
+    at: string;
+    payload?: Record<string, unknown>;
+  }): TaskEventDto {
+    const payload = redactEventPayload(input.payload ?? {}, this.hooks.knownSecrets());
+    const id = newId("evt");
+    const row = this.db.prepare(
+      `INSERT INTO task_events(id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq, id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json`,
+    ).get(id, input.type, input.taskId, input.projectId, input.stageId ?? null, input.stageRunId ?? null, input.at, JSON.stringify(payload)) as TaskEventRow;
+    const ready = matchStageWaitEvent(this.db, row);
+    this.hooks.noteCommit(row, ready);
+    return presentTaskEvent(row);
+  }
+
+  listTaskEvents(filter: TaskEventFilter): { events: TaskEventDto[]; nextAfterSeq: number; hasMore: boolean } {
+    const { rows, hasMore } = listTaskEventRows(this.db, filter);
+    const events = rows.map(presentTaskEvent);
+    return { events, nextAfterSeq: events.at(-1)?.seq ?? filter.afterSeq, hasMore };
+  }
+
+  maxTaskEventSeq(): number {
+    return maxTaskEventSeq(this.db);
+  }
+
+  refreshStageWaitStates(at: string): void {
+    const ready = refreshStageWaitStates(this.db, at);
+    this.hooks.noteCommit(null, ready);
   }
 }

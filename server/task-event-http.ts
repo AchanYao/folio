@@ -23,7 +23,7 @@ export function readEventFilter(c: Context): TaskEventFilter {
 }
 
 export function listEvents(store: DeskStore, filter: TaskEventFilter) {
-  return store.listTaskEvents(filter);
+  return store.workflow.listTaskEvents(filter);
 }
 
 function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
@@ -57,7 +57,7 @@ function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: 
       const seen = new Set<number>();
       let cursor = filter.afterSeq;
       for (;;) {
-        const page = store.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
+        const page = store.workflow.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
         for (const event of page.events) {
           seen.add(event.seq);
           push(formatTaskEventSse(event));

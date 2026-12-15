@@ -3,8 +3,9 @@ import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { DeskStore, isUnreconciledRun } from "../server/db.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { StageRunsStore } from "../server/store/stage-runs.js";
-import { TemplatesStore } from "../server/store/templates.js";
+import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } from "../server/store/templates.js";
 import { WorkflowStore } from "../server/store/workflow.js";
+import type { TaskEventDto } from "../server/domain/task-events.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../server/store/templates.js";
 
 const open: DeskStore[] = [];
@@ -22,31 +23,68 @@ function desk(): DeskStore {
 }
 
 const removedFromDesk = [
-  "listWorkflowTemplates",
-  "getWorkflowTemplate",
-  "insertWorkflowTemplate",
-  "updateWorkflowTemplate",
-  "deleteWorkflowTemplate",
-  "listWorkflowStages",
-  "listTaskStages",
-  "getTaskStage",
-  "getActiveTaskStage",
-  "bindTaskTemplate",
-  "insertCustomTaskStages",
-  "requireTaskTemplate",
-  "writeWorkflowPatch",
-  "updateTaskStage",
-  "patchTaskStageEnv",
-  "listStageRuns",
-  "getStageRun",
-  "insertStageRun",
-  "updateStageRun",
-  "listStageRunsByStatus",
-  "listDueTimerStageRuns",
   "activeStageWait",
-  "insertStageWait",
-  "markStageWait",
+  "activeWaitFullySatisfied",
+  "appendTaskEvent",
+  "bindSatisfiedWaitRun",
+  "bindTaskTemplate",
   "cancelActiveStageWaits",
+  "clearPendingStagePrompt",
+  "confirmPendingStagePrompt",
+  "countRunChildren",
+  "countRunningTasks",
+  "currentRunForAgent",
+  "deleteWorkflowTemplate",
+  "getActiveTaskStage",
+  "getStageRun",
+  "getTaskStage",
+  "getWorkflowTemplate",
+  "hasUnsatisfiedStageWait",
+  "insertCustomTaskStages",
+  "insertRunChild",
+  "insertStageRun",
+  "insertStageWait",
+  "insertTaskWithTemplate",
+  "insertWorkflowTemplate",
+  "insertWorkflowTemplateIfAbsent",
+  "latestBoundStageAgent",
+  "latestConfirmedStagePrompt",
+  "latestStageAgent",
+  "listActiveWaitEdges",
+  "listArchivedTaskStages",
+  "listDueTimerStageRuns",
+  "listRemovedWorkflowStageIds",
+  "listStageRuns",
+  "listStageRunsByStatus",
+  "listStageSlotOccupants",
+  "listStageTimeoutCandidates",
+  "listTaskEvents",
+  "listTaskStages",
+  "listWorkflowStages",
+  "listWorkflowTemplates",
+  "markExternalSession",
+  "markStageWait",
+  "maxStageAttempt",
+  "maxTaskEventSeq",
+  "openStageBindings",
+  "patchTaskStageEnv",
+  "patchTaskStagePolicy",
+  "previewWorkflowTemplateReferences",
+  "refreshStageWaitStates",
+  "requireTaskTemplate",
+  "resetTaskStagesFrom",
+  "runningRunForAgent",
+  "setPendingStagePrompt",
+  "stageWaitConditions",
+  "stageWaitForRun",
+  "taskHasStages",
+  "taskHistoryCounts",
+  "updateActiveStagePrompt",
+  "updateStageRun",
+  "updateTaskStage",
+  "updateWorkflowTemplate",
+  "workspaceUsedByOtherTask",
+  "writeWorkflowPatch",
 ] as const;
 
 function template(id = "tpl_1"): Omit<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent"> {
@@ -284,4 +322,108 @@ it("hands a workflow store a caller transaction so stage writes and rows commit 
     expect(direct.listTaskStages("tsk_1")).toHaveLength(1);
   });
   expect(direct.listTaskStages("tsk_1").map((row) => [row.name, row.source_stage_id])).toEqual([["临时", null]]);
+});
+
+it("appends task events through the workflow store with redaction and commit batching", () => {
+  const store = desk();
+  task(store);
+  store.setKnownSecrets(() => ["sk_live_42"]);
+  const batches: Array<{ events: TaskEventDto[]; readyTaskIds: string[] }> = [];
+  const off = store.onCommit((batch) => batches.push(batch));
+
+  const first = store.workflow.appendTaskEvent({
+    type: "task.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now, payload: { token: "sk_live_42" },
+  });
+  expect(first.seq).toBeGreaterThan(0);
+  expect(JSON.stringify(first.payload)).not.toContain("sk_live_42");
+  expect(batches).toHaveLength(1);
+  expect(batches[0]!.events.map((event) => event.id)).toEqual([first.id]);
+
+  // Inside a caller transaction the event waits in the commit layer and flushes as one batch.
+  store.transaction(() => {
+    store.workflow.appendTaskEvent({ type: "comment.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
+    store.workflow.appendTaskEvent({ type: "stage.delivered", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
+    expect(batches).toHaveLength(1);
+  });
+  expect(batches).toHaveLength(2);
+  expect(batches[1]!.events).toHaveLength(2);
+  expect(store.workflow.maxTaskEventSeq()).toBe(3);
+  expect(store.workflow.listTaskEvents({ taskId: "tsk_1", afterSeq: 0, limit: 10 }).events).toHaveLength(3);
+  expect(store.workflow.listTaskEvents({ taskId: "tsk_1", types: ["comment.created"], afterSeq: 0, limit: 10 }).events).toHaveLength(1);
+  off();
+});
+
+it("satisfies and refreshes downstream stage waits from the workflow store", () => {
+  const store = desk();
+  task(store);
+  task(store, "tsk_2");
+  store.templates.insertWorkflowTemplate(template(), [stage(0, "开发")]);
+  store.workflow.bindTaskTemplate("tsk_1", "tpl_1", now);
+  const stageId = store.workflow.listTaskStages("tsk_1")[0]!.id;
+  run(store);
+  store.workflow.insertStageWait({
+    id: "wait_1", task_id: "tsk_1", task_stage_id: stageId, stage_run_id: "run_1", reason: "blocked",
+    status: "active", created_after_seq: 0, resumed_run_id: null, created_at: now, updated_at: now,
+    satisfied_at: null, canceled_at: null,
+  }, [{
+    id: "waitc_1", wait_id: "wait_1", target_task_id: "tsk_2", target_title: "上游", target_stage_id: null,
+    event_type: "task.done", satisfied_at: null, event_seq: null, event_at: null, summary_json: null,
+  }]);
+  const batches: Array<{ events: TaskEventDto[]; readyTaskIds: string[] }> = [];
+  store.onCommit((batch) => batches.push(batch));
+
+  store.workflow.appendTaskEvent({ type: "task.status_changed", taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now, payload: { to: "done" } });
+  expect(batches[0]!.readyTaskIds).toContain("tsk_1");
+  expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
+
+  // A wait whose condition state changed without an event is picked up by the refresh sweep.
+  store.tasks.updateTask("tsk_2", { status: "done", updated_at: now });
+  store.workflow.appendTaskEvent({ type: "task.created", taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now });
+  store.workflow.insertStageWait({
+    id: "wait_2", task_id: "tsk_1", task_stage_id: stageId, stage_run_id: "run_1", reason: "blocked",
+    status: "active", created_after_seq: 0, resumed_run_id: null, created_at: now, updated_at: now,
+    satisfied_at: null, canceled_at: null,
+  }, [{
+    id: "waitc_2", wait_id: "wait_2", target_task_id: "tsk_2", target_title: "上游", target_stage_id: null,
+    event_type: "task.done", satisfied_at: null, event_seq: null, event_at: null, summary_json: null,
+  }]);
+  store.workflow.refreshStageWaitStates(now);
+  expect(batches.at(-1)!.readyTaskIds).toContain("tsk_1");
+  expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
+  expect(store.workflow.activeWaitFullySatisfied("tsk_1")).toBe(true);
+  expect(store.workflow.stageWaitConditions("wait_2").every((row) => row.satisfied_at === now)).toBe(true);
+});
+
+it("counts stage slots and task history from the run store", () => {
+  const store = desk();
+  task(store);
+  store.templates.insertWorkflowTemplate(template(), [stage(0, "开发")]);
+  store.workflow.bindTaskTemplate("tsk_1", "tpl_1", now);
+  const stageId = store.workflow.listTaskStages("tsk_1")[0]!.id;
+  store.collaboration.insertComment({
+    id: "cmt_1", task_id: "tsk_1", stage_run_id: null, actor_type: "human", actor_name: "人", body: "hi", created_at: now,
+  });
+  run(store);
+  store.tasks.updateTask("tsk_1", { current_stage_id: stageId, current_run_id: "run_1", workflow_state: "running", updated_at: now });
+
+  // An unreconciled spawn holds no project slot until it is reconciled.
+  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID)).toBe(0);
+  expect(store.runs.listStageSlotOccupants(DEFAULT_PROJECT_ID)).toEqual([]);
+
+  store.runs.updateStageRun("run_1", { status: "running", updated_at: now });
+  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID)).toBe(1);
+  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID, "tsk_1")).toBe(0);
+  expect(store.runs.listStageSlotOccupants(DEFAULT_PROJECT_ID)).toEqual([{
+    task_id: "tsk_1", stage_id: stageId, source_stage_id: store.templates.listWorkflowStages("tpl_1")[0]!.id,
+    kind: "agent", max_concurrency: null, concurrency_key: null,
+  }]);
+  expect(store.runs.taskHistoryCounts("tsk_1")).toEqual({ commentsTotal: 1, runsTotal: 1 });
+});
+
+it("seeds the standard template through the templates store", () => {
+  const store = desk();
+  expect(seedStandardWorkflowTemplate(store.templates)).toEqual({ id: STANDARD_TEMPLATE_ID, created: true });
+  expect(seedStandardWorkflowTemplate(store.templates)).toEqual({ id: STANDARD_TEMPLATE_ID, created: false });
+  expect(store.templates.listWorkflowStages(STANDARD_TEMPLATE_ID).map((row) => row.name))
+    .toEqual(["需求澄清", "方案设计", "开发实现", "独立审查", "人工验收"]);
 });

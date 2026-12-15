@@ -311,3 +311,69 @@ export class TemplatesStore {
     }
   }
 }
+
+export const STANDARD_TEMPLATE_ID = "tpl_standard_workflow";
+const STANDARD_TEMPLATE_NAME = "标准研发流程";
+
+export function seedStandardWorkflowTemplate(templates: TemplatesStore): { id: string; created: boolean } {
+  const now = new Date().toISOString();
+  const review = modelPool(["omp/viate/gpt-6.2-sol", "omp/viate/grok-4.7"]);
+  const build = modelPool(["omp/viate/grok-4.7", "omp/cursor/grok-4.7", "codex/gpt-6.1-sol"]);
+  const created = templates.insertWorkflowTemplateIfAbsent(
+    {
+      id: STANDARD_TEMPLATE_ID,
+      name: STANDARD_TEMPLATE_NAME,
+      description: "需求澄清、方案设计、开发实现、独立审查、人工验收。",
+      catalog_connection_id: null,
+      max_rejects: 3,
+      reject_limit_prompt: "",
+      created_at: now,
+      updated_at: now,
+    },
+    [
+      standardStage(0, "需求澄清", "agent", review, null, "先在 Paseo 里和人确认需求口径，达成一致后再交付。"),
+      standardStage(1, "方案设计", "agent", build),
+      standardStage(2, "开发实现", "agent", build),
+      standardStage(3, "独立审查", "agent", review, 2),
+      standardStage(4, "人工验收", "human_only", "[]"),
+    ],
+  );
+  return { id: STANDARD_TEMPLATE_ID, created };
+}
+
+function modelPool(providers: string[]): string {
+  return JSON.stringify(providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })));
+}
+
+function standardStage(
+  position: number,
+  name: string,
+  kind: StageKind,
+  modelCandidatesJson: string,
+  defaultRejectPosition: number | null = null,
+  promptTemplate = "",
+): WorkflowStageInput {
+  const parsed = JSON.parse(modelCandidatesJson) as Array<{ provider?: string }>;
+  return {
+    position,
+    name,
+    kind,
+    prompt_template: promptTemplate,
+    connection_id: null,
+    cwd: null,
+    provider: parsed[0]?.provider ?? null,
+    mode_id: null,
+    thinking_option_id: null,
+    model_candidates_json: modelCandidatesJson,
+    isolate_workspace: 0,
+    delay_seconds: null,
+    wait_until: null,
+    wait_until_time: null,
+    wait_timezone: null,
+    auto_advance: 1,
+    default_reject_position: defaultRejectPosition,
+    allow_agent_edit_task: 0,
+    allow_agent_spawn_tasks: 0,
+    allow_agent_edit_future_stages: 0,
+  };
+}

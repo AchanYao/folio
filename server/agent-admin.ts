@@ -1,7 +1,8 @@
 import { isTaskStatus } from "@shared/types.js";
 import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
+import { type DeskStore } from "./db.js";
+import { seedStandardWorkflowTemplate } from "./store/templates.js";
 import type { TaskRow } from "./store/tasks.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { blocksWouldCycle } from "./domain/workflow/rules.js";
@@ -149,7 +150,7 @@ export function deleteTemplate(store: DeskStore, id: string, audit: TemplateDele
 }
 
 export function seedTemplates(store: DeskStore) {
-  const seeded = seedStandardWorkflowTemplate(store);
+  const seeded = seedStandardWorkflowTemplate(store.templates);
   const row = store.templates.getWorkflowTemplate(seeded.id);
   if (!row) throw new HttpError(500, "internal", "预设模板没有写上。");
   return { row, created: seeded.created };

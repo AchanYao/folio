@@ -114,7 +114,7 @@ describe("task event stream", () => {
     await desk.close();
     const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
     opened.push({ root, close: again.close });
-    const kept = again.store.listTaskEvents({ afterSeq: 0, limit: 200 });
+    const kept = again.store.workflow.listTaskEvents({ afterSeq: 0, limit: 200 });
     expect(kept.events.at(-1)?.seq).toBe(maxSeq);
     expect(kept.events[0]?.seq).toBe(1);
   });

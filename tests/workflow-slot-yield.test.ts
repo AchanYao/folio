@@ -196,7 +196,7 @@ describe("unreconciled starting slot release", () => {
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
 
     // Directory returns without A's nonce -> unsupported ledger -> spawn_unreconciled -> wakes B (not C).
     session.listGate = null;
@@ -212,16 +212,16 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.auth.listRunTokens(runA.id).every((r) => r.revoked_at === null)).toBe(true);
     expect(session.creates).toHaveLength(2); // A + B, no duplicate create for A
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
     // Excluding B proves A contributes 0 slots.
-    expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(desk.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
 
     // If A disconnects again (enters workflow_state=blocked), it still occupies 0 slots.
     session.state = { status: "disconnected", reason: "Transport closed" };
     await desk.bridge.pollOnce(ws.connectionId);
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.tasks.getTask(taskA)?.workflow_state).toBe("blocked");
-    expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(desk.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
 
     // Verify tokenA stays valid and server restart preserves 0 slots for A.
     const runB = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)!;
@@ -236,10 +236,10 @@ describe("unreconciled starting slot release", () => {
       sampleAgent({ id: runB.paseo_agent_id!, status: "running", cwd: "/repo" }),
     ];
     const restarted = await bootControlled(restartedSession, dataDir);
-    expect(restarted.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(restarted.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
     await restarted.start();
     await flush();
-    expect(restarted.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(restarted.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
     expect(restarted.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
     expect(restarted.store.runs.getStageRun(runA.id)).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
     expect(tokenA).toMatch(/^folio_run_/);
@@ -269,14 +269,14 @@ describe("unreconciled starting slot release", () => {
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
 
     session.listGate = null;
     gate.resolve();
 
     await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
     expect(desk.store.runs.getStageRun(runA.id)).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
-    expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(desk.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -307,7 +307,7 @@ describe("unreconciled starting slot release", () => {
     // Enqueue task B while A is still in starting without unreconciled_nonce -> B stays in waiting_slot.
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
 
     // Reconcile reuse with an unrelated turn -> noteUnreconciledSpawn -> releases slot & wakes B.
     session.submittedPrompts.push({ agentId, clientMessageId: "unrelated_msg", turnId: "other_turn" });
@@ -322,7 +322,7 @@ describe("unreconciled starting slot release", () => {
       paseo_agent_id: null,
       unreconciled_nonce: retryRun.spawn_nonce,
     });
-    expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
+    expect(desk.store.runs.countRunningTasks(ws.projectId, taskB)).toBe(0);
     expect(session.creates).toHaveLength(2); // original A + B; A did not spawn a second agent
   });
 
@@ -339,7 +339,7 @@ describe("unreconciled starting slot release", () => {
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
       await until(() => desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.status === "running");
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Permission waiting (blocked + running) still occupies slot.
@@ -351,20 +351,20 @@ describe("unreconciled starting slot release", () => {
       })];
       session.emitAgents();
       await until(() => desk.store.tasks.getTask(taskA)?.workflow_state === "blocked");
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Disconnected running (paseo_unreachable) still occupies slot.
       session.state = { status: "disconnected", reason: "Transport closed" };
       await desk.bridge.pollOnce(ws.connectionId);
       await desk.engine.reconcileAfterConnect();
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Retargeted (!sameEndpoint) still occupies slot.
       await json(desk, ws.auth, "PATCH", `/api/connections/${ws.connectionId}`, { url: "ws://127.0.0.1:4199/ws" });
       await flush();
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
     }
 
@@ -381,7 +381,7 @@ describe("unreconciled starting slot release", () => {
       const startA = json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {});
       await until(() => session.creates.length === 1);
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Even if a starting run has unreconciled_nonce matching, once paseo_agent_id is bound it occupies a slot.
@@ -393,7 +393,7 @@ describe("unreconciled starting slot release", () => {
         unreconciled_nonce: "n1",
         updated_at: new Date().toISOString(),
       });
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       ack.resolve();
       expect((await startA).status).toBe(200);
     }
@@ -412,7 +412,7 @@ describe("unreconciled starting slot release", () => {
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
       await until(() => Boolean(desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.paseo_unreachable_at));
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-      expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Ledger in_progress keeps slot.
@@ -436,7 +436,7 @@ describe("unreconciled starting slot release", () => {
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
       await until(() => desk.store.collaboration.listActivity(taskC).some((r) => r.body.includes("远端创建仍在进行")));
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
-      expect(desk.store.countRunningTasks(proj2.project.id)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(proj2.project.id)).toBe(1);
       expect(desk.store.tasks.getTask(taskD)?.workflow_state).toBe("waiting_slot");
 
       // Ledger absent 1st pass (before 2nd confirm / retry exhaustion) keeps slot.
@@ -453,7 +453,7 @@ describe("unreconciled starting slot release", () => {
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskE}/start`, {})).status).toBe(200);
       await until(() => session.creationReads.length >= 1);
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskF}/start`, {})).status).toBe(200);
-      expect(desk.store.countRunningTasks(proj3.project.id)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(proj3.project.id)).toBe(1);
       expect(desk.store.tasks.getTask(taskF)?.workflow_state).toBe("waiting_slot");
     }
   });
@@ -489,7 +489,7 @@ describe("unreconciled starting slot release", () => {
     await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
     const runB = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)!;
     const tokenB = session.creates[1]!.options.env!.FOLIO_TOKEN!;
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Late agent for A appears in directory -> bindStartedAgent adopts it -> count goes to 2 (> maxConcurrency=1)!
@@ -505,7 +505,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.runs.getStageRun(runB.id)?.status).toBe("running");
     expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
     expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(2);
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // First active run (B) finishes -> count drops from 2 to 1 -> C must STILL stay in waiting_slot (1 >= 1).
@@ -516,7 +516,7 @@ describe("unreconciled starting slot release", () => {
     });
     expect(deliverB.status).toBe(200);
     await flush();
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Second active run (A) finishes -> count drops from 1 to 0 -> C automatically wakes and starts!
@@ -527,7 +527,7 @@ describe("unreconciled starting slot release", () => {
     });
     expect(deliverA.status).toBe(200);
     await until(() => desk.store.tasks.getTask(taskC)?.workflow_state === "running");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
   });
 
   it("handles temporary oversubscription when a yielded reuse run is later confirmed via confirmReuse", async () => {
@@ -577,7 +577,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.runs.getStageRun(runB.id)?.status).toBe("running");
     expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(1);
     expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(2);
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Deliver A with the rebound original token -> count drops to 1 -> C still waiting.
@@ -588,7 +588,7 @@ describe("unreconciled starting slot release", () => {
     });
     expect(deliverA.status).toBe(200);
     await flush();
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
     expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Deliver B -> count drops to 0 -> C wakes!
@@ -599,7 +599,7 @@ describe("unreconciled starting slot release", () => {
     });
     expect(deliverB.status).toBe(200);
     await until(() => desk.store.tasks.getTask(taskC)?.workflow_state === "running");
-    expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
   });
 
   it("preserves board human_blocked and does not cancel a yielded task moved into a full project", async () => {
@@ -661,7 +661,7 @@ describe("unreconciled starting slot release", () => {
     const taskD = await ws.makeTask("占槽 D", proj2.id);
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
     await until(() => desk.store.runs.getStageRun(desk.store.tasks.getTask(taskD)!.current_run_id!)?.status === "running");
-    expect(desk.store.countRunningTasks(proj2.id)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(proj2.id)).toBe(1);
 
     // Move yielded task A into full proj2 -> enforceCapacity must NOT cancel A or move it to waiting_slot.
     const moved = await json(desk, ws.auth, "PATCH", `/api/tasks/${taskA}`, { projectId: proj2.id });
@@ -677,6 +677,6 @@ describe("unreconciled starting slot release", () => {
       unreconciled_nonce: runA.spawn_nonce,
     });
     expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
-    expect(desk.store.countRunningTasks(proj2.id)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(proj2.id)).toBe(1);
   });
 });

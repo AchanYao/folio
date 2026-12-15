@@ -173,7 +173,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     setupProposal: setupProposalSummary(store.latestSetupProposal(task.id)),
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
-    historySummary: store.taskHistoryCounts(task.id),
+    historySummary: store.runs.taskHistoryCounts(task.id),
     evidenceSummary: evidenceSummary(store, task.id),
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",

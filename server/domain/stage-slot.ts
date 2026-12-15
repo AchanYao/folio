@@ -21,12 +21,12 @@ export function presentSlotWait(store: DeskStore, task: TaskRow): SlotWaitDto | 
   const project = store.tasks.getProject(task.project_id);
   if (!project) return null;
   const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) ?? store.workflow.getTaskStage(task.current_stage_id) : null;
-  const running = store.countRunningTasks(project.id, task.id);
+  const running = store.runs.countRunningTasks(project.id, task.id);
   if (project.max_concurrency > 0 && running >= project.max_concurrency) {
     return { reason: "project_limit", limit: project.max_concurrency, concurrencyKey: null, activeCount: running };
   }
   const mine = stage ? stageBucket(fieldsOf(stage)) : null;
-  const occupants = store.listStageSlotOccupants(project.id, task.id).map((row) => ({
+  const occupants = store.runs.listStageSlotOccupants(project.id, task.id).map((row) => ({
     kind: row.kind,
     id: row.stage_id,
     sourceStageId: row.source_stage_id,

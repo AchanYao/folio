@@ -453,7 +453,7 @@ export class WorkflowEngine {
       this.store.tasks.updateTask(taskId, {
         status: "closed", workflow_state: "closed", current_run_id: null, closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
       });
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "task.closed",
         taskId,
         projectId: task.project_id,
@@ -543,7 +543,7 @@ export class WorkflowEngine {
         this.store.workflow.updateTaskStage(last.id, { status: "delivered", updated_at: now });
         this.forgetRun(candidate.id);
         this.activity(taskId, actor, "stage_delivered", `${last.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
-        this.store.appendTaskEvent({
+        this.store.workflow.appendTaskEvent({
           type: "stage.delivered",
           taskId,
           projectId: freshTask.project_id,
@@ -567,7 +567,7 @@ export class WorkflowEngine {
       });
       const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && last.kind === "human_only");
       const id = this.activity(taskId, actor, "accepted", humanClose ? `${actor.name} 验收通过。` : `${actor.name} 完成最后阶段，流程已完成。`, now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "workflow.completed",
         taskId,
         projectId: freshTask.project_id,
@@ -717,7 +717,7 @@ export class WorkflowEngine {
       this.store.tasks.resetAcceptanceChecks(taskId);
       const candidateNote = selected && index !== undefined ? `（指定候选模型 ${selected.provider}，第 ${index + 1} 项）` : "";
       this.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}${candidateNote}`, now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.rejected",
         taskId,
         projectId: freshTask.project_id,
@@ -833,7 +833,7 @@ export class WorkflowEngine {
       this.store.collaboration.insertComment(comment);
       this.store.tasks.resetAcceptanceChecks(task.id);
       this.activity(task.id, { kind: "agent", name: actor.name }, "stage_rejected", `打回到${target.name}：${reason}`, now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.rejected",
         taskId: task.id,
         projectId: freshTask.project_id,
@@ -1018,7 +1018,7 @@ export class WorkflowEngine {
         const claimed = this.store.transaction(() => {
           const project = this.store.tasks.getProject(projectId);
           if (!project) return null;
-          if (project.max_concurrency > 0 && this.store.countRunningTasks(projectId) >= project.max_concurrency) return null;
+          if (project.max_concurrency > 0 && this.store.runs.countRunningTasks(projectId) >= project.max_concurrency) return null;
           const next = this.store.tasks.listTasksByWorkflow(projectId, "waiting_slot").find((candidate) => {
             if (tried.has(candidate.id)) return false;
             const queuedStage = candidate.current_stage_id ? this.store.workflow.getTaskStage(candidate.current_stage_id) : null;
@@ -1086,7 +1086,7 @@ export class WorkflowEngine {
     if (!task || task.workflow_state !== "waiting_slot") return;
     const project = this.store.tasks.getProject(task.project_id);
     if (!project) return;
-    if (project.max_concurrency > 0 && this.store.countRunningTasks(project.id) >= project.max_concurrency) return;
+    if (project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id) >= project.max_concurrency) return;
     await this.drainWaitingSlots(project.id);
   }
 
@@ -1103,7 +1103,7 @@ export class WorkflowEngine {
 
   async reconcileAfterConnect(): Promise<void> {
     this.armTimers();
-    this.store.transaction(() => this.store.refreshStageWaitStates(this.stamp()));
+    this.store.transaction(() => this.store.workflow.refreshStageWaitStates(this.stamp()));
     await this.processDueTimers();
     this.settleLaunchingEvents();
     await this.resumePendingExternalStarts();
@@ -1304,7 +1304,7 @@ export class WorkflowEngine {
       if (this.openRuns(taskId).length > 0) return null;
       const now = this.stamp();
       this.store.workflow.markStageWait(wait.id, "satisfied", now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.wait_satisfied",
         taskId: task.id,
         projectId: task.project_id,
@@ -1362,7 +1362,7 @@ export class WorkflowEngine {
         updated_at: now,
       });
       this.activity(task.id, actor, "stage_wait_started", built.wait.reason || "阶段开始等待外部事件。", now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.wait_started",
         taskId: task.id,
         projectId: task.project_id,
@@ -1399,7 +1399,7 @@ export class WorkflowEngine {
       }
       const stage = this.store.workflow.getActiveTaskStage(wait.task_stage_id);
       this.store.workflow.markStageWait(wait.id, "canceled", now);
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.wait_canceled",
         taskId: task.id,
         projectId: task.project_id,
@@ -1580,7 +1580,7 @@ export class WorkflowEngine {
     const bucket = needsSlot ? stageBucket(stageLimitOf(stage)) : null;
     const admission = bucket ? stageAdmission(stageLimitOf(stage), this.slotOccupants(project.id, task.id)) : null;
     const stageFull = admission != null && !admission.ok;
-    const full = needsSlot && project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
+    const full = needsSlot && project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     // earlier_first also waits when an older same-project task is already queued, even if a slot is free.
     const yieldToBatch = !full && !stageFull && needsSlot && this.olderBatchCompetitorWaiting(task, stage);
     const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot);
@@ -1669,7 +1669,7 @@ export class WorkflowEngine {
       updated_at: now,
     });
     this.activity(task.id, actor, "stage_entered", `进入${stage.name}（第 ${attempt} 次）。`);
-    this.store.appendTaskEvent({
+    this.store.workflow.appendTaskEvent({
       type: "stage.entered",
       taskId: task.id,
       projectId: task.project_id,
@@ -1725,7 +1725,7 @@ export class WorkflowEngine {
   }
 
   private slotOccupants(projectId: string, exceptTaskId?: string): StageConcurrencyFields[] {
-    return this.store.listStageSlotOccupants(projectId, exceptTaskId).map((row) => ({
+    return this.store.runs.listStageSlotOccupants(projectId, exceptTaskId).map((row) => ({
       kind: row.kind,
       id: row.stage_id,
       sourceStageId: row.source_stage_id,
@@ -1784,7 +1784,7 @@ export class WorkflowEngine {
       this.store.auth.revokeRunTokens(freshRun.id, now);
       this.store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
       this.activity(task.id, actor, "stage_delivered", `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
-      this.store.appendTaskEvent({
+      this.store.workflow.appendTaskEvent({
         type: "stage.delivered",
         taskId: freshTask.id,
         projectId: freshTask.project_id,
@@ -5011,7 +5011,7 @@ export class WorkflowEngine {
     if (!task || !this.occupiesSlot(task)) return;
     const project = this.store.tasks.getProject(task.project_id);
     if (!project) return;
-    const projectFull = project.max_concurrency > 0 && this.store.countRunningTasks(project.id, task.id) >= project.max_concurrency;
+    const projectFull = project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     const stage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
     const bucket = stage ? stageBucket(stageLimitOf(stage)) : null;
     const stageFull = stage != null && this.stageBucketFull(stage, project.id, task.id);

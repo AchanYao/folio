@@ -118,7 +118,7 @@ export function buildWaitRows(
   parsed: ParsedStageWait,
   at: string,
 ): { wait: StageWaitRow; conditions: StageWaitConditionRow[]; triggers: StageWaitDto["conditions"]; already: boolean } {
-  const createdAfterSeq = store.maxTaskEventSeq();
+  const createdAfterSeq = store.workflow.maxTaskEventSeq();
   const assessed = parsed.conditions.map((condition) => assessCondition(store, condition, at));
   const edges = assessed.filter((item) => !item.already).map((item) => ({ upstreamId: item.row.target_task_id, downstreamId: task.id }));
   if (dependencyWouldCycle(store, edges)) {

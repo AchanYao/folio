@@ -92,18 +92,18 @@ describe("workflow completion and gating", () => {
       session.emitAgents();
       await until(async () => (await load(desk, auth, first)).task.workflowState === "blocked");
       expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-      expect(desk.store.countRunningTasks(project)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
       agent.pendingPermissions = [];
       agent.status = "running";
       agent.updatedAt = "2026-11-23T00:00:02.000Z";
       session.emitAgents();
       await until(async () => (await load(desk, auth, first)).task.workflowState === "running");
-      expect(desk.store.countRunningTasks(project)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
       expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
       const run = (await load(desk, auth, first)).runs[0]!;
       await desk.engine.deliverStage(first, run.id, { kind: "agent", name: "开发 #1", stageRunId: run.id }, { summary: "做完" });
       await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
-      expect(desk.store.countRunningTasks(project)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
     });
 
     async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {

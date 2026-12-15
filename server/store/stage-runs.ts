@@ -429,4 +429,78 @@ export class StageRunsStore {
   insertRunChild(stageRunId: string, childTaskId: string, at: string): void {
     this.db.prepare("INSERT INTO stage_run_children(stage_run_id, child_task_id, created_at) VALUES (?, ?, ?)").run(stageRunId, childTaskId, at);
   }
+
+  taskHistoryCounts(taskId: string): { commentsTotal: number; runsTotal: number } {
+    return this.db.prepare(`SELECT
+      (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
+      (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
+  }
+
+  countRunningTasks(projectId: string, exceptTaskId?: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM tasks t
+         LEFT JOIN stage_runs r ON r.id = t.current_run_id
+         WHERE t.project_id = ?
+           AND (
+             t.workflow_state = 'running'
+             OR (
+               t.workflow_state = 'blocked'
+               AND r.id IS NOT NULL
+               AND r.status IN ('starting', 'running')
+             )
+           )
+           AND NOT (
+             r.id IS NOT NULL
+             AND r.status = 'starting'
+             AND r.paseo_agent_id IS NULL
+             AND r.unreconciled_nonce IS NOT NULL
+             AND r.spawn_nonce IS NOT NULL
+             AND r.unreconciled_nonce = r.spawn_nonce
+           )${exceptTaskId ? " AND t.id <> ?" : ""}`,
+      )
+      .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
+    return row.n;
+  }
+
+  /** Tasks currently holding a project slot, with the stage that holds it. Same predicate as countRunningTasks. */
+  listStageSlotOccupants(projectId: string, exceptTaskId?: string): Array<{
+    task_id: string;
+    stage_id: string;
+    source_stage_id: string | null;
+    kind: StageKind;
+    max_concurrency: number | null;
+    concurrency_key: string | null;
+  }> {
+    return this.db.prepare(
+      `SELECT t.id AS task_id, s.id AS stage_id, s.source_stage_id, s.kind, s.max_concurrency, s.concurrency_key
+       FROM tasks t
+       JOIN task_stages s ON s.id = t.current_stage_id
+       LEFT JOIN stage_runs r ON r.id = t.current_run_id
+       WHERE t.project_id = ?
+         AND (
+           t.workflow_state = 'running'
+           OR (
+             t.workflow_state = 'blocked'
+             AND r.id IS NOT NULL
+             AND r.status IN ('starting', 'running')
+           )
+         )
+         AND NOT (
+           r.id IS NOT NULL
+           AND r.status = 'starting'
+           AND r.paseo_agent_id IS NULL
+           AND r.unreconciled_nonce IS NOT NULL
+           AND r.spawn_nonce IS NOT NULL
+           AND r.unreconciled_nonce = r.spawn_nonce
+         )${exceptTaskId ? " AND t.id <> ?" : ""}`,
+    ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
+      task_id: string;
+      stage_id: string;
+      source_stage_id: string | null;
+      kind: StageKind;
+      max_concurrency: number | null;
+      concurrency_key: string | null;
+    }>;
+  }
 }

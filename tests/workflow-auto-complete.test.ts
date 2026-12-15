@@ -135,7 +135,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await agent(desk, holderToken, "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "单阶段做完" })).status).toBe(200);
     expect(desk.store.tasks.getTask(holder)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
     await until(async () => (await load(desk, auth, queued)).task.workflowState === "running");
-    expect(desk.store.countRunningTasks(project)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
 
     const multiProject = await makeProject(desk, auth, "多阶段", connectionId, 0);
     const multiId = await makeTemplate(desk, auth, [
@@ -1987,7 +1987,7 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
     updated_at: clock.toISOString(),
   });
   expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-  expect(desk.store.countRunningTasks(project)).toBe(0);
+  expect(desk.store.runs.countRunningTasks(project)).toBe(0);
 
   const blockedId = await makeTemplate(desk, auth, [stage("受阻到期", "delay", 0, { waitUntil: "2020-01-01T00:00:00.000Z" })]);
   const healthyId = await makeTemplate(desk, auth, [stage("健康人工", "human_only", 0)]);
@@ -2042,7 +2042,7 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
     await until(async () => desk.store.tasks.getTask(queued)?.workflow_state === "running");
     expect(desk.store.tasks.getTask(healthy)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_human" });
     expect(desk.store.tasks.getTask(healthy)?.workflow_state).not.toBe("waiting_dependencies");
-    expect(desk.store.countRunningTasks(project)).toBe(1);
+    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
     expect(errors.some((line) => line.includes("409") && line.includes("workflow_blocked"))).toBe(true);
 
     const delayRun = desk.store.tasks.getTask(blocked)?.current_run_id ?? "";
@@ -2102,7 +2102,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
     updated_at: now,
   });
   expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-  expect(desk.store.countRunningTasks(project)).toBe(0);
+  expect(desk.store.runs.countRunningTasks(project)).toBe(0);
 
   const blockedId = await makeTemplate(desk, auth, [stage("受阻到期", "delay", 0, { waitUntil: "2020-01-01T00:00:00.000Z" })]);
   const healthyId = await makeTemplate(desk, auth, [stage("健康人工", "human_only", 0)]);
@@ -2156,7 +2156,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
     expect(reopened.store.tasks.getTask(healthy)?.workflow_state).not.toBe("waiting_dependencies");
     expect(reopened.store.tasks.getTask(queued)?.workflow_state).toBe("running");
     expect(reopened.store.tasks.getTask(queued)?.workflow_state).not.toBe("waiting_slot");
-    expect(reopened.store.countRunningTasks(project)).toBe(1);
+    expect(reopened.store.runs.countRunningTasks(project)).toBe(1);
     expect(errors.some((line) => line.includes("409") && line.includes("workflow_blocked"))).toBe(true);
 
     const delayRun = reopened.store.tasks.getTask(blocked)?.current_run_id ?? "";

@@ -1,33 +1,18 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import type {
-  StageKind,
-  TaskStatus,
-  WorkflowState,
-} from "@shared/types.js";
+import type { TaskStatus, WorkflowState } from "@shared/types.js";
 import type * as vocab from "@shared/vocab.js";
-import { newId } from "./crypto.js";
 import { SCHEDULING_SETTING_KEY } from "./scheduling-settings.js";
 import { AuthStore } from "./store/auth.js";
 import { CollaborationStore } from "./store/collaboration.js";
 import { ConnectionsStore } from "./store/connections.js";
 import { TasksStore } from "./store/tasks.js";
 import { StageRunsStore, type StageRunRow } from "./store/stage-runs.js";
-import { TemplatesStore, type WorkflowStageInput } from "./store/templates.js";
+import { TemplatesStore } from "./store/templates.js";
 import { WorkflowStore } from "./store/workflow.js";
 import { runMigrations } from "./store/migrations/index.js";
-import {
-  listTaskEventRows,
-  matchStageWaitEvent,
-  maxTaskEventSeq,
-  presentTaskEvent,
-  redactEventPayload,
-  refreshStageWaitStates,
-  type TaskEventDto,
-  type TaskEventFilter,
-  type TaskEventRow,
-} from "./domain/task-events.js";
+import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "./domain/task-events.js";
 import { closePendingExternalStarts as closePendingExternalStartRows, markLaunchingEventsStarted as markLaunchingEventRows, updateExternalEventStart } from "./external-event-row.js";
 
 export type SetupProposalRow = {
@@ -138,12 +123,16 @@ export class DeskStore {
     this.tasks = new TasksStore(this.db, this.collaboration, {
       transaction: (fn) => this.transaction(fn),
       appendTaskEvent: (event) => {
-        this.appendTaskEvent(event);
+        this.workflow.appendTaskEvent(event);
       },
     });
     this.templates = new TemplatesStore(this.db);
     this.workflow = new WorkflowStore(this.db, this.templates, this.tasks, {
       transaction: (fn) => this.transaction(fn),
+      knownSecrets: () => this.knownSecretSource(),
+      noteCommit: (event, readyTaskIds) => {
+        this.noteCommit(event, readyTaskIds);
+      },
     });
     this.runs = new StageRunsStore(this.db, this.workflow);
   }
@@ -285,12 +274,6 @@ export class DeskStore {
     this.db.prepare("DELETE FROM task_share_links").run();
   }
 
-  taskHistoryCounts(taskId: string): { commentsTotal: number; runsTotal: number } {
-    return this.db.prepare(`SELECT
-      (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
-      (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
-  }
-
   transaction<T>(fn: () => T): T {
     this.commitLayers.push({ events: [], readyTaskIds: [] });
     try {
@@ -310,74 +293,6 @@ export class DeskStore {
       this.commitLayers.pop();
       throw error;
     }
-  }
-
-  countRunningTasks(projectId: string, exceptTaskId?: string): number {
-    const row = this.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM tasks t
-         LEFT JOIN stage_runs r ON r.id = t.current_run_id
-         WHERE t.project_id = ?
-           AND (
-             t.workflow_state = 'running'
-             OR (
-               t.workflow_state = 'blocked'
-               AND r.id IS NOT NULL
-               AND r.status IN ('starting', 'running')
-             )
-           )
-           AND NOT (
-             r.id IS NOT NULL
-             AND r.status = 'starting'
-             AND r.paseo_agent_id IS NULL
-             AND r.unreconciled_nonce IS NOT NULL
-             AND r.spawn_nonce IS NOT NULL
-             AND r.unreconciled_nonce = r.spawn_nonce
-           )${exceptTaskId ? " AND t.id <> ?" : ""}`,
-      )
-      .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
-    return row.n;
-  }
-
-  /** Tasks currently holding a project slot, with the stage that holds it. Same predicate as countRunningTasks. */
-  listStageSlotOccupants(projectId: string, exceptTaskId?: string): Array<{
-    task_id: string;
-    stage_id: string;
-    source_stage_id: string | null;
-    kind: StageKind;
-    max_concurrency: number | null;
-    concurrency_key: string | null;
-  }> {
-    return this.db.prepare(
-      `SELECT t.id AS task_id, s.id AS stage_id, s.source_stage_id, s.kind, s.max_concurrency, s.concurrency_key
-       FROM tasks t
-       JOIN task_stages s ON s.id = t.current_stage_id
-       LEFT JOIN stage_runs r ON r.id = t.current_run_id
-       WHERE t.project_id = ?
-         AND (
-           t.workflow_state = 'running'
-           OR (
-             t.workflow_state = 'blocked'
-             AND r.id IS NOT NULL
-             AND r.status IN ('starting', 'running')
-           )
-         )
-         AND NOT (
-           r.id IS NOT NULL
-           AND r.status = 'starting'
-           AND r.paseo_agent_id IS NULL
-           AND r.unreconciled_nonce IS NOT NULL
-           AND r.spawn_nonce IS NOT NULL
-           AND r.unreconciled_nonce = r.spawn_nonce
-         )${exceptTaskId ? " AND t.id <> ?" : ""}`,
-    ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
-      task_id: string;
-      stage_id: string;
-      source_stage_id: string | null;
-      kind: StageKind;
-      max_concurrency: number | null;
-      concurrency_key: string | null;
-    }>;
   }
 
 
@@ -527,41 +442,6 @@ export class DeskStore {
     };
   }
 
-  appendTaskEvent(input: {
-    type: string;
-    taskId: string;
-    projectId: string;
-    stageId?: string | null;
-    stageRunId?: string | null;
-    at: string;
-    payload?: Record<string, unknown>;
-  }): TaskEventDto {
-    const payload = redactEventPayload(input.payload ?? {}, this.knownSecretSource());
-    const id = newId("evt");
-    const row = this.db.prepare(
-      `INSERT INTO task_events(id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq, id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json`,
-    ).get(id, input.type, input.taskId, input.projectId, input.stageId ?? null, input.stageRunId ?? null, input.at, JSON.stringify(payload)) as TaskEventRow;
-    const ready = matchStageWaitEvent(this.db, row);
-    this.noteCommit(row, ready);
-    return presentTaskEvent(row);
-  }
-
-  listTaskEvents(filter: TaskEventFilter): { events: TaskEventDto[]; nextAfterSeq: number; hasMore: boolean } {
-    const { rows, hasMore } = listTaskEventRows(this.db, filter);
-    const events = rows.map(presentTaskEvent);
-    return { events, nextAfterSeq: events.at(-1)?.seq ?? filter.afterSeq, hasMore };
-  }
-
-  maxTaskEventSeq(): number {
-    return maxTaskEventSeq(this.db);
-  }
-
-  refreshStageWaitStates(at: string): void {
-    const ready = refreshStageWaitStates(this.db, at);
-    this.noteCommit(null, ready);
-  }
-
   private noteCommit(event: TaskEventRow | null, readyTaskIds: string[]): void {
     const layer = this.commitLayers.at(-1);
     if (layer) {
@@ -588,68 +468,3 @@ export class DeskStore {
   }
 }
 
-export const STANDARD_TEMPLATE_ID = "tpl_standard_workflow";
-const STANDARD_TEMPLATE_NAME = "标准研发流程";
-
-export function seedStandardWorkflowTemplate(store: DeskStore): { id: string; created: boolean } {
-  const now = new Date().toISOString();
-  const review = modelPool(["omp/viate/gpt-6.2-sol", "omp/viate/grok-4.7"]);
-  const build = modelPool(["omp/viate/grok-4.7", "omp/cursor/grok-4.7", "codex/gpt-6.1-sol"]);
-  const created = store.templates.insertWorkflowTemplateIfAbsent(
-    {
-      id: STANDARD_TEMPLATE_ID,
-      name: STANDARD_TEMPLATE_NAME,
-      description: "需求澄清、方案设计、开发实现、独立审查、人工验收。",
-      catalog_connection_id: null,
-      max_rejects: 3,
-      reject_limit_prompt: "",
-      created_at: now,
-      updated_at: now,
-    },
-    [
-      standardStage(0, "需求澄清", "agent", review, null, "先在 Paseo 里和人确认需求口径，达成一致后再交付。"),
-      standardStage(1, "方案设计", "agent", build),
-      standardStage(2, "开发实现", "agent", build),
-      standardStage(3, "独立审查", "agent", review, 2),
-      standardStage(4, "人工验收", "human_only", "[]"),
-    ],
-  );
-  return { id: STANDARD_TEMPLATE_ID, created };
-}
-
-function modelPool(providers: string[]): string {
-  return JSON.stringify(providers.map((provider) => ({ provider, modeId: null, thinkingOptionId: null })));
-}
-
-function standardStage(
-  position: number,
-  name: string,
-  kind: StageKind,
-  modelCandidatesJson: string,
-  defaultRejectPosition: number | null = null,
-  promptTemplate = "",
-): WorkflowStageInput {
-  const parsed = JSON.parse(modelCandidatesJson) as Array<{ provider?: string }>;
-  return {
-    position,
-    name,
-    kind,
-    prompt_template: promptTemplate,
-    connection_id: null,
-    cwd: null,
-    provider: parsed[0]?.provider ?? null,
-    mode_id: null,
-    thinking_option_id: null,
-    model_candidates_json: modelCandidatesJson,
-    isolate_workspace: 0,
-    delay_seconds: null,
-    wait_until: null,
-    wait_until_time: null,
-    wait_timezone: null,
-    auto_advance: 1,
-    default_reject_position: defaultRejectPosition,
-    allow_agent_edit_task: 0,
-    allow_agent_spawn_tasks: 0,
-    allow_agent_edit_future_stages: 0,
-  };
-}

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
+import { DeskStore } from "../server/db.js";
+import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import { openDesk } from "../server/open.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -175,8 +176,8 @@ describe("workflow schema upgrade", () => {
       try {
         const store = new DeskStore(path.join(root, "desk.sqlite"));
         expect(store.templates.listWorkflowTemplates()).toEqual([]);
-        const first = seedStandardWorkflowTemplate(store);
-        const second = seedStandardWorkflowTemplate(store);
+        const first = seedStandardWorkflowTemplate(store.templates);
+        const second = seedStandardWorkflowTemplate(store.templates);
         expect(second).toEqual({ id: first.id, created: false });
         expect(first.id).toBe(STANDARD_TEMPLATE_ID);
         expect(store.templates.listWorkflowTemplates()).toHaveLength(1);
@@ -283,11 +284,11 @@ describe("workflow schema upgrade", () => {
           created_at: now,
           updated_at: now,
         });
-        const seeded = seedStandardWorkflowTemplate(store);
+        const seeded = seedStandardWorkflowTemplate(store.templates);
         expect(seeded).toEqual({ id: STANDARD_TEMPLATE_ID, created: true });
         expect(store.templates.listWorkflowTemplates()).toHaveLength(2);
         store.templates.updateWorkflowTemplate(seeded.id, { name: "改过的预设", description: "仍是预设", updated_at: now });
-        expect(seedStandardWorkflowTemplate(store)).toEqual({ id: STANDARD_TEMPLATE_ID, created: false });
+        expect(seedStandardWorkflowTemplate(store.templates)).toEqual({ id: STANDARD_TEMPLATE_ID, created: false });
         expect(store.templates.listWorkflowTemplates()).toHaveLength(2);
         expect(store.templates.getWorkflowTemplate(STANDARD_TEMPLATE_ID)?.name).toBe("改过的预设");
         store.close();

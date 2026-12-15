@@ -22,7 +22,7 @@ import type { DeskStore } from "./db.js";
 import type { WorkflowTemplateRow } from "./store/templates.js";
 import type { TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
-import { seedStandardWorkflowTemplate } from "./db.js";
+import { seedStandardWorkflowTemplate } from "./store/templates.js";
 import { HttpError } from "./errors.js";
 import { requiredRunId, text } from "./http/validate.js";
 import { publishComment } from "./events/bus.js";
@@ -101,7 +101,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 
   app.post("/api/templates/seed-defaults", (c) => {
     human(c);
-    const seeded = seedStandardWorkflowTemplate(opts.store);
+    const seeded = seedStandardWorkflowTemplate(opts.store.templates);
     const row = opts.store.templates.getWorkflowTemplate(seeded.id);
     if (!row) throw new HttpError(500, "internal", "预设模板没有写上。");
     return c.json({ template: presentTemplate(opts.store, row), created: seeded.created }, seeded.created ? 201 : 200);

@@ -238,7 +238,7 @@ it("does not resurrect a closed waiter when timers, dependencies or slots clear"
   await f.engine.drainWaitingSlots(f.projectId);
   expect([source, slot, dep, timer].map((id) => f.store.tasks.getTask(id)?.workflow_state)).toEqual(Array(4).fill("closed"));
   expect([source, slot, dep, timer].map((id) => f.store.runs.listStageRuns(id).map((r) => r.status))).toEqual([["canceled"], [], [], ["canceled"]]);
-  expect(f.store.countRunningTasks(f.projectId)).toBe(0);
+  expect(f.store.runs.countRunningTasks(f.projectId)).toBe(0);
   expect(f.session.creates).toHaveLength(1);
   expect((await (await f.req("/inbox")).json()).items).toEqual([]);
 });

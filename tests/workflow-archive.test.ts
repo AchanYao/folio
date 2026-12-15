@@ -280,7 +280,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.run(id)).toMatchObject({ status: "error", error: message, workspace_restore_suggested: 1,
       paseo_session_failure: "invalid_workspace", paseo_unreachable_at: null });
     expect(f.store.auth.activeRunTokens(f.run(id).id)).toHaveLength(0);
-    expect(f.store.countRunningTasks(f.store.tasks.getTask(id)!.project_id)).toBe(0);
+    expect(f.store.runs.countRunningTasks(f.store.tasks.getTask(id)!.project_id)).toBe(0);
   });
 
   it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and sends back in the same Workspace", async (target) => {

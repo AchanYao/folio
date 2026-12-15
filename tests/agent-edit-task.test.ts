@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore, seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/db.js";
+import { DeskStore } from "../server/db.js";
+import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import type { OpenedDesk } from "../server/open.js";
 import { openDesk } from "../server/open.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
@@ -50,7 +51,7 @@ describe("agent edit task content", () => {
     rmSync(root, { recursive: true, force: true });
 
     const fresh = new DeskStore(":memory:");
-    expect(seedStandardWorkflowTemplate(fresh).created).toBe(true);
+    expect(seedStandardWorkflowTemplate(fresh.templates).created).toBe(true);
     expect(fresh.templates.listWorkflowStages(STANDARD_TEMPLATE_ID).every((stage) => stage.allow_agent_edit_task === 0)).toBe(true);
     fresh.close();
 
