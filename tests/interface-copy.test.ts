@@ -19,6 +19,10 @@ it("keeps localized interface literals in the message dictionary", () => {
     "views/settings.tsx",
     "views/template-batch-migration.tsx",
     "views/templates.tsx",
+    ...readdirSync(new URL("views/templates/", root))
+      .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
+      .sort()
+      .map((name) => `views/templates/${name}`),
     "views/template-share-dialogs.tsx",
     "views/template-import-diff.tsx",
     "views/template-audit-panel.tsx",

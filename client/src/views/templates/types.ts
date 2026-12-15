@@ -1,0 +1,71 @@
+import type { StageKind, WorkflowTemplateDto } from "@shared/types";
+import type { RebindHints } from "@shared/template-share";
+import type { CatalogProject } from "@/lib/catalog-projects";
+import type { ModelCatalog } from "@/lib/model-catalog";
+
+export type Catalog = ModelCatalog & {
+  workspaces: Array<{ id?: string; cwd: string; title: string | null }>;
+  projects?: CatalogProject[];
+  fetchedAt?: string;
+  source?: "live" | "snapshot";
+};
+
+export type CandidateDraft = { key: string; provider: string; modeId: string; thinkingOptionId: string };
+
+export type DelayMode = "relative" | "absolute" | "daily";
+
+export type StageDraft = {
+  key: string;
+  sourceStageId: string | null;
+  name: string;
+  kind: StageKind;
+  promptTemplate: string;
+  connectionId: string;
+  cwd: string;
+  isolateWorkspace: boolean;
+  autoAdvance: boolean;
+  allowAgentEditTask: boolean;
+  allowAgentSpawnTasks: boolean;
+  allowAgentEditFutureStages: boolean;
+  allowAgentSubmitSetupProposal: boolean;
+  defaultRejectKey: string | null;
+  candidates: CandidateDraft[];
+  delayMode: DelayMode;
+  delayAmount: string;
+  delayUnit: "seconds" | "minutes" | "hours" | "days";
+  waitUntil: string;
+  waitUntilOriginal: string;
+  waitUntilEdited: boolean;
+  waitUntilTime: string;
+  waitTimezone: string;
+  timeoutAmount: string;
+  timeoutUnit: "seconds" | "minutes" | "hours" | "days";
+  timeoutEscalation: "inbox" | "inbox_and_notify";
+  maxConcurrency: string;
+  concurrencyKey: string;
+};
+
+export type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
+export type ImportReviewStage = { rebindHints?: RebindHints; isolationReduced: boolean };
+export type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & {
+  id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string;
+  catalogConnectionId: string; stages: StageDraft[]; importReview?: Map<string, ImportReviewStage>;
+};
+
+export const ARCHIVE_OPTIONS = [
+  { key: "archiveAgentOnStageDeliver", label: "templateArchiveAgent", hint: "templateArchiveAgentHint" },
+  { key: "archiveWorkspaceOnWorkflowComplete", label: "templateArchiveWorkspace", hint: "templateArchiveWorkspaceHint" },
+] as const;
+
+export type TemplateReferencePreview = {
+  template: { id: string; name: string };
+  references: {
+    projectDefaults: Array<{ id: string; name: string }>;
+    eventSourceDefaults: Array<{ id: string; name: string }>;
+    eventSourceRoutingRules: Array<{ id: string; name: string; matchedRulesCount: number }>;
+    unboundPreferenceTaskCount: number;
+    boundTaskCount: number;
+  };
+};
+
+export type LocalTimeIssue = "templateInvalidLocalTime" | "templateLocalTimeGap" | "templateLocalTimeOverlap";
