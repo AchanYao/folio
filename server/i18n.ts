@@ -1,3 +1,4 @@
+import { fieldLabelEn, renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedTextDto } from "@shared/types.js";
 
 /**
@@ -18,6 +19,18 @@ export type RequestLanguage = { language: FolioLanguage; explicit: boolean };
 export const LEGACY_LANGUAGE: RequestLanguage = { language: "zh-CN", explicit: false };
 
 type LocalizedErrorBody = LocalizedTextDto & { code: string; translations?: ErrorTranslationsDto };
+
+/** The parts of an `HttpError` the renderer needs; plain objects are accepted too. */
+export type ErrorBodyInput = {
+  code: string;
+  message: string;
+  hint?: string;
+  englishMessage?: string;
+  errorKey?: ErrorKey;
+  errorParams?: ErrorParams;
+  hintKey?: ErrorKey;
+  hintParams?: ErrorParams;
+};
 
 export function requestLanguage(headerValue: string | undefined): RequestLanguage {
   if (headerValue === "zh-CN" || headerValue === "en") return { language: headerValue, explicit: true };
@@ -46,19 +59,22 @@ export function browserLanguage(acceptLanguage: string | undefined): FolioLangua
   return language;
 }
 
-export function errorBody(
-  input: { code: string; message: string; hint?: string; englishMessage?: string },
-  request: RequestLanguage,
-  external = false,
-): LocalizedErrorBody {
+export function errorBody(input: ErrorBodyInput, request: RequestLanguage, external = false): LocalizedErrorBody {
   const chinese = { message: input.message, hint: input.hint };
   if (!request.explicit || external) return { code: input.code, ...chinese };
   const english: LocalizedTextDto = {
-    message: input.englishMessage ?? englishErrorMessage(input.message),
-    hint: input.hint === undefined ? undefined : lookup(ERROR_HINT_EN, input.hint) ?? templatedHint(input.hint) ?? input.hint,
+    message: input.englishMessage ?? (input.errorKey ? renderError(input.errorKey, "en", input.errorParams) : englishErrorMessage(input.message)),
+    hint: input.hint === undefined ? undefined : englishHint(input, input.hint),
   };
   const translations = { "zh-CN": chinese, en: english };
   return { code: input.code, ...translations[request.language], translations };
+}
+
+function englishHint(input: ErrorBodyInput, hint: string): string {
+  if (input.hintKey) return renderError(input.hintKey, "en", input.hintParams);
+  const catalogHint = input.errorKey ? renderErrorHint(input.errorKey, "en", input.errorParams) : undefined;
+  if (catalogHint !== undefined) return catalogHint;
+  return lookup(ERROR_HINT_EN, hint) ?? templatedHint(hint) ?? hint;
 }
 
 /**
@@ -83,82 +99,17 @@ function lookup(table: Record<string, string>, key: string): string | undefined 
   return Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-const FIELD_LABEL_EN: Record<string, string> = {
-  "Webhook 密钥": "Webhook secret",
-  injectFolioMcp: "Folio MCP injection",
-  "下一步": "Next action",
-  "事件源名称": "Event source name",
-  "交付摘要": "Delivery summary",
-  "产物名称": "Artifact label",
-  "代理": "Agent",
-  "代理名称": "Agent name",
-  "令牌名": "Token name",
-  "会话": "Session",
-  "候选模型": "Model candidate",
-  "关联任务": "Linked task",
-  "关联类型": "Link relation",
-  "口令": "Passphrase",
-  "名字": "Name",
-  "名称": "Name",
-  "字段": "Field",
-  "密码": "Password",
-  "工作目录": "Working directory",
-  "幂等键": "Idempotency key",
-  "思考档": "Thinking level",
-  "打回原因": "Send-back reason",
-  "超限引导提示词": "Send-back guidance",
-  "打回阶段": "Send-back stage",
-  "提示词": "Prompt",
-  "来源类型": "Source type",
-  "标题": "Title",
-  "模型": "Model",
-  "模式": "Mode",
-  "模板": "Template",
-  "模板名": "Template name",
-  "模板说明": "Template description",
-  "状态": "Status",
-  "端点": "Endpoint",
-  "简介": "Summary",
-  "解锁阶段": "Unlock stage",
-  "评论": "Comment",
-  "说明": "Description",
-  "负责人": "Owner",
-  "过期时间": "Expiry",
-  "运行": "Run",
-  "连接": "Connection",
-  "连接名": "Connection name",
-  "退回说明": "Send-back note",
-  "链接": "Link",
-  "阶段名": "Stage name",
-  "阶段类型": "Stage kind",
-  "阶段说明": "Stage description",
-  "阶段": "Stage",
-  "模板阶段": "Template stage",
-  "项目": "Project",
-  "项目名": "Project name",
-  "验收人": "Reviewer",
-  "验收标准": "Acceptance criteria",
-  "默认模板": "Default template",
-  "默认目录": "Default directory",
-  "默认连接": "Default connection",
-};
-
-function labelEn(label: string): string {
-  const trimmed = label.trim();
-  return lookup(FIELD_LABEL_EN, trimmed) ?? trimmed;
-}
-
 function templatedMessage(zh: string): string | null {
   let match = /^(.+)需要是文字。$/.exec(zh);
-  if (match?.[1]) return `${labelEn(match[1])} must be a string.`;
+  if (match?.[1]) return `${fieldLabelEn(match[1])} must be a string.`;
   match = /^(.+)需要是布尔值。$/.exec(zh);
-  if (match?.[1]) return `${labelEn(match[1])} must be true or false.`;
+  if (match?.[1]) return `${fieldLabelEn(match[1])} must be true or false.`;
   match = /^(.+)类型不对。$/.exec(zh);
-  if (match?.[1]) return `${labelEn(match[1])} has the wrong type.`;
+  if (match?.[1]) return `${fieldLabelEn(match[1])} has the wrong type.`;
   match = /^(.+)不能为空。$/.exec(zh);
-  if (match?.[1]) return `${labelEn(match[1])} cannot be empty.`;
+  if (match?.[1]) return `${fieldLabelEn(match[1])} cannot be empty.`;
   match = /^(.+)太长。$/.exec(zh);
-  if (match?.[1]) return `${labelEn(match[1])} is too long.`;
+  if (match?.[1]) return `${fieldLabelEn(match[1])} is too long.`;
   match = /^不能修改字段：(.*)。$/.exec(zh);
   if (match?.[1] !== undefined) return `Cannot modify fields: ${match[1]}.`;
   match = /^同项目前面的阶段「(.*)」已开独立 worktree，后面的阶段会复用它，不能再开。$/.exec(zh);

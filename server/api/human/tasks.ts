@@ -11,7 +11,7 @@ import { readStageStopReason } from "../../domain/stage-stop.js";
 import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions } from "../../domain/workflow/rules.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { optionalId, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
@@ -31,10 +31,10 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     requireHuman(c, opts.store);
     const workflowState = c.req.query("workflowState");
     if (workflowState !== undefined && !isWorkflowState(workflowState)) {
-      throw new HttpError(400, "bad_workflow_state", "无效的流程状态。");
+      throw httpError(400, "bad_workflow_state", "workflow.invalid_state");
     }
     const status = empty(c.req.query("status"));
-    if (status && !isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
+    if (status && !isTaskStatus(status)) throw httpError(400, "bad_status", "task.unknown_status");
     const tasks = opts.store.tasks.listTasks({
       projectId: empty(c.req.query("projectId")),
       status,
@@ -75,7 +75,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
 
   app.put("/api/tasks/:id/acceptance-checks/:itemKey", async (c) => {
     const actor = requireHuman(c, opts.store);
-    if (!c.req.header("origin")) throw new HttpError(403, "origin", "来源不被接受。");
+    if (!c.req.header("origin")) throw httpError(403, "origin", "auth.origin_rejected");
     const body = await readBody(c);
     const acceptanceChecklist = setAcceptanceCheck(opts.store, c.req.param("id"), c.req.param("itemKey"), body, actor.name);
     return c.json({ acceptanceChecklist });
@@ -113,10 +113,10 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
       const fresh = requireTask(opts.store, task.id);
       assertTaskNotClosed(fresh);
       if (opts.store.workflow.taskHasStages(fresh.id)) {
-        throw new HttpError(409, "workflow_managed", "有流程的任务请按当前阶段验收。", undefined, "Accept this task through its current workflow stage.");
+        throw httpError(409, "workflow_managed", "task.accept_via_stage");
       }
       if (!canAcceptUnstagedTask(fresh)) {
-        throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
+        throw httpError(409, "not_awaiting", "task.accept_awaiting_only");
       }
       opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
@@ -135,8 +135,8 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     opts.store.transaction(() => {
       const task = requireTask(opts.store, id);
       assertTaskNotClosed(task);
-      if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
-      if (opts.store.workflow.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
+      if (task.status !== "awaiting_review") throw httpError(409, "not_awaiting", "task.send_back_awaiting_only");
+      if (opts.store.workflow.taskHasStages(task.id)) throw httpError(409, "workflow_managed", "task.send_back_stage");
       opts.store.tasks.updateTask(task.id, { status: "in_progress", updated_at: now });
       opts.store.tasks.resetAcceptanceChecks(task.id);
       record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
@@ -167,16 +167,16 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     const connectionId = text(body.connectionId, "连接", 1, 80);
     const agentId = text(body.agentId, "会话", 1, 200);
     const connection = opts.store.connections.getConnection(connectionId);
-    if (!connection) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!connection) throw httpError(404, "not_found", "connection.not_found");
     const existing = opts.store.tasks.getAssociation(task.id, connectionId, agentId);
     if (existing) return c.json({ association: presentAssociation(existing) });
     const view = opts.bridge.viewOne(connectionId);
     const agent = view.agents.find((item) => item.id === agentId);
     if (!agent) {
-      throw new HttpError(404, "agent_missing", "目录里还没有这个会话。请先连上并观察到真实状态，再关联。关联不会发送提示。");
+      throw httpError(404, "agent_missing", "task.agent_missing");
     }
     if (view.freshness !== "live") {
-      throw new HttpError(409, "stale_snapshot", "现在只有过期快照。请先恢复实时连接，再关联，以免把旧会话当成还在线。");
+      throw httpError(409, "stale_snapshot", "task.stale_snapshot");
     }
     const row = {
       id: newId("asc"),
@@ -196,7 +196,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     const task = requireTask(opts.store, c.req.param("id"));
     const rows = opts.store.tasks.listAssociations(task.id);
     const row = rows.find((item) => item.id === c.req.param("associationId"));
-    if (!row) throw new HttpError(404, "not_found", "关联不存在。");
+    if (!row) throw httpError(404, "not_found", "link.not_found");
     opts.store.tasks.deleteAssociation(row.id);
     record(opts.store, task.id, actor, "dissociated", `取消了和「${row.agent_title}」的关联。`);
     return c.json({ ok: true });
@@ -207,7 +207,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     if (opts.store.workflow.taskHasStages(task.id)) {
-      throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
+      throw httpError(409, "workflow_managed", "task.workflow_dispatch");
     }
     const body = await readBody(c);
     const row = await dispatchTask({
@@ -230,14 +230,13 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
     const body = await readBody(c);
     const sendPrompt = booleanOrUndefined(body.sendPrompt, "sendPrompt") ?? false;
     if (sendPrompt) {
-      throw new HttpError(400, "send_prompt_unsupported", "关联游离会话只绑定观察，不能发送阶段提示词。", undefined,
-        "Linking an unmanaged session only observes it and cannot send the stage prompt.");
+      throw httpError(400, "send_prompt_unsupported", "task.send_prompt_unsupported");
     }
     const templateId = optionalTemplateId(body.templateId);
     const stageId = optionalId(body.stageId, "阶段");
     const templateStageId = optionalId(body.templateStageId, "模板阶段");
     if (stageId && templateStageId) {
-      throw new HttpError(400, "bad_field", "阶段和模板阶段不能同时填写。", undefined, "Provide either a stage or a template stage, not both.");
+      throw httpError(400, "bad_field", "task.stage_and_template_stage");
     }
     const worktree = startWorktreeFromBody(body);
     const result = await opts.engine.attachExternalSession(c.req.param("id"), { kind: "human", name: actor.name }, {
@@ -360,9 +359,9 @@ function optionalTemplateId(value: unknown): string | null | undefined {
 
 function hrefOf(value: unknown): string {
   const href = text(value, "链接", 1, 2000);
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) {
-    throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+    throw httpError(400, "bad_href", "link.bad_href_scheme");
   }
   return href;
 }

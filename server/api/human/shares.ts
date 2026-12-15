@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { SHARE_HEADER } from "@shared/share-link.js";
 import { newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { ownerHashKey } from "../../site-passphrase.js";
 import { readBody, requireHuman, type AppEnv, type Human } from "./context.js";
 import {
@@ -49,7 +49,7 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
     if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
     requireHuman(c, opts.store);
     const task = opts.store.tasks.getTask(c.req.param("id"));
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     const now = Date.now();
     return c.json({ shares: opts.store.shares.listTaskShareLinks(task.id).map((row) => presentShareLink(row, now)) });
   });
@@ -78,7 +78,7 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
       const current = requireShareWriter(c, opts.store);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(row.task_id);
-      if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+      if (!task) throw httpError(404, "not_found", "task.not_found");
       opts.store.shares.insertTaskShareLink(row);
       opts.store.collaboration.insertActivity({
         id: newId("act"),
@@ -104,10 +104,10 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
       const current = requireShareWriter(c, opts.store);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(taskId);
-      if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+      if (!task) throw httpError(404, "not_found", "task.not_found");
       const existing = opts.store.shares.getTaskShareLink(shareId);
       if (!existing || existing.task_id !== taskId) {
-        throw new HttpError(404, "not_found", "找不到这条分享链接。", undefined, "That share link was not found.");
+        throw httpError(404, "not_found", "share.not_found");
       }
       if (!existing.revoked_at && opts.store.shares.revokeTaskShareLink(shareId, taskId, revokedAt)) {
         opts.store.collaboration.insertActivity({
@@ -129,7 +129,7 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
 function requireShareWriter(c: Context, store: DeskStore): Human {
   const actor = requireHuman(c, store);
   if (!c.req.header("origin")) {
-    throw new HttpError(403, "origin", "来源不被接受。", undefined, "The origin is not accepted.");
+    throw httpError(403, "origin", "auth.origin_rejected");
   }
   return actor;
 }

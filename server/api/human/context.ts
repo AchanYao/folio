@@ -4,7 +4,7 @@ import { MAX_JSON_BYTES } from "@shared/types.js";
 import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import type { WorkflowEngine } from "../../domain/workflow.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { humanName } from "../../human-name.js";
 import type { RequestLanguage } from "../../i18n.js";
@@ -56,7 +56,7 @@ function requireSession(c: Context, store: DeskStore) {
 }
 
 export function sessionRequired() {
-  return new HttpError(401, "unauthorized", "需要先登录。");
+  return httpError(401, "unauthorized", "auth.session_required");
 }
 
 export function createSession(store: DeskStore) {
@@ -89,7 +89,7 @@ export function readSession(c: Context, store: DeskStore) {
 
 export function assertCsrf(c: Context, csrf: string): void {
   const header = c.req.header("x-desk-csrf") ?? "";
-  if (!header || header !== csrf) throw new HttpError(403, "csrf", "缺少或错误的 CSRF 令牌。请刷新页面后再试。");
+  if (!header || header !== csrf) throw httpError(403, "csrf", "auth.csrf_invalid");
 }
 
 export function assertOrigin(c: Context): void {
@@ -99,20 +99,20 @@ export function assertOrigin(c: Context): void {
   try {
     parsed = new URL(origin);
   } catch {
-    throw new HttpError(403, "origin", "来源不被接受。");
+    throw httpError(403, "origin", "auth.origin_rejected");
   }
-  if (parsed.username || parsed.password) throw new HttpError(403, "origin", "来源不被接受。");
+  if (parsed.username || parsed.password) throw httpError(403, "origin", "auth.origin_rejected");
   const allowed = (c as Context<AppEnv>).get("allowedHosts");
   const hostHeader = requestHostname(c.req.header("host"));
   if (isExternalAllowedHost(hostHeader, allowed)) {
     if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === hostHeader && explicitPort(parsed) === "443") return;
-    throw new HttpError(403, "origin", "请求来源和 Folio 不是同一个地址。");
+    throw httpError(403, "origin", "auth.origin_mismatch");
   }
   const requestUrl = new URL(c.req.url);
   if (parsed.protocol === requestUrl.protocol && parsed.hostname.toLowerCase() === requestUrl.hostname.toLowerCase() && explicitPort(parsed) === explicitPort(requestUrl)) {
     return;
   }
-  throw new HttpError(403, "origin", "请求来源和 Folio 不是同一个地址。");
+  throw httpError(403, "origin", "auth.origin_mismatch");
 }
 
 function isExternalAllowedHost(host: string, allowed: Record<string, true> | undefined): boolean {
@@ -144,7 +144,7 @@ export function readStrictBody(c: { req: { raw: Request } }): Promise<Record<str
 
 export function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
@@ -162,7 +162,7 @@ export function record(store: DeskStore, taskId: string, actor: Human, kind: str
 
 export function booleanOrUndefined(value: unknown, label: string): boolean | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value;
 }
 

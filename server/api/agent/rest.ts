@@ -43,7 +43,7 @@ import {
 } from "./ops.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
@@ -88,18 +88,18 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     }
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer\s+(.+)$/i.exec(header);
-    if (!match?.[1]) throw new HttpError(401, "agent_auth", "代理接口需要 Bearer 令牌。浏览器会话不能代替它。");
+    if (!match?.[1]) throw httpError(401, "agent_auth", "agent.auth_required");
     const raw = match[1].trim();
     if (raw.startsWith("folio_run_")) {
       const run = opts.store.auth.findRunTokenByHash(hashToken(raw));
-      if (!run) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+      if (!run) throw httpError(401, "agent_auth", "agent.token_invalid");
       assertStageRunCurrent(opts.store, run.task_id, run.stage_run_id, run.id);
       c.set("folioActor", { kind: "run", taskId: run.task_id, stageRunId: run.stage_run_id, tokenId: run.id, name: run.actor_name });
       await next();
       return;
     }
     const token = opts.store.auth.findTokenByHash(hashToken(raw));
-    if (!token) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    if (!token) throw httpError(401, "agent_auth", "agent.token_invalid");
     c.set("folioActor", {
       kind: "agent",
       scope: "admin",
@@ -159,7 +159,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c);
     const body = await readLoose(c);
     const language = body.language === undefined || body.language === null || body.language === "" ? "zh-CN" : body.language;
-    if (language !== "zh-CN" && language !== "en") throw new HttpError(400, "bad_field", "language 只能是 zh-CN 或 en。");
+    if (language !== "zh-CN" && language !== "en") throw httpError(400, "bad_field", "agent.language_invalid");
     const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, body, language);
     return c.json({ ...outcome, task: presentTask(outcome.task) }, outcome.created ? 201 : 200);
   });
@@ -228,9 +228,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const linkedTaskId = c.req.param("linkedTaskId");
     requireTaskAccess(opts.store, taskId, actor);
     const linked = opts.store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
-    if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
+    if (!linked) throw httpError(403, "not_linked", "agent.task_not_linked");
     const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
-    if (!row || row.task_id !== linkedTaskId) throw new HttpError(404, "not_found", "附件不存在。");
+    if (!row || row.task_id !== linkedTaskId) throw httpError(404, "not_found", "attachment.not_found");
     return sendTaskAttachment(c, opts, linkedTaskId, row.id);
   });
 
@@ -258,7 +258,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       throw uploadFailure(error);
     }
     try {
-      if (parsed.size === 0) throw new HttpError(400, "bad_file", "附件是空的。");
+      if (parsed.size === 0) throw httpError(400, "bad_file", "attachment.empty_file");
       const row = await persistTaskAttachment(opts, {
         taskId: task.id,
         stageRunId: actor.kind === "run" ? actor.stageRunId : null,
@@ -293,13 +293,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/task-events", (c) => {
     const actor = actorOf(c);
-    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "阶段令牌不能读取事件流。", undefined, "Stage tokens cannot read the event stream.");
+    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
     return c.json(listEvents(opts.store, readEventFilter(c)));
   });
 
   app.get("/api/agent/v1/task-events/stream", (c) => {
     const actor = actorOf(c);
-    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "阶段令牌不能读取事件流。", undefined, "Stage tokens cannot read the event stream.");
+    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
     return eventStreamResponse(opts.store, readEventFilter(c), c.req.raw.signal);
   });
 
@@ -324,19 +324,19 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     recheckRun(opts.store, actor);
     if (actor.kind === "run" && actor.taskId !== c.req.param("id")) {
-      throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+      throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
     }
     return c.json(await opts.engine.spawnChildTasks(c.req.param("id"), workflowActorFromAgent(actor), await readJson(c)), 201);
   });
 
   app.post("/api/agent/v1/tasks/:id/reject", async (c) => {
     const actor = actorOf(c);
-    if (actor.kind !== "run") throw new HttpError(403, "forbidden", "只有阶段令牌可以自动打回。");
-    if (actor.taskId !== c.req.param("id")) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    if (actor.kind !== "run") throw httpError(403, "forbidden", "agent.auto_send_back_run_only");
+    if (actor.taskId !== c.req.param("id")) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
     const body = await readJson(c);
     await opts.engine.rejectByRunToken(actor, { reason: body.reason, targetStageId: body.targetStageId });
     const task = opts.store.tasks.getTask(actor.taskId);
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     return c.json({ task: presentTask(task) });
   });
 
@@ -344,14 +344,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readLoose(c);
     recheckRun(opts.store, actor);
-    if ("status" in body || body.done === true) throw new HttpError(403, "human_accept_required", "代理不能改任务状态，也不能把自己标成完成。");
+    if ("status" in body || body.done === true) throw httpError(403, "human_accept_required", "agent.status_forbidden");
     const note = text(body.note, "进度", 1, 4000);
     const now = new Date().toISOString();
     const taskId = c.req.param("id");
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
-      if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
+      if (task.status === "done") throw httpError(409, "already_done", "agent.task_done_readonly");
       const nextStatus: TaskStatus = task.status === "backlog" ? "in_progress" : task.status;
       opts.store.tasks.updateTask(task.id, {
         status: nextStatus,
@@ -397,9 +397,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
-      if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，不能再次提交成完成。");
+      if (task.status === "done") throw httpError(409, "already_done", "agent.task_done_submit");
       if (opts.store.workflow.taskHasStages(task.id)) {
-        throw new HttpError(409, "workflow_managed", "有流程的任务不能用旧提交入口改成待验收。");
+        throw httpError(409, "workflow_managed", "agent.legacy_submit_workflow");
       }
       opts.store.tasks.updateTask(task.id, { status: "awaiting_review", updated_at: now });
       record(opts.store, task.id, actor, "submitted", note || "提交验收。等待人决定，不是完成。");
@@ -412,15 +412,15 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (actor.kind === "agent") {
       const runId = opts.store.tasks.getTask(c.req.param("id"))?.current_run_id;
       if (runId && opts.store.runs.getStageRun(runId)?.paseo_unreachable_at) {
-        throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
+        throw httpError(409, "paseo_unreachable", "paseo.unreachable");
       }
     }
-    throw new HttpError(403, "human_accept_required", "验收只能由人在界面上完成。");
+    throw httpError(403, "human_accept_required", "agent.accept_human_only");
   });
 
   app.post("/api/agent/v1/tasks/:id/done", (c) => {
     actorOf(c);
-    throw new HttpError(403, "human_accept_required", "没有把任务标成完成的代理接口。");
+    throw httpError(403, "human_accept_required", "agent.no_done_route");
   });
 
   app.get("/api/agent/v1/inbox", (c) => {
@@ -482,14 +482,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/templates/:id", (c) => {
     requireAdmin(c, "forbidden");
     const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
-    if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+    if (!row) throw httpError(404, "not_found", "template.not_found");
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
   app.get("/api/agent/v1/templates/:id/references", (c) => {
     requireAdmin(c, "forbidden");
     const preview = opts.store.templates.previewWorkflowTemplateReferences(c.req.param("id"));
-    if (!preview) throw new HttpError(404, "not_found", "流程模板不存在。");
+    if (!preview) throw httpError(404, "not_found", "template.not_found");
     return c.json(preview);
   });
 
@@ -502,7 +502,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/templates/:id/audits", (c) => {
     requireAdmin(c, "forbidden");
     const id = c.req.param("id");
-    if (!opts.store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
+    if (!opts.store.templates.getWorkflowTemplate(id)) throw httpError(404, "not_found", "template.not_found");
     return c.json({ audits: listTemplateAudits(opts.store.audit, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
@@ -532,7 +532,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readJson(c);
     const actor = actorOf(c);
     if (actor.kind === "run") {
-      if (c.req.param("id") !== actor.taskId) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+      if (c.req.param("id") !== actor.taskId) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
       return c.json(presentRunTaskContentUpdate(await opts.engine.updateTaskContentByRun(actor, body)));
     }
     const admin = requireAdmin(c);
@@ -623,20 +623,20 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
     requireAdmin(c);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
       const explained = readExplained(error);
       if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
-      throw new HttpError(502, "paseo_unavailable", "暂时读不到这台 Paseo 的目录。");
+      throw httpError(502, "paseo_unavailable", "paseo.directory_unavailable");
     }
   });
 
   app.get("/api/agent/v1/schedules", async (c) => {
     requireAdmin(c);
     const connectionId = queryOf(c.req.query("connectionId"));
-    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 
@@ -657,24 +657,24 @@ function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioA
 function assertSetupProposalActor(store: DeskStore, actor: FolioActor, taskId: string): void {
   if (actor.kind === "agent") return;
   if (actor.kind !== "run" || actor.taskId !== taskId) {
-    throw new HttpError(403, "forbidden", "当前令牌不能提交初始化方案。", undefined, "This token cannot submit a setup proposal.");
+    throw httpError(403, "forbidden", "agent.setup_token_forbidden");
   }
   const run = store.runs.getStageRun(actor.stageRunId);
   const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   if (!stage || stage.task_id !== taskId || stage.allow_agent_submit_setup_proposal !== 1) {
-    throw new HttpError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。", undefined, "This stage cannot submit a setup proposal.");
+    throw httpError(403, "setup_proposal_disabled", "agent.setup_stage_disabled");
   }
 }
 
 function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, errorCode = "admin_required"): DeskAgentActor {
   const actor = actorOf(c);
-  if (actor.kind !== "agent") throw new HttpError(403, errorCode, "这个接口只对 admin 令牌开放。");
+  if (actor.kind !== "agent") throw httpError(403, errorCode, "agent.admin_only");
   return actor;
 }
 
 function taskDetail(store: DeskStore, id: string) {
   const task = store.tasks.getTask(id);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   const evidences = listEvidence(store, id);
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
@@ -729,8 +729,8 @@ async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, u
 
 function hrefOf(value: unknown): string {
   const href = text(value, "链接", 1, 2000);
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw httpError(400, "bad_href", "link.bad_href_scheme");
   return href;
 }
 

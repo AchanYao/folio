@@ -1,5 +1,5 @@
 import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/types.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 
 type ToolSchema = {
   type: "object";
@@ -421,31 +421,31 @@ export function assertToolArgs(name: string, args: Record<string, unknown>, requ
   const defined = TOOL_SCHEMAS[name];
   if (!defined) return;
   if (name === "update_project" && !presentArg(args.id, "string") && !presentArg(args.projectId, "string")) {
-    throw new HttpError(400, "bad_field", "项目不能为空。");
+    throw httpError(400, "bad_field", "field.required", { label: "项目" });
   }
   if (name === "update_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
-    throw new HttpError(400, "bad_field", "模板不能为空。");
+    throw httpError(400, "bad_field", "field.required", { label: "模板" });
   }
   if (name === "delete_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
-    throw new HttpError(400, "bad_field", "模板不能为空。");
+    throw httpError(400, "bad_field", "field.required", { label: "模板" });
   }
   if (requireTaskId && defined.inputSchema.properties.taskId && !presentArg(args.taskId, "string")) {
-    throw new HttpError(400, "bad_field", "taskId不能为空。");
+    throw httpError(400, "bad_field", "field.required", { label: "taskId" });
   }
   const required = defined.inputSchema.required ?? [];
   for (const key of required) {
     if (!presentArg(args[key], defined.inputSchema.properties[key]?.type)) {
       if (key === "expectedRunId") {
-        throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+        throw httpError(400, "expected_run_required", "task.expected_run_required");
       }
-      throw new HttpError(400, "bad_field", `${key}不能为空。`);
+      throw httpError(400, "bad_field", "field.required", { label: key });
     }
   }
   for (const [key, prop] of Object.entries(defined.inputSchema.properties)) {
     if (key === "catalogConnectionId") continue;
     const value = args[key];
     if (value === undefined || value === null || value === "") continue;
-    if (!typeOk(value, prop.type)) throw new HttpError(400, "bad_field", `${key}类型不对。`);
+    if (!typeOk(value, prop.type)) throw httpError(400, "bad_field", "field.wrong_type", { label: key });
   }
 }
 

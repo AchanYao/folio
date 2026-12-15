@@ -8,7 +8,7 @@ import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/
 import { parseTaskStagePolicy } from "../../domain/templates/stages.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import { applySetupProposal, retrySetupProposal } from "../../domain/setup-proposal.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { requiredRunId, text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
@@ -19,7 +19,7 @@ import { linkStages } from "./links.js";
 function candidateIndexOf(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new HttpError(400, "bad_field", "候选模型序号必须是从 0 开始的整数。");
+    throw httpError(400, "bad_field", "stage.candidate_index_invalid");
   }
   return value;
 }
@@ -27,7 +27,7 @@ function candidateIndexOf(value: unknown): number | undefined {
 function extendSecondsOf(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (!isStageTimeoutSeconds(value)) {
-    throw new HttpError(400, "bad_field", "延后秒数必须是 60 到 30 天的整数。");
+    throw httpError(400, "bad_field", "stage.delay_seconds_invalid");
   }
   return value;
 }
@@ -115,10 +115,10 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const expectedRunId = requiredRunId(body.expectedRunId);
     const expectedUnreconciled = body.expectedUnreconciled;
     if (expectedUnreconciled !== undefined && typeof expectedUnreconciled !== "boolean") {
-      throw new HttpError(400, "bad_field", "打回草稿的待对账状态需要是布尔值。");
+      throw httpError(400, "bad_field", "stage.send_back_draft_pending_boolean");
     }
     if (task.current_stage_id !== c.req.param("stageId")) {
-      throw new HttpError(409, "not_current", "只能打回当前阶段。");
+      throw httpError(409, "not_current", "stage.send_back_current_only");
     }
     const targetStageId = body.targetStageId === undefined || body.targetStageId === null || body.targetStageId === ""
       ? c.req.param("stageId")
@@ -127,7 +127,7 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     if (candidateIndex !== undefined) {
       const current = opts.store.workflow.getActiveTaskStage(c.req.param("stageId"));
       if (targetStageId !== c.req.param("stageId") || current?.kind !== "agent") {
-        throw new HttpError(400, "bad_field", "只有重派当前 Agent 阶段才能指定候选模型序号。");
+        throw httpError(400, "bad_field", "stage.candidate_index_current_only");
       }
     }
     const reason = text(body.reason, "打回原因", 1, 4000);
@@ -162,11 +162,11 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     const stage = opts.store.workflow.getActiveTaskStage(c.req.param("stageId"));
-    if (!stage || stage.task_id !== task.id) throw new HttpError(404, "not_found", "阶段不存在。");
+    if (!stage || stage.task_id !== task.id) throw httpError(404, "not_found", "stage.not_found");
     const patch = parseTaskStagePolicy(body, stage.kind);
     opts.store.workflow.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
     const saved = opts.store.workflow.getTaskStage(stage.id);
-    if (!saved) throw new HttpError(404, "not_found", "阶段不存在。");
+    if (!saved) throw httpError(404, "not_found", "stage.not_found");
     return c.json({ stage: presentTaskStage(saved) });
   });
 }

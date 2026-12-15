@@ -1,0 +1,55 @@
+import { agentErrors } from "./errors/agent.js";
+import { authErrors } from "./errors/auth.js";
+import { commonErrors } from "./errors/common.js";
+import { connectionErrors } from "./errors/connection.js";
+import { eventErrors } from "./errors/event.js";
+import { httpErrors } from "./errors/http.js";
+import { projectErrors } from "./errors/project.js";
+import { scheduleErrors } from "./errors/schedule.js";
+import { taskErrors } from "./errors/task.js";
+import { fieldLabelEn } from "./errors/labels.js";
+import type { ErrorCatalog, ErrorEntry, ErrorLanguage, ErrorParams } from "./errors/types.js";
+
+export type { ErrorEntry, ErrorLanguage, ErrorParams } from "./errors/types.js";
+export { fieldLabelEn };
+
+/**
+ * Every business error copy string Folio renders. Keys are stable identifiers:
+ * UI wording may change, a key may not, so translations never silently vanish.
+ */
+export const ERROR_CATALOG = {
+  ...commonErrors,
+  ...httpErrors,
+  ...authErrors,
+  ...taskErrors,
+  ...agentErrors,
+  ...scheduleErrors,
+  ...eventErrors,
+  ...connectionErrors,
+  ...projectErrors,
+} as const satisfies ErrorCatalog;
+
+export type ErrorKey = keyof typeof ERROR_CATALOG;
+
+const PLACEHOLDER = /\{([^{}]+)\}/g;
+
+export function renderError(key: ErrorKey, language: ErrorLanguage, params?: ErrorParams): string {
+  return interpolate(ERROR_CATALOG[key][language], language, params);
+}
+
+/** The catalog's optional hint for `key`, rendered in `language`. */
+export function renderErrorHint(key: ErrorKey, language: ErrorLanguage, params?: ErrorParams): string | undefined {
+  const hint = (ERROR_CATALOG[key] as ErrorEntry).hint;
+  return hint ? interpolate(hint[language], language, params) : undefined;
+}
+
+/** Plain `{name}` substitution; `{label}` is translated for English. */
+function interpolate(template: string, language: ErrorLanguage, params: ErrorParams | undefined): string {
+  if (!params) return template;
+  return template.replace(PLACEHOLDER, (match, name: string) => {
+    const field = name.trim();
+    if (!Object.hasOwn(params, field)) return match;
+    const value = String(params[field]);
+    return language === "en" && field === "label" ? fieldLabelEn(value) : value;
+  });
+}

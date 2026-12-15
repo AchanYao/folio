@@ -1,5 +1,5 @@
 import { isTaskStatus, type TaskStatus } from "@shared/types.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 
 export function text(
   value: unknown,
@@ -8,24 +8,29 @@ export function text(
   max: number,
   options?: { english?: boolean },
 ): string {
-  const english = options?.english === true ? englishText(label) : undefined;
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`, undefined, english?.type);
+  if (typeof value !== "string") {
+    throw httpError(400, "bad_field", "field.must_be_text", { label }, english(options, `${label} must be text.`));
+  }
   const trimmed = value.trim();
-  if (trimmed.length < min) throw new HttpError(400, "bad_field", `${label}不能为空。`, undefined, english?.empty);
-  if (trimmed.length > max) throw new HttpError(400, "bad_field", `${label}太长。`, undefined, english?.long);
+  if (trimmed.length < min) {
+    throw httpError(400, "bad_field", "field.required", { label }, english(options, `${label} cannot be empty.`));
+  }
+  if (trimmed.length > max) {
+    throw httpError(400, "bad_field", "field.too_long", { label }, english(options, `${label} is too long.`));
+  }
   return trimmed;
 }
 
 export function requiredText(value: unknown, label: string, options?: { english?: boolean }): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new HttpError(400, "bad_field", `${label}不能为空。`, undefined, options?.english === true ? `${label} is required.` : undefined);
+    throw httpError(400, "bad_field", "field.required", { label }, english(options, `${label} is required.`));
   }
   return value.trim();
 }
 
 export function requiredRunId(value: unknown): string | null {
   if (value === undefined) {
-    throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+    throw httpError(400, "expected_run_required", "task.expected_run_required");
   }
   if (value === null || value === "" || value === "none") return null;
   return text(value, "运行", 1, 80);
@@ -33,10 +38,10 @@ export function requiredRunId(value: unknown): string | null {
 
 export function parseStatus(value: unknown, via: "patch" | "accept" = "patch"): TaskStatus {
   const status = text(value, "状态", 1, 40);
-  if (!isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-  if (status === "closed") throw new HttpError(400, "bad_status", "请使用专用关闭操作。");
+  if (!isTaskStatus(status)) throw httpError(400, "bad_status", "task.unknown_status");
+  if (status === "closed") throw httpError(400, "bad_status", "task.close_dedicated");
   if (status === "done" && via !== "accept") {
-    throw new HttpError(403, "human_accept_required", "完成只能由人在待验收时点验收通过。");
+    throw httpError(403, "human_accept_required", "task.done_human_only");
   }
   return status;
 }
@@ -56,10 +61,7 @@ export function optionalText(value: unknown, label: string, max: number): string
   return text(value, label, 1, max);
 }
 
-function englishText(label: string): { type: string; empty: string; long: string } {
-  return {
-    type: `${label} must be text.`,
-    empty: `${label} cannot be empty.`,
-    long: `${label} is too long.`,
-  };
+/** The explicit English override the setup wizard and diagnostics keep sending. */
+function english(options: { english?: boolean } | undefined, englishMessage: string) {
+  return options?.english === true ? { englishMessage } : undefined;
 }

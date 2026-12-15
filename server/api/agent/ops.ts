@@ -10,7 +10,7 @@ import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from ".
 import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
 import type { WorkflowEngine } from "../../domain/workflow.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
@@ -41,8 +41,8 @@ const STAGE_CANDIDATES_BYTES = 1024;
 
 export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
   const task = store.tasks.getTask(id);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-  if (actor.kind === "run" && actor.taskId !== task.id) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
+  if (actor.kind === "run" && actor.taskId !== task.id) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
   return task;
 }
 
@@ -68,21 +68,21 @@ export function readTaskContext(
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   const { mode } = query;
   if (mode !== undefined && mode !== "stage" && mode !== "full") {
-    throw new HttpError(400, "bad_field", "mode 必须是 stage 或 full。");
+    throw httpError(400, "bad_field", "agent.mode_stage_or_full");
   }
   let runId: string | undefined;
   if (query.runId !== undefined) {
-    if (typeof query.runId !== "string" || !query.runId.trim()) throw new HttpError(400, "bad_field", "runId 必须是非空字符串。");
+    if (typeof query.runId !== "string" || !query.runId.trim()) throw httpError(400, "bad_field", "agent.run_id_required");
     runId = query.runId.trim();
     if (actor.kind === "run" && runId !== actor.stageRunId) {
-      throw new HttpError(403, "forbidden", "阶段令牌只能按自己的运行读取首读上下文。");
+      throw httpError(403, "forbidden", "agent.context_own_run");
     }
   }
   if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full");
   const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
   const found = selectedRunId ? store.runs.getStageRun(selectedRunId) : null;
   const run = found?.task_id === task.id ? found : null;
-  if (runId !== undefined && !run) throw new HttpError(404, "not_found", "阶段运行不存在。");
+  if (runId !== undefined && !run) throw httpError(404, "not_found", "stage_run.not_found");
   return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
 }
 
@@ -386,12 +386,12 @@ export function readTaskComments(
   const commentId = optionalRequiredText(query.commentId, "id ");
   if (commentId) {
     const row = store.collaboration.getComment(commentId);
-    if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
+    if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
     return { comment: commentView(store, row, true) };
   }
   const rows = store.collaboration.listComments(task.id);
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
-  if (page.missingCursor) throw new HttpError(404, "not_found", "评论不存在。");
+  if (page.missingCursor) throw httpError(404, "not_found", "comment.not_found");
   const full = historyFull(query.full);
   return {
     comments: page.page.map((row) => commentView(store, row, full)),
@@ -412,12 +412,12 @@ export function readStageRuns(
   const runId = optionalRequiredText(query.runId, "id ");
   if (runId) {
     const row = store.runs.getStageRun(runId);
-    if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
+    if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
     return { run: namedRun(store, row, true) };
   }
   const rows = store.runs.listStageRuns(task.id);
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
-  if (page.missingCursor) throw new HttpError(404, "not_found", "阶段运行不存在。");
+  if (page.missingCursor) throw httpError(404, "not_found", "stage_run.not_found");
   const full = historyFull(query.full);
   return {
     runs: page.page.map((row) => namedRun(store, row, full)),
@@ -430,10 +430,10 @@ export function readStageRuns(
 export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
   requireTaskAccess(store, taskId, actor);
   const linked = store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
-  if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
-  if (mode !== undefined && mode !== "full") throw new HttpError(400, "bad_field", "mode 必须是 full。");
+  if (!linked) throw httpError(403, "not_linked", "agent.task_not_linked");
+  if (mode !== undefined && mode !== "full") throw httpError(400, "bad_field", "agent.mode_full");
   const task = store.tasks.getTask(linkedTaskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
 
@@ -470,12 +470,12 @@ export function addEvidenceForActor(store: DeskStore, actor: FolioActor, taskId:
     if (actor.kind === "run") {
       assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
       if (body.stageRunId !== undefined && body.stageRunId !== actor.stageRunId) {
-        throw new HttpError(403, "forbidden", "阶段令牌只能为自己的阶段运行提交证据。");
+        throw httpError(403, "forbidden", "agent.stage_token_evidence");
       }
       return { evidence: insertEvidence(store, task, actor.name, actor.stageRunId, body, knownSecrets) };
     }
     if (body.stageRunId !== undefined && (typeof body.stageRunId !== "string" || !body.stageRunId.trim() || body.stageRunId.length > 80)) {
-      throw new HttpError(400, "bad_field", "证据字段 stageRunId 不合法。");
+      throw httpError(400, "bad_field", "agent.evidence_stage_run_invalid");
     }
     const runId = typeof body.stageRunId === "string" ? body.stageRunId.trim() : null;
     return { evidence: insertEvidence(store, task, actor.name, runId, body, knownSecrets) };
@@ -496,12 +496,12 @@ export async function deliverForActor(
   assertTaskNotClosed(task);
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
-    if (requested && requested !== actor.stageRunId) throw new HttpError(403, "forbidden", "阶段令牌只能交付自己的阶段运行。");
+    if (requested && requested !== actor.stageRunId) throw httpError(403, "forbidden", "agent.stage_token_deliver");
     await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, responseFinished });
     return store.tasks.getTask(task.id) ?? task;
   }
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
-  if (!run || run.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
+  if (!run || run.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
   await engine.deliverStage(task.id, run.id, {
     kind: "agent",
     name: actor.name,
@@ -594,12 +594,12 @@ function historyLimit(value: unknown): number {
   if (value === undefined) return PROMPT_HISTORY_LIMIT;
   if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100) return value;
   if (typeof value === "string" && /^(?:[1-9]\d?|100)$/.test(value)) return Number(value);
-  throw new HttpError(400, "bad_field", "limit 必须是 1 到 100 的整数。");
+  throw httpError(400, "bad_field", "agent.limit_range");
 }
 
 function historyFull(value: unknown): boolean {
   if (value === undefined || value === null || value === "" || value === false || value === "false" || value === "0") return false;
   if (value === true || value === "true" || value === "1") return true;
-  throw new HttpError(400, "bad_field", "full 必须是布尔值。");
+  throw httpError(400, "bad_field", "agent.full_boolean");
 }
 

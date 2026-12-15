@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { displayNameIssue } from "@shared/human-identity.js";
 import { buildInbox } from "../../domain/inbox.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { humanName } from "../../human-name.js";
 import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
@@ -10,13 +10,13 @@ import { readBody, requireHuman, type AppEnv } from "./context.js";
 
 function profileName(value: unknown): string {
   if (typeof value !== "string") {
-    throw new HttpError(400, "bad_field", "显示名需要是文字。", undefined, "Display name must be text.");
+    throw httpError(400, "bad_field", "settings.name_type");
   }
   const issue = displayNameIssue(value);
-  if (issue === "empty") throw new HttpError(400, "bad_field", "显示名不能为空。", undefined, "Display name cannot be empty.");
-  if (issue === "long") throw new HttpError(400, "bad_field", "显示名太长。", undefined, "Display name is too long.");
+  if (issue === "empty") throw httpError(400, "bad_field", "settings.name_empty");
+  if (issue === "long") throw httpError(400, "bad_field", "settings.name_long");
   if (issue === "control") {
-    throw new HttpError(400, "bad_field", "显示名不能包含换行或控制字符。", undefined, "Display name cannot contain line breaks or control characters.");
+    throw httpError(400, "bad_field", "settings.name_control");
   }
   return value.trim();
 }

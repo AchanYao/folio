@@ -5,7 +5,7 @@ import { isExternalEventStatus } from "@shared/vocab.js";
 import { newId } from "../../crypto.js";
 import { dryRunExternalEvent, ingestFromBody } from "../../domain/events.js";
 import type { WorkflowEngine } from "../../domain/workflow.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { parseRoutingRules } from "../../events/rules.js";
 import { readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
@@ -48,7 +48,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
   app.patch(`${prefix}/event-sources/:id`, async (c) => {
     gate(c);
     const current = opts.store.events.getEventSource(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "事件源不存在。");
+    if (!current) throw httpError(404, "not_found", "event.source_not_found");
     const body = await readJson(c);
     const row = sourceRow(opts.store, current, body, new Date().toISOString());
     const secret = revealSecret(body, false);
@@ -62,7 +62,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
   app.delete(`${prefix}/event-sources/:id`, (c) => {
     gate(c);
     const current = opts.store.events.getEventSource(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "事件源不存在。");
+    if (!current) throw httpError(404, "not_found", "event.source_not_found");
     opts.secrets.setEventSecret(current.id, null);
     opts.store.events.deleteEventSource(current.id);
     return c.json({ ok: true });
@@ -73,7 +73,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
     const sourceId = c.req.query("sourceId")?.trim() || undefined;
     const status = c.req.query("status")?.trim() || undefined;
     if (status && !isExternalEventStatus(status)) {
-      throw new HttpError(400, "bad_status", "不认识的事件状态。");
+      throw httpError(400, "bad_status", "event.unknown_status");
     }
     const limit = limitOf(c.req.query("limit"));
     const events = opts.store.events.listExternalEvents({ sourceId, status, limit }).map(presentExternalEvent);
@@ -88,7 +88,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
 
   app.post(`${prefix}/events/dry-run`, async (c) => {
     if (/^Bearer\s+folio_run_/i.test(c.req.header("authorization") ?? "")) {
-      throw new HttpError(403, "forbidden", "阶段令牌不能试运行外部事件。");
+      throw httpError(403, "forbidden", "event.stage_token_dry_run");
     }
     gate(c);
     return c.json(dryRunExternalEvent(opts.store, await readJson(c)));
@@ -136,8 +136,8 @@ function revealSecret(body: Record<string, unknown>, create: boolean): { stored:
 function checkedRules(store: DeskStore, value: unknown): RoutingRule[] {
   const rules = parseRoutingRules(value);
   for (const rule of rules) {
-    if (rule.projectId && !store.tasks.getProject(rule.projectId)) throw new HttpError(400, "bad_project", "路由项目不存在。");
-    if (rule.templateId && !store.templates.getWorkflowTemplate(rule.templateId)) throw new HttpError(400, "bad_template", "路由模板不存在。");
+    if (rule.projectId && !store.tasks.getProject(rule.projectId)) throw httpError(400, "bad_project", "event.routing_project_missing");
+    if (rule.templateId && !store.templates.getWorkflowTemplate(rule.templateId)) throw httpError(400, "bad_template", "event.routing_template_missing");
   }
   return rules;
 }
@@ -145,10 +145,10 @@ function checkedRules(store: DeskStore, value: unknown): RoutingRule[] {
 function refId(store: DeskStore, value: unknown, kind: "project" | "template"): string | null {
   if (value == null || value === "") return null;
   const id = text(value, kind === "project" ? "默认项目" : "默认模板", 1, 80);
-  if (kind === "project" && !store.tasks.getProject(id)) throw new HttpError(400, "bad_project", "项目不存在。");
+  if (kind === "project" && !store.tasks.getProject(id)) throw httpError(400, "bad_project", "project.not_found");
   if (kind === "template") {
-    if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
-    if (store.templates.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
+    if (!store.templates.getWorkflowTemplate(id)) throw httpError(400, "bad_template", "template.not_found");
+    if (store.templates.listWorkflowStages(id).length === 0) throw httpError(400, "empty_template", "template.no_stages_default");
   }
   return id;
 }
@@ -156,7 +156,7 @@ function refId(store: DeskStore, value: unknown, kind: "project" | "template"): 
 function limitOf(value: string | undefined): number {
   if (!value) return 50;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) throw new HttpError(400, "bad_limit", "limit 必须是 1 到 200 的整数。");
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) throw httpError(400, "bad_limit", "event.limit_range");
   return parsed;
 }
 
@@ -167,6 +167,6 @@ function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>
 }
 
 function flag(value: unknown, label: string): number {
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value ? 1 : 0;
 }

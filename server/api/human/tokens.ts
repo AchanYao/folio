@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { hashToken, newId, newToken } from "../../crypto.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentToken } from "../present.js";
 import type { DeskStore } from "../../store/index.js";
@@ -17,10 +17,10 @@ export function mountHumanTokensApi(app: Hono<AppEnv>, opts: { store: DeskStore 
     const body = await readBody(c);
     const name = text(body.name, "令牌名", 1, 40);
     if (body.scope !== undefined && body.scope !== "admin") {
-      throw new HttpError(400, "bad_scope", "客户端令牌只支持 admin 权限。");
+      throw httpError(400, "bad_scope", "token.admin_only");
     }
     if (body.canApproveHumanStages !== undefined && body.canApproveHumanStages !== true) {
-      throw new HttpError(400, "bad_field", "客户端令牌必须能够代过纯人工阶段。");
+      throw httpError(400, "bad_field", "token.human_stages");
     }
     const token = newToken();
     const row = {

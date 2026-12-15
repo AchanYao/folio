@@ -36,7 +36,7 @@ import { drainTaskProjects } from "../../domain/stage-slot.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { requiredText } from "../../http/validate.js";
 import {
   presentArtifact,
@@ -68,7 +68,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     taskIdOf(actor, args);
     await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
     const task = opts.store.tasks.getTask(actor.taskId);
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     return { task: presentTask(task) };
   }
   if (name === "update_task" && actor.kind === "run") {
@@ -136,7 +136,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
   }
   if (actor.kind !== "agent") {
-    throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+    throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store) };
   if (name === "list_projects") return { projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) };
@@ -148,9 +148,9 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
   if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
   if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
   if (name === "create_setup_task") {
-    if (actor.kind !== "agent") throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.tool_forbidden");
     const language = args.language === undefined || args.language === null || args.language === "" ? "zh-CN" : args.language;
-    if (language !== "zh-CN" && language !== "en") throw new HttpError(400, "bad_field", "language 只能是 zh-CN 或 en。");
+    if (language !== "zh-CN" && language !== "en") throw httpError(400, "bad_field", "agent.language_invalid");
     const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
     return { ...outcome, task: presentTask(outcome.task) };
   }
@@ -158,7 +158,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
   if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"))) };
   if (name === "update_template") {
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
-      throw new HttpError(400, "bad_field", "migrateTasks 须为布尔值。", undefined, "migrateTasks must be a boolean.");
+      throw httpError(400, "bad_field", "agent.migrate_tasks_boolean");
     }
     const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp"))));
     if (args.migrateTasks === false) return { template };
@@ -246,7 +246,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
   if (name === "list_external_events") {
     const status = optional(args.status);
     if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
-      throw new HttpError(400, "bad_status", "不认识的事件状态。");
+      throw httpError(400, "bad_status", "event.unknown_status");
     }
     const events = opts.store.events.listExternalEvents({
       sourceId: optional(args.sourceId),
@@ -268,7 +268,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     const expected = args.expectedRunId;
     return opts.engine.cancelStageWait(requiredText(args.taskId, "任务"), workflowActor(actor), typeof expected === "string" || expected === null ? expected : undefined);
   }
-  throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
+  throw httpError(403, "forbidden", "agent.tool_forbidden");
 }
 
 function workflowActor(actor: FolioActor) {
@@ -299,7 +299,7 @@ function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
   if (actor.kind === "run") {
     if (requested === undefined || requested === null || requested === "") return actor.taskId;
     if (typeof requested !== "string" || requested.trim() !== actor.taskId) {
-      throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+      throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
     }
     return actor.taskId;
   }
@@ -308,22 +308,22 @@ function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
 
 function templateDeleteId(args: Record<string, unknown>): string {
   if (args.id !== undefined && args.id !== null && typeof args.id !== "string") {
-    throw new HttpError(400, "bad_field", "id类型不对。");
+    throw httpError(400, "bad_field", "field.wrong_type", { label: "id" });
   }
   if (args.templateId !== undefined && args.templateId !== null && typeof args.templateId !== "string") {
-    throw new HttpError(400, "bad_field", "templateId类型不对。");
+    throw httpError(400, "bad_field", "field.wrong_type", { label: "templateId" });
   }
   const id = typeof args.id === "string" ? args.id.trim() : "";
   const templateId = typeof args.templateId === "string" ? args.templateId.trim() : "";
-  if (id && templateId && id !== templateId) throw new HttpError(400, "bad_field", "id 与 templateId 不一致。");
+  if (id && templateId && id !== templateId) throw httpError(400, "bad_field", "agent.template_id_mismatch");
   const chosen = id || templateId;
-  if (!chosen) throw new HttpError(400, "bad_field", "模板不能为空。");
+  if (!chosen) throw httpError(400, "bad_field", "field.required", { label: "模板" });
   return chosen;
 }
 
 function versionArg(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new HttpError(400, "bad_field", "配置版本必须是非负整数。");
+    throw httpError(400, "bad_field", "agent.config_version_invalid");
   }
   return value;
 }
@@ -336,7 +336,7 @@ function optional(value: unknown): string | undefined {
 
 function hrefOf(value: unknown): string {
   const href = requiredText(value, "链接");
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw new HttpError(400, "bad_href", "链接里不能有控制字符。");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw new HttpError(400, "bad_href", "只接受 http(s) 链接，或本机路径。");
+  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw httpError(400, "bad_href", "link.bad_href_scheme");
   return href;
 }

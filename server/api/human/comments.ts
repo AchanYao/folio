@@ -5,7 +5,7 @@ import { newId } from "../../crypto.js";
 import { notifyCommentStages, pendingCommentReceipt } from "../../domain/comment-notification.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import type { WorkflowEngine } from "../../domain/workflow.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import { text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
@@ -16,8 +16,7 @@ import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./contex
 
 function readCommentMentions(value: unknown, body: string, labels: Map<string, string>): CommentMention[] | undefined {
   if (value === undefined) return undefined; // Legacy clients submit stage IDs without rendering metadata.
-  const invalid = () => new HttpError(400, "invalid_comment_mentions", "阶段提及与评论正文或通知目标不一致。", undefined,
-    "Stage mentions must match the comment text and notification targets.");
+  const invalid = () => httpError(400, "invalid_comment_mentions", "comment.mentions_mismatch");
   if (!Array.isArray(value) || value.length > 30) throw invalid();
   const mentions: CommentMention[] = [];
   const represented = new Set<string>();
@@ -43,7 +42,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: DeskStor
     const commentBody = text(body.body, "评论", 1, 20000);
     const rawTargets = body.notifyStageIds ?? [];
     if (body.notifyStageId !== undefined || !Array.isArray(rawTargets) || rawTargets.length > 30) {
-      throw new HttpError(400, "invalid_notify_stage", "通知目标必须是至多 30 个阶段 ID 的列表。", undefined, "Notification targets must be a list of up to 30 stage IDs.");
+      throw httpError(400, "invalid_notify_stage", "comment.notify_targets");
     }
     const notifyStageIds = [...new Set(rawTargets.map((id) => text(id, "通知阶段", 1, 120)))];
     const submissionId = body.submissionId == null ? undefined : text(body.submissionId, "提交 ID", 1, 120);
@@ -58,7 +57,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: DeskStor
       const stages = notifyStageIds.map((id) => {
         const stage = opts.store.workflow.getTaskStage(id);
         if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || stage.archived_at !== null) {
-          throw new HttpError(400, "invalid_notify_stage", "请选择本任务的 Agent 阶段。", undefined, "Select an Agent stage on this task.");
+          throw httpError(400, "invalid_notify_stage", "comment.notify_stage");
         }
         return stage;
       });
@@ -84,7 +83,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: DeskStor
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     const comment = opts.store.collaboration.getComment(c.req.param("commentId"));
-    if (!comment || comment.task_id !== task.id) throw new HttpError(404, "not_found", "评论不存在。");
+    if (!comment || comment.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
     opts.store.collaboration.deleteComment(comment.id);
     return c.json({ ok: true });
   });
@@ -104,7 +103,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: DeskStor
       body: "更新了评论。",
       created_at: new Date().toISOString(),
     });
-    if (!updated) throw new HttpError(404, "not_found", "评论不存在。");
+    if (!updated) throw httpError(404, "not_found", "comment.not_found");
     return c.json({ comment: presentComment(updated) });
   });
 }

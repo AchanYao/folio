@@ -1,0 +1,31 @@
+import type { ErrorCatalog } from "./types.js";
+
+/** Tasks, comments, stages and the human workflow actions. */
+export const taskErrors = {
+  "task.unknown_status": { zh: "不认识的状态。", en: "Unknown status." },
+  "task.close_dedicated": { zh: "请使用专用关闭操作。", en: "Use the dedicated close action." },
+  "task.done_human_only": { zh: "完成只能由人在待验收时点验收通过。", en: "Only a human can mark a task done by accepting it while it awaits acceptance." },
+  "task.expected_run_required": { zh: "请传入当前运行节点 expectedRunId 以防止并发误操作。", en: "Pass the current run's expectedRunId to prevent concurrent mistakes." },
+  "task.accept_via_stage": { zh: "有流程的任务请按当前阶段验收。", en: "Accept this task through its current workflow stage." },
+  "task.accept_awaiting_only": { zh: "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。", en: "Only tasks awaiting acceptance can be accepted. A finished run does not complete the task automatically." },
+  "task.send_back_awaiting_only": { zh: "只有待验收的任务可以退回。", en: "Only tasks awaiting acceptance can be sent back." },
+  "task.send_back_stage": { zh: "有流程的任务请打回具体阶段。", en: "For a workflow task, send back a specific stage." },
+  "task.agent_missing": { zh: "目录里还没有这个会话。请先连上并观察到真实状态，再关联。关联不会发送提示。", en: "The directory does not have this session yet. Connect and observe its real state before linking. Linking sends no prompt." },
+  "task.stale_snapshot": { zh: "现在只有过期快照。请先恢复实时连接，再关联，以免把旧会话当成还在线。", en: "Only a stale snapshot is available. Restore a live connection before linking, so an old session is not treated as online." },
+  "task.workflow_dispatch": { zh: "流程任务由工作流引擎自动派发，不支持手工旧派发。", en: "Workflow tasks are dispatched automatically by the workflow engine; legacy manual dispatch is not supported." },
+  "task.send_prompt_unsupported": { zh: "关联游离会话只绑定观察，不能发送阶段提示词。", en: "Linking an unmanaged session only observes it and cannot send the stage prompt." },
+  "task.stage_and_template_stage": { zh: "阶段和模板阶段不能同时填写。", en: "Provide either a stage or a template stage, not both." },
+  "comment.not_found": { zh: "评论不存在。", en: "Comment not found." },
+  "comment.mentions_mismatch": { zh: "阶段提及与评论正文或通知目标不一致。", en: "Stage mentions must match the comment text and notification targets." },
+  "comment.notify_targets": { zh: "通知目标必须是至多 30 个阶段 ID 的列表。", en: "Notification targets must be a list of up to 30 stage IDs." },
+  "comment.notify_stage": { zh: "请选择本任务的 Agent 阶段。", en: "Select an Agent stage on this task." },
+  "stage.not_found": { zh: "阶段不存在。", en: "Stage not found." },
+  "stage.send_back_current_only": { zh: "只能打回当前阶段。", en: "You can only send back the current stage." },
+  "stage.candidate_index_invalid": { zh: "候选模型序号必须是从 0 开始的整数。", en: "The model candidate index must be an integer starting at 0." },
+  "stage.delay_seconds_invalid": { zh: "延后秒数必须是 60 到 30 天的整数。", en: "The delay must be a whole number of seconds from 60 to 30 days." },
+  "stage.send_back_draft_pending_boolean": { zh: "打回草稿的待对账状态需要是布尔值。", en: "The send-back draft's reconciliation status must be a boolean." },
+  "stage.candidate_index_current_only": { zh: "只有重派当前 Agent 阶段才能指定候选模型序号。", en: "A model candidate index can only be set when re-dispatching the current Agent stage." },
+  "workflow.invalid_state": { zh: "无效的流程状态。", en: "Invalid workflow state." },
+  "attachment.not_found": { zh: "附件不存在。", en: "Attachment not found." },
+  "attachment.empty_file": { zh: "附件是空的。", en: "The attachment is empty." },
+} as const satisfies ErrorCatalog;

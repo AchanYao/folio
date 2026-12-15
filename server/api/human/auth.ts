@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
 import { verifySecret } from "../../crypto.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { humanName } from "../../human-name.js";
 import { ownerHashKey } from "../../site-passphrase.js";
@@ -23,11 +23,11 @@ export function mountHumanAuthApi(app: Hono<AppEnv>, opts: { store: DeskStore; d
     assertOrigin(c);
     const body = await readBody(c);
     const hash = opts.store.settings.getSetting(ownerHashKey);
-    if (!opts.demo && !hash) throw new HttpError(400, "auth_not_required", "当前站点未启用口令。");
+    if (!opts.demo && !hash) throw httpError(400, "auth_not_required", "auth.passphrase_disabled");
     const passphrase = text(body.passphrase, "口令", 1, 200);
-    const badPassphrase = new HttpError(401, "bad_passphrase", "口令不对。", opts.demo
-      ? "示例站点口令为 demo-owner。"
-      : "请核对口令后重试。");
+    const badPassphrase = httpError(401, "bad_passphrase", "auth.bad_passphrase", undefined, {
+      hintKey: opts.demo ? "hint.demo_passphrase" : "hint.check_passphrase",
+    });
     if (!hash || !verifySecret(passphrase, hash)) throw badPassphrase;
     const session = opts.store.transaction(() => {
       // Recheck after taking the SQLite writer lock: a concurrent CLI rotation must win.

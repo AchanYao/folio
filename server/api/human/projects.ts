@@ -4,7 +4,7 @@ import type { AdminOptions } from "../agent/admin.js";
 import { updateProject } from "../agent/admin.js";
 import { newId } from "../../crypto.js";
 import { assertProjectDeletable } from "../../default-project.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentProject } from "../present.js";
 import { parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
@@ -16,19 +16,19 @@ function projectRef(store: DeskStore, value: unknown, kind: "template" | "connec
   if (value == null || value === "") return null;
   const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
   if (kind === "template") {
-    if (!store.templates.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
+    if (!store.templates.getWorkflowTemplate(id)) throw httpError(400, "bad_template", "template.not_found");
     if (store.templates.listWorkflowStages(id).length === 0) {
-      throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
+      throw httpError(400, "empty_template", "template.no_stages_default");
     }
   }
-  if (kind === "connection" && !store.connections.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
+  if (kind === "connection" && !store.connections.getConnection(id)) throw httpError(400, "bad_connection", "connection.not_found");
   return id;
 }
 
 function concurrencyOf(value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw new HttpError(400, "bad_concurrency", "最大并行数必须是 0 到 100 的整数。");
+    throw httpError(400, "bad_concurrency", "project.max_concurrency");
   }
   return value;
 }
@@ -45,14 +45,14 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     rejectRetiredSchedulingPolicy(body);
     const now = new Date().toISOString();
     if (body.importPaseo !== undefined && typeof body.importPaseo !== "boolean") {
-      throw new HttpError(400, "bad_field", "导入标记需要是布尔值。", undefined, "The import flag must be true or false.");
+      throw httpError(400, "bad_field", "project.import_flag_boolean");
     }
     if (body.importPaseo === true) {
       // The catalog supplies the name, host, and root. Other fields stay at the
       // normal create defaults so a half-filled manual draft is neither applied nor overwritten.
       const connectionId = projectRef(opts.store, body.defaultConnectionId, "connection");
       if (!connectionId) {
-        throw new HttpError(400, "import_connection_required", "导入需要选择宿主机。", undefined, "Choose a host to import.");
+        throw httpError(400, "import_connection_required", "project.import_connection_required");
       }
       const name = text(body.name, "项目名", 1, 80);
       const cwd = text(body.defaultCwd, "默认目录", 1, 2000);
@@ -60,13 +60,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
         const key = catalogRootKey(cwd);
         const taken = opts.store.tasks.listProjects().some((item) => item.default_connection_id === connectionId && catalogRootKey(item.default_cwd) === key);
         if (taken) {
-          throw new HttpError(
-            409,
-            "project_root_taken",
-            "这台宿主机上已有使用该根目录的项目，没有新增或覆盖。",
-            undefined,
-            "This host already has a project with that root directory. Nothing was added or overwritten.",
-          );
+          throw httpError(409, "project_root_taken", "project.root_taken");
         }
         const created = {
           id: newId("prj"),
@@ -113,7 +107,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
   app.delete("/api/projects/:id", async (c) => {
     requireHuman(c, opts.store);
     const current = opts.store.tasks.getProject(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "项目不存在。");
+    if (!current) throw httpError(404, "not_found", "project.not_found");
     assertProjectDeletable(current.id);
     const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
     opts.store.tasks.deleteProject(current.id);

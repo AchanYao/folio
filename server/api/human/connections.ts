@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { SUGGESTED_DAEMON_URL, type AgentViewDto } from "@shared/types.js";
 import { newId } from "../../crypto.js";
-import { ExternalHttpError, HttpError } from "../../errors.js";
+import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { englishErrorMessage, explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
@@ -121,7 +121,7 @@ export function mountHumanConnectionsApi(
   app.patch("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     const body = await readBody(c);
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
@@ -132,7 +132,7 @@ export function mountHumanConnectionsApi(
       target = resolved;
     }
     const current = opts.store.connections.getConnection(id);
-    if (!current) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!current) throw httpError(404, "not_found", "connection.not_found");
     const nextKey = target == null ? undefined : target.transport === "relay" ? target.daemonPublicKeyB64 : null;
     const previousKey = opts.secrets.getDaemonKey(id) ?? null;
     const keyChanged = nextKey !== undefined && nextKey !== previousKey;
@@ -146,7 +146,7 @@ export function mountHumanConnectionsApi(
     // Re-read at commit. Two overlapping retargets must not both add 1 to the same generation.
     opts.store.transaction(() => {
       const latest = opts.store.connections.getConnection(id);
-      if (!latest) throw new HttpError(404, "not_found", "连接不存在。");
+      if (!latest) throw httpError(404, "not_found", "connection.not_found");
       const latestKey = opts.secrets.getDaemonKey(id) ?? null;
       const keyChangedNow = nextKey !== undefined && nextKey !== latestKey;
       const urlChangedNow = target !== null && target.url !== latest.url;
@@ -185,7 +185,7 @@ export function mountHumanConnectionsApi(
   app.delete("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
     const current = opts.store.connections.getConnection(c.req.param("id"));
-    if (!current) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!current) throw httpError(404, "not_found", "connection.not_found");
     await opts.bridge.unwatch(current.id, false);
     opts.secrets.delete(current.id);
     opts.store.connections.deleteConnection(current.id);
@@ -194,7 +194,7 @@ export function mountHumanConnectionsApi(
 
   app.post("/api/connections/:id/test", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
     const result = await opts.bridge.test(c.req.param("id"));
     if (result.ok) return c.json(result);
     return c.json({ ok: false, error: explainedErrorBody(result.error, c.get("requestLanguage") ?? LEGACY_LANGUAGE) });
@@ -202,7 +202,7 @@ export function mountHumanConnectionsApi(
 
   app.post("/api/connections/:id/watch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
     try {
       await opts.bridge.watch(c.req.param("id"));
     } catch (error) {
@@ -215,7 +215,7 @@ export function mountHumanConnectionsApi(
 
   app.post("/api/connections/:id/unwatch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
     await opts.bridge.unwatch(c.req.param("id"));
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
@@ -223,18 +223,18 @@ export function mountHumanConnectionsApi(
   app.get("/api/connections/:id/branches", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     const cwd = c.req.query("cwd") ?? "";
-    if (!cwd.trim()) throw new HttpError(400, "bad_field", "工作目录不能为空。");
-    if (!opts.bridge.isLive(id)) throw new HttpError(409, "not_live", "宿主机当前未连接。");
+    if (!cwd.trim()) throw httpError(400, "bad_field", "connection.cwd_empty");
+    if (!opts.bridge.isLive(id)) throw httpError(409, "not_live", "connection.not_live");
     let result;
     try {
       result = await opts.bridge.getBranchSuggestions(id, cwd);
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      if (errorCode(error) === "not_live") throw new HttpError(409, "not_live", "宿主机当前未连接。");
+      if (errorCode(error) === "not_live") throw httpError(409, "not_live", "connection.not_live");
       if (error instanceof Error && error.message) throw new ExternalHttpError(502, "paseo_unavailable", error.message);
-      throw new HttpError(502, "paseo_unavailable", "暂时读不到分支。");
+      throw httpError(502, "paseo_unavailable", "connection.branches_unavailable");
     }
     if (result.error) throw new ExternalHttpError(502, "paseo_error", result.error);
     return c.json({
@@ -246,13 +246,13 @@ export function mountHumanConnectionsApi(
   app.get("/api/connections/:id/catalog", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
       const explained = readExplained(error);
       if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
-      throw new HttpError(502, "paseo_unavailable", "暂时读不到这台 Paseo 的目录。");
+      throw httpError(502, "paseo_unavailable", "paseo.directory_unavailable");
     }
   });
 }

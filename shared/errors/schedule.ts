@@ -1,0 +1,32 @@
+import type { ErrorCatalog } from "./types.js";
+
+/** Schedule targets, cadence and the model-switch diagnostics. */
+export const scheduleErrors = {
+  "schedule.cron_empty": { zh: "Cron 表达式不能为空。", en: "The Cron expression cannot be empty." },
+  "schedule.max_runs_positive": { zh: "最大运行次数需要是正整数。", en: "Max runs must be a positive integer." },
+  "schedule.target_immutable": { zh: "创建后不能修改定时任务目标。", en: "The schedule target cannot be changed after it is created." },
+  "schedule.model_format": { zh: "模型需要是 provider/model。", en: "The model must be provider/model." },
+  "schedule.mcp_injection_disabled": { zh: "定时任务不接受注入 MCP。", en: "Schedules do not accept MCP injection." },
+  "schedule.target_top_level_fields": { zh: "请用 target 指定已有 Agent，不能在顶层提交 agentId 或 targetType。", en: "Name an existing Agent with target. Do not send agentId or targetType at the top level." },
+  "schedule.target_format": { zh: "定时任务目标格式不正确。", en: "The schedule target is not in the right format." },
+  "schedule.target_existing_fields": { zh: "指向已有 Agent 时不能同时填写新建会话的模型、目录或运行方式。", en: "An existing Agent target cannot also include model, directory, or runtime fields for a new session." },
+  "schedule.target_guid": { zh: "已有 Agent 的标识需要是 GUID。", en: "The existing Agent identifier must be a GUID." },
+  "schedule.target_new_fields": { zh: "不能同时提交新建会话配置和顶层的模型、目录或运行方式。", en: "Do not send a new-session config together with top-level model, directory, or runtime fields." },
+  "schedule.target_config_required": { zh: "新建会话需要提供配置。", en: "A new session target needs a config." },
+  "schedule.target_unsupported": { zh: "不支持的定时任务目标类型。", en: "This schedule target type is not supported." },
+  "schedule.cadence_timezone_top_level": { zh: "不能同时传 cadence 和顶层 timezone，请把 timezone 放在 cadence 内。", en: "Do not pass both cadence and a top-level timezone; put timezone inside cadence." },
+  "schedule.cron_string": { zh: "cron 需要是字符串。", en: "cron must be a string." },
+  "schedule.timezone_change_needs_cron": { zh: "修改时区必须附带 Cron 表达式。", en: "Changing the timezone requires a Cron expression." },
+  "schedule.cadence_and_cron": { zh: "cadence 和 cron 不能同时提交。", en: "cadence and cron cannot be submitted together." },
+  "schedule.cadence_shape": { zh: "cadence 需要是 { type: 'cron', expression }。", en: "cadence must be { type: 'cron', expression }." },
+  "schedule.timezone_string": { zh: "时区需要是文字。", en: "The timezone must be a string." },
+  "schedule.cadence_type": { zh: "cadence.type 只能是 cron。", en: "cadence.type can only be cron." },
+  "schedule.timezone_update_needs_cron": { zh: "更新时区时需要同时给出 Cron 表达式。", en: "Updating the timezone requires a Cron expression." },
+  "schedule.cron_length": { zh: "Cron 表达式需要是 1 到 200 个字符。", en: "The Cron expression must be 1 to 200 characters." },
+  "schedule.cron_shape": { zh: "Cron 需要是 5 段表达式，或标准 cron（6 段、@daily 这类别名）。", en: "Cron must be a 5-field expression, or standard cron (6 fields or aliases like @daily)." },
+  "schedule.timezone_iana": { zh: "时区需要是合法的 IANA 名称。", en: "The timezone must be a valid IANA name." },
+  "schedule.expiry_iso": { zh: "过期时间需要是 ISO-8601。", en: "The expiry must be ISO-8601." },
+  "schedule.isolation_invalid": { zh: "隔离方式只能是 local 或 worktree。", en: "Isolation can only be local or worktree." },
+  "model_switch.diagnostic_write": { zh: "诊断接口不应写入配置。", en: "The diagnostic endpoint must not write configuration." },
+  "model_switch.config_version": { zh: "配置版本必须是非负整数。", en: "Configuration version must be a non-negative integer." },
+} as const satisfies ErrorCatalog;

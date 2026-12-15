@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
 import type { DeskStore } from "../../store/index.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import {
   clearModelSwitchCooldowns,
@@ -46,7 +46,7 @@ export function mountModelSwitchRoutes<E extends { Variables: object }>(
     const before = opts.store.settings.getSetting("model_switch.config.v1");
     const decision = diagnoseModelSwitch(opts.store, await readJsonObject(c.req.raw, MAX_JSON_BYTES), opts.secrets());
     if (opts.store.settings.getSetting("model_switch.config.v1") !== before) {
-      throw new HttpError(500, "internal", "诊断接口不应写入配置。");
+      throw httpError(500, "internal", "model_switch.diagnostic_write");
     }
     return c.json({ decision });
   });
@@ -76,7 +76,7 @@ export function mountModelSwitchRoutes<E extends { Variables: object }>(
 function versionOf(body: Record<string, unknown>): number {
   const version = body.version;
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
-    throw new HttpError(400, "bad_field", "配置版本必须是非负整数。", undefined, "Configuration version must be a non-negative integer.");
+    throw httpError(400, "bad_field", "model_switch.config_version");
   }
   return version;
 }

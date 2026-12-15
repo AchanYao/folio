@@ -19,7 +19,7 @@ import { mountHumanTasksApi } from "./api/human/tasks.js";
 import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
-import { ExternalHttpError, HttpError } from "./errors.js";
+import { ExternalHttpError, HttpError, httpError } from "./errors.js";
 import { browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
@@ -36,7 +36,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       return c.json({ error: errorBody(error, language, error instanceof ExternalHttpError) }, error.status as 400);
     }
     console.error("[folio]", error instanceof Error ? error.name : "error");
-    return c.json({ error: errorBody({ code: "internal", message: "服务器内部错误。" }, language) }, 500);
+    return c.json({ error: errorBody(httpError(500, "internal", "http.internal"), language) }, 500);
   });
 
   app.use("*", async (c, next) => {
@@ -52,7 +52,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const urlHost = new URL(c.req.url).hostname;
     const headerHost = c.req.header("host");
     if (!isAcceptedRequestHost(urlHost, opts.allowedHosts) || (headerHost && !isAcceptedRequestHost(headerHost, opts.allowedHosts))) {
-      throw new HttpError(403, "loopback_only", "Folio 只接受环回地址或已允许的主机名。");
+      throw httpError(403, "loopback_only", "http.loopback_only");
     }
     await next();
   });

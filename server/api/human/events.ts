@@ -8,7 +8,7 @@ import {
   sourceNamespace,
   type InboundEventInput,
 } from "../../domain/events.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { getEventAdapter } from "../../events/adapters.js";
 import { MAX_HOOK_BYTES, readBoundedBody } from "../../http-body.js";
 import { presentExternalEventIngest } from "../present.js";
@@ -42,16 +42,16 @@ export function mountHumanEventApi(app: Hono<AppEnv>, opts: EventApiOptions): vo
   // Inbound webhooks authenticate with the per-source secret, not the human session.
   app.post("/api/hooks/events/:sourceId", async (c) => {
     const source = opts.store.events.getEventSource(c.req.param("sourceId"));
-    if (!source) throw new HttpError(404, "not_found", "事件源不存在。");
-    if (source.enabled !== 1) throw new HttpError(403, "source_disabled", "事件源已停用。");
+    if (!source) throw httpError(404, "not_found", "event.source_not_found");
+    if (source.enabled !== 1) throw httpError(403, "source_disabled", "event.source_disabled");
     const secret = opts.secrets.getEventSecret(source.id);
-    if (!secret) throw new HttpError(401, "hook_secret", "这个事件源没有配置 Webhook 密钥。");
-    const rawBytes = await readBoundedBody(c.req.raw, MAX_HOOK_BYTES, "Webhook 请求体不能超过 1MB。");
+    if (!secret) throw httpError(401, "hook_secret", "event.no_webhook_secret");
+    const rawBytes = await readBoundedBody(c.req.raw, MAX_HOOK_BYTES, httpError(413, "too_large", "body.webhook_too_large"));
     const folio = c.req.header("x-folio-signature-256");
     const hub = c.req.header("x-hub-signature-256");
     const authorization = c.req.header("authorization");
     if (!signatureOk(secret, rawBytes, folio) && !signatureOk(secret, rawBytes, hub) && !bearerOk(secret, authorization)) {
-      throw new HttpError(401, "bad_signature", "Webhook 签名无效。");
+      throw httpError(401, "bad_signature", "event.bad_signature");
     }
     const raw = rawBytes.toString("utf8");
     let parsed: unknown = null;
@@ -59,7 +59,7 @@ export function mountHumanEventApi(app: Hono<AppEnv>, opts: EventApiOptions): vo
       try {
         parsed = JSON.parse(raw) as unknown;
       } catch {
-        throw new HttpError(400, "bad_json", "Webhook 请求体不是合法的 JSON。");
+        throw httpError(400, "bad_json", "body.webhook_invalid_json");
       }
     }
     const normalized = getEventAdapter(source.source_type).normalize(c.req.raw.headers, raw, parsed);

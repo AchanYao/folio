@@ -5,7 +5,7 @@ import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
 import { toolSchema } from "./mcp-schemas.js";
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { responseFinished } from "../../response-finished.js";
 import { readBoundedBody } from "../../http-body.js";
 import type { ConnectionSecrets } from "../../secrets.js";
@@ -76,7 +76,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
     const actor = c.get("folioActor");
     let message: JsonRpcRequest;
     try {
-      const raw = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, "JSON 请求体超过大小限制。");
+      const raw = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, httpError(413, "too_large", "body.json_too_large"));
       message = JSON.parse(raw.length === 0 ? "" : raw.toString("utf8")) as JsonRpcRequest;
     } catch (error) {
       if (error instanceof HttpError) throw error;

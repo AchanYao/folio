@@ -1,14 +1,14 @@
 import { diffPortableTemplates, summarizePortable } from "@shared/template-diff.js";
 import { exportTemplateShare, type TemplateImportPreview } from "@shared/template-share.js";
 import type { DeskStore } from "../../store/index.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { presentTemplate } from "../present.js";
 
 export function importPreviewResponse(store: DeskStore, preview: TemplateImportPreview, targetId: string) {
   const summary = summarizePortable(preview.template);
   if (!targetId) return { ...preview, mode: "create" as const, summary };
   const row = store.templates.getWorkflowTemplate(targetId);
-  if (!row) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!row) throw httpError(404, "not_found", "template.not_found");
   const current = presentTemplate(store, row);
   const before = exportTemplateShare(current, new Date(0).toISOString()).template;
   const references = store.templates.previewWorkflowTemplateReferences(targetId);

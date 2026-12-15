@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { Hono } from "hono";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { presentAttachment } from "../present.js";
 import { drainPendingAttachmentDeletes, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
@@ -50,7 +50,7 @@ export function mountHumanAttachmentsApi(app: Hono<AppEnv>, opts: { store: DeskS
       const task = requireTask(opts.store, c.req.param("id"));
       assertTaskNotClosed(task);
       const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
-      if (!row || row.task_id !== task.id) throw new HttpError(404, "not_found", "附件不存在。");
+      if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "attachment.not_found");
       // Commit the visible deletion before touching storage: close must never observe a row
       // whose bytes are already scheduled for irreversible deletion.
       const activeBackend = row.storage_backend === opts.storage.backend;

@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { DeskStore } from "../../store/index.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { buildTaskRow } from "../../domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import { readJsonObject } from "../../http-body.js";
@@ -24,7 +24,7 @@ export function mountHumanSchedulesApi(
   app.get("/api/schedules", async (c) => {
     requireHuman(c, opts.store);
     const connectionId = empty(c.req.query("connectionId"));
-    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 
@@ -40,7 +40,7 @@ export function mountHumanSchedulesApi(
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     rejectMcp(body);
     const cron = readCron(body, true);
-    if (!cron) throw new HttpError(400, "bad_field", "Cron 表达式不能为空。");
+    if (!cron) throw httpError(400, "bad_field", "schedule.cron_empty");
     const input: ScheduleCreateInput = {
       prompt: text(body.prompt, "提示词", 1, 20000),
       cadence: { type: "cron", expression: cron.expression, ...(cron.timezone ? { timezone: cron.timezone } : {}) },
@@ -51,7 +51,7 @@ export function mountHumanSchedulesApi(
       ...(body.runOnCreate === undefined ? {} : { runOnCreate: flag(body.runOnCreate, "创建后立即运行") }),
     };
     if (body.maxRuns !== undefined && body.maxRuns !== "" && body.maxRuns !== null && !positive(body.maxRuns)) {
-      throw new HttpError(400, "bad_field", "最大运行次数需要是正整数。");
+      throw httpError(400, "bad_field", "schedule.max_runs_positive");
     }
     const schedule = await opts.bridge.createSchedule(c.req.param("id"), input);
     return c.json({ schedule }, 201);
@@ -92,7 +92,7 @@ export function mountHumanSchedulesApi(
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     rejectMcp(body);
     if (present(body, "target") || present(body, "targetType") || present(body, "agentId")) {
-      throw new HttpError(400, "bad_target", "创建后不能修改定时任务目标。");
+      throw httpError(400, "bad_target", "schedule.target_immutable");
     }
     const input: ScheduleUpdateInput = {};
     if (body.name !== undefined) input.name = body.name === null ? null : text(body.name, "名称", 0, 80);
@@ -103,7 +103,7 @@ export function mountHumanSchedulesApi(
     let hasConfig = false;
     if (body.provider !== undefined) {
       const provider = splitProviderModel(text(body.provider, "模型", 1, 200), null);
-      if (!provider.model) throw new HttpError(400, "bad_provider", "模型需要是 provider/model。");
+      if (!provider.model) throw httpError(400, "bad_provider", "schedule.model_format");
       config.provider = provider.provider;
       config.model = provider.model;
       hasConfig = true;
@@ -162,7 +162,7 @@ export function mountHumanSchedulesApi(
 }
 
 function requireConnection(store: DeskStore, id: string): void {
-  if (!store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+  if (!store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
 }
 
 function rejectMcp(value: unknown): void {
@@ -172,7 +172,7 @@ function rejectMcp(value: unknown): void {
     return;
   }
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (key === "mcpServers") throw new HttpError(400, "mcp_injection_disabled", "定时任务不接受注入 MCP。");
+    if (key === "mcpServers") throw httpError(400, "mcp_injection_disabled", "schedule.mcp_injection_disabled");
     rejectMcp(child);
   }
 }
@@ -183,34 +183,34 @@ function present(body: Record<string, unknown>, key: string): boolean {
 
 function readCreateTarget(body: Record<string, unknown>): ScheduleCreateInput["target"] {
   if (present(body, "agentId") || present(body, "targetType")) {
-    throw new HttpError(400, "bad_target", "请用 target 指定已有 Agent，不能在顶层提交 agentId 或 targetType。");
+    throw httpError(400, "bad_target", "schedule.target_top_level_fields");
   }
   if (!present(body, "target")) return newAgentTarget(body);
   const target = body.target;
   if (!target || typeof target !== "object" || Array.isArray(target)) {
-    throw new HttpError(400, "bad_target", "定时任务目标格式不正确。");
+    throw httpError(400, "bad_target", "schedule.target_format");
   }
   const record = target as Record<string, unknown>;
   if (record.type === "agent") {
     if (NEW_AGENT_FIELDS.some((key) => present(body, key))) {
-      throw new HttpError(400, "bad_target", "指向已有 Agent 时不能同时填写新建会话的模型、目录或运行方式。");
+      throw httpError(400, "bad_target", "schedule.target_existing_fields");
     }
     if (typeof record.agentId !== "string" || !AGENT_GUID.test(record.agentId)) {
-      throw new HttpError(400, "bad_target", "已有 Agent 的标识需要是 GUID。");
+      throw httpError(400, "bad_target", "schedule.target_guid");
     }
     return { type: "agent", agentId: record.agentId };
   }
   if (record.type === "new-agent") {
     if (NEW_AGENT_FIELDS.some((key) => present(body, key))) {
-      throw new HttpError(400, "bad_target", "不能同时提交新建会话配置和顶层的模型、目录或运行方式。");
+      throw httpError(400, "bad_target", "schedule.target_new_fields");
     }
     const config = record.config;
     if (!config || typeof config !== "object" || Array.isArray(config)) {
-      throw new HttpError(400, "bad_target", "新建会话需要提供配置。");
+      throw httpError(400, "bad_target", "schedule.target_config_required");
     }
     return { type: "new-agent", config: newAgentConfig(config as Record<string, unknown>, body.name) };
   }
-  throw new HttpError(400, "bad_target", "不支持的定时任务目标类型。");
+  throw httpError(400, "bad_target", "schedule.target_unsupported");
 }
 
 function newAgentTarget(body: Record<string, unknown>): ScheduleCreateInput["target"] {
@@ -219,7 +219,7 @@ function newAgentTarget(body: Record<string, unknown>): ScheduleCreateInput["tar
 
 function newAgentConfig(source: Record<string, unknown>, scheduleName: unknown): Extract<ScheduleCreateInput["target"], { type: "new-agent" }>["config"] {
   const provider = splitProviderModel(text(source.provider, "模型", 1, 200), null);
-  if (!provider.model) throw new HttpError(400, "bad_provider", "模型需要是 provider/model。");
+  if (!provider.model) throw httpError(400, "bad_provider", "schedule.model_format");
   const title = optionalText(source.title, "名称", 80) ?? optionalText(scheduleName, "名称", 80);
   return {
     provider: provider.provider,
@@ -235,82 +235,82 @@ function newAgentConfig(source: Record<string, unknown>, scheduleName: unknown):
 
 function readCron(body: Record<string, unknown>, required: boolean): { expression: string; timezone?: string } | undefined {
   if (body.cadence !== undefined && body.timezone !== undefined) {
-    throw new HttpError(400, "bad_cadence", "不能同时传 cadence 和顶层 timezone，请把 timezone 放在 cadence 内。");
+    throw httpError(400, "bad_cadence", "schedule.cadence_timezone_top_level");
   }
   if (body.cron !== undefined && typeof body.cron !== "string") {
-    throw new HttpError(400, "bad_cadence", "cron 需要是字符串。");
+    throw httpError(400, "bad_cadence", "schedule.cron_string");
   }
   if (body.cadence === undefined && body.cron === undefined && body.timezone !== undefined) {
-    throw new HttpError(400, "bad_cadence", "修改时区必须附带 Cron 表达式。");
+    throw httpError(400, "bad_cadence", "schedule.timezone_change_needs_cron");
   }
   const hasCadence = Object.prototype.hasOwnProperty.call(body, "cadence");
   const hasCron = Object.prototype.hasOwnProperty.call(body, "cron");
-  if (hasCadence && hasCron) throw new HttpError(400, "bad_field", "cadence 和 cron 不能同时提交。");
+  if (hasCadence && hasCron) throw httpError(400, "bad_field", "schedule.cadence_and_cron");
   if (hasCadence) {
     const cadence = body.cadence;
     if (!cadence || typeof cadence !== "object" || Array.isArray(cadence)) {
-      throw new HttpError(400, "bad_field", "cadence 需要是 { type: 'cron', expression }。");
+      throw httpError(400, "bad_field", "schedule.cadence_shape");
     }
     const zoneValue = "timezone" in cadence ? cadence.timezone : undefined;
     if (zoneValue !== undefined && typeof zoneValue !== "string") {
-      throw new HttpError(400, "bad_field", "时区需要是文字。");
+      throw httpError(400, "bad_field", "schedule.timezone_string");
     }
-    if (!("type" in cadence) || cadence.type !== "cron") throw new HttpError(400, "bad_field", "cadence.type 只能是 cron。");
+    if (!("type" in cadence) || cadence.type !== "cron") throw httpError(400, "bad_field", "schedule.cadence_type");
     if (!("expression" in cadence) || typeof cadence.expression !== "string") {
-      throw new HttpError(400, "bad_field", "Cron 表达式不能为空。");
+      throw httpError(400, "bad_field", "schedule.cron_empty");
     }
     const timezone = typeof zoneValue === "string" && zoneValue.trim() !== "" ? timezoneOf(zoneValue) : undefined;
     return { expression: cronOf(cadence.expression), ...(timezone ? { timezone } : {}) };
   }
   if (Object.prototype.hasOwnProperty.call(body, "timezone") && body.timezone !== undefined && typeof body.timezone !== "string") {
-    throw new HttpError(400, "bad_field", "时区需要是文字。");
+    throw httpError(400, "bad_field", "schedule.timezone_string");
   }
   const expression = typeof body.cron === "string" ? body.cron : undefined;
   const zoneRaw = typeof body.timezone === "string" ? body.timezone : undefined;
   if (expression === undefined && (zoneRaw === undefined || zoneRaw.trim() === "")) {
-    if (required) throw new HttpError(400, "bad_field", "Cron 表达式不能为空。");
+    if (required) throw httpError(400, "bad_field", "schedule.cron_empty");
     return undefined;
   }
-  if (expression === undefined) throw new HttpError(400, "bad_field", "更新时区时需要同时给出 Cron 表达式。");
+  if (expression === undefined) throw httpError(400, "bad_field", "schedule.timezone_update_needs_cron");
   const timezone = zoneRaw === undefined || zoneRaw.trim() === "" ? undefined : timezoneOf(zoneRaw);
   return { expression: cronOf(expression), ...(timezone ? { timezone } : {}) };
 }
 
 function cronOf(value: string): string {
   const expression = value.trim();
-  if (!expression || expression.length > 200) throw new HttpError(400, "bad_cron", "Cron 表达式需要是 1 到 200 个字符。");
+  if (!expression || expression.length > 200) throw httpError(400, "bad_cron", "schedule.cron_length");
   if (CRON_MACRO.test(expression)) return expression;
   const parts = expression.split(/\s+/);
   if ((parts.length !== 5 && parts.length !== 6) || parts.some((part) => !CRON_FIELD.test(part))) {
-    throw new HttpError(400, "bad_cron", "Cron 需要是 5 段表达式，或标准 cron（6 段、@daily 这类别名）。");
+    throw httpError(400, "bad_cron", "schedule.cron_shape");
   }
   return expression;
 }
 
 function timezoneOf(value: string): string {
   const zone = value.trim();
-  if (!zone || zone.length > 80) throw new HttpError(400, "bad_timezone", "时区需要是合法的 IANA 名称。");
+  if (!zone || zone.length > 80) throw httpError(400, "bad_timezone", "schedule.timezone_iana");
   try {
     Intl.DateTimeFormat("en-US", { timeZone: zone }).format();
   } catch {
-    throw new HttpError(400, "bad_timezone", "时区需要是合法的 IANA 名称。");
+    throw httpError(400, "bad_timezone", "schedule.timezone_iana");
   }
   return zone;
 }
 
 function iso(value: unknown): string {
   const textValue = text(value, "过期时间", 1, 40);
-  if (!ISO_8601.test(textValue) || Number.isNaN(Date.parse(textValue))) throw new HttpError(400, "bad_time", "过期时间需要是 ISO-8601。");
+  if (!ISO_8601.test(textValue) || Number.isNaN(Date.parse(textValue))) throw httpError(400, "bad_time", "schedule.expiry_iso");
   return textValue;
 }
 
 function isolationOf(value: unknown): "local" | "worktree" {
-  if (value !== "local" && value !== "worktree") throw new HttpError(400, "bad_field", "隔离方式只能是 local 或 worktree。");
+  if (value !== "local" && value !== "worktree") throw httpError(400, "bad_field", "schedule.isolation_invalid");
   return value;
 }
 
 function flag(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value;
 }
 
@@ -324,7 +324,7 @@ function positive(value: unknown): number | undefined {
 
 function requiredPositive(value: unknown): number {
   const parsed = positive(value);
-  if (!parsed) throw new HttpError(400, "bad_field", "最大运行次数需要是正整数。");
+  if (!parsed) throw httpError(400, "bad_field", "schedule.max_runs_positive");
   return parsed;
 }
 
