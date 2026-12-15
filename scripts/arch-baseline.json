@@ -16,7 +16,7 @@
   },
   "over800": {
     "server/domain/setup-proposal.ts": 901,
-    "server/domain/workflow.ts": 4631,
+    "server/domain/workflow.ts": 4244,
     "server/paseo/bridge.ts": 1414,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102
