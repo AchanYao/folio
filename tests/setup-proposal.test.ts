@@ -232,7 +232,7 @@ describe("setup proposal", () => {
     const submitted = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, proposalBody(host, host, "folio_run_restarttoken"));
     expect(submitted.status).toBe(201);
     const draft = (await submitted.json() as { setupProposal: { id: string } }).setupProposal;
-    const row = desk.store.getSetupProposal(draft.id)!;
+    const row = desk.store.setupProposals.getSetupProposal(draft.id)!;
     desk.store.db.prepare("UPDATE task_setup_proposals SET status = 'applying', selection_json = ?, results_json = ? WHERE id = ?").run(
       JSON.stringify({ templateKeys: ["flow"], projectKeys: ["app"] }),
       JSON.stringify({
@@ -242,7 +242,7 @@ describe("setup proposal", () => {
       row.id,
     );
     const restarted = new DeskStore(path.join(desk.root, "desk", "desk.sqlite"));
-    const recovered = restarted.getSetupProposal(row.id)!;
+    const recovered = restarted.setupProposals.getSetupProposal(row.id)!;
     restarted.close();
     expect(recovered.status).toBe("partial_failed");
     const results = JSON.parse(recovered.results_json ?? "{}") as { templates: Array<{ key: string; status: string; errorMessage?: string }>; projects: Array<{ key: string; binding?: { status: string; errorMessage?: string } }> };

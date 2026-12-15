@@ -1,6 +1,7 @@
 import type { RoutingRule } from "@shared/types.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
-import type { DeskStore, ExternalEventRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { ExternalEventRow } from "../store/events.js";
 import { HttpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { taskTemplatePreference } from "./templates/preference.js";
@@ -46,7 +47,7 @@ export function sourceNamespace(sourceId: string | null, sourceType: string): st
 }
 
 export function planInboundEvent(store: DeskStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
-  const source = input.sourceId ? store.getEventSource(input.sourceId) : null;
+  const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   if (input.sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
   const namespace = sourceNamespace(input.sourceId, input.sourceType);
   const externalRef = `${input.sourceType}:${input.externalKey}`;
@@ -67,7 +68,7 @@ export function planInboundEvent(store: DeskStore, input: InboundEventInput, dra
     errorCode: null as InboundPlan["errorCode"],
   };
   if (input.deliveryId) {
-    const existing = store.findExternalEventByNamespace(namespace, input.deliveryId);
+    const existing = store.events.findExternalEventByNamespace(namespace, input.deliveryId);
     if (existing) return { ...base, kind: "dedup", existing };
   }
   const rules = draftRules ?? readRoutingRules(source?.routing_rules_json ?? "[]");

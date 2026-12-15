@@ -1,8 +1,9 @@
 import type Database from "better-sqlite3";
 import type { StageKind, TimeoutEscalationMode } from "@shared/types.js";
-import { insertAdminAudit, type TemplateChangeAudit } from "../admin-audit.js";
+import type { TemplateChangeAudit } from "../admin-audit.js";
 import { newId } from "../crypto.js";
 import { HttpError } from "../errors.js";
+import type { AdminAuditStore } from "./audit.js";
 import {
   logWorkflowTemplateDeleted,
   stripTemplateIdFromRules,
@@ -99,7 +100,10 @@ type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_s
 
 /** Workflow templates and their stage definitions. */
 export class TemplatesStore {
-  constructor(private readonly db: Database.Database) {}
+  constructor(
+    private readonly db: Database.Database,
+    private readonly audit: AdminAuditStore,
+  ) {}
 
   listWorkflowTemplates(): WorkflowTemplateRow[] {
     return this.db.prepare("SELECT * FROM workflow_templates ORDER BY created_at ASC").all() as WorkflowTemplateRow[];
@@ -117,7 +121,7 @@ export class TemplatesStore {
         .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
           row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0);
       if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
-      if (audit) insertAdminAudit(this.db, "workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
+      if (audit) this.audit.insert("workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
     });
     tx();
   }
@@ -173,7 +177,7 @@ export class TemplatesStore {
           id,
         );
       saved = this.getWorkflowTemplate(id);
-      if (audit && beforeStages && saved) insertAdminAudit(this.db, "workflow_template.updated", { id, name: saved.name }, audit.actor, audit.affected({ before: { row: current, stages: beforeStages }, after: { row: saved, stages: this.listWorkflowStages(id) } }), timestamp);
+      if (audit && beforeStages && saved) this.audit.insert("workflow_template.updated", { id, name: saved.name }, audit.actor, audit.affected({ before: { row: current, stages: beforeStages }, after: { row: saved, stages: this.listWorkflowStages(id) } }), timestamp);
     });
     tx.immediate();
     return saved;
@@ -215,7 +219,7 @@ export class TemplatesStore {
         unboundPreferenceTaskCount: references.unboundPreferenceTaskCount,
         boundTaskCount: references.boundTaskCount,
       };
-      const auditId = insertAdminAudit(this.db, "workflow_template.deleted", { id: current.id, name: current.name }, audit, affected, now);
+      const auditId = this.audit.insert("workflow_template.deleted", { id: current.id, name: current.name }, audit, affected, now);
       return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
     });
     const result = tx.immediate() ?? null;

@@ -47,7 +47,7 @@ export function workspaceLost(reason: string): boolean {
 }
 
 function setupProposalStillOpen(store: DeskStore, taskId: string): boolean {
-  const status = store.latestSetupProposal(taskId)?.status;
+  const status = store.setupProposals.latestSetupProposal(taskId)?.status;
   return status === "pending_confirmation" || status === "partial_failed" || status === "applying";
 }
 

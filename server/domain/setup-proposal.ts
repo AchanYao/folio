@@ -11,7 +11,8 @@ import type {
   SetupProposalTemplateView,
 } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, SetupProposalRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { SetupProposalRow } from "../store/setup-proposals.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
 import { HttpError } from "../errors.js";
 import { text } from "../http/validate.js";
@@ -145,7 +146,7 @@ export function presentSetupProposal(store: DeskStore, row: SetupProposalRow): S
 export function setupContext(store: DeskStore, taskId: string, connectionStatus: ConnectionStatus) {
   const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
-  const proposal = store.latestSetupProposal(taskId);
+  const proposal = store.setupProposals.latestSetupProposal(taskId);
   return {
     connections: store.connections.listConnections().map((connection) => {
       const catalog = store.connections.getModelCatalog(connection.id);
@@ -190,7 +191,6 @@ export function submitSetupProposal(
     throw fail(409, "already_done", "任务已完成，不能再提交初始化方案。", "The task is already done, so a setup proposal cannot be submitted.");
   }
   const payload = normalizePayload(store, body, knownSecrets);
-  const summary = redact(text(body.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets);
   const now = new Date().toISOString();
   return store.transaction(() => {
     const fresh = store.tasks.getTask(taskId);
@@ -199,19 +199,19 @@ export function submitSetupProposal(
     if (fresh.status === "done" || fresh.workflow_state === "completed") {
       throw fail(409, "already_done", "任务已完成，不能再提交初始化方案。", "The task is already done, so a setup proposal cannot be submitted.");
     }
-    const latest = store.latestSetupProposal(taskId);
+    const latest = store.setupProposals.latestSetupProposal(taskId);
     if (latest?.status === "applying") {
       throw fail(409, "proposal_applying", "初始化方案正在创建，不能同时提交新版本。", "A setup proposal is being created, so a new draft cannot be submitted.");
     }
     const revision = (latest?.revision ?? 0) + 1;
-    store.supersedeOpenSetupProposals(taskId, now);
+    store.setupProposals.supersedeOpenSetupProposals(taskId, now);
     const row: SetupProposalRow = {
       id: newId("spp"),
       task_id: taskId,
       revision,
       stage_run_id: actor.stageRunId,
       status: "pending_confirmation",
-      summary,
+      summary: redact(text(body.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets),
       payload_json: JSON.stringify(payload),
       selection_json: null,
       results_json: null,
@@ -222,7 +222,7 @@ export function submitSetupProposal(
       created_at: now,
       updated_at: now,
     };
-    store.insertSetupProposal(row);
+    store.setupProposals.insertSetupProposal(row);
     store.collaboration.insertActivity({
       id: newId("act"),
       task_id: taskId,
@@ -247,7 +247,7 @@ export async function applySetupProposal(
   const selected = selectionOf(body, loaded.payload);
   const results = initialResults(loaded.payload, selected);
   const now = new Date().toISOString();
-  const claimed = store.claimSetupProposal({
+  const claimed = store.setupProposals.claimSetupProposal({
     id: loaded.row.id,
     taskId,
     revision: loaded.row.revision,
@@ -276,7 +276,7 @@ export async function retrySetupProposal(
   }
   markRetryPending(results);
   const now = new Date().toISOString();
-  const claimed = store.claimSetupProposal({
+  const claimed = store.setupProposals.claimSetupProposal({
     id: loaded.row.id,
     taskId,
     revision: loaded.row.revision,
@@ -305,7 +305,7 @@ async function finishClaimed(
   const failed = failedCount(results) > 0;
   const now = new Date().toISOString();
   store.transaction(() => {
-    store.updateSetupProposal(proposalId, {
+    store.setupProposals.updateSetupProposal(proposalId, {
       status: failed ? "partial_failed" : "applied",
       results_json: JSON.stringify(results),
       applied_by_name: failed ? null : actor.name,
@@ -331,7 +331,7 @@ async function finishClaimed(
     advanced = follow.advanced;
     warning = follow.warning;
   }
-  const saved = store.getSetupProposal(proposalId);
+  const saved = store.setupProposals.getSetupProposal(proposalId);
   if (!saved) throw new HttpError(500, "internal", "初始化方案没有写上。");
   return { proposal: presentSetupProposal(store, saved), advanced, warning };
 }
@@ -351,7 +351,7 @@ function runTemplates(store: DeskStore, proposalId: string, payload: StoredSetup
       } catch (error) {
         assignFailure(current, error);
       }
-      store.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
+      store.setupProposals.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
     });
   }
 }
@@ -378,7 +378,7 @@ function runProjects(store: DeskStore, proposalId: string, payload: StoredSetupP
           current.binding = { status: "failed", errorCode: "project_failed", errorMessage: "项目没有导入，因此没有绑定默认流程。" };
         }
       }
-      store.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
+      store.setupProposals.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
     });
   }
 }
@@ -395,7 +395,7 @@ function runBindings(store: DeskStore, proposalId: string, payload: StoredSetupP
         const failure = failureOf(error);
         current.binding = { status: "failed", errorCode: failure.errorCode, errorMessage: failure.errorMessage };
       }
-      store.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
+      store.setupProposals.updateSetupProposal(proposalId, { results_json: JSON.stringify(results), updated_at: now });
     });
   }
 }
@@ -542,7 +542,7 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
   }
   const proposalId = text(body.proposalId, "方案", 1, 80, { english: true });
   const revision = revisionOf(body.revision);
-  const row = store.getSetupProposal(proposalId);
+  const row = store.setupProposals.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
     throw fail(409, "stale_proposal", "这份初始化方案已经不是最新版本。", "This setup proposal is no longer current.");
   }
@@ -552,7 +552,7 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
 }
 
 function claimConflict(store: DeskStore, proposalId: string, taskId: string, revision: number, action: "apply" | "retry"): HttpError {
-  const row = store.getSetupProposal(proposalId);
+  const row = store.setupProposals.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
     return fail(409, "stale_proposal", "这份初始化方案已经不是最新版本。", "This setup proposal is no longer current.");
   }

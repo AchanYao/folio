@@ -4,7 +4,8 @@ import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
 import type { FolioVariables, DeskAgentActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, EventSourceRow } from "./db.js";
+import type { DeskStore } from "./db.js";
+import type { EventSourceRow } from "./store/events.js";
 import { dryRunExternalEvent, existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { HttpError } from "./errors.js";
@@ -30,7 +31,7 @@ export function mountHumanEventApi<E extends { Variables: object }>(
     human(c);
   }, true);
   app.post("/api/hooks/events/:sourceId", async (c) => {
-    const source = opts.store.getEventSource(c.req.param("sourceId"));
+    const source = opts.store.events.getEventSource(c.req.param("sourceId"));
     if (!source) throw new HttpError(404, "not_found", "事件源不存在。");
     if (source.enabled !== 1) throw new HttpError(403, "source_disabled", "事件源已停用。");
     const secret = opts.secrets.getEventSecret(source.id);
@@ -114,7 +115,7 @@ function mountEventRoutes<E extends { Variables: object }>(
 ): void {
   app.get(`${prefix}/event-sources`, (c) => {
     gate(c);
-    return c.json({ sources: opts.store.listEventSources().map((row) => presentEventSource(row, opts.secrets.hasEventSecret(row.id))) });
+    return c.json({ sources: opts.store.events.listEventSources().map((row) => presentEventSource(row, opts.secrets.hasEventSecret(row.id))) });
   });
 
   app.post(`${prefix}/event-sources`, async (c) => {
@@ -123,7 +124,7 @@ function mountEventRoutes<E extends { Variables: object }>(
     const now = new Date().toISOString();
     const row = sourceRow(opts.store, null, body, now);
     const secret = revealSecret(body, true);
-    opts.store.insertEventSource(row);
+    opts.store.events.insertEventSource(row);
     if (secret.stored !== undefined) opts.secrets.setEventSecret(row.id, secret.stored);
     const source = presentEventSource(row, opts.secrets.hasEventSecret(row.id));
     if (echoSecret && secret.reveal) return c.json({ source, webhookSecret: secret.reveal }, 201);
@@ -132,12 +133,12 @@ function mountEventRoutes<E extends { Variables: object }>(
 
   app.patch(`${prefix}/event-sources/:id`, async (c) => {
     gate(c);
-    const current = opts.store.getEventSource(c.req.param("id"));
+    const current = opts.store.events.getEventSource(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "事件源不存在。");
     const body = await readJson(c);
     const row = sourceRow(opts.store, current, body, new Date().toISOString());
     const secret = revealSecret(body, false);
-    opts.store.updateEventSource(row);
+    opts.store.events.updateEventSource(row);
     if (secret.stored !== undefined) opts.secrets.setEventSecret(row.id, secret.stored);
     const source = presentEventSource(row, opts.secrets.hasEventSecret(row.id));
     if (echoSecret && secret.reveal) return c.json({ source, webhookSecret: secret.reveal });
@@ -146,10 +147,10 @@ function mountEventRoutes<E extends { Variables: object }>(
 
   app.delete(`${prefix}/event-sources/:id`, (c) => {
     gate(c);
-    const current = opts.store.getEventSource(c.req.param("id"));
+    const current = opts.store.events.getEventSource(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "事件源不存在。");
     opts.secrets.setEventSecret(current.id, null);
-    opts.store.deleteEventSource(current.id);
+    opts.store.events.deleteEventSource(current.id);
     return c.json({ ok: true });
   });
 
@@ -161,7 +162,7 @@ function mountEventRoutes<E extends { Variables: object }>(
       throw new HttpError(400, "bad_status", "不认识的事件状态。");
     }
     const limit = limitOf(c.req.query("limit"));
-    const events = opts.store.listExternalEvents({ sourceId, status, limit }).map(presentExternalEvent);
+    const events = opts.store.events.listExternalEvents({ sourceId, status, limit }).map(presentExternalEvent);
     return c.json({ events });
   });
 

@@ -66,7 +66,7 @@ export function openDesk(
   if (demo) seedDemoIfEmpty(store);
   store.tasks.ensureDefaultProject();
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
-  rememberAttachmentBackend(store, storage.backend);
+  rememberAttachmentBackend(store.settings, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
     console.warn("[folio] 附件清理重试失败", error instanceof Error ? error.name : "error");
   });
@@ -148,7 +148,7 @@ function assertDataDir(demo: boolean, dataDir: string): void {
 function ensureDemoOwner(store: DeskStore, dataDir: string): void {
   const file = path.join(dataDir, "owner-passphrase.txt");
   const passphrase = "demo-owner";
-  store.setSetting("owner_hash", hashSecret(passphrase));
+  store.settings.setSetting("owner_hash", hashSecret(passphrase));
   writeSecret(file, `${passphrase}\n`);
 }
 

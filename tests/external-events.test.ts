@@ -743,7 +743,7 @@ describe("external events", () => {
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
     expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(0);
-    desk.store.insertExternalEvent({
+    desk.store.events.insertExternalEvent({
       id: "evt_pending",
       source_id: null,
       source_namespace: "direct:generic",
@@ -768,7 +768,7 @@ describe("external events", () => {
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
     expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(1);
-    expect(desk.store.getExternalEvent("evt_pending")?.start_status).toBe("started");
+    expect(desk.store.events.getExternalEvent("evt_pending")?.start_status).toBe("started");
     expect(desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
@@ -862,7 +862,7 @@ describe("external events", () => {
     expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(0);
 
     expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateB })).status).toBe(200);
-    desk.store.insertExternalEvent({
+    desk.store.events.insertExternalEvent({
       id: "evt_pending_default",
       source_id: null,
       source_namespace: "direct:generic",
@@ -887,7 +887,7 @@ describe("external events", () => {
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
     expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateB);
     expect(desk.store.workflow.listTaskStages(taskId).map((stage) => stage.name)).toEqual(["B 阶段"]);
-    expect(["started", "launching", "queued"]).toContain(desk.store.getExternalEvent("evt_pending_default")?.start_status);
+    expect(["started", "launching", "queued"]).toContain(desk.store.events.getExternalEvent("evt_pending_default")?.start_status);
     await desk.engine.reconcileAfterConnect();
     expect(desk.store.workflow.listTaskStages(taskId)).toHaveLength(1);
   });

@@ -1,11 +1,11 @@
 import { diffAuditedTemplates, type AuditedStage, type AuditedTemplateSide } from "@shared/template-diff.js";
 import { HttpError } from "./errors.js";
 import {
-  type AdminAuditActor,
   type TemplateAuditOrigin,
   type TemplateAuditSide,
   type TemplateChangeAudit,
 } from "./admin-audit.js";
+import type { AdminAuditActor } from "./store/audit.js";
 
 export function auditOriginOf(body: Record<string, unknown>, fallback: TemplateAuditOrigin): TemplateAuditOrigin {
   if (body.auditOrigin === undefined) return fallback;

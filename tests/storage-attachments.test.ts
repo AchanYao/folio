@@ -412,7 +412,7 @@ describe("attachment storage", () => {
       uploaded_by_name: "负责人",
       created_at: new Date().toISOString(),
     });
-    const setting = desk.store.getSetting("attachments.storage");
+    const setting = desk.store.settings.getSetting("attachments.storage");
     expect(setting).toContain("\"backend\":\"local\"");
     await desk.close();
     const again = openDesk(
@@ -420,7 +420,7 @@ describe("attachment storage", () => {
       { opener: () => new FakeSession(), waitTimeoutMs: 30 },
     );
     opened.push({ root: desk.root, close: again.close });
-    expect(again.store.getSetting("attachments.storage")).toBe(setting);
+    expect(again.store.settings.getSetting("attachments.storage")).toBe(setting);
     const next = await login(again.app, desk.passphrase);
     const gone = await again.app.request(
       `http://localhost/api/tasks/${task.task.id}/attachments/att_switched`,
@@ -591,7 +591,7 @@ describe("attachment storage", () => {
     const uploaded = await upload(desk, auth, task.task.id, Buffer.from("local-bytes"), "old.txt", "text/plain");
     expect(uploaded.status).toBe(201);
     const oldId = (await uploaded.json()).attachment.id as string;
-    const before = JSON.parse(desk.store.getSetting("attachments.storage") ?? "{}") as { backend?: string; since?: string };
+    const before = JSON.parse(desk.store.settings.getSetting("attachments.storage") ?? "{}") as { backend?: string; since?: string };
     expect(before.backend).toBe("local");
     await desk.close();
 
@@ -601,7 +601,7 @@ describe("attachment storage", () => {
       { opener: () => new FakeSession(), waitTimeoutMs: 30, storage: remote.storage },
     );
     opened.push({ root: desk.root, close: again.close });
-    const after = JSON.parse(again.store.getSetting("attachments.storage") ?? "{}") as { backend?: string; since?: string };
+    const after = JSON.parse(again.store.settings.getSetting("attachments.storage") ?? "{}") as { backend?: string; since?: string };
     expect(after.backend).toBe("s3");
     expect(after.since).not.toBe(before.since);
     const next = await login(again.app, desk.passphrase);

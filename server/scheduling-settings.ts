@@ -1,8 +1,6 @@
 import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/types.js";
-import type { DeskStore } from "./db.js";
 import { HttpError } from "./errors.js";
-
-export const SCHEDULING_SETTING_KEY = "scheduling.config.v1";
+import { SCHEDULING_SETTING_KEY } from "./store/settings.js";
 
 type SchedulingSettings = {
   schedulingPolicy: SchedulingPolicy;
@@ -10,14 +8,19 @@ type SchedulingSettings = {
   updatedAt: string | null;
 };
 
-type SettingsReader = { getSetting(key: string): string | null };
+type ReadableSettings = { settings: { getSetting(key: string): string | null } };
+
+type WritableSettings = ReadableSettings & {
+  settings: { setSetting(key: string, value: string): void };
+  transaction<T>(fn: () => T): T;
+};
 
 function defaultSchedulingSettings(): SchedulingSettings {
   return { schedulingPolicy: "continue_current", version: 0, updatedAt: null };
 }
 
-export function readSchedulingSettings(store: SettingsReader): SchedulingSettings {
-  const raw = store.getSetting(SCHEDULING_SETTING_KEY);
+export function readSchedulingSettings(store: ReadableSettings): SchedulingSettings {
+  const raw = store.settings.getSetting(SCHEDULING_SETTING_KEY);
   if (!raw) return defaultSchedulingSettings();
   try {
     return normalizeSchedulingSettings(JSON.parse(raw));
@@ -26,11 +29,11 @@ export function readSchedulingSettings(store: SettingsReader): SchedulingSetting
   }
 }
 
-export function readSchedulingPolicy(store: SettingsReader): SchedulingPolicy {
+export function readSchedulingPolicy(store: ReadableSettings): SchedulingPolicy {
   return readSchedulingSettings(store).schedulingPolicy;
 }
 
-export function saveSchedulingSettings(store: DeskStore, body: Record<string, unknown>, now: string): SchedulingSettings {
+export function saveSchedulingSettings(store: WritableSettings, body: Record<string, unknown>, now: string): SchedulingSettings {
   if (!isSchedulingPolicy(body.schedulingPolicy)) {
     throw new HttpError(400, "bad_field", "调度规则只能是 continue_current 或 earlier_first。", undefined, "Scheduling rule must be continue_current or earlier_first.");
   }
@@ -42,7 +45,7 @@ export function saveSchedulingSettings(store: DeskStore, body: Record<string, un
       throw new HttpError(409, "conflict", "调度规则已被其他地方修改，请刷新后重试。", undefined, "The scheduling rule was changed elsewhere. Refresh and try again.");
     }
     const next: SchedulingSettings = { schedulingPolicy: policy, version: version + 1, updatedAt: now };
-    store.setSetting(SCHEDULING_SETTING_KEY, JSON.stringify(next));
+    store.settings.setSetting(SCHEDULING_SETTING_KEY, JSON.stringify(next));
     return next;
   });
 }

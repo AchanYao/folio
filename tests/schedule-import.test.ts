@@ -80,7 +80,7 @@ describe("schedule run import", () => {
     desk.store.connections.deleteConnection(live);
     const kept = await human(desk, auth, "GET", `/api/tasks/${created.body.task.id}`);
     expect((await kept.json() as { task: TaskDto }).task.description).toBe(preview.draft.description);
-    expect(desk.store.getScheduleRunImport(live, "sch_morning", run.id)?.task_id).toBe(created.body.task.id);
+    expect(desk.store.scheduleImports.getScheduleRunImport(live, "sch_morning", run.id)?.task_id).toBe(created.body.task.id);
   });
 
   it("leaves the imported task idle with no stages, then lets a person start it", async () => {
@@ -151,7 +151,7 @@ describe("schedule run import", () => {
     expect(desk.store.tasks.countTasks()).toBe(1);
 
     expect((await human(desk, auth, "DELETE", `/api/tasks/${winner}`)).status).toBe(200);
-    expect(desk.store.getScheduleRunImport(firstHost, "sch_morning", "run_shared")).toBeNull();
+    expect(desk.store.scheduleImports.getScheduleRunImport(firstHost, "sch_morning", "run_shared")).toBeNull();
     const recreated = await confirm(desk, auth, firstHost, "run_shared", { projectId: projectA, title: "删后重建" });
     expect(recreated.response.status).toBe(201);
     expect(recreated.body.task.id).not.toBe(winner);
@@ -367,7 +367,7 @@ describe("schedule run import", () => {
       expect((await response.json() as { error: { message: string } }).error.message).toContain("来源不一致");
     }
     expect(desk.store.tasks.countTasks()).toBe(before);
-    expect(desk.store.getScheduleRunImport(live, "sch_morning", "run_ok")).toBeNull();
+    expect(desk.store.scheduleImports.getScheduleRunImport(live, "sch_morning", "run_ok")).toBeNull();
   });
 
   it("redacts display fields with the schedule pipeline and refuses unsafe ids or times", async () => {
@@ -407,7 +407,7 @@ describe("schedule run import", () => {
     const unsafe = await human(desk, auth, "GET", runPath(live, "run_time", "sch_time"), undefined, true);
     expect(unsafe.status).toBe(409);
     expect((await unsafe.json() as { error: { message: string } }).error.message).toContain("不能原样保存");
-    expect(desk.store.getScheduleRunImport(live, "sch_time", "run_time")).toBeNull();
+    expect(desk.store.scheduleImports.getScheduleRunImport(live, "sch_time", "run_time")).toBeNull();
   });
 
   it("keeps a project rename made while the source is being read, and drops the import if the project disappears", async () => {
@@ -451,7 +451,7 @@ describe("schedule run import", () => {
     const refused = await deleting;
     expect(refused.response.status).toBe(400);
     expect(errorMessage(refused.body)).toContain("已删除");
-    expect(desk.store.getScheduleRunImport(live, "sch_morning", "run_deleted_project")).toBeNull();
+    expect(desk.store.scheduleImports.getScheduleRunImport(live, "sch_morning", "run_deleted_project")).toBeNull();
     expect(desk.store.tasks.countTasks()).toBe(1);
   });
 });

@@ -483,7 +483,7 @@ describe("workflow recovery and failover", () => {
       const pendingA = await makeTask(desk, auth, project, "事件甲", agentTemplate);
       const pendingB = await makeTask(desk, auth, project, "事件乙", agentTemplate);
       for (const [id, task, at] of [["evt_cold_a", pendingA, "2001-01-01T00:00:00.000Z"], ["evt_cold_b", pendingB, "2001-01-01T00:00:01.000Z"]] as const) {
-        desk.store.insertExternalEvent({
+        desk.store.events.insertExternalEvent({
           id,
           source_id: null,
           source_namespace: "direct:generic",
@@ -513,8 +513,8 @@ describe("workflow recovery and failover", () => {
       const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 20 });
       try {
         await engine.start();
-        expect(desk.store.getExternalEvent("evt_cold_a")?.start_status).not.toBe("pending");
-        expect(desk.store.getExternalEvent("evt_cold_b")?.start_status).not.toBe("pending");
+        expect(desk.store.events.getExternalEvent("evt_cold_a")?.start_status).not.toBe("pending");
+        expect(desk.store.events.getExternalEvent("evt_cold_b")?.start_status).not.toBe("pending");
         expect(desk.store.tasks.getTask(pendingB)?.workflow_state).not.toBe("idle");
         expect(desk.store.runs.listStageRuns(due)[0]?.status).toBe("delivered");
       } finally {
@@ -988,7 +988,7 @@ describe("workflow recovery and failover", () => {
       const project = await makeProject(desk, auth, "冷启动", connectionId, 0);
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/one"])]);
       const taskId = await makeTask(desk, auth, project, "挂起创建", templateId);
-      desk.store.insertExternalEvent({
+      desk.store.events.insertExternalEvent({
         id: "evt_launch",
         source_id: null,
         source_namespace: "direct:generic",
@@ -1022,10 +1022,10 @@ describe("workflow recovery and failover", () => {
       try {
         await engine.start();
         expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("starting");
-        expect(desk.store.getExternalEvent("evt_launch")?.start_status).toBe("launching");
+        expect(desk.store.events.getExternalEvent("evt_launch")?.start_status).toBe("launching");
         releaseCreate();
         await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "failed");
-        const after = desk.store.getExternalEvent("evt_launch");
+        const after = desk.store.events.getExternalEvent("evt_launch");
         expect(after?.start_status).toBe("failed");
         expect(after?.error ?? "").toContain("remote rejected");
         expect(after?.error ?? "").not.toContain("folio_run_");
@@ -1147,7 +1147,7 @@ describe("workflow recovery and failover", () => {
       const project = await makeProject(desk, auth, "先交付", connectionId, 0);
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/one"])]);
       const taskId = await makeTask(desk, auth, project, "晚到回执", templateId);
-      desk.store.insertExternalEvent({
+      desk.store.events.insertExternalEvent({
         id: "evt_deliver_first",
         source_id: null,
         source_namespace: "direct:generic",
@@ -1183,7 +1183,7 @@ describe("workflow recovery and failover", () => {
       try {
         await engine.start();
         await until(() => session.creates.length === 1);
-        expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("launching");
+        expect(desk.store.events.getExternalEvent("evt_deliver_first")?.start_status).toBe("launching");
         const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
         const delivered = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
           method: "POST",
@@ -1192,10 +1192,10 @@ describe("workflow recovery and failover", () => {
         });
         expect(delivered.status).toBe(200);
         expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
-        expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
+        expect(desk.store.events.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         releaseCreate();
         await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
-        expect(desk.store.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
+        expect(desk.store.events.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
       } finally {
         releaseCreate();
@@ -1296,7 +1296,7 @@ describe("workflow recovery and failover", () => {
       const project = await makeProject(desk, auth, "后继失败", connectionId, 0);
       const templateId = await makeTemplate(desk, auth, [stage("一", "agent", 0, ["omp/one"]), stage("二", "agent", 1, ["omp/two"])]);
       const taskId = await makeTask(desk, auth, project, "首段已交付", templateId);
-      desk.store.insertExternalEvent({
+      desk.store.events.insertExternalEvent({
         id: "evt_i6_phase",
         source_id: null,
         source_namespace: "direct:generic",
@@ -1332,7 +1332,7 @@ describe("workflow recovery and failover", () => {
         // The HTTP route and the event launcher must use the same live engine.
         await desk.engine.reconcileAfterConnect();
         await until(() => session.creates.length === 1);
-        expect(desk.store.getExternalEvent("evt_i6_phase")?.start_status).toBe("launching");
+        expect(desk.store.events.getExternalEvent("evt_i6_phase")?.start_status).toBe("launching");
         const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
         const delivered = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
           method: "POST",
@@ -1343,7 +1343,7 @@ describe("workflow recovery and failover", () => {
         expect(desk.store.runs.listStageRuns(taskId).map((row) => row.status)).toEqual(["delivered", "error"]);
         releaseFirst();
         await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
-        const event = desk.store.getExternalEvent("evt_i6_phase");
+        const event = desk.store.events.getExternalEvent("evt_i6_phase");
         expect(event?.start_status).toBe("started");
         expect(event?.error ?? null).toBeNull();
       } finally {

@@ -118,7 +118,7 @@ describe("workflow template deletion", () => {
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM workflow_stages WHERE template_id = ?").get(templateId)).toEqual({ n: 0 });
     expect(desk.store.tasks.getProject(projectId)?.default_template_id).toBeNull();
     expect(desk.store.tasks.getProject(otherProjectId)?.default_template_id).toBe(otherId);
-    expect(desk.store.getEventSource(sourceId)?.default_template_id).toBeNull();
+    expect(desk.store.events.getEventSource(sourceId)?.default_template_id).toBeNull();
     expect(JSON.parse(rulesOf(desk, sourceId))).toEqual([
       { match: { titleContains: "命中" }, action: "create_or_update", projectId, autoStart: false },
       { match: { titleContains: "再命中" }, action: "create_or_update", projectId, autoStart: true },
@@ -132,10 +132,10 @@ describe("workflow template deletion", () => {
     expect(rulesOf(desk, corruptId)).toBe(corruptJson);
     expect(desk.store.tasks.getProject(projectId)?.updated_at).not.toBe(now);
     expect(desk.store.tasks.getProject(otherProjectId)?.updated_at).toBe(now);
-    expect(desk.store.getEventSource(sourceId)?.updated_at).not.toBe(now);
-    expect(desk.store.getEventSource(rulesOnlyId)?.updated_at).not.toBe(now);
-    expect(desk.store.getEventSource(cleanId)?.updated_at).toBe(now);
-    expect(desk.store.getEventSource(corruptId)?.updated_at).toBe(now);
+    expect(desk.store.events.getEventSource(sourceId)?.updated_at).not.toBe(now);
+    expect(desk.store.events.getEventSource(rulesOnlyId)?.updated_at).not.toBe(now);
+    expect(desk.store.events.getEventSource(cleanId)?.updated_at).toBe(now);
+    expect(desk.store.events.getEventSource(corruptId)?.updated_at).toBe(now);
     for (const id of boundIds) {
       expect(desk.store.workflow.listTaskStages(id)).toEqual(beforeStages[id]);
       expect(desk.store.tasks.getTask(id)?.template_id).toBe(templateId);

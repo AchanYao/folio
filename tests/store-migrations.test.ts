@@ -36,7 +36,7 @@ describe("store migrations", () => {
       expect(schemaText(store.db)).toContain("'delay'");
 
       expect(store.tasks.getProject("prj_old")?.name).toBe("旧项目");
-      expect(JSON.parse(store.getSetting("scheduling.config.v1")!)).toMatchObject({
+      expect(JSON.parse(store.settings.getSetting("scheduling.config.v1")!)).toMatchObject({
         schedulingPolicy: "earlier_first",
         version: 1,
       });
@@ -78,7 +78,7 @@ describe("store migrations", () => {
         expect(again.collaboration.listActivity("tsk_live")).toHaveLength(1);
         expect(again.tasks.getTask("tsk_agent")?.owner_name).toBe("旧代理");
         expect(again.runs.getStageRun("run_old")?.status).toBe("delivered");
-        expect(JSON.parse(again.getSetting("scheduling.config.v1")!)).toMatchObject({
+        expect(JSON.parse(again.settings.getSetting("scheduling.config.v1")!)).toMatchObject({
           schedulingPolicy: "earlier_first",
           version: 1,
         });

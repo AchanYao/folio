@@ -1,4 +1,3 @@
-import { isUnreconciledRun } from "./db.js";
 import type {
   ActivityDto,
   ArtifactDto,
@@ -25,9 +24,10 @@ import type {
 import { TASK_STATUSES } from "@shared/types.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore, EventSourceRow, ExternalEventRow } from "./db.js";
+import type { DeskStore } from "./db.js";
+import type { EventSourceRow, ExternalEventRow } from "./store/events.js";
 import type { TaskStageRow } from "./store/workflow.js";
-import type { StageRunRow } from "./store/stage-runs.js";
+import { isUnreconciledRun, type StageRunRow } from "./store/stage-runs.js";
 import type { WorkflowStageRow, WorkflowTemplateRow } from "./store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "./store/collaboration.js";

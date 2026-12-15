@@ -65,9 +65,9 @@ function mount<E extends { Variables: object }>(
   });
   app.post(`${base}/test`, async (c) => {
     actor(c);
-    const before = opts.store.getSetting("model_switch.config.v1");
+    const before = opts.store.settings.getSetting("model_switch.config.v1");
     const decision = diagnoseModelSwitch(opts.store, await readJsonObject(c.req.raw, MAX_JSON_BYTES), opts.secrets());
-    if (opts.store.getSetting("model_switch.config.v1") !== before) {
+    if (opts.store.settings.getSetting("model_switch.config.v1") !== before) {
       throw new HttpError(500, "internal", "诊断接口不应写入配置。");
     }
     return c.json({ decision });

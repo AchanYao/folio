@@ -53,6 +53,10 @@ export type StageRunRow = {
   external_session?: number;
 };
 
+export function isUnreconciledRun(run: StageRunRow | null): boolean {
+  return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
+}
+
 export type StageRejection = {
   commentId: string;
   sourceRunId: string | null;

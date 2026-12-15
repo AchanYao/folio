@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ScheduleRunImportTask } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { ScheduleRunImportTask } from "../store/schedule-imports.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { presentTask } from "../present.js";
@@ -33,7 +34,7 @@ const TRUNCATION_NOTE = /\[已截断\] 原脱敏输出 (\d+) 个字符，保留 
 const previewKey = randomBytes(32);
 
 export function attachImportedTasks(store: DeskStore, connectionId: string, scheduleId: string, runs: ScheduleRunDto[]): ScheduleRunDto[] {
-  const imported = store.listScheduleRunImports(connectionId, scheduleId);
+  const imported = store.scheduleImports.listScheduleRunImports(connectionId, scheduleId);
   if (imported.length === 0) return runs;
   const byRun = new Map(imported.map((row) => [row.run_id, row]));
   return runs.map((run) => {
@@ -48,7 +49,7 @@ export async function previewScheduleRunTask(
   scheduleId: string,
   runId: string,
 ): Promise<ScheduleRunTaskPreviewDto> {
-  const existing = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+  const existing = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
   if (existing) return previewExisting(opts.store, connectionId, scheduleId, runId, existing, opts.bridge.knownSecrets());
   const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
   return {
@@ -68,7 +69,7 @@ export async function confirmScheduleRunTask(
   body: Record<string, unknown>,
   actorName: string,
 ): Promise<ScheduleRunTaskResultDto & { created: boolean }> {
-  const existing = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+  const existing = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
   if (existing) return { created: false, deduplicated: true, task: savedTask(opts.store, existing.task_id) };
   const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
   if (!projectId) throw new HttpError(400, "bad_project", "请选择一个项目。");
@@ -86,7 +87,7 @@ export async function confirmScheduleRunTask(
   let created: boolean;
   try {
     const outcome = opts.store.transaction(() => {
-      const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+      const again = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
       if (again) return { created: false, taskId: again.task_id };
       if (!opts.store.tasks.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
       opts.store.tasks.insertTask(opts.buildTaskRow({
@@ -109,7 +110,7 @@ export async function confirmScheduleRunTask(
         body: "从定时运行建立了待办。",
         created_at: now,
       });
-      opts.store.insertScheduleRunImport({
+      opts.store.scheduleImports.insertScheduleRunImport({
         connection_id: connectionId,
         schedule_id: scheduleId,
         run_id: runId,
@@ -122,7 +123,7 @@ export async function confirmScheduleRunTask(
     createdId = outcome.taskId;
   } catch (error) {
     if (!isImportConflict(error)) throw error;
-    const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
+    const again = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
     if (!again) throw error;
     created = false;
     createdId = again.task_id;

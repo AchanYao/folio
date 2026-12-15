@@ -40,13 +40,13 @@ describe("human display name", () => {
       expect(me.status).toBe(200);
       expect(await me.json()).toMatchObject({ humanName: USER });
     }
-    expect(protectedDesk.store.getSetting("human_name")).toBeNull();
+    expect(protectedDesk.store.settings.getSetting("human_name")).toBeNull();
     const auth = await login(protectedDesk.app, protectedDesk.passphrase);
     const profile = await protectedDesk.app.request("http://localhost/api/profile", authed(auth));
     expect(profile.status).toBe(200);
     expect(await profile.json()).toEqual({ humanName: USER });
-    expect(protectedDesk.store.getSetting("human_name")).toBeNull();
-    expect(protectedDesk.store.getSetting("owner_hash")).toBeTruthy();
+    expect(protectedDesk.store.settings.getSetting("human_name")).toBeNull();
+    expect(protectedDesk.store.settings.getSetting("owner_hash")).toBeTruthy();
 
     const root = await mkdtemp(path.join(tmpdir(), "folio-open-"));
     const open = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
@@ -54,7 +54,7 @@ describe("human display name", () => {
     const anonymous = await open.app.request("http://localhost/api/auth/me", { headers: { "x-folio-language": "en" } });
     expect(anonymous.status).toBe(200);
     expect(await anonymous.json()).toMatchObject({ humanName: USER, authRequired: false });
-    expect(open.store.getSetting("human_name")).toBeNull();
+    expect(open.store.settings.getSetting("human_name")).toBeNull();
   });
 
   it("signs every new human action as User and leaves token, stage, and external names alone", async () => {
@@ -219,7 +219,7 @@ describe("human display name", () => {
         expect(body.error.translations?.en?.message).toBe(item.en);
       }
     }
-    expect(desk.store.getSetting("human_name")).toBeNull();
+    expect(desk.store.settings.getSetting("human_name")).toBeNull();
     expect((await desk.app.request("http://localhost/api/profile")).status).toBe(401);
     expect((await desk.app.request("http://localhost/api/profile", {
       method: "PATCH",
@@ -250,14 +250,14 @@ describe("human display name", () => {
       body: JSON.stringify({ name: "代理改名" }),
     });
     expect(agentRoute.status).not.toBe(200);
-    expect(desk.store.getSetting("human_name")).toBeNull();
+    expect(desk.store.settings.getSetting("human_name")).toBeNull();
 
     expect(await json(desk, auth, "PATCH", "/api/profile", { name: "  阿 婵  " })).toEqual({ humanName: "阿 婵" });
-    expect(desk.store.getSetting("human_name")).toBe("阿 婵");
+    expect(desk.store.settings.getSetting("human_name")).toBe("阿 婵");
     const forty = "名".repeat(40);
     expect(await json(desk, auth, "PATCH", "/api/profile", { name: forty })).toEqual({ humanName: forty });
     expect((await send(desk, auth, "PATCH", "/api/profile", { name: `${forty}extra` })).status).toBe(400);
-    expect(desk.store.getSetting("human_name")).toBe(forty);
+    expect(desk.store.settings.getSetting("human_name")).toBe(forty);
   });
 
   it("uses a saved display name only for later human actions and keeps it after reopen", async () => {
@@ -339,7 +339,7 @@ describe("human display name", () => {
       await desk.close();
       const again = new DeskStore(file);
       try {
-        expect(again.getSetting("human_name")).toBe("阿婵");
+        expect(again.settings.getSetting("human_name")).toBe("阿婵");
         expect(again.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual(comments);
         expect(again.tasks.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
         expect(again.db.prepare("SELECT checked_by FROM task_acceptance_checks").get()).toEqual({ checked_by: "阿婵" });
@@ -357,7 +357,7 @@ describe("human display name", () => {
     const now = "2020-01-01T00:00:00.000Z";
     const legacy = "旧个人名";
     const store = new DeskStore(file);
-    store.setSetting("human_name", legacy);
+    store.settings.setSetting("human_name", legacy);
     store.tasks.insertProject({ id: "prj", name: "旧项目", summary: "", created_at: now, updated_at: now });
     store.tasks.insertTask({
       id: "tsk", project_id: "prj", title: "历史", description: "", status: "backlog", owner_type: "human",
@@ -371,7 +371,7 @@ describe("human display name", () => {
     store.close();
     for (let pass = 0; pass < 2; pass += 1) {
       const again = new DeskStore(file);
-      expect(again.getSetting("human_name"), `reopen ${pass + 1}`).toBe(legacy);
+      expect(again.settings.getSetting("human_name"), `reopen ${pass + 1}`).toBe(legacy);
       expect(again.collaboration.listComments("tsk").map((row) => [row.actor_type, row.actor_name])).toEqual([
         ["human", legacy],
         ["agent", "记录员"],
@@ -389,7 +389,7 @@ describe("human display name", () => {
   it("seeds demo humans as User and keeps recorder and Folio samples", async () => {
     const desk = await boot({ demo: true });
     opened.push(desk);
-    expect(desk.store.getSetting("human_name")).toBeNull();
+    expect(desk.store.settings.getSetting("human_name")).toBeNull();
     const tasks = desk.store.tasks.listTasks({});
     const byTitle = (title: string) => tasks.find((task) => task.title === title);
     expect(byTitle("核对空状态是否会假装有代理在线")).toMatchObject({ owner_name: "记录员", reviewer_name: USER });

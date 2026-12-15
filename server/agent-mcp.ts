@@ -341,7 +341,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
       throw new HttpError(400, "bad_status", "不认识的事件状态。");
     }
-    const events = opts.store.listExternalEvents({
+    const events = opts.store.events.listExternalEvents({
       sourceId: optional(args.sourceId),
       status,
       limit: typeof args.limit === "number" ? args.limit : 50,

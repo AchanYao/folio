@@ -7,10 +7,10 @@ import { buildTaskRow } from "./domain/tasks/factory.js";
 
 /** Example rows exist only for an explicit demo database. Never call this on the live store. */
 export function seedDemoIfEmpty(store: DeskStore): void {
-  if (store.getSetting("demo_seeded") === "1") return;
+  if (store.settings.getSetting("demo_seeded") === "1") return;
   // The default project is not demo data. Seed when it is the only project, or the database is empty.
   if (store.tasks.listProjects().some((row) => row.id !== DEFAULT_PROJECT_ID)) {
-    store.setSetting("demo_seeded", "1");
+    store.settings.setSetting("demo_seeded", "1");
     return;
   }
   store.transaction(() => {
@@ -126,7 +126,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
   }));
   const standard = seedStandardWorkflowTemplate(store.templates);
   const sourceId = newId("src");
-  store.insertEventSource({
+  store.events.insertEventSource({
     id: sourceId,
     name: "GitHub 示例",
     source_type: "github",
@@ -271,7 +271,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_by: HUMAN_ACTOR_NAME,
     created_at: now,
   });
-  store.insertExternalEvent({
+  store.events.insertExternalEvent({
     id: newId("evt"),
     source_id: sourceId,
     source_namespace: `src:${sourceId}`,
@@ -299,6 +299,6 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     max_concurrency: 2,
     updated_at: now,
   });
-  store.setSetting("demo_seeded", "1");
+  store.settings.setSetting("demo_seeded", "1");
   });
 }

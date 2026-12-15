@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore, isUnreconciledRun } from "../server/db.js";
+import { DeskStore } from "../server/db.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
-import { StageRunsStore } from "../server/store/stage-runs.js";
+import { StageRunsStore, isUnreconciledRun } from "../server/store/stage-runs.js";
 import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } from "../server/store/templates.js";
 import { WorkflowStore } from "../server/store/workflow.js";
 import type { TaskEventDto } from "../server/domain/task-events.js";

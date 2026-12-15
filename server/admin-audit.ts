@@ -1,14 +1,6 @@
-import type Database from "better-sqlite3";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
-import { newId } from "./crypto.js";
+import type { AdminAuditActor, AdminAuditRow, AdminAuditStore } from "./store/audit.js";
 import { HttpError } from "./errors.js";
-
-export type AdminAuditActor = {
-  actorType: HumanAgentActorType;
-  actorName: string;
-  actorTokenId: string | null;
-  entry: AdminAuditEntry;
-};
 
 export type TemplateAuditOrigin = "human_rest" | "admin_rest" | "mcp" | "import";
 
@@ -57,23 +49,6 @@ export type TemplateChangeAudit = {
   affected: (snapshot: { before: TemplateAuditSide | null; after: TemplateAuditSide }) => unknown;
 };
 
-export function insertAdminAudit(
-  db: Database.Database,
-  action: string,
-  subject: { id: string; name: string },
-  actor: AdminAuditActor,
-  affected: unknown,
-  now: string,
-): string {
-  const id = newId("aud");
-  db.prepare(
-    `INSERT INTO admin_audit_logs(
-      id, action, subject_id, subject_name, actor_type, actor_name, actor_token_id, entry, affected_json, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, action, subject.id, subject.name, actor.actorType, actor.actorName, actor.actorTokenId, actor.entry, JSON.stringify(affected), now);
-  return id;
-}
-
 export type TemplateAuditDto = {
   id: string;
   action: string;
@@ -85,43 +60,30 @@ export type TemplateAuditDto = {
   createdAt: string;
 };
 
-export function listTemplateAudits(db: Database.Database, templateId: string, limit: number): TemplateAuditDto[] {
-  const rows = db.prepare(
-    `SELECT id, action, actor_type, actor_name, entry, affected_json, created_at
-     FROM admin_audit_logs
-     WHERE subject_id = ? AND action LIKE 'workflow_template.%'
-     ORDER BY created_at DESC, id DESC
-     LIMIT ?`,
-  ).all(templateId, limit) as Array<{
-    id: string;
-    action: string;
-    actor_type: HumanAgentActorType;
-    actor_name: string;
-    entry: AdminAuditEntry;
-    affected_json: string;
-    created_at: string;
-  }>;
-  return rows.map((row) => {
-    let affected: unknown;
-    try {
-      affected = JSON.parse(row.affected_json) as unknown;
-    } catch {
-      affected = {};
-    }
-    const record = affected && typeof affected === "object" && !Array.isArray(affected) ? affected as Record<string, unknown> : {};
-    const origin = typeof record.origin === "string" ? record.origin : row.entry;
-    const diff = "diff" in record ? record.diff : affected;
-    return {
-      id: row.id,
-      action: row.action,
-      actorType: row.actor_type,
-      actorName: row.actor_name,
-      entry: row.entry,
-      origin,
-      diff,
-      createdAt: row.created_at,
-    };
-  });
+export function listTemplateAudits(audit: AdminAuditStore, templateId: string, limit: number): TemplateAuditDto[] {
+  return audit.listTemplateAuditRows(templateId, limit).map(presentTemplateAudit);
+}
+
+function presentTemplateAudit(row: AdminAuditRow): TemplateAuditDto {
+  let affected: unknown;
+  try {
+    affected = JSON.parse(row.affected_json) as unknown;
+  } catch {
+    affected = {};
+  }
+  const record = affected && typeof affected === "object" && !Array.isArray(affected) ? affected as Record<string, unknown> : {};
+  const origin = typeof record.origin === "string" ? record.origin : row.entry;
+  const diff = "diff" in record ? record.diff : affected;
+  return {
+    id: row.id,
+    action: row.action,
+    actorType: row.actor_type,
+    actorName: row.actor_name,
+    entry: row.entry,
+    origin,
+    diff,
+    createdAt: row.created_at,
+  };
 }
 
 export function templateAuditLimit(value: string | undefined): number {

@@ -543,9 +543,9 @@ const FIXTURE_PASSPHRASE = "isolated Folio test passphrase";
 let fixturePassphraseHash: string | undefined;
 
 export function fixturePassphrase(store: DeskStore): string {
-  if (!store.getSetting("owner_hash")) {
+  if (!store.settings.getSetting("owner_hash")) {
     fixturePassphraseHash ??= hashSecret(FIXTURE_PASSPHRASE);
-    store.setSetting("owner_hash", fixturePassphraseHash);
+    store.settings.setSetting("owner_hash", fixturePassphraseHash);
   }
   return FIXTURE_PASSPHRASE;
 }

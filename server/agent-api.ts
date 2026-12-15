@@ -503,7 +503,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     requireAdmin(c, "forbidden");
     const id = c.req.param("id");
     if (!opts.store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
-    return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
+    return c.json({ audits: listTemplateAudits(opts.store.audit, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
   app.delete("/api/agent/v1/templates/:id", (c) => {

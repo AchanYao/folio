@@ -67,7 +67,7 @@ describe("task share links", () => {
     const listed = await (await desk.app.request(`${origin}/api/tasks/tsk_share/shares`, authed(auth))).json() as { shares: Array<{ id: string }> };
     expect(listed.shares.map((share) => share.id)).toContain(body.share.id);
     expect(JSON.stringify(listed)).not.toContain(body.token);
-    const row = desk.store.getTaskShareLink(body.share.id)!;
+    const row = desk.store.shares.getTaskShareLink(body.share.id)!;
     expect(row.token_hash).toBe(hashToken(body.token));
     expect(JSON.stringify(row)).not.toContain(body.token);
     expect(JSON.stringify(desk.store.collaboration.listActivity("tsk_share"))).not.toContain(body.token);
@@ -148,7 +148,7 @@ describe("task share links", () => {
     desk = await boot();
     const auth = await login(desk.app, desk.passphrase);
     seed(desk);
-    const before = desk.store.listTaskShareLinks("tsk_share").length;
+    const before = desk.store.shares.listTaskShareLinks("tsk_share").length;
     for (const expiresAt of [
       new Date(Date.now() + 9 * 60 * 1000).toISOString(),
       new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString(),
@@ -158,7 +158,7 @@ describe("task share links", () => {
       const response = await create(desk, auth, "tsk_share", { expiresAt });
       expect(response.status).toBe(400);
     }
-    expect(desk.store.listTaskShareLinks("tsk_share")).toHaveLength(before);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toHaveLength(before);
     const ids: string[] = [];
     for (const preset of ["1h", "1d", "7d", "30d"] as const) {
       const response = await create(desk, auth, "tsk_share", { preset, includeComments: false, includeWorkflow: false });
@@ -167,7 +167,7 @@ describe("task share links", () => {
     }
     const custom = await create(desk, auth, "tsk_share", { expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString() });
     expect(custom.status).toBe(201);
-    expect(desk.store.listTaskShareLinks("tsk_share")).toHaveLength(ids.length + 1);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toHaveLength(ids.length + 1);
   });
 
   it("uses one 404 for a bad, expired, revoked, or deleted link and clears only that link", async () => {
@@ -183,7 +183,7 @@ describe("task share links", () => {
 
     desk.store.db.prepare("UPDATE task_share_links SET expires_at = ? WHERE token_hash = ?").run("2020-01-01T00:00:00.000Z", hashToken(first));
     const expired = await readShare(desk, first);
-    const shareId = desk.store.findTaskShareLinkByHash(hashToken(second))!.id;
+    const shareId = desk.store.shares.findTaskShareLinkByHash(hashToken(second))!.id;
     expect((await desk.app.request(`${origin}/api/tasks/tsk_share/shares/${shareId}/revoke`, authed(auth, { method: "POST", body: "{}" }))).status).toBe(200);
     const revoked = await readShare(desk, second);
     expect((await readShare(desk, second)).status).toBe(404);
@@ -202,7 +202,7 @@ describe("task share links", () => {
     }));
     expect(new Set(bodies).size).toBe(1);
     expect(await english.json()).toMatchObject({ error: { code: "not_found", message: "This share link is unavailable." } });
-    expect(desk.store.listTaskShareLinks("tsk_share")).toEqual([]);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toEqual([]);
   });
 
   it("hides the feature without a passphrase and drops links when the passphrase is cleared", async () => {
@@ -218,14 +218,14 @@ describe("task share links", () => {
     expect((await desk.app.request(`${origin}/api/tasks/tsk_share/shares`, authed(rotated))).status).toBe(200);
 
     expect(cli(desk, ["clear"]).status).toBe(0);
-    expect(desk.store.listTaskShareLinks("tsk_share")).toEqual([]);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toEqual([]);
     const cleared = await readShare(desk, token);
     expect(cleared.status).toBe(404);
     expect(await cleared.json()).toMatchObject({ error: { code: "not_found", message: "这条分享链接不可用。" } });
     const anonymous = await anonymousSession(desk);
     const denied = await desk.app.request(`${origin}/api/tasks/tsk_share/shares`, authed(anonymous, { method: "POST", body: JSON.stringify({ preset: "1h" }) }));
     expect(denied.status).toBe(403);
-    expect(desk.store.listTaskShareLinks("tsk_share")).toEqual([]);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toEqual([]);
 
     expect(cli(desk, ["set", "--stdin"], "restored site fixture\n").status).toBe(0);
     const restored = await login(desk.app, "restored site fixture");
@@ -304,14 +304,14 @@ describe("task share links", () => {
       return release.promise;
     };
     const creating = create(desk, auth, "tsk_share", { preset: "1h" });
-    const revokingId = desk.store.listTaskShareLinks("tsk_share")[0]!.id;
+    const revokingId = desk.store.shares.listTaskShareLinks("tsk_share")[0]!.id;
     const revoking = desk.app.request(`${origin}/api/tasks/tsk_share/shares/${revokingId}/revoke`, authed(auth, { method: "POST", body: "{}" }));
     await entered.promise;
     desk.store.db.prepare("DELETE FROM sessions").run();
     release.resolve();
     expect((await creating).status).toBe(401);
     expect((await revoking).status).toBe(401);
-    expect(desk.store.listTaskShareLinks("tsk_share")).toHaveLength(1);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toHaveLength(1);
     expect(desk.store.collaboration.listActivity("tsk_share").filter((row) => row.kind === "share_created" || row.kind === "share_revoked")).toHaveLength(1);
     expect((await readShare(desk, kept)).status).toBe(200);
   });
@@ -331,7 +331,7 @@ describe("task share links", () => {
     insertTask(desk, "tsk_share", "in_progress", "idle");
     const response = await create(desk, anonymous, "tsk_share", { preset: "1h" });
     expect(response.status).toBe(403);
-    expect(desk.store.listTaskShareLinks("tsk_share")).toEqual([]);
+    expect(desk.store.shares.listTaskShareLinks("tsk_share")).toEqual([]);
     expect((await desk.app.request(`${origin}/api/share`, { headers: { [SHARE_HEADER]: "fsh_anything" } })).status).toBe(404);
   });
 });

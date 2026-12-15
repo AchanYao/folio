@@ -38,8 +38,8 @@ it("refreshes the stored run summary and task activity when launch status change
   });
   desk.store.db.prepare("UPDATE external_events SET start_status = 'launching', run_summary_json = ? WHERE id = ?").run(JSON.stringify(launching), ingested.event.id);
   desk.store.db.prepare("UPDATE activity SET body = ? WHERE task_id = ? AND kind = 'event_ingested'").run(launching.summaryText, ingested.task.id);
-  desk.store.markLaunchingEventsStarted(ingested.task.id, "started");
-  const started = desk.store.getExternalEvent(ingested.event.id);
+  desk.store.events.markLaunchingEventsStarted(ingested.task.id, "started");
+  const started = desk.store.events.getExternalEvent(ingested.event.id);
   const startedSummary = JSON.parse(started?.run_summary_json ?? "{}") as { summaryText: string; created: { artifactId?: string }; updated: { startStatus?: string } };
   expect(startedSummary.updated.startStatus).toBe("started");
   expect(startedSummary.summaryText).toContain("started");
@@ -48,8 +48,8 @@ it("refreshes the stored run summary and task activity when launch status change
   expect(desk.store.collaboration.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toBe(startedSummary.summaryText);
 
   desk.store.db.prepare("UPDATE external_events SET start_status = 'pending' WHERE id = ?").run(ingested.event.id);
-  desk.store.closePendingExternalStarts(ingested.task.id);
-  const closed = JSON.parse(desk.store.getExternalEvent(ingested.event.id)?.run_summary_json ?? "{}") as { summaryText: string; updated: { startStatus?: string } };
+  desk.store.events.closePendingExternalStarts(ingested.task.id);
+  const closed = JSON.parse(desk.store.events.getExternalEvent(ingested.event.id)?.run_summary_json ?? "{}") as { summaryText: string; updated: { startStatus?: string } };
   expect(closed.updated.startStatus).toBe("failed");
   expect(closed.summaryText).toContain("任务已关闭。");
   expect(desk.store.collaboration.listActivity(ingested.task.id).find((row) => row.kind === "event_ingested")?.body).toContain("任务已关闭。");

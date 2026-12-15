@@ -20,7 +20,7 @@ afterEach(async () => {
 describe("global scheduling settings", () => {
   it("defaults a fresh database to continue_current at version 0", () => {
     const store = new DeskStore(":memory:");
-    expect(store.getSetting("scheduling.config.v1")).toBeNull();
+    expect(store.settings.getSetting("scheduling.config.v1")).toBeNull();
     expect(readSchedulingSettings(store)).toEqual({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
     const columns = store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "scheduling_policy")).toBe(false);
@@ -33,11 +33,11 @@ describe("global scheduling settings", () => {
     writeLegacy(file, ["continue_current", "continue_current"]);
     const store = new DeskStore(file);
     expect(projectColumns(store).some((column) => column.name === "scheduling_policy")).toBe(false);
-    expect(JSON.parse(store.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "continue_current", version: 1 });
-    store.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "earlier_first", version: 4, updatedAt: "t" }));
+    expect(JSON.parse(store.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "continue_current", version: 1 });
+    store.settings.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "earlier_first", version: 4, updatedAt: "t" }));
     store.close();
     const again = new DeskStore(file);
-    expect(JSON.parse(again.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 4 });
+    expect(JSON.parse(again.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 4 });
     again.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -48,11 +48,11 @@ describe("global scheduling settings", () => {
     writeLegacy(file, ["continue_current", "earlier_first"]);
     const store = new DeskStore(file);
     expect(projectColumns(store).some((column) => column.name === "scheduling_policy")).toBe(false);
-    expect(JSON.parse(store.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 1 });
-    store.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" }));
+    expect(JSON.parse(store.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 1 });
+    store.settings.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" }));
     store.close();
     const again = new DeskStore(file);
-    expect(JSON.parse(again.getSetting("scheduling.config.v1")!)).toEqual({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" });
+    expect(JSON.parse(again.settings.getSetting("scheduling.config.v1")!)).toEqual({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" });
     again.close();
     rmSync(root, { recursive: true, force: true });
   });

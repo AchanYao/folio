@@ -27,7 +27,7 @@ export function observeSitePassphrase(store: DeskStore, demo: boolean, listenHos
   if (demo || !listenHost || isLoopbackListenHost(listenHost)) return;
   let wasProtected = true;
   const check = () => {
-    const isProtected = Boolean(store.getSetting(ownerHashKey));
+    const isProtected = Boolean(store.settings.getSetting(ownerHashKey));
     if (wasProtected && !isProtected) console.warn(sitePassphraseWarning);
     wasProtected = isProtected;
   };

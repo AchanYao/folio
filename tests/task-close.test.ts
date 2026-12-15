@@ -206,10 +206,10 @@ it("settles pending external starts and merges redelivery without reopening the 
   const { task, event } = await ingestFromBody(f.store, f.engine, { ...input, deliveryId: "before" });
   const id = task!.id;
   const { event: launchEvent } = await ingestFromBody(f.store, f.engine, { ...input, deliveryId: "in-flight" });
-  f.store.setExternalEventStart(event.id, "pending", null);
-  f.store.setExternalEventStart(launchEvent.id, "launching", null);
+  f.store.events.setExternalEventStart(event.id, "pending", null);
+  f.store.events.setExternalEventStart(launchEvent.id, "launching", null);
   expect((await f.close(id, { reason: "Replaced", expectedRunId: null })).status).toBe(200);
-  for (const eventId of [event.id, launchEvent.id]) expect(f.store.getExternalEvent(eventId)?.start_status).toBe("failed");
+  for (const eventId of [event.id, launchEvent.id]) expect(f.store.events.getExternalEvent(eventId)?.start_status).toBe("failed");
   await f.engine.start();
   const merged = await ingestFromBody(f.store, f.engine, { ...input, autoStart: true, deliveryId: "after", body: "New external fact" });
   expect(merged.task).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });

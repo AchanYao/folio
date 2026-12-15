@@ -6,7 +6,8 @@ import { displayNameIssue } from "@shared/human-identity.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type AgentViewDto, type TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import { isUnreconciledRun, type DeskStore } from "./db.js";
+import type { DeskStore } from "./db.js";
+import { isUnreconciledRun } from "./store/stage-runs.js";
 import type { TaskRow } from "./store/tasks.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
@@ -110,7 +111,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     c.json({
       name: "Folio",
       demo: opts.demo,
-      authRequired: opts.demo || Boolean(opts.store.getSetting(ownerHashKey)),
+      authRequired: opts.demo || Boolean(opts.store.settings.getSetting(ownerHashKey)),
       dataDirName: opts.dataDirName,
       sdkVersion: opts.sdkVersion,
       sdkPin: opts.sdkPin,
@@ -122,7 +123,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.post("/api/auth/login", async (c) => {
     assertOrigin(c);
     const body = await readBody(c);
-    const hash = opts.store.getSetting(ownerHashKey);
+    const hash = opts.store.settings.getSetting(ownerHashKey);
     if (!opts.demo && !hash) throw new HttpError(400, "auth_not_required", "当前站点未启用口令。");
     const passphrase = text(body.passphrase, "口令", 1, 200);
     const badPassphrase = new HttpError(401, "bad_passphrase", "口令不对。", opts.demo
@@ -131,7 +132,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     if (!hash || !verifySecret(passphrase, hash)) throw badPassphrase;
     const session = opts.store.transaction(() => {
       // Recheck after taking the SQLite writer lock: a concurrent CLI rotation must win.
-      const current = opts.store.getSetting(ownerHashKey);
+      const current = opts.store.settings.getSetting(ownerHashKey);
       if (current !== hash) throw badPassphrase;
       return createSession(opts.store);
     });
@@ -151,13 +152,13 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   });
 
   app.get("/api/auth/me", (c) => {
-    const authRequired = opts.demo || Boolean(opts.store.getSetting(ownerHashKey));
+    const authRequired = opts.demo || Boolean(opts.store.settings.getSetting(ownerHashKey));
     const existing = readSession(c, opts.store);
     if (existing) return c.json({ humanName: humanName(opts.store), csrf: existing.csrf, demo: opts.demo, authRequired });
     // Hono routes HEAD through the GET handler. Only an actual GET can bootstrap a session.
     if (authRequired || c.req.method !== "GET") throw sessionRequired();
     const session = opts.store.transaction(() => {
-      if (opts.store.getSetting(ownerHashKey)) throw sessionRequired();
+      if (opts.store.settings.getSetting(ownerHashKey)) throw sessionRequired();
       return createSession(opts.store);
     });
     setSessionCookie(c, session.id);
@@ -173,7 +174,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     requireHuman(c, opts.store);
     const body = await readBody(c);
     const name = profileName(body.name);
-    opts.store.setSetting("human_name", name);
+    opts.store.settings.setSetting("human_name", name);
     return c.json({ humanName: name });
   });
 
@@ -807,7 +808,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
     acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
     setupProposal: (() => {
-      const proposal = store.latestSetupProposal(id);
+      const proposal = store.setupProposals.latestSetupProposal(id);
       return proposal ? presentSetupProposal(store, proposal) : null;
     })(),
     slotWait: presentSlotWait(store, task),
@@ -847,7 +848,6 @@ function taskDetail(opts: DeskAppOptions, id: string) {
 function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
   const stages = store.workflow.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
-  const currentRun = row.current_run_id ? store.runs.getStageRun(row.current_run_id) : null;
   const links = store.tasks.listTaskLinks(row.id);
   const waitingOn = row.workflow_state === "waiting_dependencies" ? links
     .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
@@ -863,7 +863,7 @@ function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCur
     currentStagePosition: current ? current.position + 1 : null,
     stageCount: stages.length,
     linkCount: links.length,
-    currentRunUnreconciled: isUnreconciledRun(currentRun),
+    currentRunUnreconciled: isUnreconciledRun(row.current_run_id ? store.runs.getStageRun(row.current_run_id) : null),
     waitingOn,
     currentAgent,
   };

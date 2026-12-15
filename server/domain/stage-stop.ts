@@ -1,4 +1,4 @@
-import { isUnreconciledRun } from "../db.js";
+import { isUnreconciledRun } from "../store/stage-runs.js";
 import type { StageStopReasonDto } from "@shared/types.js";
 import type { DeskStore } from "../db.js";
 import type { TaskStageRow } from "../store/workflow.js";

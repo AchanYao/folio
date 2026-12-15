@@ -175,7 +175,7 @@ describe("task row persistence", () => {
     const desk = await open();
     const auth = await login(desk.app, desk.passphrase);
     const projectId = await createProject(desk, auth, "事件项目");
-    desk.store.setSetting("human_name", "事件负责人");
+    desk.store.settings.setSetting("human_name", "事件负责人");
     const engine = { startWorkflow: async () => undefined } as unknown as WorkflowEngine;
     const created = await ingestExternalEvent(desk.store, engine, {
       sourceId: null,

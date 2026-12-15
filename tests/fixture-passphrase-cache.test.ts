@@ -17,9 +17,9 @@ test("reuses one real scrypt hash for the shared fixture passphrase", async () =
   const second = await boot();
   roots.push(second.root);
   try {
-    const hash = first.store.getSetting("owner_hash");
+    const hash = first.store.settings.getSetting("owner_hash");
     expect(hash).toBeTruthy();
-    expect(second.store.getSetting("owner_hash")).toBe(hash);
+    expect(second.store.settings.getSetting("owner_hash")).toBe(hash);
     expect(verifySecret(first.passphrase, hash ?? "")).toBe(true);
     expect(verifySecret("other passphrase", hash ?? "")).toBe(false);
   } finally {

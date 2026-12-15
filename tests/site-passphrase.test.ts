@@ -48,7 +48,7 @@ async function anonymousSession(app: OpenedDesk["app"]) {
 
 test("new daily sites bootstrap only through /auth/me and keep existing request boundaries", async () => {
   const { app, store, dataDir } = start();
-  expect(store.getSetting("owner_hash")).toBeNull();
+  expect(store.settings.getSetting("owner_hash")).toBeNull();
   expect(existsSync(path.join(dataDir, "owner-passphrase.txt"))).toBe(false);
   expect(await (await app.request(`${origin}/api/meta`)).json()).toMatchObject({ authRequired: false });
   expect((await app.request(`${origin}/api/projects`)).status).toBe(401);
@@ -77,7 +77,7 @@ test("legacy hash survives a missing file; CLI clear and set invalidate sessions
   const { dataDir } = initial;
   let { app, store } = initial;
   const hash = hashSecret(fixture);
-  store.setSetting("owner_hash", hash);
+  store.settings.setSetting("owner_hash", hash);
   const legacyFile = path.join(dataDir, "owner-passphrase.txt");
   writeFileSync(legacyFile, `${fixture}\n`, { mode: 0o600 });
   const legacyAuth = await login(app, fixture);
@@ -86,20 +86,20 @@ test("legacy hash survives a missing file; CLI clear and set invalidate sessions
     await desk!.close();
     if (!fileExists) unlinkSync(legacyFile);
     ({ app, store } = start());
-    expect(store.getSetting("owner_hash")).toBe(hash);
+    expect(store.settings.getSetting("owner_hash")).toBe(hash);
     expect(existsSync(legacyFile)).toBe(fileExists);
     await login(app, fixture);
   }
   writeFileSync(legacyFile, `${fixture}\n`, { mode: 0o600 });
   expect(cli(["status"])).toMatchObject({ status: 0, output: expect.stringContaining("已启用") });
   expect(cli(["clear"]).status).toBe(0);
-  expect(store.getSetting("owner_hash")).toBeNull();
+  expect(store.settings.getSetting("owner_hash")).toBeNull();
   expect(existsSync(legacyFile)).toBe(false);
   expect((await app.request(`${origin}/api/projects`, authed(legacyAuth))).status).toBe(401);
   await anonymousSession(app);
   await desk!.close();
   ({ app, store } = start());
-  expect(store.getSetting("owner_hash")).toBeNull();
+  expect(store.settings.getSetting("owner_hash")).toBeNull();
   expect(existsSync(legacyFile)).toBe(false);
   const anonymous = await anonymousSession(app);
   expect(await (await app.request(`${origin}/api/projects`, authed(anonymous))).json()).toMatchObject({
@@ -107,7 +107,7 @@ test("legacy hash survives a missing file; CLI clear and set invalidate sessions
   });
   for (const invalid of [" \n", `${"x".repeat(201)}\n`]) {
     expect(cli(["set", "--stdin"], invalid).status).toBe(1);
-    expect(store.getSetting("owner_hash")).toBeNull();
+    expect(store.settings.getSetting("owner_hash")).toBeNull();
   }
   const result = cli(["set", "--stdin"], ` ${next} \r\n`);
   expect(result.status).toBe(0);

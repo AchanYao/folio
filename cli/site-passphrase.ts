@@ -50,11 +50,11 @@ export async function runPassphraseCommand(args: string[], resolveDataDir: (flag
     const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
     try {
       wasEnabled = store.transaction(() => {
-        const enabled = Boolean(store.getSetting(ownerHashKey));
-        if (hash) store.setSetting(ownerHashKey, hash);
+        const enabled = Boolean(store.settings.getSetting(ownerHashKey));
+        if (hash) store.settings.setSetting(ownerHashKey, hash);
         else {
           store.db.prepare("DELETE FROM settings WHERE key = ?").run(ownerHashKey);
-          store.deleteAllTaskShareLinks();
+          store.shares.deleteAllTaskShareLinks();
         }
         store.db.prepare("DELETE FROM sessions").run();
         // Filesystem changes cannot roll back with SQLite. Unlink before commit so

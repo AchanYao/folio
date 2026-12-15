@@ -10,9 +10,9 @@ import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.j
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { hashToken, newId } from "../crypto.js";
-import { isUnreconciledRun, type DeskStore } from "../db.js";
+import type { DeskStore } from "../db.js";
 import type { TaskStageRow } from "../store/workflow.js";
-import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "../store/stage-runs.js";
+import { isUnreconciledRun, type ModelRespawnHandoff, type StageRejection, type StageRunRow } from "../store/stage-runs.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
 import type { CommentRow } from "../store/collaboration.js";
 import { HttpError } from "../errors.js";
@@ -468,7 +468,7 @@ export class WorkflowEngine {
       // Mark this closure so historical closed tasks with the same policy do not claim a check was requested.
       this.activity(taskId, actor, "task_closed", notice ? `${reason}\n\n${notice}` : reason, now,
         remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
-      this.store.closePendingExternalStarts(taskId);
+      this.store.events.closePendingExternalStarts(taskId);
       return { task: this.requireTask(taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
     });
     for (const runId of result.canceledRunIds) {
@@ -1133,27 +1133,27 @@ export class WorkflowEngine {
   }
 
   private async resumePendingExternalStarts(): Promise<void> {
-    for (const row of this.store.listPendingExternalStarts()) {
+    for (const row of this.store.events.listPendingExternalStarts()) {
       if (this.stopped) return;
       if (!row.task_id) continue;
       const task = this.store.tasks.getTask(row.task_id);
       if (!task) continue;
       if (task.workflow_state !== "idle") {
         const outcome = this.externalStartOutcome(task.id);
-        this.store.setExternalEventStart(row.id, outcome.status, outcome.error);
+        this.store.events.setExternalEventStart(row.id, outcome.status, outcome.error);
         continue;
       }
       try {
         await this.startWorkflow(task.id, { kind: "system", name: "Folio" }, { deferRemote: true });
         const outcome = this.externalStartOutcome(task.id);
-        this.store.setExternalEventStart(row.id, outcome.status, outcome.error);
+        this.store.events.setExternalEventStart(row.id, outcome.status, outcome.error);
       } catch (error) {
         if (error instanceof HttpError && error.code === "no_template") {
-          this.store.setExternalEventStart(row.id, "skipped_no_template", null);
+          this.store.events.setExternalEventStart(row.id, "skipped_no_template", null);
           continue;
         }
         const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。", this.bridge.knownSecrets());
-        this.store.setExternalEventStart(row.id, "failed", reason);
+        this.store.events.setExternalEventStart(row.id, "failed", reason);
       }
     }
   }
@@ -1168,17 +1168,17 @@ export class WorkflowEngine {
   }
 
   private settleLaunchingEvents(): void {
-    for (const row of this.store.listExternalEventsByStart("launching")) {
+    for (const row of this.store.events.listExternalEventsByStart("launching")) {
       if (!row.task_id) continue;
       const outcome = this.externalStartOutcome(row.task_id);
       if (outcome.status === "launching") continue;
-      this.store.setExternalEventStart(row.id, outcome.status, outcome.error);
+      this.store.events.setExternalEventStart(row.id, outcome.status, outcome.error);
     }
   }
 
   private settleLaunchingExternalEvents(taskId: string, status: "started"): void {
     if (!this.launchReached(taskId)) return;
-    this.store.markLaunchingEventsStarted(taskId, status);
+    this.store.events.markLaunchingEventsStarted(taskId, status);
   }
 
   private launchReached(taskId: string): boolean {
@@ -1794,7 +1794,7 @@ export class WorkflowEngine {
         payload: { stageName: stage.name, summary },
       });
       this.forgetRun(freshRun.id);
-      this.store.markLaunchingEventsStarted(task.id, "started");
+      this.store.events.markLaunchingEventsStarted(task.id, "started");
       let launch: DeliveryFollowUp["launch"] = null;
       let dueDelayRunId: string | null = null;
       if (next && advance) {

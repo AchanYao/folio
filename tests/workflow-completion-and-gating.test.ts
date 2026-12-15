@@ -432,7 +432,7 @@ describe("workflow completion and gating", () => {
           if (!value || typeof value !== "object" || !("status" in value)) throw new Error("missing ingest status");
           expect(value.status).toBe("processed");
         }
-        expect(desk.store.listExternalEvents({ limit: 10 })).toHaveLength(2);
+        expect(desk.store.events.listExternalEvents({ limit: 10 })).toHaveLength(2);
         expect(desk.store.tasks.listTasks({ projectId: project })).toHaveLength(1);
       } finally {
         second.close();

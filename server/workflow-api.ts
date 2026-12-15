@@ -209,7 +209,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const id = c.req.param("id");
     if (!opts.store.templates.getWorkflowTemplate(id)) throw new HttpError(404, "not_found", "流程模板不存在。");
-    return c.json({ audits: listTemplateAudits(opts.store.db, id, templateAuditLimit(c.req.query("limit"))) });
+    return c.json({ audits: listTemplateAudits(opts.store.audit, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
   app.post("/api/templates/:id/task-migration/preview", (c) => {

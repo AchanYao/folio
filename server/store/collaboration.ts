@@ -356,4 +356,8 @@ export class CollaborationStore {
   clearAcceptanceChecks(taskId: string): void {
     this.db.prepare("DELETE FROM task_acceptance_checks WHERE task_id = ?").run(taskId);
   }
+
+  updateActivityBody(id: string, body: string): void {
+    this.db.prepare("UPDATE activity SET body = ? WHERE id = ?").run(body, id);
+  }
 }

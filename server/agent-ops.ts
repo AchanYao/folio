@@ -170,7 +170,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
         : null,
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
-    setupProposal: setupProposalSummary(store.latestSetupProposal(task.id)),
+    setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     historySummary: store.runs.taskHistoryCounts(task.id),
@@ -199,7 +199,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
 
 function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
-  const source = task.external_source_id ? store.getEventSource(task.external_source_id) : null;
+  const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
   const commentRows = store.collaboration.listComments(taskId);
   const runRows = store.runs.listStageRuns(taskId);
   const stages = store.workflow.listTaskStages(taskId);

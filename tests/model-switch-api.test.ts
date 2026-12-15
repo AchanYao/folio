@@ -97,14 +97,14 @@ it("rejects a stale write, a bad rule, and a bad model without changing the stor
   const { desk, auth } = await deskOf();
   const current = await readConfig(desk, auth);
   expect((await json(desk, auth, "PUT", "/api/model-switch/config", { ...current, version: 4 })).status).toBe(409);
-  const before = desk.store.getSetting("model_switch.config.v1");
+  const before = desk.store.settings.getSetting("model_switch.config.v1");
   const catastrophic = { ...current, rules: current.rules.map((rule) => rule.builtin ? rule : rule).concat({ id: "msr_badregex001", name: "bad", category: "custom", enabled: true, builtin: false, matchType: "regex", pattern: "(a+)+", providerScope: null }) };
   expect((await json(desk, auth, "PUT", "/api/model-switch/config", catastrophic)).status).toBe(400);
   const malformed = { ...current, globalFallbackChain: [{ provider: "not a model", modeId: null, thinkingOptionId: null }] };
   const rejected = await json(desk, auth, "PUT", "/api/model-switch/config", malformed);
   expect(rejected.status).toBe(400);
   expect(((await rejected.json()) as { error: { code: string } }).error.code).toBe("bad_field");
-  expect(desk.store.getSetting("model_switch.config.v1")).toBe(before);
+  expect(desk.store.settings.getSetting("model_switch.config.v1")).toBe(before);
   const saved = await json(desk, auth, "PUT", "/api/model-switch/config", current);
   expect(saved.status).toBe(200);
   expect((await json(desk, auth, "PUT", "/api/model-switch/config", current)).status).toBe(409);
@@ -132,7 +132,7 @@ it("diagnoses a draft without writes and redacts the matched excerpt", async () 
   const { desk, auth } = await deskOf();
   const current = await readConfig(desk, auth);
   desk.store.db.prepare("INSERT INTO model_switch_cooldowns (provider, failed_at, expires_at, rule_id, reason) VALUES (?, ?, ?, NULL, ?)").run("omp/cooled", "2026-12-09T00:00:00.000Z", "2999-01-01T00:00:00.000Z", "cooled");
-  const before = desk.store.getSetting("model_switch.config.v1");
+  const before = desk.store.settings.getSetting("model_switch.config.v1");
   const events = desk.store.db.prepare("SELECT COUNT(*) AS n FROM model_switch_events").get() as { n: number };
   const cooldowns = desk.store.db.prepare("SELECT COUNT(*) AS n FROM model_switch_cooldowns").get() as { n: number };
   const marker = ["desk", "fixture", "quota"].join("_");
@@ -146,7 +146,7 @@ it("diagnoses a draft without writes and redacts the matched excerpt", async () 
   const body = await response.text();
   expect(body).toContain("omp/b");
   expect(body).not.toContain(marker);
-  expect(desk.store.getSetting("model_switch.config.v1")).toBe(before);
+  expect(desk.store.settings.getSetting("model_switch.config.v1")).toBe(before);
   expect((desk.store.db.prepare("SELECT COUNT(*) AS n FROM model_switch_events").get() as { n: number }).n).toBe(events.n);
   expect((desk.store.db.prepare("SELECT COUNT(*) AS n FROM model_switch_cooldowns").get() as { n: number }).n).toBe(cooldowns.n);
   expect((await readConfig(desk, auth)).rules.some((rule) => rule.id === "msr_draftonly01")).toBe(false);

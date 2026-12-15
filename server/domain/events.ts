@@ -1,6 +1,7 @@
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ExternalEventRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { ExternalEventRow } from "../store/events.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
@@ -31,7 +32,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
     finish(store, input, "error", null, plan.error, runSummary(plan, { error: plan.error }));
     throw new HttpError(400, plan.errorCode ?? "bad_event", plan.error ?? "无法处理外部事件。");
   }
-  const source = input.sourceId ? store.getEventSource(input.sourceId) : null;
+  const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   const namespace = plan.namespace;
   const projectId = plan.projectId ?? "";
   const specifiedTemplate = plan.specifiedTemplate;
@@ -104,7 +105,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
 
 export function existingDelivery(store: DeskStore, namespace: string, deliveryId: string | null): IngestResult | null {
   if (!deliveryId) return null;
-  const existing = store.findExternalEventByNamespace(namespace, deliveryId);
+  const existing = store.events.findExternalEventByNamespace(namespace, deliveryId);
   return existing ? duplicated(store, existing) : null;
 }
 
@@ -125,7 +126,7 @@ export async function ingestFromBody(store: DeskStore, engine: WorkflowEngine, b
 
 function inboundFromBody(store: DeskStore, body: Record<string, unknown>): InboundEventInput {
   const sourceId = body.sourceId == null || body.sourceId === "" ? null : required(body.sourceId, "事件源");
-  const source = sourceId ? store.getEventSource(sourceId) : null;
+  const source = sourceId ? store.events.getEventSource(sourceId) : null;
   if (sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
   const sourceType = body.sourceType == null || body.sourceType === ""
     ? source?.source_type ?? ""
@@ -204,7 +205,7 @@ function duplicated(store: DeskStore, existing: ExternalEventRow): IngestResult 
 
 function replay(store: DeskStore, input: InboundEventInput, error: unknown): IngestResult | null {
   if (!input.deliveryId || !isDeliveryDuplicate(error)) return null;
-  const existing = store.findExternalEventByNamespace(sourceNamespace(input.sourceId, input.sourceType), input.deliveryId);
+  const existing = store.events.findExternalEventByNamespace(sourceNamespace(input.sourceId, input.sourceType), input.deliveryId);
   return existing ? duplicated(store, existing) : null;
 }
 
@@ -219,7 +220,7 @@ function insertEvent(
   summary: EventRunSummary | null,
 ): string {
   const id = newId("evt");
-  store.insertExternalEvent({
+  store.events.insertExternalEvent({
     id,
     source_id: input.sourceId,
     source_namespace: sourceNamespace(input.sourceId, input.sourceType),
@@ -264,8 +265,8 @@ function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<
     artifactId: claim.artifactId,
     error,
   });
-  store.setExternalEventStart(claim.eventId, startStatus, error, JSON.stringify(summary));
-  store.db.prepare("UPDATE activity SET body = ? WHERE id = ?").run(summary.summaryText, claim.activityId);
+  store.events.setExternalEventStart(claim.eventId, startStatus, error, JSON.stringify(summary));
+  store.collaboration.updateActivityBody(claim.activityId, summary.summaryText);
 }
 
 export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
@@ -287,7 +288,7 @@ export function classifyStart(store: DeskStore, taskId: string): { status: Exter
 }
 
 function requireEvent(store: DeskStore, id: string): ExternalEventRow {
-  const row = store.getExternalEvent(id);
+  const row = store.events.getExternalEvent(id);
   if (row) return row;
   throw new HttpError(500, "internal", "事件没有写上。");
 }
@@ -377,7 +378,7 @@ function claimInbound(
   },
 ): Claim {
   if (input.deliveryId) {
-    const existing = store.findExternalEventByNamespace(plan.namespace, input.deliveryId);
+    const existing = store.events.findExternalEventByNamespace(plan.namespace, input.deliveryId);
     if (existing) return { mode: "dedup", existing };
   }
   let task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);

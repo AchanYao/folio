@@ -25,7 +25,7 @@ type ShareApiOptions = {
 };
 
 function shareLinksEnabled(store: DeskStore, demo: boolean): boolean {
-  return demo || Boolean(store.getSetting(ownerHashKey));
+  return demo || Boolean(store.settings.getSetting(ownerHashKey));
 }
 
 export function mountShareApi<E extends { Variables: object }>(
@@ -37,7 +37,7 @@ export function mountShareApi<E extends { Variables: object }>(
     if (!shareLinksEnabled(opts.store, opts.demo)) throw shareUnavailable();
     const token = c.req.header(SHARE_HEADER)?.trim() ?? "";
     if (!token || token.length > 200) throw shareUnavailable();
-    const link = opts.store.findTaskShareLinkByHash(hashShareToken(token));
+    const link = opts.store.shares.findTaskShareLinkByHash(hashShareToken(token));
     if (!shareLinksEnabled(opts.store, opts.demo) || !link || link.revoked_at || Date.parse(link.expires_at) <= Date.now()) {
       throw shareUnavailable();
     }
@@ -55,7 +55,7 @@ export function mountShareApi<E extends { Variables: object }>(
     const task = opts.store.tasks.getTask(c.req.param("id"));
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     const now = Date.now();
-    return c.json({ shares: opts.store.listTaskShareLinks(task.id).map((row) => presentShareLink(row, now)) });
+    return c.json({ shares: opts.store.shares.listTaskShareLinks(task.id).map((row) => presentShareLink(row, now)) });
   });
 
   app.post("/api/tasks/:id/shares", async (c) => {
@@ -83,7 +83,7 @@ export function mountShareApi<E extends { Variables: object }>(
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(row.task_id);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-      opts.store.insertTaskShareLink(row);
+      opts.store.shares.insertTaskShareLink(row);
       opts.store.collaboration.insertActivity({
         id: newId("act"),
         task_id: task.id,
@@ -109,11 +109,11 @@ export function mountShareApi<E extends { Variables: object }>(
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(taskId);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
-      const existing = opts.store.getTaskShareLink(shareId);
+      const existing = opts.store.shares.getTaskShareLink(shareId);
       if (!existing || existing.task_id !== taskId) {
         throw new HttpError(404, "not_found", "找不到这条分享链接。", undefined, "That share link was not found.");
       }
-      if (!existing.revoked_at && opts.store.revokeTaskShareLink(shareId, taskId, revokedAt)) {
+      if (!existing.revoked_at && opts.store.shares.revokeTaskShareLink(shareId, taskId, revokedAt)) {
         opts.store.collaboration.insertActivity({
           id: newId("act"),
           task_id: taskId,
@@ -124,7 +124,7 @@ export function mountShareApi<E extends { Variables: object }>(
           created_at: revokedAt,
         });
       }
-      return opts.store.getTaskShareLink(shareId)!;
+      return opts.store.shares.getTaskShareLink(shareId)!;
     });
     return c.json({ share: presentShareLink(saved, now) });
   });

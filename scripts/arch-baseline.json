@@ -4,10 +4,6 @@
   "maxFileLines": 800,
   "cycles": [
     [
-      "server/db.ts",
-      "server/scheduling-settings.ts"
-    ],
-    [
       "server/domain/events.ts",
       "server/domain/workflow.ts"
     ]
