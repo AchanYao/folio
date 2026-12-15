@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { URL as FileURL } from "node:url";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { Feedback, notify } from "../client/src/components/ui/feedback.js";
+import { loadClientStylesCss } from "./css-helpers.js";
 
 const sheet = new CSSStyleSheet();
-sheet.replaceSync(readFileSync(new FileURL("../client/src/styles.css", import.meta.url), "utf8"));
+sheet.replaceSync(loadClientStylesCss());
 
 function* styleRules(rules: CSSRuleList, motionSafe = false): Generator<{ rule: CSSStyleRule; motionSafe: boolean }> {
   for (const rule of rules) {

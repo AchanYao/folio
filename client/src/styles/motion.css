@@ -1,0 +1,62 @@
+:is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea):focus-visible {
+  border-color: hsl(var(--primary));
+}
+
+:is(.workflow-controls, fieldset.section, .board, .stack, .detail-page, form)[aria-busy="true"] {
+  opacity: 0.9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme-changing] { --motion-feedback: 0ms; }
+
+  .nav-btn, .ui-button, .search-clear, .linkish, button.chip-remove, .project-table button,
+  .comment-actions .comment-action, .task-card, .task-card-shell, .agent-card, .metric, .row-link, .list tbody tr,
+  .seg button, .tabs button, .console-index button, .console-index small, .stage-index, .step,
+  input, select, textarea, .dropzone, .search-option {
+    transition:
+      color var(--motion-feedback) var(--motion-ease),
+      background-color var(--motion-feedback) var(--motion-ease),
+      border-color var(--motion-feedback) var(--motion-ease),
+      box-shadow var(--motion-feedback) var(--motion-ease),
+      opacity var(--motion-feedback) var(--motion-ease);
+  }
+
+  :is(.workflow-controls, fieldset.section, .board, .stack, .detail-page, form)[aria-busy] {
+    transition: opacity var(--motion-feedback) var(--motion-ease);
+  }
+
+  /* Radix must see animation-name: none when closing, even during entry. */
+  .dialog-overlay[data-state="open"] {
+    animation: overlay-enter var(--motion-entry) var(--motion-ease);
+  }
+  .dialog-content[data-state="open"] {
+    animation: dialog-enter var(--motion-entry) var(--motion-ease);
+  }
+  .search-panel {
+    animation: search-enter var(--motion-entry) var(--motion-ease);
+  }
+  .feedback > span {
+    animation: toast-enter var(--motion-entry) var(--motion-ease);
+  }
+  .console-body, .view-entry {
+    animation: view-enter var(--motion-entry) var(--motion-ease);
+  }
+
+  @keyframes overlay-enter {
+    from { opacity: 0; }
+  }
+  @keyframes dialog-enter {
+    /* Scale before translating so the centering offset stays unscaled. */
+    from { opacity: 0.84; transform: translate(-50%, -50%) scale(0.99); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+  @keyframes search-enter {
+    from { opacity: 0.84; transform: translateY(-3px); }
+  }
+  @keyframes toast-enter {
+    from { opacity: 0.84; transform: translateY(4px); }
+  }
+  @keyframes view-enter {
+    from { opacity: 0.84; }
+  }
+}

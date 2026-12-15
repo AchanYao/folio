@@ -19,10 +19,10 @@ Directory map:
 - `server/paseo/` — Paseo SDK adapter (`official.ts`), live bridge & observation state (`bridge.ts`), schedule proxy (`schedule-session.ts`, `schedule-view.ts`), endpoint validation & error explanation (`target.ts`, `explain.ts`, `normalize.ts`, `current-workspace.ts`, `web-url.ts`).
 - `server/storage/` — Attachment storage backends (`attachments.ts`) and streaming multipart parser (`multipart.ts`).
 - `server/events/` — Pluggable external event adapters (`adapters.ts`), routing rules (`rules.ts`), internal event bus (`bus.ts`).
-- `client/src/` — React SPA (`app.tsx`), views (`views/` and `views/detail/`), reusable primitives (`components/ui/`), API client & helpers (`lib/`), stylesheet (`styles.css`). Path aliases: `@/*` -> `client/src/*`, `@shared/*` -> `shared/*`.
+- `client/src/` — React SPA (`app.tsx`), views (`views/` and `views/detail/`), reusable primitives (`components/ui/`), API client & helpers (`lib/`), stylesheet entry (`styles.css`) and area files (`styles/`). Design tokens live only in `client/src/styles/tokens.css`. Path aliases: `@/*` -> `client/src/*`, `@shared/*` -> `shared/*`.
 - `cli/` — site control (`folio.ts`), legacy worker CLI (`desk.ts`), stdio MCP proxy (`mcp.ts`, `mcp-tools.ts`).
 - `tests/` — Vitest suites (`*.test.ts`, `*.test.tsx`) + `helpers.ts` (`FakeSession`, `boot`, `login`, `authed`).
-- `docs/` — Demo screenshots and shared design tokens.
+- `docs/` — Demo screenshots, design guidelines, and workflow template docs.
 - `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md` — MIT license (Folio contributors), contribution, and private vulnerability reporting. No personal contact address.
 
 ## Commands

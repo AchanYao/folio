@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AcceptanceAction, CurrentWorkspaceDto, StageRunDto, TaskDto, TaskStageDto } from "@shared/types.js";
 import { ApiError, api } from "../client/src/lib/api.js";
 import { TaskDetail } from "../client/src/views/detail.js";
+import { loadClientStylesCss } from "./css-helpers.js";
 
 let view: Root | null = null;
 const request = api.request.bind(api);
@@ -302,7 +301,7 @@ describe("task detail paseo workspace link", () => {
     const current = workspace("ws_1", "https://app.paseo.sh/h/srv_test/workspace/ws_1", name);
     api.request = (async () => payload(current)) as typeof api.request;
     const style = document.createElement("style");
-    style.textContent = readFileSync(path.join(process.cwd(), "client/src/styles.css"), "utf8").replace(/@import[^;]+;/, "");
+    style.textContent = loadClientStylesCss();
     document.head.append(style);
     const frame = document.createElement("div");
     frame.className = "content";

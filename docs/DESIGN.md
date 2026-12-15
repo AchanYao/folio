@@ -27,6 +27,7 @@ This design direction is durable project context. Do not change it unless the pr
 ## Implementation Rules
 
 - Prefer shadcn/ui, Radix primitives, Tailwind semantic tokens, and lucide icons when available.
+- Design tokens and light/dark theme variables have a single source: `client/src/styles/tokens.css`.
 - Use semantic colors such as `background`, `foreground`, `primary`, `muted`, `border`, `accent`, and `destructive`.
 - Use stable dimensions for boards, grids, toolbars, icon buttons, counters, and tiles to prevent layout shift.
 - Keep page structure appropriate to the product: app screens should start with the usable workflow, not a marketing hero.

@@ -1,0 +1,83 @@
+.agent-grid { display: grid; gap: 8px; }
+.agent-card {
+  text-align: left;
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  display: grid;
+  gap: 2px;
+}
+.agent-card[data-active="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.agent-card .chip { max-width: 100%; overflow-wrap: anywhere; }
+.schedule-agent-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; min-width: 0; }
+.form-grid .schedule-agent-list { width: 100%; justify-self: stretch; }
+.schedule-agent-option {
+  text-align: left;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 6px 8px;
+  background: hsl(var(--background));
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+.form-grid .schedule-agent-option { justify-self: stretch; width: 100%; max-width: none; }
+.schedule-agent-option[aria-selected="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.schedule-agent-option :is(strong, span) { min-width: 0; overflow-wrap: anywhere; }
+.host-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.host-name { font-size: 15px; font-weight: 650; }
+.host-card-head .detail-actions { margin-left: auto; justify-content: flex-end; }
+.status-dot { width: 8px; height: 8px; border-radius: 999px; background: hsl(var(--muted-foreground)); flex: none; }
+.status-dot[data-kind="live"] { background: hsl(var(--success)); }
+.status-dot[data-kind="error"] { background: hsl(var(--destructive)); }
+.status-dot[data-kind="stale"] { background: hsl(var(--warning)); }
+.chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-grid .chip { max-width: 100%; }
+.model-groups, .model-group { display: grid; gap: 8px; }
+.path-list { max-height: 220px; overflow: auto; border: 1px solid hsl(var(--border)); border-radius: var(--radius); }
+.path-row { padding: 5px 8px; border-bottom: 1px solid hsl(var(--border)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.path-row:last-child { border-bottom: 0; }
+.session-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+.session-card { border: 1px solid hsl(var(--border)); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 6px; min-width: 0; background: hsl(var(--background)); }
+.session-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; flex: 1; }
+.session-meta { font-family: var(--mono); font-size: 11px; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-search { width: min(280px, 100%); flex: 1 1 180px; }
+.token-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.token-row > .chips { min-width: 0; }
+.hosts-page, .hosts-dialog { overflow-wrap: anywhere; }
+.hosts-page .page-head { min-height: 32px; }
+.hosts-page .tabs button:focus-visible { outline-offset: -2px; }
+.hosts-page .host-card-head > *, .hosts-page :is(.field, .chip, .session-card),
+.hosts-page fieldset, .hosts-dialog fieldset { min-width: 0; }
+.hosts-page .split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hosts-page .session-top .chip { max-width: 60%; }
+.hosts-page .token-row > button { flex: none; }
+.hosts-page summary { cursor: pointer; }
+.hosts-page summary:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.audit-log { max-height: 320px; overflow: auto; }
+.disclosure { background: none; border: 0; padding: 0; font-weight: 650; text-align: left; color: inherit; }
+.login {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.login-card {
+  width: min(400px, 100%);
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+}
+.login-card h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: 0; }
+.secret {
+  border-radius: var(--radius);
+  padding: 10px;
+  word-break: break-all;
+}
