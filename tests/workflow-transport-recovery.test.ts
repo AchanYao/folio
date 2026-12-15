@@ -1718,6 +1718,67 @@ describe("Paseo workflow transport recovery", () => {
     });
   });
 
+  it("keeps a create lost across a real disconnect, then binds it from a confirmed ledger entry", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationScript = [{ supported: true, snapshot: null, error: null }, ledgerResult("completed", { agentId: "agt_done" })];
+    const desk = await bootControlled(session, undefined, undefined, [0, 0]);
+    const fixture = await beginLostCreate(desk);
+    // Every directory read fails until the reconnect, so no ledger read can happen while offline.
+    desk.session.failList = transportClosed();
+    expect(desk.store.runs.getStageRun(fixture.runId)).toMatchObject({
+      status: "starting", create_retry_count: 0, unreconciled_nonce: null, paseo_unreachable_at: expect.any(String),
+    });
+    expect(desk.store.runs.getStageRun(fixture.runId)?.spawn_nonce).toBeTruthy();
+
+    await disconnect(desk, fixture.connectionId);
+    await flush();
+    expect(session.creationReads).toEqual([]);
+    expect(session.creates).toHaveLength(1);
+
+    desk.session.failList = null;
+    await reconnect(desk, fixture.connectionId);
+    await until(() => session.pendingCheckCount() === 1);
+    // One authoritative miss, then the confirm pass that found the completed entry.
+    expect(session.creationReads).toHaveLength(2);
+    session.resolveCheck(sampleAgent({ id: "agt_done", status: "running" }));
+    await until(() => snapshot(fixture).run?.[0] === "running");
+    expect(snapshot(fixture)).toMatchObject({
+      agentId: "agt_done", tokens: 1, originalRevoked: null, creates: 1, unreconciled: null,
+    });
+    expect(desk.store.runs.getStageRun(fixture.runId)?.create_retry_count).toBe(0);
+  });
+
+  it("holds the confirm pass when the connection drops again, then converges on the next reconnect", async () => {
+    const session = ledgerSession();
+    session.createFailure = transportClosed();
+    session.creationScript = [
+      { supported: true, snapshot: null, error: null },
+      { supported: true, snapshot: null, error: null },
+      ledgerResult("completed", { agentId: "agt_done" }),
+    ];
+    const desk = await bootControlled(session, undefined, undefined, [120, 120]);
+    const fixture = await beginLostCreate(desk);
+    await until(() => session.creationReads.length === 1);
+    await disconnect(desk, fixture.connectionId);
+    // The confirm timer is a real engine timer; this offline expiry has no awaitable signal,
+    // so the test outlasts the 120ms delay to prove it did not read the ledger or resend.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The timer expired offline: keep the run on its nonce instead of retrying or reading a stale ledger.
+    expect(session.creationReads).toHaveLength(1);
+    expect(session.creates).toHaveLength(1);
+    expect(desk.store.runs.getStageRun(fixture.runId)).toMatchObject({
+      status: "starting", create_retry_count: 0, unreconciled_nonce: null, paseo_unreachable_at: expect.any(String),
+    });
+
+    await reconnect(desk, fixture.connectionId);
+    await until(() => session.pendingCheckCount() === 1);
+    expect(session.creationReads).toHaveLength(3);
+    session.resolveCheck(sampleAgent({ id: "agt_done", status: "running" }));
+    await until(() => snapshot(fixture).run?.[0] === "running");
+    expect(snapshot(fixture)).toMatchObject({ agentId: "agt_done", tokens: 1, originalRevoked: null, creates: 1 });
+  });
+
   it("fails a completed ledger entry whose agent is archived or gone", async () => {
     const session = ledgerSession();
     session.createFailure = transportClosed();

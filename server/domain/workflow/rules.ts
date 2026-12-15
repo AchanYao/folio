@@ -8,6 +8,13 @@ import { HttpError } from "../../errors.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import { isTaskClosed } from "../task-closure.js";
 
+/** What entering a stage produced: a parked human/delay run, a live agent run, or a queued wait. */
+export type StageMaterial = {
+  kind: "human" | "agent" | "delay" | "queued";
+  run: StageRunRow;
+  token: string;
+};
+
 export const OPEN_RUN_STATUS: Record<string, true> = {
   starting: true,
   running: true,
