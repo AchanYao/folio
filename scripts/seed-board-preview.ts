@@ -1,7 +1,7 @@
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { TaskStatus } from "../shared/vocab.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 
 const requested = process.env.DESK_DATA_DIR?.trim();
 if (!requested) throw new Error("请将 DESK_DATA_DIR 指向仓库外新建的空目录（mktemp -d）。");
@@ -11,7 +11,7 @@ if (dataDir === repository || dataDir.startsWith(`${repository}${path.sep}`) || 
   throw new Error("DESK_DATA_DIR 必须是仓库外的空目录。");
 }
 
-const desk = openDesk({ DESK_DATA_DIR: dataDir });
+const desk = openFolio({ DESK_DATA_DIR: dataDir });
 const projectId = "prj_board_preview";
 const sha = "0123456789abcdef0123456789abcdef01234567";
 const identifier = "BoardRegressionLongUnbrokenIdentifier".repeat(3);

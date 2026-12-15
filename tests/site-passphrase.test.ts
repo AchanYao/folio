@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { hashSecret } from "../server/crypto.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import { authed, login } from "./helpers.js";
 import { DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
 const origin = "http://localhost";
 const fixture = "isolated site fixture";
 const next = "replacement site fixture";
-let desk: OpenedDesk | undefined;
+let desk: OpenedFolio | undefined;
 let root: string | undefined;
 
 afterEach(async () => {
@@ -23,7 +23,7 @@ afterEach(async () => {
 
 function start() {
   root ??= mkdtempSync(path.join(tmpdir(), "folio-site-passphrase-"));
-  return desk = openDesk({ DESK_DATA_DIR: root });
+  return desk = openFolio({ DESK_DATA_DIR: root });
 }
 
 function cli(args: string[], input?: string) {
@@ -34,7 +34,7 @@ function cli(args: string[], input?: string) {
   return { status, output: stdout + stderr };
 }
 
-async function anonymousSession(app: OpenedDesk["app"]) {
+async function anonymousSession(app: OpenedFolio["app"]) {
   const response = await app.request(`${origin}/api/auth/me`);
   expect(response.status).toBe(200);
   const setCookie = response.headers.get("set-cookie")!;
@@ -139,7 +139,7 @@ test("passphrase status does not create data, and rejected arguments and demo pa
 
 test("a demo site still requires its fixed passphrase and writes the demo file", async () => {
   root = mkdtempSync(path.join(tmpdir(), "folio-site-passphrase-"));
-  desk = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
+  desk = openFolio({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
   const { app, dataDir } = desk;
   expect(existsSync(path.join(dataDir, "owner-passphrase.txt"))).toBe(true);
   expect(await (await app.request(`${origin}/api/meta`)).json()).toMatchObject({ demo: true, authRequired: true });

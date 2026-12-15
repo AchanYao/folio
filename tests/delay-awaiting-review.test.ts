@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskStatus, WorkflowState } from "../shared/vocab.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -196,7 +196,7 @@ describe("legacy waiting timers", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-delay-status-"));
     const file = path.join(root, "desk.sqlite");
     try {
-      const store = new DeskStore(file);
+      const store = new FolioStore(file);
       store.tasks.insertProject({ id: "prj_old", name: "旧", summary: "", created_at: "t0", updated_at: "t0" });
       legacyTask(store, "tsk_progress", "in_progress", "waiting_timer");
       legacyTask(store, "tsk_blocked", "blocked", "waiting_timer");
@@ -204,14 +204,14 @@ describe("legacy waiting timers", () => {
       legacyTask(store, "tsk_running", "in_progress", "running");
       store.close();
 
-      const migrated = new DeskStore(file);
+      const migrated = new FolioStore(file);
       expect(migrated.tasks.getTask("tsk_progress")).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
       expect(migrated.tasks.getTask("tsk_blocked")).toMatchObject({ status: "blocked", workflow_state: "waiting_timer" });
       expect(migrated.tasks.getTask("tsk_done")).toMatchObject({ status: "done", workflow_state: "waiting_timer" });
       expect(migrated.tasks.getTask("tsk_running")).toMatchObject({ status: "in_progress", workflow_state: "running" });
       migrated.close();
 
-      const again = new DeskStore(file);
+      const again = new FolioStore(file);
       expect(again.tasks.getTask("tsk_progress")?.status).toBe("awaiting_review");
       expect(again.tasks.getTask("tsk_blocked")?.status).toBe("blocked");
       again.close();
@@ -221,7 +221,7 @@ describe("legacy waiting timers", () => {
   });
 });
 
-function legacyTask(store: DeskStore, id: string, status: TaskStatus, workflow: WorkflowState) {
+function legacyTask(store: FolioStore, id: string, status: TaskStatus, workflow: WorkflowState) {
   store.tasks.insertTask({
     id,
     project_id: "prj_old",
@@ -240,13 +240,13 @@ function legacyTask(store: DeskStore, id: string, status: TaskStatus, workflow: 
   });
 }
 
-function stageId(desk: OpenedDesk, taskId: string, name: string): string {
+function stageId(desk: OpenedFolio, taskId: string, name: string): string {
   const stage = desk.store.workflow.listTaskStages(taskId).find((item) => item.name === name);
   if (!stage) throw new Error(`missing stage ${name}`);
   return stage.id;
 }
 
-async function approve(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
+async function approve(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
   const task = desk.store.tasks.getTask(taskId);
   if (!task?.current_stage_id || !task.current_run_id) throw new Error(`task ${taskId} has no current delay run`);
   return json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${task.current_stage_id}/approve`, {
@@ -255,20 +255,20 @@ async function approve(desk: OpenedDesk, auth: { cookie: string; csrf: string },
   });
 }
 
-async function projectCounts(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string) {
+async function projectCounts(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string) {
   const body = await (await desk.app.request("http://localhost/api/projects", authed(auth))).json();
   const project = objectList(body, "projects").find((item) => idOf(item) === projectId);
   if (!project) throw new Error(`missing project ${projectId}`);
   return countsOf(project);
 }
 
-async function taskIds(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, status: string): Promise<string[]> {
+async function taskIds(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, status: string): Promise<string[]> {
   const response = await desk.app.request(`http://localhost/api/tasks?projectId=${projectId}&status=${status}`, authed(auth));
   expect(response.status).toBe(200);
   return objectList(await response.json(), "tasks").map((task) => idOf(task));
 }
 
-async function inboxItems(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function inboxItems(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const body = await (await desk.app.request("http://localhost/api/inbox", authed(auth))).json();
   return objectList(body, "items").map((item) => inboxRow(item));
 }
@@ -336,7 +336,7 @@ function stage(name: string, kind: "agent", position: number) {
 async function boot(session: FakeSession, now: () => Date) {
   session.holdWaits = true;
   const root = await mkdtemp(path.join(tmpdir(), "folio-delay-review-"));
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk"), FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, now, timerPollMs: 0 },
   );
@@ -346,7 +346,7 @@ async function boot(session: FakeSession, now: () => Date) {
   return { desk, auth };
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = childId(await created.json(), "connection");
@@ -354,7 +354,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number) {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number) {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
@@ -365,7 +365,7 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return childId(await response.json(), "project");
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]) {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]) {
   const needsCatalog = stages.some((item) => Boolean(item && typeof item === "object" && "kind" in item && item.kind === "agent"));
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: "定时归类",
@@ -376,7 +376,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return childId(await response.json(), "template");
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string) {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string) {
   const response = await json(desk, auth, "POST", "/api/tasks", {
     projectId,
     title,
@@ -390,6 +390,6 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return taskId;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
 }

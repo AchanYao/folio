@@ -4,7 +4,7 @@ import { newId } from "../../crypto.js";
 import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import type { CommentRow } from "../../store/collaboration.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -42,12 +42,12 @@ export type RejectionsHost = {
   drainWaitingSlots(projectId: string): Promise<void>;
 };
 
-export type RejectionsDeps = { store: DeskStore; host: RejectionsHost };
+export type RejectionsDeps = { store: FolioStore; host: RejectionsHost };
 
 export class Rejections {
   constructor(private readonly deps: RejectionsDeps) {}
 
-  private get store(): DeskStore {
+  private get store(): FolioStore {
     return this.deps.store;
   }
 

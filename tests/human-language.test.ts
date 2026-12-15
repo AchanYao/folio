@@ -3,12 +3,12 @@ import path from "node:path";
 import { createApp } from "../server/app.js";
 import { httpError } from "../server/errors.js";
 import { errorBody, requestLanguage } from "../server/i18n.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { createAttachmentStorage } from "../server/storage/attachments.js";
 import { allowedRequestHosts } from "../server/url.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
-let desk: (OpenedDesk & { root: string }) | undefined;
+let desk: (OpenedFolio & { root: string }) | undefined;
 afterEach(async () => {
   if (!desk) return;
   await desk.close();
@@ -141,7 +141,7 @@ type ConnectionRow = {
 };
 type ConnectionsBody = { connections: ConnectionRow[]; suggestedUrl: string };
 
-async function listConnections(app: OpenedDesk["app"], auth: { cookie: string; csrf: string }, language?: string): Promise<ConnectionsBody> {
+async function listConnections(app: OpenedFolio["app"], auth: { cookie: string; csrf: string }, language?: string): Promise<ConnectionsBody> {
   const response = await app.request("http://localhost/api/connections", authed(auth, {
     ...(language ? { headers: { "x-folio-language": language } } : {}),
   }));

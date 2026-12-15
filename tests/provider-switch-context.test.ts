@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { authed, bindTaskSnapshot, boot, cleanup, FakeSession, login } from "./helpers.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { stageRunUsage } from "../server/domain/task-cost.js";
 import type { ModelSwitchConfig } from "../shared/model-switch.js";
 
@@ -483,7 +483,7 @@ it("verifies an unknown switch after restart without sending it again", async ()
   const root = first.desk.root;
   opened.splice(opened.findIndex((item) => item.root === root), 1);
   await first.desk.close();
-  const second = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") }, { opener: () => session, waitTimeoutMs: 30 });
+  const second = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") }, { opener: () => session, waitTimeoutMs: 30 });
   opened.push({ close: () => second.close(), root });
   await second.start();
   expect(session.providerSwitches).toHaveLength(1);

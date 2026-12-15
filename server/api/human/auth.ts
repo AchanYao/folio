@@ -5,7 +5,7 @@ import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { humanName } from "../../human-name.js";
 import { ownerHashKey } from "../../site-passphrase.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import {
   COOKIE,
   assertCsrf,
@@ -18,7 +18,7 @@ import {
   type AppEnv,
 } from "./context.js";
 
-export function mountHumanAuthApi(app: Hono<AppEnv>, opts: { store: DeskStore; demo: boolean }): void {
+export function mountHumanAuthApi(app: Hono<AppEnv>, opts: { store: FolioStore; demo: boolean }): void {
   app.post("/api/auth/login", async (c) => {
     assertOrigin(c);
     const body = await readBody(c);

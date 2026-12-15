@@ -1,4 +1,4 @@
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { AgentReuseHost } from "./agent-reuse.js";
 import type { ClosureHost } from "./closure.js";
@@ -49,7 +49,7 @@ export type Hosts = {
 };
 
 export type HostDeps = {
-  store: DeskStore;
+  store: FolioStore;
   core: EngineCore;
   flows: () => WorkflowFlows;
   knownSecrets: () => string[];

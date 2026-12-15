@@ -9,20 +9,20 @@ import { HttpError, httpError } from "../../errors.js";
 import { responseFinished } from "../../response-finished.js";
 import { readBoundedBody } from "../../http-body.js";
 import type { ConnectionSecrets } from "../../secrets.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
 const SETUP_SET: Record<string, true> = Object.fromEntries(SETUP_TOOLS.map((name) => [name, true]));
 
-function runSpawnListed(store: DeskStore, actor: FolioActor): boolean {
+function runSpawnListed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const run = store.runs.getStageRun(actor.stageRunId);
   const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   return stage?.allow_agent_spawn_tasks === 1 && stage.task_id === actor.taskId;
 }
 
-function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
+function runRejectListed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
   const run = store.runs.getStageRun(actor.stageRunId);
@@ -34,7 +34,7 @@ function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
   return store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position);
 }
 
-function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
+function runEditTaskAllowed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
   const run = store.runs.getStageRun(actor.stageRunId);
@@ -46,7 +46,7 @@ function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_task === 1);
 }
 
-function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
+function runFutureStagesAllowed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
   const run = store.runs.getStageRun(actor.stageRunId);
@@ -57,7 +57,7 @@ function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
   return Boolean(stage && stage.task_id === task.id && stage.allow_agent_edit_future_stages === 1);
 }
 
-function runSetupProposalAllowed(store: DeskStore, actor: FolioActor): boolean {
+function runSetupProposalAllowed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
   const task = store.tasks.getTask(actor.taskId);
   const run = store.runs.getStageRun(actor.stageRunId);

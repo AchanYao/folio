@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { buildEventRunSummary } from "@shared/event-run-summary.js";
 import { MODEL_SWITCH_EVENT_LIMIT } from "@shared/model-switch.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { AdminAuditStore } from "../server/store/audit.js";
 import { EventsStore, type EventSourceRow, type ExternalEventRow } from "../server/store/events.js";
@@ -48,14 +48,14 @@ const removedMethods = [
   "insertScheduleRunImport",
 ] as const;
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
 });
 
-function newDesk(): DeskStore {
-  const desk = new DeskStore(":memory:");
+function newDesk(): FolioStore {
+  const desk = new FolioStore(":memory:");
   open.push(desk);
   return desk;
 }
@@ -131,7 +131,7 @@ function proposal(overrides: Partial<SetupProposalRow> & { id: string; revision:
   };
 }
 
-function storeTask(desk: DeskStore, id: string): void {
+function storeTask(desk: FolioStore, id: string): void {
   desk.tasks.ensureDefaultProject();
   desk.tasks.insertTask(buildTaskRow({
     id,

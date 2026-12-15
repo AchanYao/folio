@@ -1,9 +1,9 @@
 import { afterEach, expect, it } from "vitest";
 import { parseTemplateDocument, stringifyTemplateShare } from "../shared/template-yaml.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 const stage = {
   position: 0,
   name: "开发",

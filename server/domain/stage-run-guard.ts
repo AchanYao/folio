@@ -1,8 +1,8 @@
 import { isOpenStageRunStatus } from "@shared/vocab.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import { httpError } from "../errors.js";
 
-export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
+export function assertStageRunCurrent(store: FolioStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
   const token = tokenId ? store.auth.getRunToken(tokenId) : null;
   const task = store.tasks.getTask(taskId);
   const run = store.runs.getStageRun(stageRunId);

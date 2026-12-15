@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { DeskStore } from "./store/index.js";
+import type { FolioStore } from "./store/index.js";
 import type { WorkflowEngine } from "./domain/workflow/engine.js";
 import { EventQueryError, formatTaskEventSse, parseEventCursor, parseEventLimit, parseEventTypes, type TaskEventDto, type TaskEventFilter } from "./domain/task-events.js";
 import { httpError } from "./errors.js";
@@ -22,11 +22,11 @@ export function readEventFilter(c: Context): TaskEventFilter {
   }
 }
 
-export function listEvents(store: DeskStore, filter: TaskEventFilter) {
+export function listEvents(store: FolioStore, filter: TaskEventFilter) {
   return store.workflow.listTaskEvents(filter);
 }
 
-function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
+function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -108,7 +108,7 @@ function openTaskEventStream(store: DeskStore, filter: TaskEventFilter, signal: 
   });
 }
 
-export function eventStreamResponse(store: DeskStore, filter: TaskEventFilter, signal: AbortSignal): Response {
+export function eventStreamResponse(store: FolioStore, filter: TaskEventFilter, signal: AbortSignal): Response {
   return new Response(openTaskEventStream(store, filter, signal), {
     headers: {
       "content-type": "text/event-stream; charset=utf-8",

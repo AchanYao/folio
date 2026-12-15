@@ -4,11 +4,11 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
-import { DeskStore } from "../server/store/index.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import { FakeSession, authed, boot, catalogConnectionFor, login } from "./helpers.js";
 
-type Desk = OpenedDesk & { root: string; passphrase: string };
+type Desk = OpenedFolio & { root: string; passphrase: string };
 type Auth = { cookie: string; csrf: string };
 type TaskBody = { task: { id: string; projectId: string; projectName: string; title: string; workflowState: string } };
 type ErrorBody = { error: { code: string; message: string } };
@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 it("does not insert the default project until the desk opens", () => {
-  const store = new DeskStore(":memory:");
+  const store = new FolioStore(":memory:");
   expect(store.tasks.listProjects()).toEqual([]);
   expect(store.tasks.getDefaultProject()).toBeNull();
   const created = store.tasks.ensureDefaultProject();
@@ -52,7 +52,7 @@ it("keeps an existing same-named project and still adds one default", async () =
   const root = await mkdtemp(path.join(tmpdir(), "folio-default-legacy-"));
   roots.push(root);
   const now = "2024-01-01T00:00:00.000Z";
-  const legacy = new DeskStore(path.join(root, "desk", "desk.sqlite"));
+  const legacy = new FolioStore(path.join(root, "desk", "desk.sqlite"));
   legacy.tasks.insertProject({
     id: "prj_hand",
     name: DEFAULT_PROJECT_NAME,
@@ -67,7 +67,7 @@ it("keeps an existing same-named project and still adds one default", async () =
     updated_at: now,
   });
   legacy.close();
-  const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
+  const desk = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
   closers.push(() => desk.close());
   expect(desk.store.tasks.getProject("prj_hand")).toMatchObject({
     name: DEFAULT_PROJECT_NAME,
@@ -83,7 +83,7 @@ it("keeps an existing same-named project and still adds one default", async () =
   expect(desk.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
   await desk.close();
   closers.pop();
-  const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
+  const again = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
   closers.push(() => again.close());
   expect(again.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
   expect(again.store.tasks.getProject("prj_hand")?.summary).toBe("原先就有");
@@ -138,7 +138,7 @@ it("puts omitted projects on the default project and refuses a missing explicit 
   expect(renamed.project).toMatchObject({ id: DEFAULT_PROJECT_ID, name: "收件箱", isDefault: true });
   await desk.close();
   closers.pop();
-  const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(desk.root, "desk") });
+  const again = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(desk.root, "desk") });
   closers.push(() => again.close());
   expect(again.store.tasks.getProject(DEFAULT_PROJECT_ID)).toMatchObject({ name: "收件箱", summary: "改过的默认项目" });
   expect(again.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);

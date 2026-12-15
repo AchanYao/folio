@@ -5,9 +5,9 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import type { CreateAgentOptions, CreatedAgent } from "../server/paseo/official.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -80,7 +80,7 @@ describe("worktree three-layer settings", () => {
     raw.prepare("INSERT INTO task_stages(id, task_id, position, name, kind, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("stg_bound", "tsk_bound", 0, "开发", "agent", null, "t", "t");
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(store.tasks.getProject("prj_old")?.worktree_enabled).toBe(1);
     expect(store.tasks.getProject("prj_old")?.worktree_base).toBe("origin/dev");
     expect(store.tasks.getTask("tsk_run")?.worktree_enabled).toBe(1);
@@ -89,7 +89,7 @@ describe("worktree three-layer settings", () => {
     expect(store.tasks.getTask("tsk_idle")?.worktree_base).toBeNull();
     expect(store.tasks.getTask("tsk_run")?.worktree_base).toBeNull();
     store.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.tasks.getTask("tsk_idle")?.worktree_enabled).toBeNull();
     expect(again.tasks.getTask("tsk_run")?.worktree_enabled).toBe(1);
     again.close();
@@ -521,9 +521,9 @@ describe("worktree three-layer settings", () => {
   });
 });
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-worktree-layers-"));
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk"), FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -533,14 +533,14 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -554,14 +554,14 @@ async function errorOf(response: Response): Promise<{ code?: string }> {
   return { code: "code" in body.error && typeof body.error.code === "string" ? body.error.code : undefined };
 }
 
-function snapshot(desk: OpenedDesk, taskId: string): { title: string; enabled: number | null; base: string | null; workflow: string; status: string } {
+function snapshot(desk: OpenedFolio, taskId: string): { title: string; enabled: number | null; base: string | null; workflow: string; status: string } {
   const task = desk.store.tasks.getTask(taskId);
   if (!task) throw new Error("missing task");
   return { title: task.title, enabled: task.worktree_enabled, base: task.worktree_base, workflow: task.workflow_state, status: task.status };
 }
 
 async function patchTask(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   admin: string,
   surface: "human" | "admin" | "mcp",
@@ -587,7 +587,7 @@ function tokenFor(session: FakeSession, taskId: string): string {
   return token;
 }
 
-async function releaseBlock(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<void> {
+async function releaseBlock(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<void> {
   expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "awaiting_review" })).status).toBe(200);
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/accept`, {})).status).toBe(200);
 }
@@ -598,7 +598,7 @@ async function readProject(response: Response): Promise<{ id: string; worktreeEn
   return asProject(body.project);
 }
 
-async function projectOf(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string) {
+async function projectOf(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string) {
   const response = await desk.app.request("http://localhost/api/projects", authed(auth));
   const body: unknown = await response.json();
   if (!body || typeof body !== "object" || !("projects" in body) || !Array.isArray(body.projects)) throw new Error("missing projects");
@@ -612,7 +612,7 @@ function asProject(value: unknown): { id: string; worktreeEnabled: boolean; work
   return { id: value.id, worktreeEnabled: value.worktreeEnabled, worktreeBase: value.worktreeBase };
 }
 
-async function taskOf(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function taskOf(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
@@ -648,7 +648,7 @@ async function readTemplate(response: Response): Promise<{ id: string; stages: A
   return { id: template.id, stages: template.stages.filter((stage): stage is Record<string, unknown> => Boolean(stage) && typeof stage === "object") };
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const body: unknown = await created.json();
@@ -659,7 +659,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return body.connection.id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, worktreeEnabled: boolean, worktreeBase: string | null, connectionId?: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, worktreeEnabled: boolean, worktreeBase: string | null, connectionId?: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name, worktreeEnabled, worktreeBase, defaultConnectionId: connectionId ?? null, defaultCwd: connectionId ? "/work/app" : "",
   });
@@ -674,7 +674,7 @@ function agent(name: string, position: number, isolate: boolean, allowAgentEditT
   };
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${stages.length}`, stages, catalogConnectionId: catalogConnectionFor(desk.store) });
   expect(response.status).toBe(201);
   const body: unknown = await response.json();
@@ -684,7 +684,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return body.template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, extra: Record<string, unknown>): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, extra: Record<string, unknown>): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, ...extra });
   expect(response.status).toBe(201);
   return (await readTask(response)).id;
@@ -699,7 +699,7 @@ async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
   }
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const token = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(token.status).toBe(201);
   const body: unknown = await token.json();
@@ -707,7 +707,7 @@ async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return body.secret;
 }
 
-async function rpc(desk: OpenedDesk, token: string, name: string, args: unknown): Promise<unknown> {
+async function rpc(desk: OpenedFolio, token: string, name: string, args: unknown): Promise<unknown> {
   const method = name === "tools/list" ? "tools/list" : "tools/call";
   const params = name === "tools/list" ? {} : { name, arguments: args };
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {

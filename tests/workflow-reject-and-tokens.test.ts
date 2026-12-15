@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
-import { type OpenedDesk, openDesk } from "../server/open.js";
+import { type OpenedFolio, openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { CreateAgentOptions } from "../server/paseo/official.js";
 import { createAttachmentStorage, type AttachmentStorage } from "../server/storage/attachments.js";
@@ -30,7 +30,7 @@ describe("workflow reject and tokens", () => {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-token-"));
       const dataDir = path.join(root, "desk");
       const storage = new GatedStorage(createAttachmentStorage({}, dataDir));
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, storage },
       );
@@ -321,10 +321,10 @@ describe("workflow reject and tokens", () => {
       });
     }
 
-    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
       );
@@ -334,7 +334,7 @@ describe("workflow reject and tokens", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const body = (await created.json()) as { connection: { id: string } };
@@ -342,7 +342,7 @@ describe("workflow reject and tokens", () => {
       return body.connection.id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
@@ -353,7 +353,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -382,7 +382,7 @@ describe("workflow reject and tokens", () => {
       return { name, kind: "delay", position, delaySeconds, autoAdvance: true };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -394,7 +394,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+    async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
       const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
       expect(response.status).toBe(200);
       return response.json() as Promise<{
@@ -404,7 +404,7 @@ describe("workflow reject and tokens", () => {
       }>;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
     }
 
@@ -467,10 +467,10 @@ describe("workflow reject and tokens", () => {
       expect(reopened?.task_stage_id).toBe(first?.id);
     });
 
-    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2final-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -480,7 +480,7 @@ describe("workflow reject and tokens", () => {
       return openedDesk;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
@@ -490,7 +490,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -515,7 +515,7 @@ describe("workflow reject and tokens", () => {
       };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -525,7 +525,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
         method,
         ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
@@ -619,10 +619,10 @@ describe("workflow reject and tokens", () => {
       expect((await load(desk, auth, left)).task.workflowState).toBe("running");
     });
 
-    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2fix-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
       );
@@ -632,7 +632,7 @@ describe("workflow reject and tokens", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const body = (await created.json()) as { connection: { id: string } };
@@ -640,7 +640,7 @@ describe("workflow reject and tokens", () => {
       return body.connection.id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
@@ -651,7 +651,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -680,7 +680,7 @@ describe("workflow reject and tokens", () => {
       return { name, kind: "delay", position, delaySeconds: 60, autoAdvance: true };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -692,7 +692,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+    async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
       const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
       expect(response.status).toBe(200);
       return response.json() as Promise<{
@@ -702,7 +702,7 @@ describe("workflow reject and tokens", () => {
       }>;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
     }
 
@@ -1027,10 +1027,10 @@ describe("workflow reject and tokens", () => {
       expect(session.creates).toHaveLength(before + 1);
     });
 
-    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2signoff2-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -1040,7 +1040,7 @@ describe("workflow reject and tokens", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -1048,7 +1048,7 @@ describe("workflow reject and tokens", () => {
       return id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
@@ -1058,7 +1058,7 @@ describe("workflow reject and tokens", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -1085,7 +1085,7 @@ describe("workflow reject and tokens", () => {
     }
 
     async function bootHiddenReplacement(isolate: boolean): Promise<{
-      desk: OpenedDesk & { root: string; passphrase: string };
+      desk: OpenedFolio & { root: string; passphrase: string };
       session: FakeSession;
       taskId: string;
       runId: string;
@@ -1130,13 +1130,13 @@ describe("workflow reject and tokens", () => {
       return { desk, session, taskId, runId, requests, hiddenId, releaseHidden };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, ...(templateId ? { templateId } : {}) });
       expect(response.status).toBe(201);
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
         method,
         ...(method === "GET" ? {} : { body: JSON.stringify(body) }),

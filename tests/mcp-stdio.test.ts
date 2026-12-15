@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createStdioBuffer, encodeReply, handleStdioMessage, pushStdio } from "../cli/mcp.js";
 import { discoverTools, type ToolEnv } from "../cli/mcp-tools.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -54,7 +54,7 @@ describe("mcp stdio", () => {
     session.holdWaits = true;
     const root = await mkdtemp(path.join(tmpdir(), "folio-stdio-"));
     const dataDir = path.join(root, "desk");
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => session, waitTimeoutMs: 30 },
     );

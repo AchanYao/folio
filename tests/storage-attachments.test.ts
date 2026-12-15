@@ -8,7 +8,7 @@ import { truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import {
   createAttachmentStorage,
   drainPendingAttachmentDeletes,
@@ -415,7 +415,7 @@ describe("attachment storage", () => {
     const setting = desk.store.settings.getSetting("attachments.storage");
     expect(setting).toContain("\"backend\":\"local\"");
     await desk.close();
-    const again = openDesk(
+    const again = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: desk.dataDir },
       { opener: () => new FakeSession(), waitTimeoutMs: 30 },
     );
@@ -596,7 +596,7 @@ describe("attachment storage", () => {
     await desk.close();
 
     const remote = await openFakeS3("folio");
-    const again = openDesk(
+    const again = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: desk.dataDir, FOLIO_ATTACHMENT_STORAGE: "s3" },
       { opener: () => new FakeSession(), waitTimeoutMs: 30, storage: remote.storage },
     );
@@ -1430,7 +1430,7 @@ function streamRequest(
 async function bootStorage(storage: AttachmentStorage) {
   const root = mkdtempSync(path.join(tmpdir(), "folio-desk-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
     { opener: () => new FakeSession(), waitTimeoutMs: 30, storage },
   );

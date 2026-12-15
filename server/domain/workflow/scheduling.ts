@@ -3,7 +3,7 @@ import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@share
 import { newId } from "../../crypto.js";
 import { HttpError } from "../../errors.js";
 import { readSchedulingPolicy } from "../../scheduling-settings.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -45,7 +45,7 @@ export type SchedulingHost = {
   flushReadyWaits(): Promise<void>;
 };
 
-export type SchedulingDeps = { store: DeskStore; host: SchedulingHost };
+export type SchedulingDeps = { store: FolioStore; host: SchedulingHost };
 
 export class Scheduling {
   // earlier_first holds admission for a project until every sibling of the batch is
@@ -57,7 +57,7 @@ export class Scheduling {
 
   constructor(private readonly deps: SchedulingDeps) {}
 
-  private get store(): DeskStore {
+  private get store(): FolioStore {
     return this.deps.store;
   }
 

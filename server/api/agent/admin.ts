@@ -1,7 +1,7 @@
 import { isTaskStatus } from "@shared/vocab.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
-import { type DeskStore } from "../../store/index.js";
+import { type FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
@@ -28,13 +28,13 @@ import { assertProjectDeletable, resolveTaskProject } from "../../default-projec
 export { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 
 export type AdminOptions = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: PaseoBridge;
   storage: AttachmentStorage;
   engine: WorkflowEngine;
 };
 
-export function createProject(store: DeskStore, body: Record<string, unknown>) {
+export function createProject(store: FolioStore, body: Record<string, unknown>) {
   rejectRetiredSchedulingPolicy(body);
   const now = new Date().toISOString();
   const row = {
@@ -104,7 +104,7 @@ export async function deleteProject(opts: AdminOptions, id: string): Promise<voi
   await opts.engine.wakeTasks([...new Set(dependents)]);
 }
 
-export function createTemplate(store: DeskStore, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
+export function createTemplate(store: FolioStore, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
   const now = new Date().toISOString();
   const id = newId("tpl");
   const stages = parseStages(body.stages);
@@ -126,7 +126,7 @@ export function createTemplate(store: DeskStore, body: Record<string, unknown>, 
   return row;
 }
 
-export function updateTemplate(store: DeskStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
+export function updateTemplate(store: FolioStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
   if (!store.templates.getWorkflowTemplate(id)) throw httpError(404, "not_found", "template.not_found");
   const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(store.templates.listWorkflowStages(id), body.stages), { preserveIds: true });
   const updated = store.templates.updateWorkflowTemplate(id, {
@@ -145,11 +145,11 @@ export function updateTemplate(store: DeskStore, id: string, body: Record<string
   return updated;
 }
 
-export function deleteTemplate(store: DeskStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
+export function deleteTemplate(store: FolioStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
   return deletedTemplateOrThrow(store.templates.deleteWorkflowTemplate(id, audit));
 }
 
-export function seedTemplates(store: DeskStore) {
+export function seedTemplates(store: FolioStore) {
   const seeded = seedStandardWorkflowTemplate(store.templates);
   const row = store.templates.getWorkflowTemplate(seeded.id);
   if (!row) throw httpError(500, "internal", "template.preset_missing");
@@ -191,7 +191,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   return { task: latest, started: true };
 }
 
-export function patchTaskForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+export function patchTaskForActor(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
   if (actor.kind === "run" && actor.taskId !== taskId) {
     throw httpError(403, "forbidden", "agent.stage_token_modify_own_task");
   }
@@ -294,7 +294,7 @@ export async function deleteLink(opts: AdminOptions, taskId: string, linkId: str
   if (downstream) await opts.engine.wakeTasks([downstream]);
 }
 
-export function filteredTasks(store: DeskStore, query: { projectId?: string; status?: string; q?: string; priority?: string }): TaskRow[] {
+export function filteredTasks(store: FolioStore, query: { projectId?: string; status?: string; q?: string; priority?: string }): TaskRow[] {
   if (query.status && !isTaskStatus(query.status)) throw httpError(400, "bad_status", "task.unknown_status");
   return store.tasks.listTasks({
     projectId: query.projectId,
@@ -304,13 +304,13 @@ export function filteredTasks(store: DeskStore, query: { projectId?: string; sta
   });
 }
 
-function requireTask(store: DeskStore, id: string): TaskRow {
+function requireTask(store: FolioStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
-function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {
+function projectRef(store: FolioStore, value: unknown, kind: "template" | "connection"): string | null {
   if (value == null || value === "") return null;
   const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
   if (kind === "template") {

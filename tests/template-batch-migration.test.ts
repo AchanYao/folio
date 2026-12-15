@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationReport, WorkflowStageDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import { extendedTools } from "../cli/mcp-tools.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
-type Desk = OpenedDesk & { root: string; passphrase: string; session: FakeSession; auth: Auth };
+type Desk = OpenedFolio & { root: string; passphrase: string; session: FakeSession; auth: Auth };
 type Plan = TemplateTaskMigrationPlan;
 type Report = TemplateTaskMigrationReport;
 

@@ -10,12 +10,12 @@ import { api } from "../client/src/lib/api.js";
 import type { AcceptanceAction, TaskDto } from "../shared/dto/task.js";
 import type { StageRunDto } from "../shared/dto/workflow.js";
 import { newId } from "../server/crypto.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, cleanup, FakeSession } from "./helpers.js";
 import { seedFinalAgentHandoff, seedFinalManualAwaitingDelivery, seedNonFinalAwaitingDelivery, seedTaskDetail, type TaskDetailFixtures } from "./task-detail-fixtures.js";
 
 let view: Root | null = null;
-let desk: (OpenedDesk & { root: string }) | undefined;
+let desk: (OpenedFolio & { root: string }) | undefined;
 let server: Server | undefined;
 
 afterEach(async () => {
@@ -41,7 +41,7 @@ afterEach(async () => {
   }
 });
 
-async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedDesk, auth: { cookie: string; csrf: string }) => Promise<T>) {
+async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedFolio, auth: { cookie: string; csrf: string }) => Promise<T>) {
   // happy-dom strips browser-forbidden headers when constructing a Request.
   const BrowserRequest = globalThis.Request;
   vi.stubGlobal("Request", class ServerRequest extends BrowserRequest {

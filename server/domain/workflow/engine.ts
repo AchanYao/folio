@@ -2,7 +2,7 @@ import { selectPendingStage } from "@shared/pending-stage.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StartWorktree } from "../../project-fields.js";
@@ -71,7 +71,7 @@ export class WorkflowEngine {
   private readonly hosts: Hosts;
 
   constructor(
-    private store: DeskStore,
+    private store: FolioStore,
     private bridge: WorkflowPaseoPort,
     agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,

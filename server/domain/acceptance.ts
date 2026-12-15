@@ -2,7 +2,7 @@ import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
 import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import type { AcceptanceChecklistItemDto, EvidenceCriteriaRefDto, EvidencePackDto, TaskEvidenceDto } from "@shared/dto/collaboration.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
@@ -19,11 +19,11 @@ type EvidenceRow = {
   actor_type: TaskEvidenceDto["actorType"]; actor_name: string; created_at: string;
 };
 
-function cycleSince(store: DeskStore, taskId: string): string | null {
+function cycleSince(store: FolioStore, taskId: string): string | null {
   return store.collaboration.latestEvidenceCycleStart(taskId);
 }
 
-export function evidenceSummary(store: DeskStore, taskId: string) {
+export function evidenceSummary(store: FolioStore, taskId: string) {
   return store.collaboration.getEvidenceSummary(taskId, cycleSince(store, taskId));
 }
 
@@ -39,13 +39,13 @@ function present(row: EvidenceRow, since: string | null, links: Record<number, s
   };
 }
 
-export function listEvidence(store: DeskStore, taskId: string, since = cycleSince(store, taskId)): TaskEvidenceDto[] {
+export function listEvidence(store: FolioStore, taskId: string, since = cycleSince(store, taskId)): TaskEvidenceDto[] {
   // Rows predating the projection have no verifiable cross-edit association. Read their original refs only.
   const rows = store.collaboration.listEvidenceRows(taskId) as (EvidenceRow & { criteria_links_json: string })[];
   return rows.map((row) => present(row, since, JSON.parse(row.criteria_links_json) as Record<number, string>));
 }
 
-export function buildChecklist(store: DeskStore, task: TaskRow, evidences = listEvidence(store, task.id)): AcceptanceChecklistItemDto[] {
+export function buildChecklist(store: FolioStore, task: TaskRow, evidences = listEvidence(store, task.id)): AcceptanceChecklistItemDto[] {
   const rows = store.collaboration.listAcceptanceChecks(task.id);
   const checks = new Map(rows.map((row) => [row.item_key, row]));
   const coverage = new Map<string, EvidenceCriteriaRefDto["status"]>();
@@ -61,7 +61,7 @@ export function buildChecklist(store: DeskStore, task: TaskRow, evidences = list
   });
 }
 
-export function buildEvidencePack(store: DeskStore, taskId: string, counts: Pick<EvidencePackDto["counts"], "deliveries" | "artifacts" | "attachments">): EvidencePackDto {
+export function buildEvidencePack(store: FolioStore, taskId: string, counts: Pick<EvidencePackDto["counts"], "deliveries" | "artifacts" | "attachments">): EvidencePackDto {
   const currentCycleSince = cycleSince(store, taskId);
   const evidences = listEvidence(store, taskId, currentCycleSince);
   const current = evidences.filter((item) => item.currentCycle);
@@ -73,7 +73,7 @@ export function buildEvidencePack(store: DeskStore, taskId: string, counts: Pick
   };
 }
 
-export function setAcceptanceCheck(store: DeskStore, taskId: string, itemKey: string, input: { checked?: unknown; expectedRevision?: unknown }, actorName: string) {
+export function setAcceptanceCheck(store: FolioStore, taskId: string, itemKey: string, input: { checked?: unknown; expectedRevision?: unknown }, actorName: string) {
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
     if (!task) throw httpError(404, "not_found", "task.not_found");
@@ -120,7 +120,7 @@ function array(value: unknown, field: string, max: number): unknown[] {
   return value;
 }
 
-export function insertEvidence(store: DeskStore, task: TaskRow, actorName: string, stageRunId: string | null, body: Record<string, unknown>, knownSecrets: string[]): TaskEvidenceDto {
+export function insertEvidence(store: FolioStore, task: TaskRow, actorName: string, stageRunId: string | null, body: Record<string, unknown>, knownSecrets: string[]): TaskEvidenceDto {
   const run = stageRunId ? store.runs.getStageRun(stageRunId) : null;
   if (stageRunId && (!run || run.task_id !== task.id)) bad("stageRunId");
   const safe = (value: string, max: number) => redactSensitiveText(value, knownSecrets).slice(0, max);

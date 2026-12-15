@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
 afterEach(async () => {
@@ -340,14 +340,14 @@ describe("workflow template deletion", () => {
   it("recreates the audit table on an existing database without dropping user rows", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-audit-migrate-"));
     const file = path.join(root, "desk.sqlite");
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     const now = "2026-12-05T00:00:00.000Z";
     store.tasks.insertProject({ id: "prj_old", name: "旧项目", summary: "", created_at: now, updated_at: now });
     store.close();
-    const stale = new DeskStore(file);
+    const stale = new FolioStore(file);
     stale.db.exec("DROP TABLE admin_audit_logs");
     stale.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.tasks.getProject("prj_old")?.name).toBe("旧项目");
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'admin_audit_logs'").get()).toEqual({ name: "admin_audit_logs" });
     again.close();
@@ -399,21 +399,21 @@ type DeleteBody = {
   auditId: string;
 };
 
-function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}` },
   }));
 }
 
-async function rpc(desk: OpenedDesk, token: string, name: string, args: Record<string, unknown>) {
+async function rpc(desk: OpenedFolio, token: string, name: string, args: Record<string, unknown>) {
   const method = name === "tools/list" ? "tools/list" : "tools/call";
   const params = name === "tools/list" ? {} : { name, arguments: args };
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
@@ -428,7 +428,7 @@ function toolPayload(result: { body: { result?: { content?: Array<{ text?: strin
   return JSON.parse(result.body.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/templates", {
     name,
     stages: [{ name: "人工", kind: "human_only", position: 0, autoAdvance: true }],
@@ -437,7 +437,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, templateId: string | null): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, templateId: string | null): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/projects", {
     name,
     ...(templateId ? { defaultTemplateId: templateId } : {}),
@@ -446,7 +446,7 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/tasks", {
     projectId,
     title,
@@ -456,17 +456,17 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function makeSource(desk: OpenedDesk, auth: { cookie: string; csrf: string }, body: Record<string, unknown>): Promise<string> {
+async function makeSource(desk: OpenedFolio, auth: { cookie: string; csrf: string }, body: Record<string, unknown>): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/event-sources", { sourceType: "generic", ...body });
   expect(response.status).toBe(201);
   return ((await response.json()) as { source: { id: string } }).source.id;
 }
 
-function rulesOf(desk: OpenedDesk, id: string): string {
+function rulesOf(desk: OpenedFolio, id: string): string {
   return (desk.store.db.prepare("SELECT routing_rules_json FROM event_sources WHERE id = ?").get(id) as { routing_rules_json: string }).routing_rules_json;
 }
 
-function auditRows(store: DeskStore): Array<Record<string, unknown>> {
+function auditRows(store: FolioStore): Array<Record<string, unknown>> {
   return store.db.prepare("SELECT * FROM admin_audit_logs ORDER BY created_at, id").all() as Array<Record<string, unknown>>;
 }
 

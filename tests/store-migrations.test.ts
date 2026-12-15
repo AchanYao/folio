@@ -4,7 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 
 const roots: string[] = [];
 
@@ -19,8 +19,8 @@ describe("store migrations", () => {
     const file = path.join(root, "desk.sqlite");
     seedLegacy(file);
 
-    const fresh = new DeskStore(":memory:");
-    const store = new DeskStore(file);
+    const fresh = new FolioStore(":memory:");
+    const store = new FolioStore(file);
     try {
       expect(store.db.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(store.db.pragma("foreign_key_check")).toEqual([]);
@@ -69,7 +69,7 @@ describe("store migrations", () => {
       expect(indexNames(store.db)).toEqual(indexNames(fresh.db));
       store.close();
 
-      const again = new DeskStore(file);
+      const again = new FolioStore(file);
       let settled = "";
       try {
         expect(columnCatalog(again.db)).toEqual(columnCatalog(fresh.db));
@@ -86,7 +86,7 @@ describe("store migrations", () => {
       } finally {
         again.close();
       }
-      const third = new DeskStore(file);
+      const third = new FolioStore(file);
       try {
         expect(schemaText(third.db)).toBe(settled);
         expect(third.collaboration.listActivity("tsk_live")).toHaveLength(1);

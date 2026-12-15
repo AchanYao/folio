@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
 
@@ -32,7 +32,7 @@ describe("stage concurrency configuration", () => {
     raw.prepare("INSERT INTO workflow_stages(id, template_id, position, name, kind, created_at, updated_at) VALUES ('stg_old', 'tpl_old', 0, '旧', 'agent', 't0', 't0')").run();
     raw.close();
     const session = new FakeSession();
-    const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => session, waitTimeoutMs: 30 });
+    const desk = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => session, waitTimeoutMs: 30 });
     opened.push({ root, close: () => desk.close() });
     const legacy = desk.store.db.prepare("SELECT max_concurrency, concurrency_key FROM workflow_stages WHERE id = 'stg_old'").get() as { max_concurrency: number | null; concurrency_key: string | null };
     expect(legacy).toEqual({ max_concurrency: null, concurrency_key: null });
@@ -292,7 +292,7 @@ async function deskOf(maxConcurrency: number) {
   return { desk, auth, session, project, connection };
 }
 
-async function otherProject(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string }; connection: string }) {
+async function otherProject(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string }; connection: string }) {
   const created = await json(fx.desk, fx.auth, "POST", "/api/projects", {
     name: "另一项目", maxConcurrency: 0, defaultConnectionId: fx.connection, defaultCwd: "/work/app",
   });
@@ -300,7 +300,7 @@ async function otherProject(fx: { desk: OpenedDesk; auth: { cookie: string; csrf
   return (await created.json() as { project: { id: string } }).project.id;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws", password: "desk-connection" });
   expect(created.status).toBe(201);
   const id = (await created.json() as { connection: { id: string } }).connection.id;
@@ -310,7 +310,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
 
 let createdSeq = 0;
 
-async function makeTemplate(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string } }, stages: unknown[]) {
+async function makeTemplate(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, stages: unknown[]) {
   const response = await json(fx.desk, fx.auth, "POST", "/api/templates", {
     name: `模板-${Math.random()}`,
     catalogConnectionId: catalogConnectionFor(fx.desk.store),
@@ -320,7 +320,7 @@ async function makeTemplate(fx: { desk: OpenedDesk; auth: { cookie: string; csrf
   return (await response.json() as { template: { id: string } }).template.id;
 }
 
-async function makeTask(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string }; project: string }, title: string, templateId: string, projectId = fx.project) {
+async function makeTask(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string }; project: string }, title: string, templateId: string, projectId = fx.project) {
   const response = await json(fx.desk, fx.auth, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   const id = (await response.json() as { task: { id: string } }).task.id;
@@ -329,23 +329,23 @@ async function makeTask(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: st
   return id;
 }
 
-async function start(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string } }, taskId: string) {
+async function start(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, taskId: string) {
   expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
 }
 
-async function deliver(fx: { desk: OpenedDesk }, taskId: string) {
+async function deliver(fx: { desk: OpenedFolio }, taskId: string) {
   const runId = fx.desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error(`missing run for ${taskId}`);
   await fx.desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交付" });
 }
 
-async function slotWait(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string } }, taskId: string) {
+async function slotWait(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, taskId: string) {
   const response = await json(fx.desk, fx.auth, "GET", `/api/tasks/${taskId}`);
   expect(response.status).toBe(200);
   return (await response.json() as { slotWait: { reason: string; limit: number | null; concurrencyKey: string | null; activeCount: number } | null }).slotWait;
 }
 
-async function stageToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connection: string) {
+async function stageToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connection: string) {
   const project = await json(desk, auth, "POST", "/api/projects", { name: "令牌", maxConcurrency: 0, defaultConnectionId: connection, defaultCwd: "/work/app" });
   const projectId = (await project.json() as { project: { id: string } }).project.id;
   const templateId = await makeTemplate({ desk, auth }, [agentStage("实现", 0)]);
@@ -354,14 +354,14 @@ async function stageToken(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -369,7 +369,7 @@ function agentJson(desk: OpenedDesk, token: string, method: string, pathname: st
   });
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -378,7 +378,7 @@ async function rpc(desk: OpenedDesk, token: string, method: string, params: unkn
   return response.json() as Promise<unknown>;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;

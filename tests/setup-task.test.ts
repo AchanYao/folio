@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -165,7 +165,7 @@ type SetupBody = {
   task: { id: string; projectId: string; description: string };
 };
 
-async function watchHost(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function watchHost(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await send(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -173,13 +173,13 @@ async function watchHost(desk: OpenedDesk, auth: { cookie: string; csrf: string 
   return id;
 }
 
-async function adminToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function adminToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const minted = await send(desk, auth, "POST", "/api/tokens", { name: "管理" });
   expect(minted.status).toBe(201);
   return ((await minted.json()) as { secret: string }).secret;
 }
 
-function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
+function send(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     headers,
@@ -187,7 +187,7 @@ function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: 
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

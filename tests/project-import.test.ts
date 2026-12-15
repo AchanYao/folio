@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dedupeCatalogProjects } from "../server/paseo/official.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 import { DEFAULT_PROJECT_ID } from "../shared/default-project.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -182,7 +182,7 @@ function importBody(connectionId: string, name: string, defaultCwd: string) {
   return { importPaseo: true, name, defaultConnectionId: connectionId, defaultCwd };
 }
 
-async function createHost(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function createHost(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await postJson(desk, auth, "/api/connections", { name, url: "ws://127.0.0.1:6767/ws" });
   expect(response.status).toBe(201);
   const body = await response.json() as { connection?: { id?: string } };
@@ -190,15 +190,15 @@ async function createHost(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return body.connection.id;
 }
 
-function postProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, body: Record<string, unknown>) {
+function postProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, body: Record<string, unknown>) {
   return postJson(desk, auth, "/api/projects", body);
 }
 
-function postJson(desk: OpenedDesk, auth: { cookie: string; csrf: string }, path: string, body: Record<string, unknown>) {
+function postJson(desk: OpenedFolio, auth: { cookie: string; csrf: string }, path: string, body: Record<string, unknown>) {
   return desk.app.request(`http://localhost${path}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
 }
 
-function get(desk: OpenedDesk, auth: { cookie: string; csrf: string }, path: string) {
+function get(desk: OpenedFolio, auth: { cookie: string; csrf: string }, path: string) {
   return desk.app.request(`http://localhost${path}`, authed(auth));
 }
 

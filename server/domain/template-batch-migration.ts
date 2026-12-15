@@ -1,7 +1,7 @@
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason, TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -17,7 +17,7 @@ const STALE_EN = "The preview expired because the template, task state, or unloc
 
 type Actor = { kind: "human" | "agent" | "system"; name: string };
 
-export function planTemplateTaskMigration(store: DeskStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
+export function planTemplateTaskMigration(store: FolioStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
   if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
   const results: TemplateTaskMigrationPlanItem[] = [];
   for (const task of store.tasks.listTasksByTemplate(templateId)) {
@@ -27,7 +27,7 @@ export function planTemplateTaskMigration(store: DeskStore, templateId: string, 
   return { templateId, counts: countsOf(results), results };
 }
 
-export function migrateTemplateTasks(store: DeskStore, templateId: string, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
+export function migrateTemplateTasks(store: FolioStore, templateId: string, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
   const plan = planTemplateTaskMigration(store, templateId, language);
   const executable = plan.results.filter((item) => item.outcome === "migrated" && item.planToken);
   const executed = new Map<string, TemplateTaskMigrationResult>();
@@ -42,7 +42,7 @@ export function migrateTemplateTasks(store: DeskStore, templateId: string, actor
   return { templateId, counts: countsOf(results), results };
 }
 
-export function applyTemplateTaskMigration(store: DeskStore, templateId: string, rawEntries: unknown, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
+export function applyTemplateTaskMigration(store: FolioStore, templateId: string, rawEntries: unknown, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
   if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
   const entries = parseEntries(rawEntries);
   const results = new Map<string, TemplateTaskMigrationResult>();
@@ -83,7 +83,7 @@ export function applyTemplateTaskMigration(store: DeskStore, templateId: string,
   return { templateId, counts: countsOf(entries.map((entry) => results.get(entry.taskId)!)), results: entries.map((entry) => results.get(entry.taskId)!) };
 }
 
-function classifyTask(store: DeskStore, taskId: string, title: string, language?: FolioLanguage): TemplateTaskMigrationPlanItem | null {
+function classifyTask(store: FolioStore, taskId: string, title: string, language?: FolioLanguage): TemplateTaskMigrationPlanItem | null {
   let preview;
   try {
     preview = previewTaskTemplateMigration(store, taskId, undefined, language);
@@ -105,7 +105,7 @@ function classifyTask(store: DeskStore, taskId: string, title: string, language?
   return item(taskId, title, "skipped", null, EMPTY_PATCH_SUMMARY, reasons, reasons);
 }
 
-function migrationOrder(store: DeskStore, taskIds: string[]): string[] {
+function migrationOrder(store: FolioStore, taskIds: string[]): string[] {
   const index = new Map(taskIds.map((id, position) => [id, position]));
   const waiting = new Map(taskIds.map((id) => [id, new Set<string>()]));
   for (const id of taskIds) {
@@ -135,7 +135,7 @@ function migrationOrder(store: DeskStore, taskIds: string[]): string[] {
   return order;
 }
 
-function executePlanned(store: DeskStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationResult {
+function executePlanned(store: FolioStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationResult {
   if (item.outcome !== "migrated" || !item.planToken) {
     return { taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.reasons };
   }

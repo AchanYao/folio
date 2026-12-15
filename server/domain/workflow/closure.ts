@@ -1,7 +1,7 @@
 import type { BlockedDependent, CloseRemoteNotice, CloseTaskResult } from "@shared/dto/task.js";
 import { httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { isTaskClosed } from "../task-closure.js";
@@ -28,12 +28,12 @@ export type ClosureHost = {
   drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
-export type ClosureDeps = { store: DeskStore; host: ClosureHost };
+export type ClosureDeps = { store: FolioStore; host: ClosureHost };
 
 export class Closure {
   constructor(private readonly deps: ClosureDeps) {}
 
-  private get store(): DeskStore {
+  private get store(): FolioStore {
     return this.deps.store;
   }
 

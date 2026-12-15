@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaseoClient } from "@getpaseo/client";
 import { tools } from "../cli/mcp-tools.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { OfficialSession, officialClientConfig, openLiveSession } from "../server/paseo/official.js";
 import { boot, cleanup, login, authed } from "./helpers.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
@@ -23,8 +23,8 @@ describe("demo isolation", () => {
   it("seeds only the demo directory and leaves the live database empty", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-split-"));
     roots.push(root);
-    const live = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
-    const demo = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
+    const live = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
+    const demo = openFolio({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
     expect(live.store.tasks.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
     expect(live.store.tasks.listTasks({})).toEqual([]);
     expect(demo.store.tasks.listProjects().map((project) => project.name)).toContain("示例 · 对外账号");
@@ -94,7 +94,7 @@ describe("demo isolation", () => {
   });
 
   it("refuses to put demo data in the everyday directory", () => {
-    expect(() => openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(tmpdir(), "desk") })).toThrow(/demo/);
+    expect(() => openFolio({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(tmpdir(), "desk") })).toThrow(/demo/);
   });
 });
 

@@ -5,10 +5,10 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools } from "../cli/mcp-tools.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { presentTemplate } from "../server/api/present.js";
 import { fixturePassphrase, authed, bindRunToken, cleanup, FakeSession, login } from "./helpers.js";
@@ -41,13 +41,13 @@ describe("template catalog connection", () => {
     raw.prepare("INSERT INTO workflow_templates(id, name, description, created_at, updated_at) VALUES ('tpl_old', '旧模板', '', 't0', 't0')").run();
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     const row = store.templates.getWorkflowTemplate("tpl_old");
     expect(row?.catalog_connection_id).toBeNull();
     expect(presentTemplate(store, row!).catalogConnectionId).toBeNull();
     store.close();
 
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.templates.getWorkflowTemplate("tpl_old")?.catalog_connection_id).toBeNull();
     again.close();
     rmSync(root, { recursive: true, force: true });
@@ -339,7 +339,7 @@ describe("template catalog connection", () => {
     const sessions = new Map<string, FakeSession>();
     const root = await mkdtemp(path.join(tmpdir(), "folio-catalog-runtime-"));
     const dataDir = path.join(root, "desk");
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       {
         opener: (config: OpenConfig) => {
@@ -395,7 +395,7 @@ describe("template catalog connection", () => {
     const sessions = new Map<string, FakeSession>();
     const root = await mkdtemp(path.join(tmpdir(), "folio-catalog-override-"));
     const dataDir = path.join(root, "desk");
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       {
         opener: (config: OpenConfig) => {
@@ -510,10 +510,10 @@ function humanStage(name: string, position: number) {
   return { name, kind: "human_only" as const, position, promptTemplate: "" };
 }
 
-async function boot(): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-catalog-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
     { opener: () => new FakeSession(), waitTimeoutMs: 30 },
   );
@@ -523,7 +523,7 @@ async function boot(): Promise<OpenedDesk & { root: string; passphrase: string }
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, watch = false): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, watch = false): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name, url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -531,7 +531,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string },
   return id;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const token = await json(desk, auth, "POST", "/api/tokens", {
       name: "管家",
   });
@@ -539,14 +539,14 @@ async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return ((await token.json()) as { secret: string }).secret;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: {
@@ -566,7 +566,7 @@ type RpcBody = {
   error?: { code?: number };
 };
 
-async function rpc(desk: OpenedDesk, token: string, id: number, method: string, params: unknown): Promise<{ body: RpcBody }> {
+async function rpc(desk: OpenedFolio, token: string, id: number, method: string, params: unknown): Promise<{ body: RpcBody }> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

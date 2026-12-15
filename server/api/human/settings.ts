@@ -5,7 +5,7 @@ import { httpError } from "../../errors.js";
 import { humanName } from "../../human-name.js";
 import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
 
 function profileName(value: unknown): string {
@@ -21,7 +21,7 @@ function profileName(value: unknown): string {
   return value.trim();
 }
 
-export function mountHumanSettingsApi(app: Hono<AppEnv>, opts: { store: DeskStore }): void {
+export function mountHumanSettingsApi(app: Hono<AppEnv>, opts: { store: FolioStore }): void {
   app.get("/api/profile", (c) => {
     requireHuman(c, opts.store);
     return c.json({ humanName: humanName(opts.store) });

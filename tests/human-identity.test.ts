@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "@shared/share-link.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
 import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -49,7 +49,7 @@ describe("human display name", () => {
     expect(protectedDesk.store.settings.getSetting("owner_hash")).toBeTruthy();
 
     const root = await mkdtemp(path.join(tmpdir(), "folio-open-"));
-    const open = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
+    const open = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
     opened.push({ root, close: open.close });
     const anonymous = await open.app.request("http://localhost/api/auth/me", { headers: { "x-folio-language": "en" } });
     expect(anonymous.status).toBe(200);
@@ -337,7 +337,7 @@ describe("human display name", () => {
     opened.pop();
     try {
       await desk.close();
-      const again = new DeskStore(file);
+      const again = new FolioStore(file);
       try {
         expect(again.settings.getSetting("human_name")).toBe("阿婵");
         expect(again.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual(comments);
@@ -356,7 +356,7 @@ describe("human display name", () => {
     const file = path.join(root, "desk", "desk.sqlite");
     const now = "2020-01-01T00:00:00.000Z";
     const legacy = "旧个人名";
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     store.settings.setSetting("human_name", legacy);
     store.tasks.insertProject({ id: "prj", name: "旧项目", summary: "", created_at: now, updated_at: now });
     store.tasks.insertTask({
@@ -370,7 +370,7 @@ describe("human display name", () => {
     store.db.prepare("INSERT INTO task_acceptance_checks(task_id, item_key, checked_by, checked_at) VALUES ('tsk', 'item', ?, ?)").run(legacy, now);
     store.close();
     for (let pass = 0; pass < 2; pass += 1) {
-      const again = new DeskStore(file);
+      const again = new FolioStore(file);
       expect(again.settings.getSetting("human_name"), `reopen ${pass + 1}`).toBe(legacy);
       expect(again.collaboration.listComments("tsk").map((row) => [row.actor_type, row.actor_name])).toEqual([
         ["human", legacy],
@@ -410,21 +410,21 @@ describe("human display name", () => {
 
 });
 
-async function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+async function send(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-async function json<T>(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<T> {
+async function json<T>(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<T> {
   const response = await send(desk, auth, method, pathname, body);
   expect(response.status, `${method} ${pathname}`).toBeGreaterThanOrEqual(200);
   expect(response.status, `${method} ${pathname}`).toBeLessThan(300);
   return response.json() as Promise<T>;
 }
 
-async function uploadFile(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
+async function uploadFile(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
   const form = new FormData();
   form.set("file", new File([new Uint8Array([1, 2, 3])], "note.txt", { type: "text/plain" }));
   const headers = new Headers();
@@ -434,7 +434,7 @@ async function uploadFile(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return desk.app.request(`http://localhost/api/tasks/${taskId}/attachments`, { method: "POST", headers, body: form });
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json<{ connection: { id: string } }>(desk, auth, "POST", "/api/connections", { name: "早报机", url: "ws://127.0.0.1:6767/ws" });
   expect((await send(desk, auth, "POST", `/api/connections/${created.connection.id}/watch`, {})).status).toBe(200);
   return created.connection.id;

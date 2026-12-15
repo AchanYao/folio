@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import {
@@ -24,7 +24,7 @@ type Audit = {
 export function mountModelSwitchRoutes<E extends { Variables: object }>(
   app: Hono<E>,
   base: string,
-  opts: { store: DeskStore; secrets: () => Iterable<string | null | undefined> },
+  opts: { store: FolioStore; secrets: () => Iterable<string | null | undefined> },
   actor: (c: Context<E>) => Audit | undefined,
 ): void {
   app.get(`${base}/config`, (c) => {

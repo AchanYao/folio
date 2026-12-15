@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
-let desk: OpenedDesk & { root: string };
+let desk: OpenedFolio & { root: string };
 let auth: { cookie: string; csrf: string };
 let projectId: string;
 let bearer: string;
@@ -156,7 +156,7 @@ describe("acceptance evidence and checklist", () => {
     // Simulate a database from before live links existed, without dropping the evidence itself.
     desk.store.db.exec("DROP TABLE task_evidence_criteria_links");
     const filename = desk.store.db.name;
-    const reopened = new DeskStore(filename);
+    const reopened = new FolioStore(filename);
     reopened.close();
     const detail = await checklist(url);
     expect(detail.acceptanceChecklist[0].latestEvidenceStatus).toBeNull();
@@ -216,7 +216,7 @@ describe("acceptance evidence and checklist", () => {
       expect([401, 403]).toContain(res.status);
     }
     expect((await human("GET", url).then((response) => response.json())).acceptanceChecklist[0].checked).toBe(false);
-    const db = new DeskStore(":memory:");
+    const db = new FolioStore(":memory:");
     try { expect(db.db.pragma("foreign_key_list(task_acceptance_checks)")).toMatchObject([{ table: "tasks", on_delete: "CASCADE" }]); }
     finally { db.close(); }
   });

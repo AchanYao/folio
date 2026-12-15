@@ -1,9 +1,9 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "@shared/share-link.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { authed, bindRunToken, boot, cleanup, FakeSession, login } from "./helpers.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -241,7 +241,7 @@ describe("setup proposal", () => {
       }),
       row.id,
     );
-    const restarted = new DeskStore(path.join(desk.root, "desk", "desk.sqlite"));
+    const restarted = new FolioStore(path.join(desk.root, "desk", "desk.sqlite"));
     const recovered = restarted.setupProposals.getSetupProposal(row.id)!;
     restarted.close();
     expect(recovered.status).toBe("partial_failed");
@@ -304,7 +304,7 @@ function proposalBody(hostA: string, hostB: string, secret: string) {
   };
 }
 
-async function createTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, host: string, submit = true): Promise<string> {
+async function createTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, host: string, submit = true): Promise<string> {
   const response = await send(desk, auth, "POST", "/api/templates", {
     name: submit ? "初始化" : "普通",
     catalogConnectionId: host,
@@ -325,7 +325,7 @@ async function createTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: st
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function watchHost(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function watchHost(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await send(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -333,7 +333,7 @@ async function watchHost(desk: OpenedDesk, auth: { cookie: string; csrf: string 
   return id;
 }
 
-async function createTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, host: string, templateId: string, cwd = "/work/app"): Promise<string> {
+async function createTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, host: string, templateId: string, cwd = "/work/app"): Promise<string> {
   const project = await send(desk, auth, "POST", "/api/projects", {
     name: "原项目",
     defaultConnectionId: host,
@@ -353,7 +353,7 @@ async function createTask(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-function insertHost(store: DeskStore, name: string, id = `con_${Math.random().toString(36).slice(2, 10)}`): string {
+function insertHost(store: FolioStore, name: string, id = `con_${Math.random().toString(36).slice(2, 10)}`): string {
   const now = new Date().toISOString();
   store.connections.insertConnection({
     id,
@@ -371,13 +371,13 @@ function insertHost(store: DeskStore, name: string, id = `con_${Math.random().to
   return id;
 }
 
-async function adminToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function adminToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const minted = await send(desk, auth, "POST", "/api/tokens", { name: "管理" });
   expect(minted.status).toBe(201);
   return ((await minted.json()) as { secret: string }).secret;
 }
 
-async function detail(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function detail(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await send(desk, auth, "GET", `/api/tasks/${taskId}`);
   expect(response.status).toBe(200);
   return response.json() as Promise<{
@@ -387,14 +387,14 @@ async function detail(desk: OpenedDesk, auth: { cookie: string; csrf: string }, 
   }>;
 }
 
-function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function send(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -402,7 +402,7 @@ function agentJson(desk: OpenedDesk, token: string, method: string, pathname: st
   }));
 }
 
-function rpc(desk: OpenedDesk, token: string, method: string, params: unknown): Promise<unknown> {
+function rpc(desk: OpenedFolio, token: string, method: string, params: unknown): Promise<unknown> {
   return agentJson(desk, token, "POST", "/api/agent/v1/mcp", { jsonrpc: "2.0", id: 1, method, params }).then(async (response) => {
     expect(response.status).toBe(200);
     return response.json();

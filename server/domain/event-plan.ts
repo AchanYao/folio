@@ -1,6 +1,6 @@
 import type { RoutingRule } from "@shared/dto/events.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import { renderError, type ErrorKey } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
@@ -48,7 +48,7 @@ export function sourceNamespace(sourceId: string | null, sourceType: string): st
   return sourceId ? `src:${sourceId}` : `direct:${sourceType}`;
 }
 
-export function planInboundEvent(store: DeskStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
+export function planInboundEvent(store: FolioStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
   const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   if (input.sourceId && !source) throw httpError(400, "bad_source", "event.source_not_found");
   const namespace = sourceNamespace(input.sourceId, input.sourceType);

@@ -2,8 +2,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { SHARE_HEADER } from "../shared/share-link.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
 
@@ -344,7 +344,7 @@ describe("stage stop reason", () => {
   });
 });
 
-function observe(desk: OpenedDesk, connectionId: string, agentId: string, payload: Record<string, unknown>): void {
+function observe(desk: OpenedFolio, connectionId: string, agentId: string, payload: Record<string, unknown>): void {
   desk.store.connections.replaceObservations(connectionId, [{
     connection_id: connectionId,
     agent_id: agentId,
@@ -353,13 +353,13 @@ function observe(desk: OpenedDesk, connectionId: string, agentId: string, payloa
   }]);
 }
 
-async function reason(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<StopReason | null> {
+async function reason(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<StopReason | null> {
   const body = await detail(desk, auth, taskId);
   if (!("stageStopReason" in body)) throw new Error("task detail omitted stageStopReason");
   return body.stageStopReason;
 }
 
-async function detail(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<TaskDetailBody> {
+async function detail(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<TaskDetailBody> {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
@@ -374,9 +374,9 @@ function stage(name: string, position: number, providers = ["omp/viate/grok-4.7"
   };
 }
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-stop-reason-"));
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk"), FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -386,7 +386,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -394,7 +394,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name, defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 1,
   });
@@ -402,7 +402,7 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
     catalogConnectionId: catalogConnectionFor(desk.store),
@@ -412,7 +412,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", {
     projectId, title, description: "把功能做完", acceptanceCriteria: "人能验收", templateId,
   });
@@ -420,7 +420,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));

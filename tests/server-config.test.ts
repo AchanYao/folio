@@ -12,7 +12,7 @@ import {
   readAttachmentConfig,
   SERVER_ENV_CONTRACT,
 } from "../server/config.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { LocalAttachmentStorage } from "../server/storage/attachments.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -160,9 +160,9 @@ describe("server config contract", () => {
     expect(loadOpenConfig({ DESK_PORT: "0" }).agentBaseUrl).toBe("http://127.0.0.1:0");
     expect(loadOpenConfig({ FOLIO_PASEO_WEB_URL: "https://paseo.example/app/" }).paseoWebBaseUrl).toBe("https://paseo.example/app");
     expect(() => loadOpenConfig({ FOLIO_PASEO_WEB_URL: "https://user:pw@paseo.example" })).toThrow(/用户名或密码/);
-    expect(() => openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(dataDir, "desk") })).toThrow(/demo/);
-    expect(() => openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(dataDir, "demo") })).toThrow(/demo/);
-    const desk = openDesk({
+    expect(() => openFolio({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(dataDir, "desk") })).toThrow(/demo/);
+    expect(() => openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(dataDir, "demo") })).toThrow(/demo/);
+    const desk = openFolio({
       DESK_DEMO: "0",
       DESK_DATA_DIR: dataDir,
       DESK_PORT: "0",

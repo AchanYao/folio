@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { SetupProposalBindingStatus, SetupProposalDto, SetupProposalItemResult, SetupProposalItemStatus, SetupProposalProjectView, SetupProposalStageView, SetupProposalTemplateView } from "@shared/dto/setup.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { SetupProposalRow } from "../store/setup-proposals.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
 import { HttpError, httpError } from "../errors.js";
@@ -113,7 +113,7 @@ export function setupProposalSummary(row: SetupProposalRow | null) {
   };
 }
 
-export function presentSetupProposal(store: DeskStore, row: SetupProposalRow): SetupProposalDto {
+export function presentSetupProposal(store: FolioStore, row: SetupProposalRow): SetupProposalDto {
   const payload = readPayload(row);
   const results = readResults(row);
   const templateNames = new Map(payload.templates.map((item) => [item.key, item.name]));
@@ -133,7 +133,7 @@ export function presentSetupProposal(store: DeskStore, row: SetupProposalRow): S
   };
 }
 
-export function setupContext(store: DeskStore, taskId: string, connectionStatus: ConnectionStatus) {
+export function setupContext(store: FolioStore, taskId: string, connectionStatus: ConnectionStatus) {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const proposal = store.setupProposals.latestSetupProposal(taskId);
@@ -168,7 +168,7 @@ export function setupContext(store: DeskStore, taskId: string, connectionStatus:
 }
 
 export function submitSetupProposal(
-  store: DeskStore,
+  store: FolioStore,
   taskId: string,
   body: Record<string, unknown>,
   actor: SubmitActor,
@@ -227,7 +227,7 @@ export function submitSetupProposal(
 }
 
 export async function applySetupProposal(
-  store: DeskStore,
+  store: FolioStore,
   engine: AdvanceEngine,
   taskId: string,
   body: Record<string, unknown>,
@@ -252,7 +252,7 @@ export async function applySetupProposal(
 }
 
 export async function retrySetupProposal(
-  store: DeskStore,
+  store: FolioStore,
   engine: AdvanceEngine,
   taskId: string,
   body: Record<string, unknown>,
@@ -280,7 +280,7 @@ export async function retrySetupProposal(
 }
 
 async function finishClaimed(
-  store: DeskStore,
+  store: FolioStore,
   engine: AdvanceEngine,
   taskId: string,
   proposalId: string,
@@ -326,7 +326,7 @@ async function finishClaimed(
   return { proposal: presentSetupProposal(store, saved), advanced, warning };
 }
 
-function runTemplates(store: DeskStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
+function runTemplates(store: FolioStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
   for (const item of payload.templates) {
     const current = results.templates.find((result) => result.key === item.key);
     if (!current || current.status !== "pending") continue;
@@ -346,7 +346,7 @@ function runTemplates(store: DeskStore, proposalId: string, payload: StoredSetup
   }
 }
 
-function runProjects(store: DeskStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
+function runProjects(store: FolioStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
   for (const item of payload.projects) {
     const current = results.projects.find((result) => result.key === item.key);
     if (!current || current.status !== "pending") continue;
@@ -373,7 +373,7 @@ function runProjects(store: DeskStore, proposalId: string, payload: StoredSetupP
   }
 }
 
-function runBindings(store: DeskStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
+function runBindings(store: FolioStore, proposalId: string, payload: StoredSetupPayload, results: StoredSetupResults) {
   for (const item of payload.projects) {
     const current = results.projects.find((result) => result.key === item.key);
     if (!current || current.status !== "created" || !current.binding || current.binding.status !== "pending" || !current.projectId) continue;
@@ -390,7 +390,7 @@ function runBindings(store: DeskStore, proposalId: string, payload: StoredSetupP
   }
 }
 
-function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string): string {
+function createTemplate(store: FolioStore, item: StoredSetupTemplate, now: string): string {
   const stages = parseStages(item.stages);
   if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) {
     throw httpError(400, "bad_field", "setup.workflow_self_submit_forbidden");
@@ -420,7 +420,7 @@ function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string
   return id;
 }
 
-function importProject(store: DeskStore, item: StoredSetupProject, now: string): { status: "created" | "already_exists"; projectId: string; projectName: string } {
+function importProject(store: FolioStore, item: StoredSetupProject, now: string): { status: "created" | "already_exists"; projectId: string; projectName: string } {
   if (!store.connections.getConnection(item.connectionId)) {
     throw httpError(400, "connection_missing", "setup.project_host_gone");
   }
@@ -444,7 +444,7 @@ function importProject(store: DeskStore, item: StoredSetupProject, now: string):
   return { status: "created", projectId: id, projectName: item.name };
 }
 
-function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, projectId: string, results: StoredSetupResults, now: string): StoredBindingResult {
+function bindDefaultTemplate(store: FolioStore, item: StoredSetupProject, projectId: string, results: StoredSetupResults, now: string): StoredBindingResult {
   const project = store.tasks.getProject(projectId);
   if (!project) throw httpError(400, "project_missing", "setup.imported_project_gone");
   if (item.templateKey) {
@@ -466,7 +466,7 @@ function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, project
   return { status: "not_requested" };
 }
 
-function writeDefaultTemplate(store: DeskStore, projectId: string, templateId: string, now: string) {
+function writeDefaultTemplate(store: FolioStore, projectId: string, templateId: string, now: string) {
   const project = store.tasks.getProject(projectId);
   if (!project) throw httpError(400, "project_missing", "setup.imported_project_gone");
   store.tasks.updateProject(projectId, {
@@ -478,7 +478,7 @@ function writeDefaultTemplate(store: DeskStore, projectId: string, templateId: s
 }
 
 async function completeConfirmation(
-  store: DeskStore,
+  store: FolioStore,
   engine: AdvanceEngine,
   taskId: string,
   actor: WorkflowActor,
@@ -515,7 +515,7 @@ async function completeConfirmation(
   }
 }
 
-function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unknown>, action: "apply" | "retry") {
+function loadForHuman(store: FolioStore, taskId: string, body: Record<string, unknown>, action: "apply" | "retry") {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(task);
@@ -541,7 +541,7 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
   return { row, payload: readPayload(row), expectedRunId };
 }
 
-function claimConflict(store: DeskStore, proposalId: string, taskId: string, revision: number, action: "apply" | "retry"): HttpError {
+function claimConflict(store: FolioStore, proposalId: string, taskId: string, revision: number, action: "apply" | "retry"): HttpError {
   const row = store.setupProposals.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
     return httpError(409, "stale_proposal", "setup.stale_proposal");
@@ -554,7 +554,7 @@ function claimConflict(store: DeskStore, proposalId: string, taskId: string, rev
   return httpError(409, "stale_proposal", "setup.proposal_unexecutable");
 }
 
-function normalizePayload(store: DeskStore, body: Record<string, unknown>, knownSecrets: readonly string[]): StoredSetupPayload {
+function normalizePayload(store: FolioStore, body: Record<string, unknown>, knownSecrets: readonly string[]): StoredSetupPayload {
   if (!Array.isArray(body.templates) || !Array.isArray(body.projects)) {
     throw httpError(400, "bad_field", "setup.payload_lists_required");
   }
@@ -579,7 +579,7 @@ function normalizePayload(store: DeskStore, body: Record<string, unknown>, known
   return { templates, projects };
 }
 
-function normalizeTemplate(store: DeskStore, value: unknown, knownSecrets: readonly string[]): StoredSetupTemplate {
+function normalizeTemplate(store: FolioStore, value: unknown, knownSecrets: readonly string[]): StoredSetupTemplate {
   const record = objectOf(value, "流程项");
   const key = keyOf(record.key, "流程键");
   const stages = Array.isArray(record.stages) ? record.stages.map((stage) => cloneStage(stage, knownSecrets)) : null;
@@ -610,7 +610,7 @@ function normalizeTemplate(store: DeskStore, value: unknown, knownSecrets: reado
   };
 }
 
-function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<string>, knownSecrets: readonly string[]): StoredSetupProject {
+function normalizeProject(store: FolioStore, value: unknown, templateKeys: Set<string>, knownSecrets: readonly string[]): StoredSetupProject {
   const record = objectOf(value, "项目项");
   const templateKey = record.templateKey == null || record.templateKey === "" ? null : keyOf(record.templateKey, "默认流程");
   const existingTemplateId = record.existingTemplateId == null || record.existingTemplateId === "" ? null : text(record.existingTemplateId, "已有流程", 1, 80, { english: true });
@@ -648,7 +648,7 @@ function cloneStage(value: unknown, knownSecrets: readonly string[]): StoredSetu
   return stage;
 }
 
-function assertStageConnections(store: DeskStore, stages: WorkflowStageInput[]) {
+function assertStageConnections(store: FolioStore, stages: WorkflowStageInput[]) {
   for (const stage of stages) {
     if (stage.connection_id && !store.connections.getConnection(stage.connection_id)) {
       throw httpError(400, "bad_field", "setup.stage_host_missing");
@@ -700,7 +700,7 @@ function clearFailure(item: StoredItemResult) {
   item.errorMessage = null;
 }
 
-function presentTemplate(store: DeskStore, item: StoredSetupTemplate, result: StoredItemResult | null): SetupProposalTemplateView {
+function presentTemplate(store: FolioStore, item: StoredSetupTemplate, result: StoredItemResult | null): SetupProposalTemplateView {
   const connection = item.catalogConnectionId ? store.connections.getConnection(item.catalogConnectionId) : null;
   return {
     key: item.key,
@@ -716,7 +716,7 @@ function presentTemplate(store: DeskStore, item: StoredSetupTemplate, result: St
 }
 
 function presentProject(
-  store: DeskStore,
+  store: FolioStore,
   item: StoredSetupProject,
   templateNames: Map<string, string>,
   result: StoredItemResult | null,

@@ -6,12 +6,12 @@ import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { boot, cleanup } from "./helpers.js";
 
 type Call = { method: string; path: string; body: { name?: string } | null };
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 let view: Root | null = null;
 const browserRequest = globalThis.Request;
 
@@ -547,7 +547,7 @@ describe("template create draft", () => {
   });
 });
 
-function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+function sessionFor(desk: OpenedFolio): { cookie: string; csrf: string } {
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");
@@ -561,7 +561,7 @@ function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
   return { cookie: `folio_session=${sessionId}`, csrf };
 }
 
-async function forward(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
+async function forward(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   headers.set("cookie", auth.cookie);
   headers.set("origin", "http://localhost");

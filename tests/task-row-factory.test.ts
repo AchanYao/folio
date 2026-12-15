@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
-import type { OpenedDesk } from "../server/open.js";
-import { type DeskStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { type FolioStore } from "../server/store/index.js";
 import { STANDARD_TEMPLATE_ID, type WorkflowStageInput } from "../server/store/templates.js";
 import { insertSpawnedChildren } from "../server/domain/child-tasks.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
@@ -613,7 +613,7 @@ function demoTask(projectId: string, overrides: Record<string, unknown>): Record
   });
 }
 
-function expectStored(store: DeskStore, id: string, expected: Record<string, unknown>): void {
+function expectStored(store: FolioStore, id: string, expected: Record<string, unknown>): void {
   const columns = (store.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>).map((column) => column.name);
   expect(columns).toEqual([...TASK_COLUMNS]);
   const row = store.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Record<string, unknown>;
@@ -621,7 +621,7 @@ function expectStored(store: DeskStore, id: string, expected: Record<string, unk
   expect(Object.keys(expected).sort()).toEqual([...columns].sort());
 }
 
-function insertTemplate(store: DeskStore, id: string, policy: {
+function insertTemplate(store: FolioStore, id: string, policy: {
   max_rejects: number;
   reject_limit_prompt: string;
   archive_agent_on_stage_deliver?: number;
@@ -672,19 +672,19 @@ async function open(session?: FakeSession, demo = false) {
   return desk;
 }
 
-async function createProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function createProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await post(desk, auth, "/api/projects", { name });
   expect(response.status).toBe(201);
   return (await response.json() as { project: { id: string } }).project.id;
 }
 
-async function createHumanTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, body: Record<string, unknown>): Promise<string> {
+async function createHumanTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, body: Record<string, unknown>): Promise<string> {
   const response = await post(desk, auth, "/api/tasks", body);
   expect(response.status).toBe(201);
   return (await response.json() as { task: { id: string } }).task.id;
 }
 
-async function createAdminTask(desk: OpenedDesk, token: string, body: Record<string, unknown>): Promise<string> {
+async function createAdminTask(desk: OpenedFolio, token: string, body: Record<string, unknown>): Promise<string> {
   const response = await desk.app.request("http://localhost/api/agent/v1/tasks", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -694,20 +694,20 @@ async function createAdminTask(desk: OpenedDesk, token: string, body: Record<str
   return (await response.json() as { task: { id: string } }).task.id;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await post(desk, auth, "/api/tokens", { name });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;
 }
 
-function post(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathname: string, body: unknown): Promise<Response> {
+function post(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method: "POST",
     body: JSON.stringify(body),
   })));
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const created = await post(desk, auth, "/api/connections", { name, url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = (await created.json() as { connection: { id: string } }).connection.id;
@@ -715,7 +715,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string },
   return id;
 }
 
-async function readPreview(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connectionId: string) {
+async function readPreview(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string) {
   const response = await desk.app.request(
     `http://localhost/api/connections/${connectionId}/schedules/sch_morning/runs/run_ok/task-preview`,
     authed(auth, { method: "GET" }),
@@ -724,7 +724,7 @@ async function readPreview(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return response.json() as Promise<{ previewToken: string; draft: { description: string } }>;
 }
 
-function confirm(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connectionId: string, body: Record<string, unknown>): Promise<Response> {
+function confirm(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string, body: Record<string, unknown>): Promise<Response> {
   return post(desk, auth, `/api/connections/${connectionId}/schedules/sch_morning/runs/run_ok/task`, body);
 }
 

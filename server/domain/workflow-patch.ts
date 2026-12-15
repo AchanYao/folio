@@ -5,7 +5,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
-import { type DeskStore } from "../store/index.js";
+import { type FolioStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";
@@ -113,7 +113,7 @@ export function plannedStageId(taskId: string, key: string): string {
   return `tstg_${createHash("sha256").update(`workflow-patch\0${taskId}\0${key}`).digest("hex").slice(0, 16)}`;
 }
 
-export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: WorkflowPatchOp[]): Compiled | { ok: false; issue: PatchIssue } {
+export function tryCompileWorkflowPatch(store: FolioStore, taskId: string, ops: WorkflowPatchOp[]): Compiled | { ok: false; issue: PatchIssue } {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   if (isTaskClosed(task)) return { ok: false, issue: issue("migration_task_closed", "任务已关闭，不能修改流程。", "This task is closed and its workflow cannot be changed.") };
@@ -141,7 +141,7 @@ export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: W
 }
 
 export function applyWorkflowPatch(
-  store: DeskStore,
+  store: FolioStore,
   taskId: string,
   ops: WorkflowPatchOp[],
   actor: PatchActor,
@@ -288,7 +288,7 @@ function remainingIssue(task: TaskRow, original: TaskStageRow[], next: MutableSt
   return null;
 }
 
-function unlockIssue(store: DeskStore, taskId: string, removed: TaskStageRow[]): PatchIssue | null {
+function unlockIssue(store: FolioStore, taskId: string, removed: TaskStageRow[]): PatchIssue | null {
   if (!removed.length) return null;
   const removedIds = new Set(removed.map((stage) => stage.id));
   for (const link of store.tasks.listTaskLinks(taskId)) {
@@ -302,7 +302,7 @@ function unlockIssue(store: DeskStore, taskId: string, removed: TaskStageRow[]):
   return null;
 }
 
-function workspaceIssue(store: DeskStore, task: TaskRow, project: ProjectRow | null, original: TaskStageRow[], runs: StageRunRow[], next: MutableStage[]): PatchIssue | null {
+function workspaceIssue(store: FolioStore, task: TaskRow, project: ProjectRow | null, original: TaskStageRow[], runs: StageRunRow[], next: MutableStage[]): PatchIssue | null {
   if (!effectiveWorktreeEnabled(task, project)) return null;
   const zones = partitionTaskStages(task, original, runs);
   const zoneOf = new Map<string, Zone>();
@@ -315,7 +315,7 @@ function workspaceIssue(store: DeskStore, task: TaskRow, project: ProjectRow | n
   return after.find((item) => !known.has(signature(item))) ?? null;
 }
 
-function workspaceViolations(store: DeskStore, project: ProjectRow | null, stages: MutableStage[], runs: StageRunRow[]): PatchIssue[] {
+function workspaceViolations(store: FolioStore, project: ProjectRow | null, stages: MutableStage[], runs: StageRunRow[]): PatchIssue[] {
   const found: PatchIssue[] = [];
   for (const stage of stages) {
     if (stage.config.kind !== "agent" && stage.config.isolate_workspace === 1) {
@@ -544,7 +544,7 @@ function resolvedDirectory(stage: MutableStage, project: ProjectRow | null): str
   return (typeof stage.config.cwd === "string" && stage.config.cwd) || project?.default_cwd || null;
 }
 
-function connectionOf(store: DeskStore, id: string | null): ConnectionRow | null {
+function connectionOf(store: FolioStore, id: string | null): ConnectionRow | null {
   return id ? store.connections.getConnection(id) : null;
 }
 

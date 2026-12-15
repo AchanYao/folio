@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import type { ModelSwitchConfig } from "../shared/model-switch.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { hashToken } from "../server/crypto.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -253,7 +253,7 @@ async function customSingle(session: FakeSession, title: string) {
   return { ...ready, taskId: task.id, runId: task.currentRunId };
 }
 
-async function runningTask(desk: OpenedDesk, admin: string, projectId: string, templateId: string, title: string) {
+async function runningTask(desk: OpenedFolio, admin: string, projectId: string, templateId: string, title: string) {
   const created = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title, templateId, autoStart: true });
   expect(created.status).toBe(201);
   const task = (await created.json() as { task: { id: string; currentStageId: string; currentRunId: string } }).task;
@@ -268,7 +268,7 @@ function patchBody(task: { stageId: string; runId: string; developId: string }, 
   };
 }
 
-function fingerprint(desk: OpenedDesk, taskId: string) {
+function fingerprint(desk: OpenedFolio, taskId: string) {
   return {
     templateId: desk.store.tasks.getTask(taskId)?.template_id ?? null,
     stages: desk.store.workflow.listTaskStages(taskId).map((stage) => ({
@@ -292,19 +292,19 @@ function humanStage(name: string, position: number) {
   return { name, position, kind: "human_only", autoAdvance: false };
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const token = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
   expect(token.status).toBe(201);
   return (await token.json() as { secret: string }).secret;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -312,7 +312,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   });
 }
 
-async function mcp(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function mcp(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -325,13 +325,13 @@ function toolJson(body: { result?: { content?: Array<{ text?: string }> } }) {
   return JSON.parse(body.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
-async function readConfig(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function readConfig(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const response = await json(desk, auth, "GET", "/api/model-switch/config");
   expect(response.status).toBe(200);
   return (await response.json() as { config: ModelSwitchConfig }).config;
 }
 
-async function configure(desk: OpenedDesk, auth: { cookie: string; csrf: string }, patch: (config: ModelSwitchConfig) => void) {
+async function configure(desk: OpenedFolio, auth: { cookie: string; csrf: string }, patch: (config: ModelSwitchConfig) => void) {
   const config = await readConfig(desk, auth);
   patch(config);
   const saved = await json(desk, auth, "PUT", "/api/model-switch/config", config);

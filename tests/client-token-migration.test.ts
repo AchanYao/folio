@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, cleanup, FakeSession, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
@@ -56,21 +56,21 @@ const LEGACY = {
 
 const T0 = "2020-01-01T00:00:00.000Z";
 
-function openLegacyDesk(root: string): OpenedDesk {
-  return openDesk(
+function openLegacyDesk(root: string): OpenedFolio {
+  return openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: root },
     { opener: () => new FakeSession(), waitTimeoutMs: 30 },
   );
 }
 
-async function humanJson(desk: OpenedDesk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
+async function humanJson(desk: OpenedFolio, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
   return await desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-async function rpc(desk: OpenedDesk, token: string, id: number, method: string, params: unknown): Promise<{ status: number; body: RpcBody }> {
+async function rpc(desk: OpenedFolio, token: string, id: number, method: string, params: unknown): Promise<{ status: number; body: RpcBody }> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -79,7 +79,7 @@ async function rpc(desk: OpenedDesk, token: string, id: number, method: string, 
   return { status: response.status, body: await response.json() as RpcBody };
 }
 
-async function restTasks(desk: OpenedDesk, token: string): Promise<Response> {
+async function restTasks(desk: OpenedFolio, token: string): Promise<Response> {
   return await desk.app.request("http://localhost/api/agent/v1/tasks", {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -89,7 +89,7 @@ function toolPayload<T>(body: RpcBody): T {
   return JSON.parse(body.result?.content?.[0]?.text ?? "{}") as T;
 }
 
-function columnNames(desk: OpenedDesk, table: string): string[] {
+function columnNames(desk: OpenedFolio, table: string): string[] {
   const columns = desk.store.db.pragma(`table_info(${table})`) as Array<{ name: string }>;
   return columns.map((column) => column.name);
 }
@@ -99,7 +99,7 @@ async function createdId(response: Response, key: "project" | "template" | "task
   return body[key].id;
 }
 
-async function detail(desk: OpenedDesk, auth: Auth, taskId: string): Promise<TaskDetailBody> {
+async function detail(desk: OpenedFolio, auth: Auth, taskId: string): Promise<TaskDetailBody> {
   const response = await humanJson(desk, auth, "GET", `/api/tasks/${taskId}`);
   expect(response.status).toBe(200);
   return await response.json() as TaskDetailBody;
@@ -111,7 +111,7 @@ async function detail(desk: OpenedDesk, auth: Auth, taskId: string): Promise<Tas
  * current shape, which keeps this fixture focused on the migration under test.
  */
 function seedLegacyAccount(root: string): void {
-  const store = new DeskStore(path.join(root, "desk.sqlite"));
+  const store = new FolioStore(path.join(root, "desk.sqlite"));
   try {
     store.db.exec(`
       CREATE TABLE agent_identities (
@@ -193,7 +193,7 @@ function seedLegacyAccount(root: string): void {
   }
 }
 
-function legacyState(desk: OpenedDesk) {
+function legacyState(desk: OpenedFolio) {
   const task = (id: string) => {
     const row = desk.store.tasks.getTask(id);
     if (!row) throw new Error(`missing task ${id}`);
@@ -433,7 +433,7 @@ describe("client token migration", () => {
   it("upgrades the older pre-scope token table without a scope column", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-client-token-prescope-"));
     const file = path.join(root, "desk.sqlite");
-    const base = new DeskStore(file);
+    const base = new FolioStore(file);
     const secret = "desk_pre_scope_client_2b8e4f6a";
     try {
       base.db.exec(`

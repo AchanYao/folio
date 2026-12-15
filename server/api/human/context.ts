@@ -11,15 +11,15 @@ import type { RequestLanguage } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { AttachmentStorage } from "../../storage/attachments.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { requestHostname } from "../../url.js";
 
 export const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
 
-export type DeskAppOptions = {
-  store: DeskStore;
+export type FolioAppOptions = {
+  store: FolioStore;
   bridge: PaseoBridge;
   secrets: ConnectionSecrets;
   demo: boolean;
@@ -40,7 +40,7 @@ export type Human = { kind: "human"; name: string };
 
 export type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
 
-export function requireHuman<E extends { Variables: object }>(c: Context<E>, store: DeskStore, forceWriteChecks = false): Human {
+export function requireHuman<E extends { Variables: object }>(c: Context<E>, store: FolioStore, forceWriteChecks = false): Human {
   const session = requireSession(c, store);
   if (forceWriteChecks || (c.req.method !== "GET" && c.req.method !== "HEAD")) {
     assertOrigin(c);
@@ -49,7 +49,7 @@ export function requireHuman<E extends { Variables: object }>(c: Context<E>, sto
   return { kind: "human", name: humanName(store) };
 }
 
-function requireSession(c: Context, store: DeskStore) {
+function requireSession(c: Context, store: FolioStore) {
   const session = readSession(c, store);
   if (!session) throw sessionRequired();
   return session;
@@ -59,7 +59,7 @@ export function sessionRequired() {
   return httpError(401, "unauthorized", "auth.session_required");
 }
 
-export function createSession(store: DeskStore) {
+export function createSession(store: FolioStore) {
   const now = new Date();
   const session = {
     id: newId("ses"),
@@ -75,7 +75,7 @@ export function setSessionCookie(c: Context, sessionId: string): void {
   setCookie(c, COOKIE, sessionId, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
 }
 
-export function readSession(c: Context, store: DeskStore) {
+export function readSession(c: Context, store: FolioStore) {
   const id = getCookie(c, COOKIE);
   if (!id) return null;
   const session = store.auth.getSession(id);
@@ -142,13 +142,13 @@ export function readStrictBody(c: { req: { raw: Request } }): Promise<Record<str
   return readJsonObject(c.req.raw, MAX_JSON_BYTES);
 }
 
-export function requireTask(store: DeskStore, id: string): TaskRow {
+export function requireTask(store: FolioStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
-export function record(store: DeskStore, taskId: string, actor: Human, kind: string, body: string, at = new Date().toISOString()): void {
+export function record(store: FolioStore, taskId: string, actor: Human, kind: string, body: string, at = new Date().toISOString()): void {
   store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,

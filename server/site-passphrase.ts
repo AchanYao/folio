@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import type { DeskStore } from "./store/index.js";
+import type { FolioStore } from "./store/index.js";
 
 export const ownerHashKey = "owner_hash";
 export const sitePassphraseWarning = "[folio] 安全警告：Folio 正在非环回地址监听，且未设置站点口令。能连到工作台的人可能无需认证即可读取和操作数据。请使用 folio passphrase set 设置口令、配置外层认证，或改回环回监听。";
@@ -23,7 +23,7 @@ export function readSitePassphraseStatus(dataDir: string): boolean {
   }
 }
 
-export function observeSitePassphrase(store: DeskStore, demo: boolean, listenHost?: string): (() => void) | undefined {
+export function observeSitePassphrase(store: FolioStore, demo: boolean, listenHost?: string): (() => void) | undefined {
   if (demo || !listenHost || isLoopbackListenHost(listenHost)) return;
   let wasProtected = true;
   const check = () => {

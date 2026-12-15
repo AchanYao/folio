@@ -3,7 +3,7 @@ import type { FolioLanguage } from "@shared/dto/common.js";
 import type { InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto } from "@shared/dto/inbox.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { DispatchRow, TaskRow } from "../store/tasks.js";
@@ -98,7 +98,7 @@ type InboxCore = {
   timeout?: InboxItemDto["timeout"];
 };
 
-export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItemDto[] {
+export function buildInbox(store: FolioStore, language?: FolioLanguage): InboxItemDto[] {
   const items: InboxItemDto[] = [];
   for (const task of store.tasks.listTasks({})) {
     if (task.status === "done" || isTaskClosed(task)) continue;
@@ -262,7 +262,7 @@ export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxIte
 }
 
 function enrich(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   chosen: InboxCore,
   run: StageRunRow | null,
@@ -302,7 +302,7 @@ function enrich(
 }
 
 function waitingStart(
-  store: DeskStore, task: TaskRow, reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null,
+  store: FolioStore, task: TaskRow, reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null,
   dispatch: DispatchRow | null, upstreams: TaskRow[], unstaged: boolean, dispatches: DispatchRow[],
 ): string {
   const activityAt = (kinds: string[], since?: string) => {
@@ -391,7 +391,7 @@ function getRejectRisk(task: TaskRow, run: StageRunRow | null): InboxRejectRiskD
   return { count, softLimit, hardLimit, parked, level };
 }
 
-function blockedImpact(store: DeskStore, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
+function blockedImpact(store: FolioStore, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
   const targets = new Map<string, { task: TaskRow; unlockStageId: string | null }>();
   if (typeof store.tasks?.getTask === "function") {
     for (const link of store.tasks.listTaskLinks?.(taskId) ?? []) {

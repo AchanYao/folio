@@ -10,7 +10,7 @@ import {
 } from "@shared/model-switch.js";
 import { isModelSwitchOutcome, type AdminAuditEntry, type HumanAgentActorType, type ModelSwitchOutcome } from "@shared/vocab.js";
 import { newId } from "./crypto.js";
-import type { DeskStore } from "./store/index.js";
+import type { FolioStore } from "./store/index.js";
 import { HttpError, httpError } from "./errors.js";
 import { redactSensitiveText } from "./redact.js";
 import type { ModelSwitchEventInput, ModelSwitchEventRow } from "./store/model-switch.js";
@@ -46,7 +46,7 @@ type AuditActor = {
   entry: AdminAuditEntry;
 };
 
-export function readModelSwitchConfig(store: DeskStore): ModelSwitchConfig {
+export function readModelSwitchConfig(store: FolioStore): ModelSwitchConfig {
   const raw = store.settings.getSetting(MODEL_SWITCH_SETTING_KEY);
   if (!raw) return defaultModelSwitchConfig();
   try {
@@ -56,7 +56,7 @@ export function readModelSwitchConfig(store: DeskStore): ModelSwitchConfig {
   }
 }
 
-export function saveModelSwitchConfig(store: DeskStore, expectedVersion: number, body: unknown, now: string, audit?: AuditActor): ModelSwitchConfig {
+export function saveModelSwitchConfig(store: FolioStore, expectedVersion: number, body: unknown, now: string, audit?: AuditActor): ModelSwitchConfig {
   const parsed = validateModelSwitchBody(body, newId);
   // Exempt: ConfigIssue already carries bilingual copy from shared/model-switch.ts.
   if (!parsed.ok) throw new HttpError(400, "bad_field", parsed.error.message, undefined, parsed.error.english);
@@ -72,7 +72,7 @@ export function saveModelSwitchConfig(store: DeskStore, expectedVersion: number,
   });
 }
 
-export function resetModelSwitchBuiltins(store: DeskStore, expectedVersion: number, now: string, audit?: AuditActor): ModelSwitchConfig {
+export function resetModelSwitchBuiltins(store: FolioStore, expectedVersion: number, now: string, audit?: AuditActor): ModelSwitchConfig {
   return store.transaction(() => {
     const current = readModelSwitchConfig(store);
     if (current.version !== expectedVersion) {
@@ -85,7 +85,7 @@ export function resetModelSwitchBuiltins(store: DeskStore, expectedVersion: numb
   });
 }
 
-export function diagnoseModelSwitch(store: DeskStore, body: unknown, secrets: Iterable<string | null | undefined>): ModelSwitchDecision {
+export function diagnoseModelSwitch(store: FolioStore, body: unknown, secrets: Iterable<string | null | undefined>): ModelSwitchDecision {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw httpError(400, "bad_field", "service.model_switch_diagnose_object");
   }
@@ -134,7 +134,7 @@ export function diagnoseModelSwitch(store: DeskStore, body: unknown, secrets: It
   return redactDecision(decideModelSwitch(input), secrets);
 }
 
-export function listModelSwitchCooldowns(store: DeskStore, now: string): ModelSwitchCooldown[] {
+export function listModelSwitchCooldowns(store: FolioStore, now: string): ModelSwitchCooldown[] {
   return store.modelSwitch.listCooldowns(now).map((row) => ({
     provider: row.provider,
     failedAt: row.failed_at,
@@ -144,13 +144,13 @@ export function listModelSwitchCooldowns(store: DeskStore, now: string): ModelSw
   }));
 }
 
-export function clearModelSwitchCooldowns(store: DeskStore, provider: string | null, audit?: AuditActor, now = new Date().toISOString()): number {
+export function clearModelSwitchCooldowns(store: FolioStore, provider: string | null, audit?: AuditActor, now = new Date().toISOString()): number {
   const removed = store.modelSwitch.clearCooldowns(provider);
   if (audit?.actorType === "agent") writeAudit(store, audit, "model_switch.cooldowns_cleared", now);
   return removed;
 }
 
-export function listModelSwitchEvents(store: DeskStore, filter: { outcome?: string; taskId?: string; limit?: number }): ModelSwitchAudit[] {
+export function listModelSwitchEvents(store: FolioStore, filter: { outcome?: string; taskId?: string; limit?: number }): ModelSwitchAudit[] {
   const limit = filter.limit == null ? 50 : filter.limit;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw httpError(400, "bad_field", "service.model_switch_limit_range");
@@ -162,7 +162,7 @@ export function listModelSwitchEvents(store: DeskStore, filter: { outcome?: stri
   return store.modelSwitch.listEvents({ outcome, taskId: filter.taskId ?? "", limit }).map(presentEvent);
 }
 
-export function rememberModelSwitchCooldown(store: DeskStore, input: {
+export function rememberModelSwitchCooldown(store: FolioStore, input: {
   provider: string;
   failedAt: string;
   expiresAt: string;
@@ -179,7 +179,7 @@ export function rememberModelSwitchCooldown(store: DeskStore, input: {
   });
 }
 
-export function rememberModelSwitchEvent(store: DeskStore, event: ModelSwitchEventInput, createdAt: string, secrets: Iterable<string | null | undefined>): void {
+export function rememberModelSwitchEvent(store: FolioStore, event: ModelSwitchEventInput, createdAt: string, secrets: Iterable<string | null | undefined>): void {
   store.modelSwitch.insertEvent({
     ...event,
     errorExcerpt: redactSensitiveText(event.errorExcerpt, secrets).slice(0, 180),
@@ -204,7 +204,7 @@ function presentEvent(row: ModelSwitchEventRow): ModelSwitchAudit {
   };
 }
 
-function writeAudit(store: DeskStore, audit: AuditActor, action: string, now: string): void {
+function writeAudit(store: FolioStore, audit: AuditActor, action: string, now: string): void {
   store.audit.insert(action, { id: MODEL_SWITCH_SETTING_KEY, name: "自动切模型" }, audit, {}, now);
 }
 

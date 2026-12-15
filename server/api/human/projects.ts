@@ -9,10 +9,10 @@ import { text } from "../../http/validate.js";
 import { presentProject } from "../present.js";
 import { parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { schedulePendingAttachmentDeleteDrain } from "../../storage/attachments.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
 
-function projectRef(store: DeskStore, value: unknown, kind: "template" | "connection"): string | null {
+function projectRef(store: FolioStore, value: unknown, kind: "template" | "connection"): string | null {
   if (value == null || value === "") return null;
   const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
   if (kind === "template") {

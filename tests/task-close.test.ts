@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { ingestFromBody } from "../server/domain/events.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { presentTask } from "../server/api/present.js";
@@ -137,7 +137,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
     old.exec("ALTER TABLE tasks DROP COLUMN closed_at; ALTER TABLE tasks DROP COLUMN closed_by; ALTER TABLE tasks DROP COLUMN close_reason");
   } finally { old.close(); }
   for (let i = 0; i < 2; i++) {
-    const migrated = new DeskStore(database);
+    const migrated = new FolioStore(database);
     try {
       expect(migrated.tasks.getTask(id)).toEqual(before);
       expect(presentTask(migrated.tasks.getTask(id)!)).toMatchObject({ closedAt: null, closedBy: null, closeReason: null });

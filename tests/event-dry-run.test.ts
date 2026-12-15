@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 
 afterEach(async () => {
   for (const desk of opened.splice(0)) {
@@ -11,7 +11,7 @@ afterEach(async () => {
   }
 });
 
-function counts(desk: OpenedDesk) {
+function counts(desk: OpenedFolio) {
   const n = (sql: string) => (desk.store.db.prepare(sql).get() as { n: number }).n;
   return {
     tasks: n("SELECT COUNT(*) AS n FROM tasks"),

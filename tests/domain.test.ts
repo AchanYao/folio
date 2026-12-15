@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildRelayWebSocketUrl, serializeRelayConnectionUri } from "@getpaseo/protocol/daemon-endpoints";
 import { alreadySent, buildDispatchPrompt, gateDispatch, mapRunResult } from "@shared/dispatch.js";
 import { deriveLiveness } from "@shared/liveness.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { explainConnectError, scrubExplained } from "../server/paseo/explain.js";
 import { resolveConnectionTarget } from "../server/paseo/target.js";
 import { allowedRequestHosts, isAcceptedRequestHost, resolveListenHost, validateDaemonUrl } from "../server/url.js";
@@ -204,7 +204,7 @@ describe("daemon url", () => {
       updated_at TEXT NOT NULL
     )`);
     raw.close();
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     store.connections.insertConnection({
       id: "con_old",
       name: "旧",

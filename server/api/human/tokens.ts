@@ -3,10 +3,10 @@ import { hashToken, newId, newToken } from "../../crypto.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentToken } from "../present.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
 
-export function mountHumanTokensApi(app: Hono<AppEnv>, opts: { store: DeskStore }): void {
+export function mountHumanTokensApi(app: Hono<AppEnv>, opts: { store: FolioStore }): void {
   app.get("/api/tokens", (c) => {
     requireHuman(c, opts.store);
     return c.json({ tokens: opts.store.auth.listTokens().map(presentToken) });

@@ -1,7 +1,7 @@
 import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
@@ -63,7 +63,7 @@ export type CompleteWorkflowInput = {
 };
 
 export type DeliveryCommitDeps = {
-  store: DeskStore;
+  store: FolioStore;
   archive: WorkflowArchive;
   creation: CreationFlow;
   host: DeliveryCommitHost;

@@ -3,7 +3,7 @@ import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/dto/task.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { hashToken, newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
@@ -70,12 +70,12 @@ export function workspaceLost(reason: string): boolean {
   return /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason);
 }
 
-function setupProposalStillOpen(store: DeskStore, taskId: string): boolean {
+function setupProposalStillOpen(store: FolioStore, taskId: string): boolean {
   const status = store.setupProposals.latestSetupProposal(taskId)?.status;
   return status === "pending_confirmation" || status === "partial_failed" || status === "applying";
 }
 
-export function assertSetupProposalSettled(store: DeskStore, taskId: string): void {
+export function assertSetupProposalSettled(store: FolioStore, taskId: string): void {
   if (!setupProposalStillOpen(store, taskId)) return;
   throw httpError(409, "setup_proposal_open", "workflow.setup_proposal_open");
 }
@@ -98,7 +98,7 @@ export function canAcceptUnstagedTask(task: TaskRow): boolean {
 }
 
 export function humanAcceptanceAction(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   stages: readonly TaskStageRow[],
   currentRun: StageRunRow | null,
@@ -121,7 +121,7 @@ export function workflowAlreadyDone(task: TaskRow): boolean {
 }
 
 export function resolveWorkflowClose(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   stages: readonly TaskStageRow[],
   input: { currentRun?: StageRunRow | null; stageRunId?: string; actor?: WorkflowActor },
@@ -153,7 +153,7 @@ export function resolveWorkflowClose(
   return { kind: "ready", stage: last, run };
 }
 
-export function workflowCloseBlocked(store: DeskStore, task: TaskRow, openRun?: StageRunRow): boolean {
+export function workflowCloseBlocked(store: FolioStore, task: TaskRow, openRun?: StageRunRow): boolean {
   return Boolean(openRun?.paseo_unreachable_at) || task.status === "blocked"
     || task.workflow_state === "blocked"
     || task.workflow_state === "failed"
@@ -164,7 +164,7 @@ export function ownUnreachableRun(run: StageRunRow, actor?: WorkflowActor): bool
   return Boolean(run.paseo_unreachable_at && actor?.kind === "agent" && actor.stageRunId === run.id && actor.tokenId && !actor.allowWorkflowAdmin);
 }
 
-export function observedPermissions(store: DeskStore, run: StageRunRow): string[] {
+export function observedPermissions(store: FolioStore, run: StageRunRow): string[] {
   if (!run.connection_id || !run.paseo_agent_id) return [];
   if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return [];
   const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
@@ -202,7 +202,7 @@ export function computeStageWakeAt(stage: StageWakeInput, nowDate: Date): string
   throw new Error("定时阶段缺少等待配置。");
 }
 
-export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
+export function isBlockSatisfied(store: FolioStore, link: TaskLinkRow): boolean {
   if (link.relation !== "blocks") return true;
   const source = store.tasks.getTask(link.source_task_id);
   if (!source) return true;
@@ -212,7 +212,7 @@ export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
   return stage?.task_id === source.id && stage.status === "delivered";
 }
 
-export function closedUpstreamTasks(store: DeskStore, taskId: string): TaskRow[] {
+export function closedUpstreamTasks(store: FolioStore, taskId: string): TaskRow[] {
   const sources = new Map<string, TaskRow>();
   for (const link of store.tasks.listTaskLinks(taskId)) {
     if (link.target_task_id !== taskId || isBlockSatisfied(store, link)) continue;
@@ -222,7 +222,7 @@ export function closedUpstreamTasks(store: DeskStore, taskId: string): TaskRow[]
   return [...sources.values()];
 }
 
-export function blocksWouldCycle(store: DeskStore, sourceId: string, targetId: string, ignoreLinkId?: string): boolean {
+export function blocksWouldCycle(store: FolioStore, sourceId: string, targetId: string, ignoreLinkId?: string): boolean {
   const next = new Map<string, string[]>();
   const add = (from: string, to: string) => {
     const list = next.get(from) ?? [];
@@ -334,7 +334,7 @@ function zonedParts(instant: Date, timeZone: string): { year: number; month: num
 
 export type ExternalStartStatus = "not_requested" | "pending" | "skipped_no_template" | "launching" | "started" | "queued" | "failed";
 
-export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
+export function classifyStart(store: FolioStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
   const task = store.tasks.getTask(taskId);
   if (!task) return { status: "failed", error: "任务没有写上。" };
   if (task.status === "closed" || task.workflow_state === "closed") return { status: "failed", error: "任务已关闭。" };
@@ -407,24 +407,24 @@ export function assertExpectedRun(task: TaskRow, expectedRunId: string | null | 
   }
 }
 
-export function assertStageRunAligned(store: DeskStore, task: TaskRow, stageId: string): void {
+export function assertStageRunAligned(store: FolioStore, task: TaskRow, stageId: string): void {
   if (!task.current_run_id) return;
   const run = store.runs.getStageRun(task.current_run_id);
   if (!run || run.task_stage_id !== stageId) throw httpError(409, "not_current", "workflow.stage_run_misaligned");
 }
 
-export function humanBlockHeld(store: DeskStore, task: TaskRow): boolean {
+export function humanBlockHeld(store: FolioStore, task: TaskRow): boolean {
   if (task.status !== "blocked") return false;
   // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才会延续到打回重做或 start。
   if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
   return store.collaboration.humanBlockMarked(task.id);
 }
 
-export function runOnCurrentEndpoint(store: DeskStore, run: StageRunRow): boolean {
+export function runOnCurrentEndpoint(store: FolioStore, run: StageRunRow): boolean {
   return sameEndpoint(run, run.connection_id ? store.connections.getConnection(run.connection_id) : null);
 }
 
-export function issueToken(store: DeskStore, run: StageRunRow, stage: TaskStageRow, now: string): string {
+export function issueToken(store: FolioStore, run: StageRunRow, stage: TaskStageRow, now: string): string {
   const token = `folio_run_${randomBytes(24).toString("base64url")}`;
   store.auth.insertRunToken({
     id: newId("rtok"),
@@ -438,16 +438,16 @@ export function issueToken(store: DeskStore, run: StageRunRow, stage: TaskStageR
   return token;
 }
 
-export function openRuns(store: DeskStore, taskId: string): StageRunRow[] {
+export function openRuns(store: FolioStore, taskId: string): StageRunRow[] {
   return store.runs.listStageRuns(taskId).filter((run) => OPEN_RUN_STATUS[run.status] === true);
 }
 
-export function unmetBlocks(store: DeskStore, taskId: string): TaskLinkRow[] {
+export function unmetBlocks(store: FolioStore, taskId: string): TaskLinkRow[] {
   return store.tasks.listBlockLinks().filter((link) => link.target_task_id === taskId && !isBlockSatisfied(store, link));
 }
 
 export function markWaiting(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   links: TaskLinkRow[],
   now: string,
@@ -473,14 +473,14 @@ export function markWaiting(
   recordActivity(store, task.id, { kind: "system", name: "Folio" }, "waiting_dependencies", `等待上游：${detail}`, now);
 }
 
-export function requireTask(store: DeskStore, taskId: string): TaskRow {
+export function requireTask(store: FolioStore, taskId: string): TaskRow {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
 export function recordActivity(
-  store: DeskStore,
+  store: FolioStore,
   taskId: string,
   actor: WorkflowActor,
   kind: string,

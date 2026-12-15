@@ -1,16 +1,16 @@
 import { afterEach, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { ConnectionsStore, type ConnectionRow, type ObservationRow } from "../server/store/connections.js";
 import type { ModelCatalogProvider } from "../shared/dto/connection.js";
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
 });
 
-function deskWith(mode: "mounted" | "direct"): { desk: DeskStore; connections: ConnectionsStore } {
-  const desk = new DeskStore(":memory:");
+function deskWith(mode: "mounted" | "direct"): { desk: FolioStore; connections: ConnectionsStore } {
+  const desk = new FolioStore(":memory:");
   open.push(desk);
   return { desk, connections: mode === "mounted" ? desk.connections : new ConnectionsStore(desk.db) };
 }
@@ -55,13 +55,13 @@ function provider(id: string): ModelCatalogProvider {
   return { id, label: id, enabled: true, status: "ready", modes: [], models: [{ id, label: id }] };
 }
 
-function insertTemplate(desk: DeskStore, id: string, catalogConnectionId: string): void {
+function insertTemplate(desk: FolioStore, id: string, catalogConnectionId: string): void {
   desk.db.prepare(
     "INSERT INTO workflow_templates(id, name, catalog_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
   ).run(id, id, catalogConnectionId, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
 }
 
-function catalogRow(desk: DeskStore, connectionId: string) {
+function catalogRow(desk: FolioStore, connectionId: string) {
   return desk.db.prepare(
     "SELECT endpoint_generation, providers_json, fetched_at, source_seq, issued_seq FROM connection_model_catalogs WHERE connection_id = ?",
   ).get(connectionId) as {
@@ -73,7 +73,7 @@ function catalogRow(desk: DeskStore, connectionId: string) {
   } | undefined;
 }
 
-it("keeps connections and observations on ConnectionsStore, including the DeskStore mount", () => {
+it("keeps connections and observations on ConnectionsStore, including the FolioStore mount", () => {
   const mounted = deskWith("mounted");
   const direct = new ConnectionsStore(mounted.desk.db);
   for (const name of removedMethods) expect(name in mounted.desk).toBe(false);

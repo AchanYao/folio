@@ -1,8 +1,8 @@
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { DeskStore } from "../server/store/index.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import { openFolio } from "../server/open.js";
 import { authed, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
@@ -16,19 +16,19 @@ afterEach(async () => {
 const human = { kind: "human", name: "Owner" } as const;
 const ROLE = "角色 <原文> & \"引号\"\n第二行";
 
-function latestConfirmedPrompt(store: DeskStore, taskId: string, agentId?: string): string | null {
+function latestConfirmedPrompt(store: FolioStore, taskId: string, agentId?: string): string | null {
   const row = (agentId
     ? store.db.prepare("SELECT prompt FROM stage_prompt_confirmations WHERE task_id = ? AND agent_id = ? ORDER BY id DESC LIMIT 1").get(taskId, agentId)
     : store.db.prepare("SELECT prompt FROM stage_prompt_confirmations WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(taskId)) as { prompt: string } | undefined;
   return row?.prompt ?? null;
 }
 
-function confirmationCount(store: DeskStore, taskId: string, marker: string): number {
+function confirmationCount(store: FolioStore, taskId: string, marker: string): number {
   const row = store.db.prepare("SELECT COUNT(*) AS n FROM stage_prompt_confirmations WHERE task_id = ? OR prompt LIKE ?").get(taskId, `%${marker}%`) as { n: number };
   return row.n;
 }
 
-function sqliteVariableLimit(store: DeskStore): number {
+function sqliteVariableLimit(store: FolioStore): number {
   const rows = store.db.prepare("PRAGMA compile_options").all() as { compile_options: string }[];
   const found = rows.map((row) => row.compile_options).find((option) => option.startsWith("MAX_VARIABLE_NUMBER="));
   return found ? Number(found.slice("MAX_VARIABLE_NUMBER=".length)) : 32766;
@@ -407,7 +407,7 @@ it("does not backfill an upgraded run, then omits only after the conservative re
   }
   raw.exec("DROP TABLE stage_prompt_confirmations");
   raw.close();
-  const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") }, { opener: () => session, waitTimeoutMs: 30 });
+  const desk = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") }, { opener: () => session, waitTimeoutMs: 30 });
   opened.push({ ...desk, root, passphrase, session });
   const store = desk.store;
   const reopenedColumns = new Set((store.db.prepare("PRAGMA table_info(stage_runs)").all() as { name: string }[]).map((column) => column.name));

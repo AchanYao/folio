@@ -6,12 +6,12 @@ import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StageRunDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import type { TaskDto } from "../shared/dto/task.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
 import { IncompleteArchiveDirectory } from "../server/domain/ports/paseo.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
-const desks: Array<OpenedDesk & { root: string }> = [];
+const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
   for (const desk of desks.splice(0)) {
     await desk.close();
@@ -357,7 +357,7 @@ describe("workflow Paseo archive policy", () => {
       const closedBeforeReceipt = closed;
       await close;
       expect(closedBeforeReceipt).toBe(true);
-      const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
+      const reopened = new FolioStore(path.join(f.dataDir, "desk.sqlite"));
       try {
         expect(reopened.collaboration.listActivity(id).filter((item) => item.kind === "paseo_archive_skipped").map((item) => item.body))
           .toEqual([expect.stringMatching(/停机.*未确认.*可在 Paseo 手动归档/)]);
@@ -866,7 +866,7 @@ describe("workflow template archive settings", () => {
     }
     f.store.db.exec("ALTER TABLE stage_runs DROP COLUMN workspace_created_by_folio; ALTER TABLE stage_runs DROP COLUMN workspace_creation_nonce");
     for (let i = 0; i < 2; i += 1) {
-      const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
+      const reopened = new FolioStore(path.join(f.dataDir, "desk.sqlite"));
       try {
         const off = { archive_agent_on_stage_deliver: 0, archive_workspace_on_workflow_complete: 0, reuse_stage_agent: 0 };
         expect(reopened.templates.getWorkflowTemplate(template.id)).toMatchObject(off);

@@ -1,10 +1,10 @@
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SDK_PIN } from "@shared/dto/common.js";
-import { createApp, type DeskAppOptions } from "./app.js";
+import { createApp, type FolioAppOptions } from "./app.js";
 import { hashSecret } from "./crypto.js";
 import { hasDemoDataSegment } from "./data-dir.js";
-import { DeskStore } from "./store/index.js";
+import { FolioStore } from "./store/index.js";
 import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
 import { PaseoBridge } from "./paseo/bridge.js";
@@ -17,9 +17,9 @@ import { loadOpenConfig, readProcessEnv } from "./config.js";
 import { observeSitePassphrase } from "./site-passphrase.js";
 import { createAttachmentStorage, drainPendingAttachmentDeletes, rememberAttachmentBackend, stopPendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 
-export type OpenedDesk = {
+export type OpenedFolio = {
   app: ReturnType<typeof createApp>;
-  store: DeskStore;
+  store: FolioStore;
   bridge: PaseoBridge;
   engine: WorkflowEngine;
   secrets: ConnectionSecrets;
@@ -29,7 +29,7 @@ export type OpenedDesk = {
   close: () => Promise<void>;
 };
 
-export function openDesk(
+export function openFolio(
   env: NodeJS.ProcessEnv = readProcessEnv(),
   extras?: {
     opener?: (config: OpenConfig) => DeskSession;
@@ -43,14 +43,14 @@ export function openDesk(
     scheduleListTimeoutMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
   },
-): OpenedDesk {
+): OpenedFolio {
   const config = loadOpenConfig(env);
   const demo = config.demo;
   const dataDir = config.dataDir;
   assertDataDir(demo, dataDir);
   mkdirSync(dataDir, { recursive: true });
   if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
-  const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
+  const store = new FolioStore(path.join(dataDir, "desk.sqlite"));
   if (demo) ensureDemoOwner(store, dataDir);
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
@@ -71,7 +71,7 @@ export function openDesk(
     console.warn("[folio] 附件清理重试失败", error instanceof Error ? error.name : "error");
   });
   const sdkVersion = readInstalledSdkVersion();
-  const options: DeskAppOptions = {
+  const options: FolioAppOptions = {
     store,
     bridge,
     secrets,
@@ -99,7 +99,7 @@ export function openDesk(
     secrets,
     dataDir,
     demo,
-    start: () => startDesk(bridge, engine),
+    start: () => startFolio(bridge, engine),
     close: async () => {
       stopPassphraseObserver?.();
       await engine.close();
@@ -110,7 +110,7 @@ export function openDesk(
   };
 }
 
-async function startDesk(bridge: PaseoBridge, engine: WorkflowEngine): Promise<void> {
+async function startFolio(bridge: PaseoBridge, engine: WorkflowEngine): Promise<void> {
   try {
     await withTimeout(bridge.restoreWatches(), 15_000);
   } catch (error) {
@@ -145,7 +145,7 @@ function assertDataDir(demo: boolean, dataDir: string): void {
   }
 }
 
-function ensureDemoOwner(store: DeskStore, dataDir: string): void {
+function ensureDemoOwner(store: FolioStore, dataDir: string): void {
   const file = path.join(dataDir, "owner-passphrase.txt");
   const passphrase = "demo-owner";
   store.settings.setSetting("owner_hash", hashSecret(passphrase));

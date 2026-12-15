@@ -2,8 +2,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, cleanup, login } from "./helpers.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
 
@@ -31,14 +31,14 @@ afterEach(async () => {
   }
 });
 
-async function humanJson(desk: OpenedDesk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
+async function humanJson(desk: OpenedFolio, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
   return await desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-async function rpc(desk: OpenedDesk, token: string, id: number, method: string, params: unknown): Promise<{ status: number; body: RpcBody }> {
+async function rpc(desk: OpenedFolio, token: string, id: number, method: string, params: unknown): Promise<{ status: number; body: RpcBody }> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -50,7 +50,7 @@ async function rpc(desk: OpenedDesk, token: string, id: number, method: string, 
 describe("hosts account acceptance", () => {
   it("issues a named administrator from an empty account and revokes only the selected token", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
-    const desk = openDesk({ DESK_DATA_DIR: root });
+    const desk = openFolio({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
     const auth = await login(desk.app, fixturePassphrase(desk.store));
     const issue = async (name: string) => {
@@ -74,7 +74,7 @@ describe("hosts account acceptance", () => {
 
   it("uses HTTP MCP and REST with a new token to complete a human stage under the token name", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
-    const desk = openDesk({ DESK_DATA_DIR: root });
+    const desk = openFolio({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
     const passphrase = fixturePassphrase(desk.store);
     const auth = await login(desk.app, passphrase);
@@ -161,7 +161,7 @@ describe("hosts account acceptance", () => {
 
   it("rejects invalid names and unsupported permission flags in both languages", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-hosts-accept-"));
-    const desk = openDesk({ DESK_DATA_DIR: root });
+    const desk = openFolio({ DESK_DATA_DIR: root });
     opened.push({ root, close: desk.close });
     const auth = await login(desk.app, fixturePassphrase(desk.store));
     for (const [input, code] of [

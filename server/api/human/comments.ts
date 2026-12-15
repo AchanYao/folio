@@ -11,7 +11,7 @@ import { text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { presentComment } from "../present.js";
 import type { CommentRow } from "../../store/collaboration.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
 
 function readCommentMentions(value: unknown, body: string, labels: Map<string, string>): CommentMention[] | undefined {
@@ -34,7 +34,7 @@ function readCommentMentions(value: unknown, body: string, labels: Map<string, s
   return mentions;
 }
 
-export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: DeskStore; bridge: PaseoBridge; engine: WorkflowEngine }): void {
+export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioStore; bridge: PaseoBridge; engine: WorkflowEngine }): void {
   app.post("/api/tasks/:id/comments", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);

@@ -53,7 +53,7 @@ import {
 } from "../present.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import {
@@ -276,7 +276,7 @@ function workflowActor(actor: FolioActor) {
   return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
 }
 
-function addArtifact(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
+function addArtifact(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
   return store.transaction(() => {
     const task = requireTaskAccess(store, taskId, actor);
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);

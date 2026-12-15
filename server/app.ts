@@ -7,7 +7,7 @@ import { mountHumanAttachmentsApi } from "./api/human/attachments.js";
 import { mountHumanAuthApi } from "./api/human/auth.js";
 import { mountHumanCommentsApi } from "./api/human/comments.js";
 import { mountHumanConnectionsApi } from "./api/human/connections.js";
-import type { AppEnv, DeskAppOptions } from "./api/human/context.js";
+import type { AppEnv, FolioAppOptions } from "./api/human/context.js";
 import { mountHumanEventApi } from "./api/human/events.js";
 import { mountHumanLinksApi } from "./api/human/links.js";
 import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
@@ -24,9 +24,9 @@ import { browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
 
-export type { DeskAppOptions };
+export type { FolioAppOptions };
 
-export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
+export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const waitTimeoutMs = opts.waitTimeoutMs ?? 10 * 60 * 1000;
 

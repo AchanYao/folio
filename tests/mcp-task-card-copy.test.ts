@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { extendedTools } from "../cli/mcp-tools.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const FIELD_GUIDE = "面向人类阅读，用简洁人话写清背景、目标、边界与可见验收结果；代码路径、行号、内部 ID、原始日志和测试夹具细节写入 add_comment。";
@@ -17,7 +17,7 @@ type Tool = {
   inputSchema: { type?: string; properties?: Record<string, Field>; required?: string[] };
 };
 
-let desk: OpenedDesk & { root: string };
+let desk: OpenedFolio & { root: string };
 let auth: { cookie: string; csrf: string };
 let session: FakeSession;
 let adminToken: string;

@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { buildTaskRow } from "../../domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
@@ -19,7 +19,7 @@ const NEW_AGENT_FIELDS = ["provider", "cwd", "modeId", "thinkingOptionId", "isol
 
 export function mountHumanSchedulesApi(
   app: Hono<AppEnv>,
-  opts: { store: DeskStore; bridge: PaseoBridge },
+  opts: { store: FolioStore; bridge: PaseoBridge },
 ): void {
   app.get("/api/schedules", async (c) => {
     requireHuman(c, opts.store);
@@ -161,7 +161,7 @@ export function mountHumanSchedulesApi(
   });
 }
 
-function requireConnection(store: DeskStore, id: string): void {
+function requireConnection(store: FolioStore, id: string): void {
   if (!store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
 }
 

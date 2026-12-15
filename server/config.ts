@@ -52,7 +52,7 @@ export type AttachmentStorageConfig =
   | { backend: "s3"; s3: S3AttachmentOptions };
 
 export type StartupConfig = {
-  /** Environment this config was parsed from. Pass it to `openDesk` instead of reading again. */
+  /** Environment this config was parsed from. Pass it to `openFolio` instead of reading again. */
   env: NodeJS.ProcessEnv;
   listen: ListenHostResult;
   port: { ok: true; value: number } | { ok: false; message: string };
@@ -88,7 +88,7 @@ function serverEnv(env: NodeJS.ProcessEnv, name: ServerEnvName): string | undefi
   return aliased !== undefined ? aliased : env[name];
 }
 
-/** Listen, port, and dev flags. Does not reject `DESK_PORT=0` callers of `openDesk`, and does not throw on storage or web URL. */
+/** Listen, port, and dev flags. Does not reject `DESK_PORT=0` callers of `openFolio`, and does not throw on storage or web URL. */
 export function loadStartupConfig(env: NodeJS.ProcessEnv = readProcessEnv()): StartupConfig {
   const port = Number(serverEnv(env, "DESK_PORT") ?? DEFAULT_PORT);
   return {

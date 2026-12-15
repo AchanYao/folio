@@ -4,7 +4,7 @@ import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled } from "../../project-fields.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -39,7 +39,7 @@ export type CreationWorkspaceHost = {
 };
 
 export type CreationWorkspaceDeps = {
-  store: DeskStore;
+  store: FolioStore;
   observations: WorkflowObservations;
   agentBaseUrl: string;
   host: CreationWorkspaceHost;

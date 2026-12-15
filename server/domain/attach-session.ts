@@ -2,7 +2,7 @@ import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageRow } from "../store/templates.js";
@@ -36,7 +36,7 @@ export type AttachSessionResult = {
 type LiveAnswer<T> = { ok: true; value: T } | { ok: false; reason: string; unreachable: boolean };
 
 export type AttachContext = {
-  store: DeskStore;
+  store: FolioStore;
   ready(connectionId: string): boolean;
   inspect(connectionId: string, agentId: string): Promise<LiveAnswer<NormalizedAgent | null>>;
   stamp(): string;
@@ -220,7 +220,7 @@ type TargetPlan =
   | { kind: "existing"; stageId: string; stageIds: string }
   | { kind: "template"; templateId: string; templateStageId: string; stages: WorkflowStageRow[] };
 
-function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, input: AttachSessionInput): TargetPlan {
+function resolveTarget(store: FolioStore, task: TaskRow, project: ProjectRow, input: AttachSessionInput): TargetPlan {
   if (store.workflow.taskHasStages(task.id)) {
     if (input.templateStageId) throw httpError(400, "bad_field", "session.template_stage_not_allowed");
     if (input.templateId && input.templateId !== task.template_id) {
@@ -263,7 +263,7 @@ function resolveTarget(store: DeskStore, task: TaskRow, project: ProjectRow, inp
   return { kind: "template", templateId, templateStageId: first.id, stages };
 }
 
-function currentStage(store: DeskStore, task: TaskRow): TaskStageRow | null {
+function currentStage(store: FolioStore, task: TaskRow): TaskStageRow | null {
   return selectPendingStage(task.current_stage_id, store.workflow.listTaskStages(task.id));
 }
 
@@ -276,7 +276,7 @@ function assertStageBindable(stage: TaskStageRow): void {
   }
 }
 
-function requireOpenTask(store: DeskStore, taskId: string): TaskRow {
+function requireOpenTask(store: FolioStore, taskId: string): TaskRow {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   if (isTaskClosed(task)) {
@@ -288,7 +288,7 @@ function requireOpenTask(store: DeskStore, taskId: string): TaskRow {
   return task;
 }
 
-function assertNoUnmetBlocks(store: DeskStore, task: TaskRow): void {
+function assertNoUnmetBlocks(store: FolioStore, task: TaskRow): void {
   const unmet = store.tasks.listBlockLinks().filter((link) => link.target_task_id === task.id && !isBlockSatisfied(store, link));
   if (unmet.length > 0) {
     throw httpError(409, "waiting_dependencies", "session.blocked");
@@ -398,7 +398,7 @@ function assertFirstOwner(
   if (expectedCwd && normalizeDir(agent.cwd) === expectedCwd) throw mismatch();
 }
 
-function workspaceSource(store: DeskStore, taskId: string, owner: TaskStageRow): StageRunRow | null {
+function workspaceSource(store: FolioStore, taskId: string, owner: TaskStageRow): StageRunRow | null {
   const rows = store.runs.listStageRuns(taskId)
     .filter((run) => run.task_stage_id === owner.id && (run.paseo_agent_id || run.paseo_workspace_id))
     .sort((left, right) => right.started_at.localeCompare(left.started_at) || right.id.localeCompare(left.id));
@@ -408,7 +408,7 @@ function workspaceSource(store: DeskStore, taskId: string, owner: TaskStageRow):
 }
 
 function assertWorkspaceCurrent(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   project: ProjectRow,
   plan: TargetPlan,
@@ -433,7 +433,7 @@ function assertWorkspaceCurrent(
 }
 
 function unresolvedOwnerSource(
-  store: DeskStore,
+  store: FolioStore,
   project: ProjectRow,
   stages: Array<TaskStageRow | WorkflowStageRow>,
   target: TaskStageRow | WorkflowStageRow,
@@ -451,7 +451,7 @@ function unresolvedOwnerSource(
 }
 
 function workspaceDecision(
-  store: DeskStore,
+  store: FolioStore,
   project: ProjectRow,
   stages: Array<TaskStageRow | WorkflowStageRow>,
   target: TaskStageRow | WorkflowStageRow,
@@ -496,7 +496,7 @@ function workspaceDecision(
   return { sourceRunId: source.id, workspaceId };
 }
 
-function humanHeld(store: DeskStore, task: TaskRow): boolean {
+function humanHeld(store: FolioStore, task: TaskRow): boolean {
   if (task.status !== "blocked") return false;
   if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
   return store.collaboration.humanBlockMarked(task.id);
@@ -515,7 +515,7 @@ function assertWorktreeMutable(task: TaskRow, worktree: StartWorktree | undefine
   throw httpError(409, "already_bound", "session.worktree_locked");
 }
 
-function freezeWorktree(store: DeskStore, task: TaskRow, project: ProjectRow, worktree: StartWorktree | undefined, now: string): void {
+function freezeWorktree(store: FolioStore, task: TaskRow, project: ProjectRow, worktree: StartWorktree | undefined, now: string): void {
   const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
   const enabled = !specified
     ? (task.worktree_enabled !== null ? task.worktree_enabled : (project.worktree_enabled ?? 1))
@@ -537,7 +537,7 @@ function goneStage(): HttpError {
   return httpError(409, "workflow_busy", "session.stage_gone");
 }
 
-function listExistingStages(store: DeskStore, stageId: string): TaskStageRow[] {
+function listExistingStages(store: FolioStore, stageId: string): TaskStageRow[] {
   const stage = store.workflow.getActiveTaskStage(stageId);
   if (!stage) throw goneStage();
   return store.workflow.listTaskStages(stage.task_id);

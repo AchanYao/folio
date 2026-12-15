@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -656,7 +656,7 @@ describe("agent reject policy", () => {
     ) VALUES ('run_old', 'tsk_old', 'tstg_old', 1, 'agent_auto', 'delivered', 0, '[]', 't0', 't0')`).run();
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     const stage = store.templates.listWorkflowStages("tpl_old")[0];
     const taskStage = store.workflow.getTaskStage("tstg_old");
     const task = store.tasks.getTask("tsk_old");
@@ -673,14 +673,14 @@ describe("agent reject policy", () => {
     expect(task?.auto_reject_source_stage_id).toBeNull();
     expect(run?.auto_reject_parked).toBe(0);
     store.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.tasks.getTask("tsk_old")?.auto_reject_count).toBe(0);
     expect(again.templates.getWorkflowTemplate("tpl_old")?.max_rejects).toBe(3);
     expect(columnNames(again, "workflow_stages")).not.toContain("allow_agent_reject");
     again.close();
     rmSync(root, { recursive: true, force: true });
 
-    const fresh = new DeskStore(":memory:");
+    const fresh = new FolioStore(":memory:");
     expect(columnNames(fresh, "workflow_stages")).not.toContain("allow_agent_reject");
     expect(columnNames(fresh, "task_stages")).not.toContain("allow_agent_reject");
     expect(seedStandardWorkflowTemplate(fresh.templates).created).toBe(true);
@@ -738,7 +738,7 @@ describe("agent reject policy", () => {
     `);
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(columnNames(store, "workflow_stages")).not.toContain("allow_agent_reject");
     expect(columnNames(store, "task_stages")).not.toContain("allow_agent_reject");
     expect(columnNames(store, "workflow_stages")).not.toContain("max_rejects");
@@ -760,7 +760,7 @@ describe("agent reject policy", () => {
     expect(store.tasks.getTask("tsk_old")).toMatchObject(parked);
     expect(store.templates.getWorkflowTemplate("tpl_old")).toMatchObject({ reject_limit_prompt: "" });
     store.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.tasks.getTask("tsk_old")).toMatchObject(parked);
     expect(buildInbox(again).find((item) => item.taskId === "tsk_old")?.detail).toBe("此前因自动打回达到上限而挂起，仍需人工通过或打回。");
     expect(again.runs.listStageRuns("tsk_old")).toMatchObject([{ id: "run_parked", status: "waiting_human", auto_reject_parked: 1 }]);
@@ -895,7 +895,7 @@ describe("agent reject policy", () => {
   });
 });
 
-async function stageRules(desk: OpenedDesk, taskId: string, token: string) {
+async function stageRules(desk: OpenedFolio, taskId: string, token: string) {
   const response = await agent(desk, token, "GET", `/api/agent/v1/tasks/${taskId}/context?mode=stage`);
   expect(response.status).toBe(200);
   const { rules } = await response.json() as { rules: { rejectLimitGuidance: string | null } };
@@ -913,13 +913,13 @@ function policyOf(stage: PolicyStage) {
   };
 }
 
-function columnNames(store: DeskStore, table: "workflow_stages" | "task_stages"): string[] {
+function columnNames(store: FolioStore, table: "workflow_stages" | "task_stages"): string[] {
   return (store.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name);
 }
 
-async function reopen(session: FakeSession, root: string, passphrase: string): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function reopen(session: FakeSession, root: string, passphrase: string): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
@@ -929,7 +929,7 @@ async function reopen(session: FakeSession, root: string, passphrase: string): P
 }
 
 async function freshReview(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   session: FakeSession,
   auth: { cookie: string; csrf: string },
   project: string,
@@ -959,10 +959,10 @@ function stage(name: string, kind: "agent", position: number) {
   };
 }
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-reject-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
@@ -972,7 +972,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -980,7 +980,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
@@ -990,13 +990,13 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${Math.random()}`, stages, maxRejects, catalogConnectionId: catalogConnectionFor(desk.store) });
   expect(response.status).toBe(201);
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   const taskId = ((await response.json()) as { task: { id: string } }).task.id;
@@ -1004,14 +1004,14 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return taskId;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -1019,7 +1019,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   }));
 }
 
-async function mcp(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function mcp(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

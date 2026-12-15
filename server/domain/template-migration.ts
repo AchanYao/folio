@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
-import { type DeskStore } from "../store/index.js";
+import { type FolioStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";
@@ -25,12 +25,12 @@ const DELAY = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"
 type Skip = { code: string; text: Copy };
 type Slot = { id: string; origin: TaskStageRow | null; template: WorkflowStageRow | null };
 
-export function previewTaskTemplateMigration(store: DeskStore, taskId: string, rawScope?: unknown, language?: FolioLanguage): Preview {
+export function previewTaskTemplateMigration(store: FolioStore, taskId: string, rawScope?: unknown, language?: FolioLanguage): Preview {
   rejectMigrationScope(rawScope);
   return store.db.transaction(() => planMigration(store, taskId, language).preview)();
 }
 
-export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken: unknown, actor: PatchActor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
+export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken: unknown, actor: PatchActor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
   rejectMigrationScope(rawScope);
   if (typeof planToken !== "string" || planToken.length > 128 || !planToken.trim()) {
     throw httpError(400, "bad_field", "template.plan_token");
@@ -62,7 +62,7 @@ function stalePlan(): HttpError {
   return httpError(409, "migration_stale_plan", "template.stale_plan");
 }
 
-function planMigration(store: DeskStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
+function planMigration(store: FolioStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const previous = store.workflow.listTaskStages(taskId);
@@ -140,7 +140,7 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
 }
 
 function buildDraft(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   previous: TaskStageRow[],
   runs: StageRunRow[],
@@ -414,7 +414,7 @@ function mapReject(next: WorkflowStageRow[], stage: WorkflowStageRow, position: 
   return at;
 }
 
-function policyOp(task: TaskRow, store: DeskStore): Extract<WorkflowPatchOp, { op: "update_policy" }> | null {
+function policyOp(task: TaskRow, store: FolioStore): Extract<WorkflowPatchOp, { op: "update_policy" }> | null {
   const template = task.template_id ? store.templates.getWorkflowTemplate(task.template_id) : null;
   if (!template) return null;
   const op: Extract<WorkflowPatchOp, { op: "update_policy" }> = { op: "update_policy" };
@@ -497,7 +497,7 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
   return { mapping, ambiguous, blockedTemplateIds };
 }
 
-function fingerprint(store: DeskStore, task: TaskRow, previous: TaskStageRow[], runs: StageRunRow[], templateId: string, templateUpdatedAt: string, next: WorkflowStageRow[]) {
+function fingerprint(store: FolioStore, task: TaskRow, previous: TaskStageRow[], runs: StageRunRow[], templateId: string, templateUpdatedAt: string, next: WorkflowStageRow[]) {
   const project = store.tasks.getProject(task.project_id);
   const links = store.tasks.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks");
   return {

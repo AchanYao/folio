@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { STAGE_TIMEOUT_MAX_SECONDS, STAGE_TIMEOUT_MIN_SECONDS } from "../shared/stage-timeout.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
-type Desk = OpenedDesk & { root: string; passphrase: string; session: FakeSession; auth: Auth };
+type Desk = OpenedFolio & { root: string; passphrase: string; session: FakeSession; auth: Auth };
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 

@@ -7,11 +7,11 @@ import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../clien
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import type { TaskStageDto } from "../shared/dto/workflow.js";
 import { boot, cleanup } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 let view: Root | null = null;
 const browserRequest = globalThis.Request;
 
@@ -266,7 +266,7 @@ function stage(kind: TaskStageDto["kind"], position: number): TaskStageDto {
   };
 }
 
-function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+function sessionFor(desk: OpenedFolio): { cookie: string; csrf: string } {
   const now = Date.now();
   const sessionId = newId("ses");
   const csrf = newId("csrf");
@@ -280,7 +280,7 @@ function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
   return { cookie: `folio_session=${sessionId}`, csrf };
 }
 
-async function forward(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
+async function forward(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathName: string, method: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   headers.set("cookie", auth.cookie);
   headers.set("origin", "http://localhost");

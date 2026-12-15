@@ -1,7 +1,7 @@
 import { alreadySent, buildDispatchPrompt, gateDispatch, mapRunResult } from "@shared/dispatch.js";
 import type { DispatchState, NormalizedAgent } from "@shared/dto/connection.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { DispatchRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";
@@ -19,7 +19,7 @@ const REJECTED: ReadonlySet<DispatchState> = new Set([
 const locks = new Set<string>();
 
 export async function dispatchTask(input: {
-  store: DeskStore;
+  store: FolioStore;
   bridge: DispatchPaseoPort;
   taskId: string;
   connectionId: string;
@@ -48,7 +48,7 @@ export async function dispatchTask(input: {
 }
 
 async function runDispatch(input: {
-  store: DeskStore;
+  store: FolioStore;
   bridge: DispatchPaseoPort;
   taskId: string;
   connectionId: string;
@@ -189,7 +189,7 @@ async function runDispatch(input: {
 
 function rememberRejection(
   input: {
-    store: DeskStore;
+    store: FolioStore;
     taskId: string;
     connectionId: string;
     agentId: string;
@@ -231,7 +231,7 @@ function rememberRejection(
 
 async function followTurn(
   input: {
-    store: DeskStore;
+    store: FolioStore;
     bridge: DispatchPaseoPort;
     connectionId: string;
     agentId: string;
@@ -263,7 +263,7 @@ async function followTurn(
 }
 
 function applyResult(
-  store: DeskStore,
+  store: FolioStore,
   dispatchId: string,
   result: { status: "idle" | "error" | "permission" | "timeout"; error: string | null; lastMessage: string | null },
 ): void {
@@ -296,7 +296,7 @@ function applyResult(
   });
 }
 
-function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
+function markUnknown(store: FolioStore, row: DispatchRow, error: unknown): void {
   const task = store.tasks.getTask(row.task_id);
   if (!task || isTaskClosed(task)) return;
   const message = error instanceof Error ? error.message : "连接中断，回合结果未知";
@@ -305,7 +305,7 @@ function markUnknown(store: DeskStore, row: DispatchRow, error: unknown): void {
   addActivity(store, row.task_id, "连接中断，未能确认回合结果。这不是超时取消，也不是完成，没有自动重发。");
 }
 
-function addActivity(store: DeskStore, taskId: string, body: string, touchTask = true): void {
+function addActivity(store: FolioStore, taskId: string, body: string, touchTask = true): void {
   const now = new Date().toISOString();
   store.collaboration.insertActivity({
     id: newId("act"),
@@ -323,7 +323,7 @@ function clip(value: string): string {
   return value.replace(/\s+/g, " ").slice(0, 500);
 }
 
-export function reconcileUnfinishedDispatches(store: DeskStore): void {
+export function reconcileUnfinishedDispatches(store: FolioStore): void {
   const rows = store.tasks.listDispatchesByStates(["reserved", "running"]);
   const now = new Date().toISOString();
   for (const row of rows) {

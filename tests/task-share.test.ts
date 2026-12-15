@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { SHARE_HEADER, SHARE_MAX_MS, SHARE_MIN_MS, SHARE_PRESETS } from "../shared/share-link.js";
 import { hashToken } from "../server/crypto.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { redactSensitiveText } from "../server/redact.js";
 import { resolveShareExpiry } from "../server/share.js";
 import { shareAudience, shareExpiryDelay } from "../client/src/lib/share-link.js";
@@ -20,7 +20,7 @@ const forbiddenKeys = new Set([
 ]);
 
 describe("task share links", () => {
-  let desk: OpenedDesk & { root: string; passphrase: string };
+  let desk: OpenedFolio & { root: string; passphrase: string };
 
   afterEach(async () => {
     await desk?.close();
@@ -343,7 +343,7 @@ const leaks = [
   "NOTIFICATION_LEAK", "MENTION_LEAK", "ARCHIVED_PROMPT_LEAK",
 ];
 
-function seed(desk: OpenedDesk) {
+function seed(desk: OpenedFolio) {
   if (!desk.store.tasks.getProject("prj_share")) {
     desk.store.tasks.insertProject({ id: "prj_share", name: "PROJECT_NAME_LEAK", summary: "", created_at: stamp, updated_at: stamp });
   }
@@ -377,7 +377,7 @@ function seed(desk: OpenedDesk) {
   desk.store.tasks.updateTask("tsk_other", { title: "TITLE_OTHER", updated_at: stamp });
 }
 
-function insertTask(desk: OpenedDesk, id: string, status: "in_progress" | "done" | "closed", workflow: "idle" | "running" | "completed" | "closed") {
+function insertTask(desk: OpenedFolio, id: string, status: "in_progress" | "done" | "closed", workflow: "idle" | "running" | "completed" | "closed") {
   desk.store.tasks.insertTask({
     id, project_id: "prj_share", title: id === "tsk_share" ? "Visible title" : id, description: "", status,
     owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "", next_action: "", acceptance_criteria: "",
@@ -385,11 +385,11 @@ function insertTask(desk: OpenedDesk, id: string, status: "in_progress" | "done"
   });
 }
 
-function create(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string, body: Record<string, unknown>) {
+function create(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string, body: Record<string, unknown>) {
   return desk.app.request(`${origin}/api/tasks/${taskId}/shares`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
 }
 
-function readShare(desk: OpenedDesk, token: string) {
+function readShare(desk: OpenedFolio, token: string) {
   return desk.app.request(`${origin}/api/share`, { headers: { [SHARE_HEADER]: token } });
 }
 
@@ -412,14 +412,14 @@ function forbidden(value: unknown, found: string[] = []): string[] {
   return found;
 }
 
-async function anonymousSession(desk: OpenedDesk) {
+async function anonymousSession(desk: OpenedFolio) {
   const response = await desk.app.request(`${origin}/api/auth/me`);
   expect(response.status).toBe(200);
   const me = await response.json() as { csrf: string };
   return { cookie: response.headers.get("set-cookie")!.split(";")[0]!, csrf: me.csrf };
 }
 
-function cli(desk: OpenedDesk & { passphrase: string }, args: string[], input?: string) {
+function cli(desk: OpenedFolio & { passphrase: string }, args: string[], input?: string) {
   const { status, stdout, stderr, error } = spawnSync(process.execPath, ["--import", "tsx", "cli/folio.ts", "passphrase", ...args], {
     env: { ...process.env, DESK_DATA_DIR: desk.dataDir, DESK_DEMO: "0", DESK_BIND: "127.0.0.1" }, encoding: "utf8", input,
   });

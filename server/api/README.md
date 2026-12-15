@@ -4,7 +4,7 @@
 
 ## 公开入口
 
-- `server/api/human/` — 16 个资源路由（`server/api/human/auth.ts`、`settings.ts`、`projects.ts`、`tasks.ts`、`workflow.ts`、`templates.ts`、`template-share-preview.ts`、`comments.ts`、`links.ts`、`attachments.ts`、`connections.ts`、`tokens.ts`、`schedules.ts`、`shares.ts`、`events.ts`、`model-switch.ts`）加 `server/api/human/context.ts`（`DeskAppOptions`、`folio_session`、CSRF 与 JSON 读取），全部由 `server/app.ts` 挂载。
+- `server/api/human/` — 16 个资源路由（`server/api/human/auth.ts`、`settings.ts`、`projects.ts`、`tasks.ts`、`workflow.ts`、`templates.ts`、`template-share-preview.ts`、`comments.ts`、`links.ts`、`attachments.ts`、`connections.ts`、`tokens.ts`、`schedules.ts`、`shares.ts`、`events.ts`、`model-switch.ts`）加 `server/api/human/context.ts`（`FolioAppOptions`、`folio_session`、CSRF 与 JSON 读取），全部由 `server/app.ts` 挂载。
 - `server/api/agent/rest.ts` — `/api/agent/v1/` Bearer REST。
 - `server/api/agent/mcp.ts` + `server/api/agent/mcp-schemas.ts` + `server/api/agent/mcp-handlers.ts` — Streamable HTTP MCP（`/api/agent/v1/mcp`）；工具名与可见性来自 `shared/agent-tools.ts`。
 - `server/api/agent/admin.ts`、`server/api/agent/ops.ts` — 管理 REST 与 MCP 共用的编排。

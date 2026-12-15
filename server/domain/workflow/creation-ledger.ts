@@ -1,5 +1,5 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { commandFailureKind } from "../ports/paseo-helpers.js";
@@ -74,7 +74,7 @@ export type CreationLedgerHost = {
 };
 
 export type CreationLedgerDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   createConfirmDelaysMs: number[];

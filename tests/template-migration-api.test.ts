@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { callTool, extendedTools } from "../cli/mcp-tools.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
-type Desk = OpenedDesk & { root: string; passphrase: string; session: FakeSession; auth: Auth };
+type Desk = OpenedFolio & { root: string; passphrase: string; session: FakeSession; auth: Auth };
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 

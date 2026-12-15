@@ -8,8 +8,8 @@ import { WebSocketServer } from "ws";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { hashToken } from "../server/crypto.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { openLiveSession, type DeskSession, type WaitReceipt } from "../server/paseo/official.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
@@ -123,10 +123,10 @@ async function bootControlled(
   dataDir?: string,
   endpoints?: Record<string, ControlledSession>,
   createConfirmDelaysMs?: number[],
-): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+): Promise<OpenedFolio & { root: string; passphrase: string; session: ControlledSession }> {
   const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-recovery-"));
   const dir = dataDir ?? path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: ({ url }) => {
       if (!endpoints) return session;
@@ -141,7 +141,7 @@ async function bootControlled(
   return openedDesk;
 }
 
-type Desk = OpenedDesk & { root: string; passphrase: string; session: ControlledSession };
+type Desk = OpenedFolio & { root: string; passphrase: string; session: ControlledSession };
 
 type Fixture = {
   desk: Desk;

@@ -1,7 +1,7 @@
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { isTaskClosed } from "../task-closure.js";
@@ -73,7 +73,7 @@ export type ObservationsCommitHost = {
 };
 
 export type ObservationsCommitDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   modelSwitch: ModelSwitchFlow;

@@ -1,6 +1,6 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { renderError } from "@shared/errors.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError, httpError } from "../errors.js";
@@ -32,7 +32,7 @@ type SessionMeta = {
 type KeptSession = SessionMeta & { ageMs: number };
 
 export async function listSetupHistory(
-  store: DeskStore,
+  store: FolioStore,
   bridge: SetupHistoryPaseoPort,
   taskId: string,
   knownSecrets: readonly string[],
@@ -58,7 +58,7 @@ export async function listSetupHistory(
 }
 
 export async function readSetupHistorySession(
-  store: DeskStore,
+  store: FolioStore,
   bridge: SetupHistoryPaseoPort,
   taskId: string,
   body: Record<string, unknown>,
@@ -284,7 +284,7 @@ function historyDisabled(): HttpError {
   return httpError(403, "setup_history_disabled", "setup.history_disabled");
 }
 
-function requireTask(store: DeskStore, taskId: string): TaskRow {
+function requireTask(store: FolioStore, taskId: string): TaskRow {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;

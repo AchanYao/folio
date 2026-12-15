@@ -1,7 +1,7 @@
 import { newId } from "../../crypto.js";
 import { openUsageRange } from "../task-cost.js";
 import { redactSensitiveText } from "../../redact.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import type { ModelSwitchSource } from "@shared/model-switch.js";
@@ -42,7 +42,7 @@ export type ProviderContinueHost = {
 };
 
 export type ProviderContinueDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   stamp: () => string;

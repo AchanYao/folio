@@ -1,11 +1,11 @@
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { newId } from "../server/crypto.js";
 import { authed, catalogConnectionFor, sampleAgent } from "./helpers.js";
 
 export type TaskDetailFixture = { id: string; title: string };
 export type StartedTaskDetailFixture = TaskDetailFixture & { runId: string; stageId: string };
 
-export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp = true) {
+export async function seedFinalAgentHandoff(desk: OpenedFolio, auth: { cookie: string; csrf: string }, injectFolioMcp = true) {
   async function post<T>(pathname: string, body: object): Promise<T> {
     const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
     if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
@@ -35,7 +35,7 @@ export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: st
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, finalStageId, connectionId };
 }
 
-export async function seedNonFinalAwaitingDelivery(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
+export async function seedNonFinalAwaitingDelivery(desk: OpenedFolio, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
   async function post<T>(pathname: string, body: object): Promise<T> {
     const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
     if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
@@ -68,7 +68,7 @@ export async function seedNonFinalAwaitingDelivery(desk: OpenedDesk, auth: { coo
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, connectionId };
 }
 
-export async function seedFinalManualAwaitingDelivery(desk: OpenedDesk, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
+export async function seedFinalManualAwaitingDelivery(desk: OpenedFolio, auth: { cookie: string; csrf: string }, injectFolioMcp: boolean) {
   async function post<T>(pathname: string, body: object): Promise<T> {
     const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
     if (!response.ok) throw new Error(`Fixture ${pathname}: ${response.status} ${await response.text()}`);
@@ -128,7 +128,7 @@ export type TaskDetailFixtures = {
   parked: StartedTaskDetailFixture;
 };
 
-export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<TaskDetailFixtures> {
+export async function seedTaskDetail(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<TaskDetailFixtures> {
   async function create<T>(pathname: string, body: object): Promise<T> {
     const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, {
       method: "POST", body: JSON.stringify(body),

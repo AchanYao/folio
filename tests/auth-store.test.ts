@@ -1,15 +1,15 @@
 import { afterEach, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { AuthStore, type RunTokenRow, type SessionRow, type TokenRow } from "../server/store/auth.js";
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
 });
 
-function deskWith(auth: "mounted" | "direct"): { desk: DeskStore; auth: AuthStore } {
-  const desk = new DeskStore(":memory:");
+function deskWith(auth: "mounted" | "direct"): { desk: FolioStore; auth: AuthStore } {
+  const desk = new FolioStore(":memory:");
   open.push(desk);
   return { desk, auth: auth === "mounted" ? desk.auth : new AuthStore(desk.db) };
 }
@@ -50,12 +50,12 @@ function session(id: string): SessionRow {
   return { id, csrf: `csrf-${id}`, created_at: "2026-01-01T00:00:00.000Z", expires_at: "2026-01-02T00:00:00.000Z" };
 }
 
-function insertProject(desk: DeskStore, id: string): void {
+function insertProject(desk: FolioStore, id: string): void {
   const now = "2026-01-01T00:00:00.000Z";
   desk.db.prepare("INSERT INTO projects(id, name, created_at, updated_at) VALUES (?, '项目', ?, ?)").run(id, now, now);
 }
 
-function insertTask(desk: DeskStore, projectId: string, id: string): void {
+function insertTask(desk: FolioStore, projectId: string, id: string): void {
   const now = "2026-01-01T00:00:00.000Z";
   desk.db.prepare(
     `INSERT INTO tasks(id, project_id, title, status, owner_type, owner_name, reviewer_name, created_at, updated_at)
@@ -63,7 +63,7 @@ function insertTask(desk: DeskStore, projectId: string, id: string): void {
   ).run(id, projectId, now, now);
 }
 
-function insertStageAndRun(desk: DeskStore, taskId: string, stageId: string, runId: string): void {
+function insertStageAndRun(desk: FolioStore, taskId: string, stageId: string, runId: string): void {
   const now = "2026-01-01T00:00:00.000Z";
   desk.db.prepare(
     `INSERT INTO task_stages(id, task_id, position, name, kind, created_at, updated_at)
@@ -87,7 +87,7 @@ function runToken(id: string, stageRunId: string, taskId: string, createdAt: str
   };
 }
 
-it("keeps agent tokens and sessions on AuthStore, including the DeskStore mount", () => {
+it("keeps agent tokens and sessions on AuthStore, including the FolioStore mount", () => {
   const mounted = deskWith("mounted");
   const direct = new AuthStore(mounted.desk.db);
   for (const name of removedMethods) expect(name in mounted.desk).toBe(false);

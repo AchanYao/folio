@@ -1,10 +1,10 @@
 import { afterEach, expect, it } from "vitest";
 import { MAX_JSON_BYTES } from "../shared/dto/common.js";
 import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 const previewPath = "/templates/import/preview";
 const baseStage = { position: 0, name: "人工验收", kind: "human_only", promptTemplate: "检查工作结果", defaultRejectPosition: null, allowAgentEditTask: false, allowAgentEditFutureStages: false };
 const portable = { name: "共享模板", description: "流程说明", maxRejects: 5, rejectLimitPrompt: "检查打回原因", archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true, reuseStageAgent: true };

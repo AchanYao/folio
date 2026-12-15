@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { presentTask } from "../server/api/present.js";
 
 it("backfills legacy Done tasks from the last accepted activity or updated_at only once", () => {
@@ -14,7 +14,7 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
   const last = "2026-01-03T00:00:00.000Z";
   const updated = "2026-01-04T00:00:00.000Z";
   try {
-    const initial = new DeskStore(filename);
+    const initial = new FolioStore(filename);
     try {
       initial.tasks.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: created });
       for (const id of ["flow", "plain", "fallback", "reopened", "closed"]) {
@@ -40,7 +40,7 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
     } finally { legacy.close(); }
 
     for (let i = 0; i < 2; i++) {
-      const store = new DeskStore(filename);
+      const store = new FolioStore(filename);
       try {
         expect(Object.fromEntries(store.tasks.listTasks({}).map((row) => [row.id, presentTask(row).completedAt])))
           .toEqual({ flow: last, plain: first, fallback: updated, reopened: null, closed: null });

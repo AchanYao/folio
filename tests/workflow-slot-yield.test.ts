@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import type { WaitReceipt } from "../server/paseo/official.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
 
@@ -77,10 +77,10 @@ async function bootControlled(
   session: ControlledSession,
   dataDir?: string,
   createConfirmDelaysMs?: number[],
-): Promise<OpenedDesk & { root: string; passphrase: string; session: ControlledSession }> {
+): Promise<OpenedFolio & { root: string; passphrase: string; session: ControlledSession }> {
   const root = dataDir ? path.dirname(dataDir) : await mkdtemp(path.join(tmpdir(), "folio-slot-yield-"));
   const dir = dataDir ?? path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     {
       opener: () => session,
@@ -112,7 +112,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-async function json(desk: OpenedDesk, auth: Auth, method: string, pathname: string, body?: unknown) {
+async function json(desk: OpenedFolio, auth: Auth, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -120,7 +120,7 @@ async function json(desk: OpenedDesk, auth: Auth, method: string, pathname: stri
 }
 
 async function setupWorkspace(
-  desk: OpenedDesk & { passphrase: string },
+  desk: OpenedFolio & { passphrase: string },
   options: { maxConcurrency?: number; reuseStageAgent?: boolean; url?: string } = {},
 ) {
   const auth = await login(desk.app, desk.passphrase);

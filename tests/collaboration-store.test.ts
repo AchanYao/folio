@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import {
   CollaborationStore,
   type ActivityRow,
@@ -10,7 +10,7 @@ import {
   type EvidenceInsertRow,
 } from "../server/store/collaboration.js";
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
@@ -48,13 +48,13 @@ const removedMethods = [
   "recordPendingAttachmentDeleteFailure",
 ] as const;
 
-function deskWith(mode: "mounted" | "direct"): { desk: DeskStore; collaboration: CollaborationStore } {
-  const desk = new DeskStore(":memory:");
+function deskWith(mode: "mounted" | "direct"): { desk: FolioStore; collaboration: CollaborationStore } {
+  const desk = new FolioStore(":memory:");
   open.push(desk);
   return { desk, collaboration: mode === "mounted" ? desk.collaboration : new CollaborationStore(desk.db) };
 }
 
-function seedTask(desk: DeskStore, taskId = "tsk_1"): void {
+function seedTask(desk: FolioStore, taskId = "tsk_1"): void {
   const now = "2026-01-01T00:00:00.000Z";
   desk.db.prepare("INSERT INTO projects(id, name, created_at, updated_at) VALUES ('prj_1', '项目', ?, ?)").run(now, now);
   desk.db.prepare(
@@ -63,7 +63,7 @@ function seedTask(desk: DeskStore, taskId = "tsk_1"): void {
   ).run(taskId, now, now);
 }
 
-function seedRun(desk: DeskStore, taskId: string, run: CommentTurnRunRef & { finished_at?: string | null; status?: string }): void {
+function seedRun(desk: FolioStore, taskId: string, run: CommentTurnRunRef & { finished_at?: string | null; status?: string }): void {
   const now = "2026-01-01T00:00:00.000Z";
   desk.db.prepare(
     `INSERT INTO task_stages(id, task_id, position, name, kind, created_at, updated_at)

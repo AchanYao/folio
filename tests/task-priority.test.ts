@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { presentTask } from "../server/api/present.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -27,7 +27,7 @@ describe("task priority", () => {
     const filename = path.join(root, "desk.sqlite");
     const at = "2026-01-01T00:00:00.000Z";
     try {
-      const initial = new DeskStore(filename);
+      const initial = new FolioStore(filename);
       try {
         initial.tasks.insertProject({ id: "prj", name: "Project", summary: "", created_at: at, updated_at: at });
         initial.tasks.insertTask({
@@ -38,7 +38,7 @@ describe("task priority", () => {
       } finally { initial.close(); }
       const legacy = new Database(filename);
       try { legacy.exec("ALTER TABLE tasks DROP COLUMN priority"); } finally { legacy.close(); }
-      const store = new DeskStore(filename);
+      const store = new FolioStore(filename);
       try {
         expect(presentTask(store.tasks.getTask("legacy")!).priority).toBe("none");
         store.tasks.insertTask({
@@ -270,14 +270,14 @@ async function start() {
   return desk;
 }
 
-function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: {
@@ -288,7 +288,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   });
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -297,19 +297,19 @@ async function rpc(desk: OpenedDesk, token: string, method: string, params: unkn
   return json(response);
 }
 
-async function createProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name = "项目") {
+async function createProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name = "项目") {
   const response = await human(desk, auth, "POST", "/api/projects", { name });
   expect(response.status).toBe(201);
   return projectOf(await json(response)).id;
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const response = await human(desk, auth, "POST", "/api/tokens", { name: "管理" });
   expect(response.status).toBe(201);
   return textField(await json(response), "secret");
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, id: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, id: string) {
   const response = await human(desk, auth, "GET", `/api/tasks/${id}`);
   expect(response.status).toBe(200);
   return taskOf(await json(response));

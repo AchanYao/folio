@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Buffer } from "node:buffer";
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { buildPaseoWorkspaceUrl } from "../server/paseo/web-url.js";
 import { resolvePaseoWebBaseUrl } from "../server/url.js";
@@ -96,7 +96,7 @@ describe("paseo workspace url", () => {
   it("refuses to open a desk when the web root is illegal", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-paseo-web-"));
     const dataDir = path.join(root, "desk");
-    expect(() => openDesk({ FOLIO_PASEO_WEB_URL: "paseo://desk", DESK_DATA_DIR: dataDir })).toThrow(/http/);
+    expect(() => openFolio({ FOLIO_PASEO_WEB_URL: "paseo://desk", DESK_DATA_DIR: dataDir })).toThrow(/http/);
     await expect(readFile(path.join(dataDir, "desk.sqlite"))).rejects.toThrow();
     await cleanup(root);
   });
@@ -187,7 +187,7 @@ describe("current paseo workspace", () => {
     const passphrase = desk.passphrase;
     await desk.close();
     opened.pop();
-    const next = openDesk(
+    const next = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => new FakeSession(), waitTimeoutMs: 30 },
     );
@@ -716,7 +716,7 @@ describe("paseo server id", () => {
     later.serverId = "srv_B";
     const sessions = [held, later];
     let openedCount = 0;
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => sessions[Math.min(openedCount++, sessions.length - 1)] ?? later, waitTimeoutMs: 30 },
     );
@@ -806,7 +806,7 @@ describe("paseo server id", () => {
     finalSession.serverId = "srv_FINAL";
     const sessions = [probe, finalSession];
     let openedCount = 0;
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => sessions[Math.min(openedCount++, sessions.length - 1)] ?? finalSession, waitTimeoutMs: 30 },
     );
@@ -963,9 +963,9 @@ async function abandonedStart(title: string): Promise<{
   return saved;
 }
 
-function reopen(prepared: { root: string; dataDir: string }, sessions: FakeSession[]): OpenedDesk {
+function reopen(prepared: { root: string; dataDir: string }, sessions: FakeSession[]): OpenedFolio {
   let openedCount = 0;
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: prepared.dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => sessions[Math.min(openedCount++, sessions.length - 1)] ?? sessions[0], waitTimeoutMs: 30 },
   );
@@ -973,10 +973,10 @@ function reopen(prepared: { root: string; dataDir: string }, sessions: FakeSessi
   return desk;
 }
 
-async function boot(session: FakeSession | ((config: OpenConfig) => FakeSession), env: Record<string, string> = {}): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession | ((config: OpenConfig) => FakeSession), env: Record<string, string> = {}): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-paseo-ws-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test", ...env },
     { opener: typeof session === "function" ? session : () => session, waitTimeoutMs: 30 },
   );
@@ -986,7 +986,7 @@ async function boot(session: FakeSession | ((config: OpenConfig) => FakeSession)
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", {
     name: "本机",
     url: "ws://127.0.0.1:6767/ws",
@@ -998,7 +998,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return connectionId;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connectionId: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name: "主项目",
     defaultConnectionId: connectionId,
@@ -1009,7 +1009,7 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return idFrom(await response.json(), "project");
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
   const needsCatalog = stages.some((item) => {
     if (!item || typeof item !== "object" || !("kind" in item)) return false;
     return item.kind === "agent";
@@ -1045,7 +1045,7 @@ function delayStage(name: string, position: number, delaySeconds: number) {
   };
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", {
     projectId,
     title,
@@ -1058,7 +1058,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
 }
 
 async function startTask(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   stages: unknown[],
 ): Promise<string> {
@@ -1070,13 +1070,13 @@ async function startTask(
   return taskId;
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<Detail> {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<Detail> {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<Detail>;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(method === "GET" ? {} : { body: JSON.stringify(body) }),

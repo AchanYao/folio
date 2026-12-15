@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
 import { hashToken } from "../server/crypto.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
 
@@ -131,7 +131,7 @@ describe("scheduling policy storage", () => {
     insertToken.run("tok_admin", "旧管理员", hashToken(adminLive), adminLive.slice(0, 12), "admin", 1, null);
     insertToken.run("tok_revoked", "旧吊销", hashToken(workerRevoked), workerRevoked.slice(0, 12), "task_worker", 0, "t1");
     raw.close();
-    const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
+    const desk = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
     opened.push({ root, close: () => desk.close() });
     const columns = desk.store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "scheduling_policy")).toBe(false);
@@ -739,7 +739,7 @@ describe("earlier submitted tasks get the slot", () => {
 });
 
 type StageDesk = {
-  desk: OpenedDesk & { root: string; passphrase: string };
+  desk: OpenedFolio & { root: string; passphrase: string };
   auth: { cookie: string; csrf: string };
   session: FakeSession;
   project: string;
@@ -797,7 +797,7 @@ async function open(session: FakeSession) {
   return desk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws", password: "desk-connection" });
   expect(created.status).toBe(201);
   const id = (await created.json() as { connection: { id: string } }).connection.id;
@@ -805,7 +805,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${Math.random()}`,
     catalogConnectionId: catalogConnectionFor(desk.store),
@@ -815,7 +815,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return (await response.json() as { template: { id: string } }).template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   const id = (await response.json() as { task: { id: string } }).task.id;
@@ -824,7 +824,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   return id;
 }
 
-async function start(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: string } }, taskId: string): Promise<void> {
+async function start(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, taskId: string): Promise<void> {
   expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
 }
 
@@ -857,19 +857,19 @@ async function linkBlock(fx: StageDesk, sourceId: string, targetId: string, stag
   fx.desk.store.db.prepare("UPDATE task_links SET created_at = ? WHERE source_task_id = ? AND target_task_id = ?").run(createdAt, sourceId, targetId);
 }
 
-async function deliver(fx: { desk: OpenedDesk }, taskId: string): Promise<void> {
+async function deliver(fx: { desk: OpenedFolio }, taskId: string): Promise<void> {
   const runId = fx.desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error(`missing run for ${taskId}`);
   await fx.desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交付" });
 }
 
-function stage(fx: { desk: OpenedDesk }, taskId: string, name: string) {
+function stage(fx: { desk: OpenedFolio }, taskId: string, name: string) {
   const found = fx.desk.store.workflow.listTaskStages(taskId).find((item) => item.name === name);
   if (!found) throw new Error(`missing stage ${name}`);
   return found;
 }
 
-function projectPatch(desk: OpenedDesk, projectId: string) {
+function projectPatch(desk: OpenedFolio, projectId: string) {
   const current = desk.store.tasks.getProject(projectId);
   if (!current) throw new Error("missing project");
   return {
@@ -879,21 +879,21 @@ function projectPatch(desk: OpenedDesk, projectId: string) {
   };
 }
 
-async function setScheduling(desk: OpenedDesk, auth: { cookie: string; csrf: string }, policy: "continue_current" | "earlier_first") {
+async function setScheduling(desk: OpenedFolio, auth: { cookie: string; csrf: string }, policy: "continue_current" | "earlier_first") {
   const current = await json(desk, auth, "GET", "/api/settings/scheduling", undefined);
   expect(current.status).toBe(200);
   const version = (await current.json() as { version: number }).version;
   return json(desk, auth, "PATCH", "/api/settings/scheduling", { schedulingPolicy: policy, version });
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -901,7 +901,7 @@ function agentJson(desk: OpenedDesk, token: string, method: string, pathname: st
   }));
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -910,7 +910,7 @@ async function rpc(desk: OpenedDesk, token: string, method: string, params: unkn
   return response.json() as Promise<unknown>;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;
@@ -925,7 +925,7 @@ async function projectOf(response: Response): Promise<{ id: string; name: string
   return (await response.json() as { project: { id: string; name: string; summary: string; schedulingPolicy: string; maxConcurrency: number } }).project;
 }
 
-async function listed(desk: OpenedDesk, auth: { cookie: string; csrf: string }, id: string) {
+async function listed(desk: OpenedFolio, auth: { cookie: string; csrf: string }, id: string) {
   const response = await json(desk, auth, "GET", "/api/projects", undefined);
   const projects = (await response.json() as { projects: Array<{ id: string; schedulingPolicy: string }> }).projects;
   const found = projects.find((item) => item.id === id);

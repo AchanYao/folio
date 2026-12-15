@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken, newId } from "../server/crypto.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { type StageRunRow } from "../server/store/stage-runs.js";
-import { type OpenedDesk, openDesk } from "../server/open.js";
+import { type OpenedFolio, openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait, type CreateAgentOptions } from "../server/paseo/official.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
@@ -183,7 +183,7 @@ describe("workflow recovery and failover", () => {
       session.holdWaits = true;
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-migrate-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -211,7 +211,7 @@ describe("workflow recovery and failover", () => {
       });
       const olderToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
       await desk.close();
-      const reopened = new DeskStore(path.join(dataDir, "desk.sqlite"));
+      const reopened = new FolioStore(path.join(dataDir, "desk.sqlite"));
       try {
         expect(reopened.tasks.getTask(taskId)?.current_run_id).toBe(newerId);
         expect(reopened.runs.getStageRun(older.id)?.status).toBe("canceled");
@@ -226,10 +226,10 @@ describe("workflow recovery and failover", () => {
       }
     });
 
-    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2a-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
       );
@@ -239,7 +239,7 @@ describe("workflow recovery and failover", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const body = (await created.json()) as { connection: { id: string } };
@@ -247,7 +247,7 @@ describe("workflow recovery and failover", () => {
       return body.connection.id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
@@ -258,7 +258,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -283,7 +283,7 @@ describe("workflow recovery and failover", () => {
       };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -295,7 +295,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    async function startSingle(desk: OpenedDesk, auth: { cookie: string; csrf: string }, providers: string[]): Promise<string> {
+    async function startSingle(desk: OpenedFolio, auth: { cookie: string; csrf: string }, providers: string[]): Promise<string> {
       const connectionId = await connect(desk, auth);
       const project = await makeProject(desk, auth, "单阶段", connectionId, 0);
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, providers)]);
@@ -304,7 +304,7 @@ describe("workflow recovery and failover", () => {
       return taskId;
     }
 
-    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+    async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
       const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
       expect(response.status).toBe(200);
       return response.json() as Promise<{
@@ -314,7 +314,7 @@ describe("workflow recovery and failover", () => {
       }>;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
     }
 
@@ -523,10 +523,10 @@ describe("workflow recovery and failover", () => {
       }
     });
 
-    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2final-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -536,7 +536,7 @@ describe("workflow recovery and failover", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }, password: string | null): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }, password: string | null): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", {
         name: "本机",
         url: "ws://127.0.0.1:6767/ws",
@@ -548,7 +548,7 @@ describe("workflow recovery and failover", () => {
       return id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
@@ -558,7 +558,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -587,7 +587,7 @@ describe("workflow recovery and failover", () => {
       return { name, kind: "delay", position, delaySeconds, autoAdvance: true };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -597,7 +597,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
         method,
         ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
@@ -683,7 +683,7 @@ describe("workflow recovery and failover", () => {
       session.holdWaits = true;
       const root = await mkdtemp(path.join(tmpdir(), "folio-restart-"));
       const dataDir = path.join(root, "desk");
-      const first = openDesk(
+      const first = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -697,7 +697,7 @@ describe("workflow recovery and failover", () => {
       expect((await load(first, auth, taskId)).task.workflowState).toBe("running");
       await first.close();
 
-      const second = openDesk(
+      const second = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -743,10 +743,10 @@ describe("workflow recovery and failover", () => {
       expect((await load(other, otherAuth, snapTask)).runs[0]?.fallbackHistory[0]?.mode).toBe("respawn");
     });
 
-    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2fix-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
       );
@@ -756,7 +756,7 @@ describe("workflow recovery and failover", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const body = (await created.json()) as { connection: { id: string } };
@@ -764,7 +764,7 @@ describe("workflow recovery and failover", () => {
       return body.connection.id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
@@ -775,7 +775,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -800,7 +800,7 @@ describe("workflow recovery and failover", () => {
       };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", {
         projectId,
         title,
@@ -812,7 +812,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    async function startSingle(desk: OpenedDesk, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {
+    async function startSingle(desk: OpenedFolio, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {
       const connectionId = await connect(desk, auth);
       const project = await makeProject(desk, auth, "单阶段", connectionId, 0);
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, providers)]);
@@ -822,7 +822,7 @@ describe("workflow recovery and failover", () => {
       return taskId;
     }
 
-    async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+    async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
       const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
       expect(response.status).toBe(200);
       return response.json() as Promise<{
@@ -832,7 +832,7 @@ describe("workflow recovery and failover", () => {
       }>;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
     }
 
@@ -1351,10 +1351,10 @@ describe("workflow recovery and failover", () => {
       }
     });
 
-    async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+    async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
       const root = await mkdtemp(path.join(tmpdir(), "folio-m2signoff2-"));
       const dataDir = path.join(root, "desk");
-      const desk = openDesk(
+      const desk = openFolio(
         { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
         { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
       );
@@ -1364,7 +1364,7 @@ describe("workflow recovery and failover", () => {
       return openedDesk;
     }
 
-    async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+    async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
       const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
       expect(created.status).toBe(201);
       const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -1372,7 +1372,7 @@ describe("workflow recovery and failover", () => {
       return id;
     }
 
-    async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
+    async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
@@ -1382,7 +1382,7 @@ describe("workflow recovery and failover", () => {
       return ((await response.json()) as { project: { id: string } }).project.id;
     }
 
-    async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+    async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
       const needsCatalog = stages.some((stage) => {
         if (!stage || typeof stage !== "object" || !("kind" in stage)) return false;
         return stage.kind === "agent";
@@ -1409,7 +1409,7 @@ describe("workflow recovery and failover", () => {
     }
 
     async function bootHiddenReplacement(isolate: boolean): Promise<{
-      desk: OpenedDesk & { root: string; passphrase: string };
+      desk: OpenedFolio & { root: string; passphrase: string };
       session: FakeSession;
       taskId: string;
       runId: string;
@@ -1454,13 +1454,13 @@ describe("workflow recovery and failover", () => {
       return { desk, session, taskId, runId, requests, hiddenId, releaseHidden };
     }
 
-    async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+    async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, ...(templateId ? { templateId } : {}) });
       expect(response.status).toBe(201);
       return ((await response.json()) as { task: { id: string } }).task.id;
     }
 
-    function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+    function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
         method,
         ...(method === "GET" ? {} : { body: JSON.stringify(body) }),

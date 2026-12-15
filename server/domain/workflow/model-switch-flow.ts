@@ -4,7 +4,7 @@ import { hashToken, newId } from "../../crypto.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../../model-switch.js";
 import { redactSensitiveText } from "../../redact.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
@@ -98,7 +98,7 @@ export type ModelSwitchHost = {
 };
 
 export type ModelSwitchDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   stamp: () => string;

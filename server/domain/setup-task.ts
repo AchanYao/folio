@@ -3,7 +3,7 @@ import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
@@ -33,7 +33,7 @@ type ResolvedEnv = {
 };
 
 export async function createOrReuseSetupTask(
-  store: DeskStore,
+  store: FolioStore,
   bridge: SetupTaskPaseoPort,
   engine: Starter,
   actor: WorkflowActor,
@@ -73,12 +73,12 @@ export async function createOrReuseSetupTask(
 }
 
 /** Fill an idle setup task before it starts. Not a setup task, or already running: no write. */
-export async function ensureSetupTaskEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
+export async function ensureSetupTaskEnvironment(store: FolioStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
   await fillBlankEnvironment(store, bridge, taskId);
 }
 
 async function maybeStart(
-  store: DeskStore,
+  store: FolioStore,
   engine: Starter,
   actor: WorkflowActor,
   taskId: string,
@@ -108,7 +108,7 @@ async function maybeStart(
   return { task: fresh, created, started: true, missingConfig: missingOf(store, fresh.id) };
 }
 
-async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
+async function fillBlankEnvironment(store: FolioStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
   const task = store.tasks.getTask(taskId);
   if (!task || task.project_id !== DEFAULT_PROJECT_ID || task.workflow_state !== "idle") return;
   const stage = setupStage(store, task.id);
@@ -144,7 +144,7 @@ async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort
 }
 
 async function resolveSetupEnv(
-  store: DeskStore,
+  store: FolioStore,
   bridge: SetupTaskPaseoPort,
   project: ProjectRow,
   explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] },
@@ -168,7 +168,7 @@ async function resolveSetupEnv(
   return { connectionId, cwd: cwd || null, candidates };
 }
 
-function pickConnection(store: DeskStore, bridge: SetupTaskPaseoPort, explicit: string | undefined, fallbackId: string | null): string | null {
+function pickConnection(store: FolioStore, bridge: SetupTaskPaseoPort, explicit: string | undefined, fallbackId: string | null): string | null {
   const connections = store.connections.listConnections();
   const requested = explicit?.trim();
   if (requested) return connections.some((item) => item.id === requested) ? requested : null;
@@ -180,7 +180,7 @@ function projectRoot(projects: CatalogProject[]): string | null {
   return projects.find((project) => project.rootPath.trim() && !isTempWorktreePath(project.rootPath))?.rootPath ?? null;
 }
 
-function observedCwd(store: DeskStore, connectionId: string | null): string | null {
+function observedCwd(store: FolioStore, connectionId: string | null): string | null {
   if (!connectionId) return null;
   for (const row of store.connections.listObservations(connectionId)) {
     try {
@@ -206,7 +206,7 @@ function catalogModel(catalog: { providers: Array<{ id: string; enabled: boolean
   return [candidate];
 }
 
-function openSetupTask(store: DeskStore): TaskRow | null {
+function openSetupTask(store: FolioStore): TaskRow | null {
   for (const task of store.tasks.listTasks({ projectId: DEFAULT_PROJECT_ID })) {
     if (task.status === "done" || task.status === "closed") continue;
     if (setupStage(store, task.id)) return task;
@@ -214,11 +214,11 @@ function openSetupTask(store: DeskStore): TaskRow | null {
   return null;
 }
 
-function setupStage(store: DeskStore, taskId: string): TaskStageRow | null {
+function setupStage(store: FolioStore, taskId: string): TaskStageRow | null {
   return store.workflow.listTaskStages(taskId).find((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1) ?? null;
 }
 
-function missingOf(store: DeskStore, taskId: string): StageEnvGap[] {
+function missingOf(store: FolioStore, taskId: string): StageEnvGap[] {
   const task = store.tasks.getTask(taskId);
   const stage = task ? setupStage(store, task.id) : null;
   const project = task ? store.tasks.getProject(task.project_id) : null;

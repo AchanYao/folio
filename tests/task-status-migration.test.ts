@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 
 it("moves legacy Ready tasks to Backlog without changing workflow, history, or timestamps", () => {
   const root = mkdtempSync(path.join(tmpdir(), "folio-task-status-"));
@@ -14,7 +14,7 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
   const tables = ["tasks", "task_stages", "stage_runs", "activity", "comments", "task_links", "attachments", "artifacts", "associations", "dispatches"];
   const snapshot = (db: Database.Database) => tables.map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
   try {
-    const initial = new DeskStore(filename);
+    const initial = new FolioStore(filename);
     try {
       initial.tasks.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: updated });
       for (const id of [...states, "control"]) {
@@ -64,7 +64,7 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
     } finally { legacy.close(); }
 
     for (const _ of [1, 2]) {
-      const store = new DeskStore(filename);
+      const store = new FolioStore(filename);
       try {
         expect(store.tasks.listTasks({ status: "backlog", q: "Migration needle" }).map(({ id }) => id).sort()).toEqual([...states].sort());
         expect(snapshot(store.db)).toEqual(expected);

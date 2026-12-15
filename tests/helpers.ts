@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
-import { DeskStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
 import { IncompleteArchiveDirectory, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";
@@ -524,11 +524,11 @@ export function sampleAgent(patch: Partial<NormalizedAgent> = {}): NormalizedAge
   };
 }
 
-export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date; beforeShareWrite?: () => void | Promise<void> }): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date; beforeShareWrite?: () => void | Promise<void> }): Promise<OpenedFolio & { root: string; passphrase: string; session: FakeSession }> {
   const root = await mkdtemp(path.join(tmpdir(), options?.demo ? "folio-demo-" : "folio-desk-"));
   const dataDir = path.join(root, options?.demo ? "demo" : "desk");
   const session = options?.session ?? new FakeSession();
-  const opened = openDesk(
+  const opened = openFolio(
     { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
     { opener: () => session, waitTimeoutMs: 30, now: options?.now, beforeShareWrite: options?.beforeShareWrite },
   );
@@ -542,7 +542,7 @@ const FIXTURE_PASSPHRASE = "isolated Folio test passphrase";
 // production hashSecret / verifySecret stay unchanged.
 let fixturePassphraseHash: string | undefined;
 
-export function fixturePassphrase(store: DeskStore): string {
+export function fixturePassphrase(store: FolioStore): string {
   if (!store.settings.getSetting("owner_hash")) {
     fixturePassphraseHash ??= hashSecret(FIXTURE_PASSPHRASE);
     store.settings.setSetting("owner_hash", fixturePassphraseHash);
@@ -580,7 +580,7 @@ export function authed(auth: { cookie: string; csrf: string }, init: RequestInit
   return { ...init, headers };
 }
 
-export function catalogConnectionFor(store: DeskStore): string {
+export function catalogConnectionFor(store: FolioStore): string {
   const existing = store.connections.listConnections()[0];
   if (existing) return existing.id;
   const now = new Date().toISOString();
@@ -601,7 +601,7 @@ export function catalogConnectionFor(store: DeskStore): string {
   return id;
 }
 
-export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "测试运行"): string {
+export function bindRunToken(store: FolioStore, stageRunId: string, actorName = "测试运行"): string {
   const run = store.runs.getStageRun(stageRunId);
   if (!run) throw new Error(`missing stage run ${stageRunId}`);
   const token = `folio_run_${randomBytes(24).toString("base64url")}`;
@@ -620,7 +620,7 @@ export function bindRunToken(store: DeskStore, stageRunId: string, actorName = "
 // Legacy fixture: §43 creates tasks without a snapshot, so tests that need a bound-but-idle
 // task (migration flows, direct stage/run manipulation) bind the snapshot explicitly here,
 // reproducing the pre-§43 create-time copy.
-export function bindTaskSnapshot(store: DeskStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
+export function bindTaskSnapshot(store: FolioStore, taskId: string, templateId: string, now = new Date().toISOString()): void {
   store.transaction(() => store.workflow.bindTaskTemplate(taskId, templateId, now));
 }
 

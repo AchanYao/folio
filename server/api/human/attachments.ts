@@ -6,10 +6,10 @@ import { presentAttachment } from "../present.js";
 import { drainPendingAttachmentDeletes, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { requireHuman, requireTask, type AppEnv } from "./context.js";
 
-export function mountHumanAttachmentsApi(app: Hono<AppEnv>, opts: { store: DeskStore; storage: AttachmentStorage }): void {
+export function mountHumanAttachmentsApi(app: Hono<AppEnv>, opts: { store: FolioStore; storage: AttachmentStorage }): void {
   app.post("/api/tasks/:id/attachments", async (c) => {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));

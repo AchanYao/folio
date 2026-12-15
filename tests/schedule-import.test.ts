@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/dto/schedules.js";
 import type { TaskDto } from "@shared/dto/task.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
 import { authed, bindRunToken, boot, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -499,14 +499,14 @@ function taskPath(connectionId: string, runId: string, scheduleId = "sch_morning
   return `/api/connections/${connectionId}/schedules/${scheduleId}/runs/${runId}/task`;
 }
 
-async function readPreview(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connectionId: string, runId: string): Promise<ScheduleRunTaskPreviewDto> {
+async function readPreview(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string, runId: string): Promise<ScheduleRunTaskPreviewDto> {
   const response = await human(desk, auth, "GET", runPath(connectionId, runId), undefined, true);
   expect(response.status).toBe(200);
   return response.json() as Promise<ScheduleRunTaskPreviewDto>;
 }
 
 async function confirm(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   connectionId: string,
   runId: string,
@@ -522,7 +522,7 @@ async function confirm(
   return { response, body: parsed };
 }
 
-async function createProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function createProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/projects", { name });
   expect(response.status).toBe(201);
   return (await response.json() as { project: { id: string } }).project.id;
@@ -543,13 +543,13 @@ function watchWrites(session: FakeSession): { n: number } {
   return writes;
 }
 
-async function start(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+async function start(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string; session: FakeSession }> {
   const desk = await boot({ session });
   opened.push(desk);
   return desk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, watch: boolean, password?: string): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, watch: boolean, password?: string): Promise<string> {
   const created = await human(desk, auth, "POST", "/api/connections", { name, url: "ws://127.0.0.1:6767/ws", ...(password ? { password } : {}) });
   expect(created.status).toBe(201);
   const id = (await created.json() as { connection: { id: string } }).connection.id;
@@ -558,7 +558,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string },
 }
 
 function human(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   method: string,
   pathname: string,
@@ -575,7 +575,7 @@ function human(
   }));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -583,13 +583,13 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   }));
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/tokens", { name });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: Record<string, unknown>) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: Record<string, unknown>) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

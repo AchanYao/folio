@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { InboxItemDto } from "../shared/dto/inbox.js";
 import type { TaskStatus, WorkflowState } from "../shared/vocab.js";
-import type { DeskStore } from "../server/store/index.js";
+import type { FolioStore } from "../server/store/index.js";
 import type { TaskStageRow } from "../server/store/workflow.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { DispatchRow } from "../server/store/tasks.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
 const start = "2026-10-12T06:00:00.000Z";
@@ -17,8 +17,8 @@ const recent = "2026-10-12T11:50:00.000Z";
 const edited = "2026-10-12T12:01:00.000Z";
 
 describe("attention inbox triage", () => {
-  let desk: OpenedDesk & { root: string; passphrase: string };
-  let store: DeskStore;
+  let desk: OpenedFolio & { root: string; passphrase: string };
+  let store: FolioStore;
 
   beforeEach(async () => {
     desk = await boot();

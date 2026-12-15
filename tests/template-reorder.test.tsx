@@ -7,10 +7,10 @@ import { dropEdge, listDropIndex, readingOrderDropIndex, reorderList } from "../
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
 import type { ConnectionDto } from "../shared/dto/connection.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { boot, catalogConnectionFor, cleanup } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 let view: Root | null = null;
 const browserRequest = globalThis.Request;
 
@@ -578,7 +578,7 @@ describe("template drag reorder", () => {
   });
 });
 
-function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+function sessionFor(desk: OpenedFolio): { cookie: string; csrf: string } {
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");
@@ -592,7 +592,7 @@ function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
   return { cookie: `folio_session=${sessionId}`, csrf };
 }
 
-function installFetch(desk: OpenedDesk): string[] {
+function installFetch(desk: OpenedFolio): string[] {
   const auth = sessionFor(desk);
   const methods: string[] = [];
   const routed = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -746,7 +746,7 @@ function isolationCheckbox(): HTMLInputElement {
   return input;
 }
 
-function savedId(desk: OpenedDesk): string {
+function savedId(desk: OpenedFolio): string {
   const template = desk.store.templates.listWorkflowTemplates().find((item) => item.name === "排序模板");
   if (!template) throw new Error("missing saved template");
   return template.id;

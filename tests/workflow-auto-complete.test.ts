@@ -4,8 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcceptanceAction } from "../shared/dto/task.js";
 import { onFolioEvent } from "../server/events/bus.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -786,7 +786,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const file = desk.store.db.name;
     opened.pop();
     await desk.close();
-    const reopened = openDesk(
+    const reopened = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: path.dirname(file), FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => new FakeSession(), waitTimeoutMs: 30, timerPollMs: 0 },
     );
@@ -2135,7 +2135,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
   await desk.close();
   const nextSession = new FakeSession();
   nextSession.holdWaits = true;
-  const reopened = openDesk(
+  const reopened = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => nextSession, waitTimeoutMs: 30, timerPollMs: 0, now: () => clock },
   );
@@ -2190,10 +2190,10 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
   }
 }
 
-async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-auto-complete-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0, ...(now ? { now } : {}) },
   );
@@ -2203,7 +2203,7 @@ async function boot(session: FakeSession, now?: () => Date): Promise<OpenedDesk 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -2212,7 +2212,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
 }
 
 async function makeProject(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   name: string,
   connectionId: string | null,
@@ -2227,7 +2227,7 @@ async function makeProject(
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
   const needsCatalog = stages.some((item) => {
     if (!item || typeof item !== "object" || !("kind" in item)) return false;
     return item.kind === "agent";
@@ -2273,7 +2273,7 @@ function stage(
 }
 
 async function makeTask(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   projectId: string,
   title: string,
@@ -2290,7 +2290,7 @@ async function makeTask(
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<{
@@ -2301,14 +2301,14 @@ async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, ta
   }>;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: {
@@ -2319,7 +2319,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   }));
 }
 
-async function adminToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function adminToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const minted = await json(desk, auth, "POST", "/api/tokens", {
     name,
   });
@@ -2329,7 +2329,7 @@ async function adminToken(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return secret;
 }
 
-async function mcp(desk: OpenedDesk, token: string, name: string, args: Record<string, unknown>): Promise<{ task?: { id?: string; status?: string; workflowState?: string; currentRunId?: string | null } }> {
+async function mcp(desk: OpenedFolio, token: string, name: string, args: Record<string, unknown>): Promise<{ task?: { id?: string; status?: string; workflowState?: string; currentRunId?: string | null } }> {
   const response = await agent(desk, token, "POST", "/api/agent/v1/mcp", {
     jsonrpc: "2.0",
     id: 1,
@@ -2342,7 +2342,7 @@ async function mcp(desk: OpenedDesk, token: string, name: string, args: Record<s
   return JSON.parse(payload.result?.content?.[0]?.text ?? "{}") as { task?: { id?: string; status?: string; workflowState?: string; currentRunId?: string | null } };
 }
 
-async function inboxHas(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string, reason: string): Promise<boolean> {
+async function inboxHas(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string, reason: string): Promise<boolean> {
   const body = (await (await desk.app.request("http://localhost/api/inbox", authed(auth))).json()) as { items: Array<{ taskId: string; reason: string }> };
   return body.items.some((item) => item.taskId === taskId && item.reason === reason);
 }
@@ -2365,13 +2365,13 @@ function stringField(value: unknown, key: string): string {
   return typeof field === "string" ? field : "";
 }
 
-function liveTokens(desk: OpenedDesk, taskId: string): number {
+function liveTokens(desk: OpenedFolio, taskId: string): number {
   const row = desk.store.db.prepare("SELECT COUNT(*) AS n FROM run_tokens WHERE task_id = ? AND revoked_at IS NULL").get(taskId) as { n: number };
   return row.n;
 }
 
 /** 真正的远端终结：目录里的代理已归档，运行必须写成失败，而不是待交付。 */
-function endAgentForRun(session: FakeSession, desk: OpenedDesk, runId: string): void {
+function endAgentForRun(session: FakeSession, desk: OpenedFolio, runId: string): void {
   const agentId = desk.store.runs.getStageRun(runId)?.paseo_agent_id ?? "";
   const agent = session.agents.find((item) => item.id === agentId);
   if (!agent) throw new Error(`missing remote agent for ${runId}`);
@@ -2382,7 +2382,7 @@ function endAgentForRun(session: FakeSession, desk: OpenedDesk, runId: string): 
 
 async function setPaseoLink(
   session: FakeSession,
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   connectionId: string,
   status: "connected" | "disconnected",
 ): Promise<void> {

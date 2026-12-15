@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { isolationGroupKey } from "@shared/workspace-isolation.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";
@@ -35,7 +35,7 @@ export class WorkflowArchive {
   private readonly pendingAgents = new Map<string, Promise<boolean>>();
   private readonly interruptWrites = new Set<() => void>();
 
-  constructor(private store: DeskStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string) {}
+  constructor(private store: FolioStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string) {}
 
   hasPendingAgentArchive(runId: string): boolean {
     return this.pendingAgents.has(runId);

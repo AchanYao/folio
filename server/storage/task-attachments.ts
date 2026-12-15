@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { AttachmentRow } from "../store/collaboration.js";
 import { httpError, HttpError } from "../errors.js";
@@ -16,7 +16,7 @@ import {
 } from "./attachments.js";
 import { MultipartReadError } from "./multipart.js";
 
-function requireTask(store: DeskStore, id: string): TaskRow {
+function requireTask(store: FolioStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
@@ -53,7 +53,7 @@ export function uploadFailure(error: unknown): HttpError {
 }
 
 async function compensateStoredObject(
-  opts: { store: DeskStore; storage: AttachmentStorage },
+  opts: { store: FolioStore; storage: AttachmentStorage },
   key: string,
 ): Promise<void> {
   try {
@@ -66,7 +66,7 @@ async function compensateStoredObject(
 }
 
 export async function persistTaskAttachment(
-  opts: { store: DeskStore; storage: AttachmentStorage },
+  opts: { store: FolioStore; storage: AttachmentStorage },
   input: {
     taskId: string;
     stageRunId: string | null;
@@ -127,7 +127,7 @@ export async function persistTaskAttachment(
 
 export async function sendTaskAttachment(
   c: Context,
-  opts: { store: DeskStore; storage: AttachmentStorage },
+  opts: { store: FolioStore; storage: AttachmentStorage },
   taskId: string,
   attId: string,
 ): Promise<Response> {

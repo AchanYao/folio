@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, vi } from "vitest";
 import { hasDemoDataSegment } from "../server/data-dir.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { dataFingerprint, openSiteControl, readSite, requestSiteControl, siteLog, type SiteState } from "../server/site-instance.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
 
@@ -112,7 +112,7 @@ test.runIf(process.platform === "win32")("source start cannot write a daily data
   const dir = mkdtempSync(path.join(tmpdir(), "folio-win-demo-"));
   const demo = path.join(dir, "Demo");
   try {
-    expect(() => openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: demo })).toThrow(/demo/);
+    expect(() => openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: demo })).toThrow(/demo/);
     expect(existsSync(path.join(demo, "desk.sqlite"))).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

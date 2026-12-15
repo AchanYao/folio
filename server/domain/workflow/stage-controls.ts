@@ -1,6 +1,6 @@
 import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "../child-tasks.js";
 import { buildWaitRows, parseStageWaitBody } from "../stage-waits.js";
@@ -38,12 +38,12 @@ export type StageControlsHost = {
   startWorkflow(taskId: string, actor: WorkflowActor): Promise<void>;
 };
 
-export type StageControlsDeps = { store: DeskStore; host: StageControlsHost };
+export type StageControlsDeps = { store: FolioStore; host: StageControlsHost };
 
 export class StageControls {
   constructor(private readonly deps: StageControlsDeps) {}
 
-  private get store(): DeskStore {
+  private get store(): FolioStore {
     return this.deps.store;
   }
 

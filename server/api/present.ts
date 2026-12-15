@@ -8,7 +8,7 @@ import type { TokenDto } from "@shared/dto/common.js";
 import { TASK_STATUSES } from "@shared/vocab.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { isUnreconciledRun, type StageRunRow } from "../store/stage-runs.js";
@@ -111,7 +111,7 @@ export function presentDispatch(row: DispatchRow): DispatchDto {
   };
 }
 
-export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
+export function presentProject(store: FolioStore, row: ProjectRow): ProjectDto {
   const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>;
   for (const task of store.tasks.listTasks({ projectId: row.id })) counts[task.status] += 1;
   return {
@@ -131,7 +131,7 @@ export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
   };
 }
 
-export function presentTemplate(store: DeskStore, row: WorkflowTemplateRow): WorkflowTemplateDto {
+export function presentTemplate(store: FolioStore, row: WorkflowTemplateRow): WorkflowTemplateDto {
   return {
     id: row.id,
     name: row.name,
@@ -286,7 +286,7 @@ export function presentAttachment(row: AttachmentRow): AttachmentDto {
   };
 }
 
-export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
+export function presentTaskLink(store: FolioStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
   const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
   const peer = store.tasks.getTask(peerId);
   const stage = peer?.current_stage_id ? store.workflow.getTaskStage(peer.current_stage_id) : null;

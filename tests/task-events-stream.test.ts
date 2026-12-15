@@ -4,8 +4,8 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
@@ -112,7 +112,7 @@ describe("task event stream", () => {
     const maxSeq = all.events.at(-1)!.seq;
     opened.pop();
     await desk.close();
-    const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
+    const again = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
     opened.push({ root, close: again.close });
     const kept = again.store.workflow.listTaskEvents({ afterSeq: 0, limit: 200 });
     expect(kept.events.at(-1)?.seq).toBe(maxSeq);
@@ -305,7 +305,7 @@ describe("task event stream", () => {
   it("keeps allow_agent_spawn_tasks off when an older database is opened again", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-spawn-flag-"));
     const file = path.join(root, "desk.sqlite");
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     const templateId = "tpl_old_spawn";
     store.templates.insertWorkflowTemplate({
       id: templateId,
@@ -343,12 +343,12 @@ describe("task event stream", () => {
     raw.exec("ALTER TABLE workflow_stages DROP COLUMN allow_agent_spawn_tasks");
     raw.exec("ALTER TABLE task_stages DROP COLUMN allow_agent_spawn_tasks");
     raw.close();
-    const migrated = new DeskStore(file);
+    const migrated = new FolioStore(file);
     expect(columnDefault(migrated, "workflow_stages")).toBe("0");
     expect(columnDefault(migrated, "task_stages")).toBe("0");
     expect(migrated.templates.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
     migrated.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.templates.listWorkflowStages(templateId)[0]?.allow_agent_spawn_tasks).toBe(0);
     again.close();
     await cleanup(root);
@@ -643,7 +643,7 @@ describe("task event stream", () => {
     raw.close();
     const nextSession = new FakeSession();
     nextSession.holdWaits = true;
-    const again = openDesk(
+    const again = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => nextSession, waitTimeoutMs: 30 },
     );
@@ -740,7 +740,7 @@ function assertEvent(event: EventDto, taskId: string, projectId: string) {
   expect("stageRunId" in event).toBe(true);
 }
 
-async function events(desk: OpenedDesk, auth: Auth, taskId?: string, afterSeq = 0) {
+async function events(desk: OpenedFolio, auth: Auth, taskId?: string, afterSeq = 0) {
   const query = new URLSearchParams({ afterSeq: String(afterSeq), limit: "200" });
   if (taskId) query.set("taskId", taskId);
   const response = await json(desk, auth, "GET", `/api/task-events?${query}`);
@@ -770,7 +770,7 @@ async function readSome(response: Response): Promise<string> {
 async function boot(session: FakeSession) {
   const root = await mkdtemp(path.join(tmpdir(), "folio-events-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -780,7 +780,7 @@ async function boot(session: FakeSession) {
   return wrapped;
 }
 
-async function connect(desk: OpenedDesk, auth: Auth) {
+async function connect(desk: OpenedFolio, auth: Auth) {
   const created = await json(desk, auth, "POST", "/api/connections", {
     name: "本机",
     url: "ws://127.0.0.1:6767/ws",
@@ -792,7 +792,7 @@ async function connect(desk: OpenedDesk, auth: Auth) {
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: Auth, name: string, connectionId: string, maxConcurrency: number) {
+async function makeProject(desk: OpenedFolio, auth: Auth, name: string, connectionId: string, maxConcurrency: number) {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name, defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency,
   });
@@ -813,7 +813,7 @@ function stage(name: string, kind: "agent" | "human_only", position: number) {
 }
 
 async function makeTemplate(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: Auth,
   stages: Array<ReturnType<typeof stage> & { allowAgentSpawnTasks?: boolean }>,
   extra: { reuseStageAgent?: boolean } = {},
@@ -828,19 +828,19 @@ async function makeTemplate(
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: Auth, projectId: string, title: string, templateId: string | null, description = "") {
+async function makeTask(desk: OpenedFolio, auth: Auth, projectId: string, title: string, templateId: string | null, description = "") {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, templateId, description });
   expect(response.status).toBe(201);
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function issueToken(desk: OpenedDesk, auth: Auth, name: string) {
+async function issueToken(desk: OpenedFolio, auth: Auth, name: string) {
   const response = await json(desk, auth, "POST", "/api/tokens", { name });
   expect(response.status).toBe(201);
   return ((await response.json()) as { secret: string }).secret;
 }
 
-async function taskOf(desk: OpenedDesk, auth: Auth, taskId: string) {
+async function taskOf(desk: OpenedFolio, auth: Auth, taskId: string) {
   const response = await json(desk, auth, "GET", `/api/tasks/${taskId}`);
   expect(response.status).toBe(200);
   const body = await response.json() as {
@@ -860,19 +860,19 @@ function promptFor(session: FakeSession, taskId: string): string {
   return [...session.creates].reverse().find((item) => item.options.env?.FOLIO_TASK_ID === taskId)?.options.prompt ?? "";
 }
 
-function columnDefault(store: DeskStore, table: "workflow_stages" | "task_stages"): string | null {
+function columnDefault(store: FolioStore, table: "workflow_stages" | "task_stages"): string | null {
   const rows = store.db.prepare(`SELECT name, dflt_value FROM pragma_table_info('${table}')`).all() as Array<{ name: string; dflt_value: string | null }>;
   return rows.find((column) => column.name === "allow_agent_spawn_tasks")?.dflt_value ?? null;
 }
 
-function json(desk: OpenedDesk, auth: Auth, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: Auth, method: string, pathname: string, body?: unknown) {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -880,7 +880,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   }));
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await agent(desk, token, "POST", "/api/agent/v1/mcp", { jsonrpc: "2.0", id: 1, method, params });
   return response.json() as Promise<{ error?: { message: string }; result?: { tools?: unknown; content?: Array<{ text: string }> } }>;
 }

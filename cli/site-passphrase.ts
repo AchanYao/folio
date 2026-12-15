@@ -5,7 +5,7 @@ import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { hashSecret } from "../server/crypto.js";
 import { hasDemoDataSegment } from "../server/data-dir.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { hasDirectNonLoopbackListener, readSite, requestSiteControl } from "../server/site-instance.js";
 import { isLoopbackListenHost, ownerHashKey, readSitePassphraseStatus, sitePassphraseWarning } from "../server/site-passphrase.js";
 import { resolveListenHost } from "../server/url.js";
@@ -47,7 +47,7 @@ export async function runPassphraseCommand(args: string[], resolveDataDir: (flag
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     dataDir = realpathSync(dataDir);
     if (hasDemoDataSegment(dataDir)) throw new Error("不能管理示例站点口令。");
-    const store = new DeskStore(path.join(dataDir, "desk.sqlite"));
+    const store = new FolioStore(path.join(dataDir, "desk.sqlite"));
     try {
       wasEnabled = store.transaction(() => {
         const enabled = Boolean(store.settings.getSetting(ownerHashKey));

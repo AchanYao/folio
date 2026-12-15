@@ -1,5 +1,5 @@
 import { isLinkRelation, type LinkRelation } from "@shared/vocab.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import { httpError } from "../errors.js";
 import { text } from "../http/validate.js";
 
@@ -15,7 +15,7 @@ export function relationOf(value: string): LinkRelation {
   throw httpError(400, "bad_relation", "link.relation_invalid");
 }
 
-export function unlockOf(store: DeskStore, relation: LinkRelation, sourceTaskId: string, value: unknown): string | null {
+export function unlockOf(store: FolioStore, relation: LinkRelation, sourceTaskId: string, value: unknown): string | null {
   if (value == null || value === "") {
     if (relation !== "blocks") return null;
     return null;

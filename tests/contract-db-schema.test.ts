@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { cleanup } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => void }> = [];
@@ -19,7 +19,7 @@ afterEach(async () => {
 describe("database schema contract", () => {
   it("snapshots tables, columns, checks, and indexes of a new database", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-contract-db-"));
-    const store = new DeskStore(path.join(root, "desk.sqlite"));
+    const store = new FolioStore(path.join(root, "desk.sqlite"));
     opened.push({ root, close: () => store.close() });
 
     const rows = store.db.prepare(

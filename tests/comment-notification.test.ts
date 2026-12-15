@@ -2,12 +2,12 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CommentDto } from "../shared/dto/collaboration.js";
 import type { NormalizedAgent } from "../shared/dto/connection.js";
-import { DeskStore } from "../server/store/index.js";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import { presentComment } from "../server/api/present.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
-const desks: (OpenedDesk & { root: string })[] = [];
+const desks: (OpenedFolio & { root: string })[] = [];
 const owner = { kind: "human", name: "Owner" } as const;
 const body = "Please rerun the regression.";
 
@@ -540,7 +540,7 @@ it("settles interrupted verification and interrupted sends differently on restar
   }
   await f.close();
   desks.splice(desks.findIndex((desk) => desk.root === f.root), 1);
-  const reopened = openDesk({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
+  const reopened = openFolio({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
   desks.push({ ...reopened, root: f.root });
   const comments = reopened.store.collaboration.listComments(f.id).map(presentComment);
   expect(comments[0]).toMatchObject({ ...existing[0], notifications: [{ status: "skipped", reason: "inspection_failed" }] });
@@ -571,7 +571,7 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
     ALTER TABLE comments DROP COLUMN notify_submission_id;
     ALTER TABLE comments DROP COLUMN mentions_json;`);
   for (let i = 0; i < 2; i++) {
-    const reopened = new DeskStore(path.join(f.dataDir, "desk.sqlite"));
+    const reopened = new FolioStore(path.join(f.dataDir, "desk.sqlite"));
     try { expect(reopened.collaboration.listComments(f.id).map(presentComment)).toEqual([original]); }
     finally { reopened.close(); }
   }
@@ -590,7 +590,7 @@ it("keeps deployed single and multi receipts without inventing mentions on upgra
   f.store.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), multi.id);
   f.store.db.exec("ALTER TABLE comments DROP COLUMN mentions_json");
   for (let i = 0; i < 2; i++) {
-    const reopened = openDesk({ DESK_DATA_DIR: f.dataDir });
+    const reopened = openFolio({ DESK_DATA_DIR: f.dataDir });
     try {
       expect(reopened.store.collaboration.listComments(f.id).map(presentComment)).toEqual([
         { ...single, notifications: [receipt] }, { ...multi, notifications },

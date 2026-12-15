@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { SHARE_HEADER } from "@shared/share-link.js";
 import { newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { ownerHashKey } from "../../site-passphrase.js";
 import { readBody, requireHuman, type AppEnv, type Human } from "./context.js";
@@ -19,12 +19,12 @@ import {
 
 
 type ShareApiOptions = {
-  store: DeskStore;
+  store: FolioStore;
   demo: boolean;
   beforeShareWrite?: () => void | Promise<void>;
 };
 
-function shareLinksEnabled(store: DeskStore, demo: boolean): boolean {
+function shareLinksEnabled(store: FolioStore, demo: boolean): boolean {
   return demo || Boolean(store.settings.getSetting(ownerHashKey));
 }
 
@@ -126,7 +126,7 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
   });
 }
 
-function requireShareWriter(c: Context, store: DeskStore): Human {
+function requireShareWriter(c: Context, store: FolioStore): Human {
   const actor = requireHuman(c, store);
   if (!c.req.header("origin")) {
     throw httpError(403, "origin", "auth.origin_rejected");

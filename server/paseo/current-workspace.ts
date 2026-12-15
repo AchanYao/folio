@@ -1,4 +1,4 @@
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
@@ -12,7 +12,7 @@ type WorkspaceCache = {
 
 export function resolveCurrentWorkspace(input: {
   task: TaskRow;
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkspaceCache;
   webBaseUrl: string;
 }): CurrentWorkspaceDto | null {
@@ -42,7 +42,7 @@ export function resolveCurrentWorkspace(input: {
   };
 }
 
-function resolveWorkspace(run: StageRunRow, store: DeskStore, bridge: WorkspaceCache): string | null {
+function resolveWorkspace(run: StageRunRow, store: FolioStore, bridge: WorkspaceCache): string | null {
   const stored = textId(run.paseo_workspace_id);
   if (stored) return stored;
   if (!run.connection_id || !run.paseo_agent_id) return null;

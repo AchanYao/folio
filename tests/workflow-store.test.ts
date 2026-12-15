@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { StageRunsStore, isUnreconciledRun } from "../server/store/stage-runs.js";
 import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } from "../server/store/templates.js";
@@ -8,15 +8,15 @@ import { WorkflowStore } from "../server/store/workflow.js";
 import type { TaskEventDto } from "../server/domain/task-events.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../server/store/templates.js";
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 const now = "2026-12-01T00:00:00.000Z";
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
 });
 
-function desk(): DeskStore {
-  const store = new DeskStore(":memory:");
+function desk(): FolioStore {
+  const store = new FolioStore(":memory:");
   open.push(store);
   store.tasks.ensureDefaultProject();
   return store;
@@ -126,13 +126,13 @@ function stage(position: number, name: string, kind: WorkflowStageInput["kind"] 
   };
 }
 
-function task(store: DeskStore, id = "tsk_1") {
+function task(store: FolioStore, id = "tsk_1") {
   store.tasks.insertTask(buildTaskRow({
     id, project_id: DEFAULT_PROJECT_ID, title: id, owner_name: "人", reviewer_name: "人", created_at: now, updated_at: now,
   }));
 }
 
-function run(store: DeskStore, overrides: Partial<Parameters<DeskStore["runs"]["insertStageRun"]>[0]> = {}) {
+function run(store: FolioStore, overrides: Partial<Parameters<FolioStore["runs"]["insertStageRun"]>[0]> = {}) {
   const stageId = overrides.task_stage_id ?? store.workflow.listTaskStages("tsk_1")[0]!.id;
   store.runs.insertStageRun({
     id: "run_1",

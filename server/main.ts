@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import type { ViteDevServer } from "vite";
-import { openDesk, type OpenedDesk } from "./open.js";
+import { openFolio, type OpenedFolio } from "./open.js";
 import { assertStartupRuntime, loadStartupConfig } from "./config.js";
 import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, trackDirectNonLoopback, writeSite, type SiteControl } from "./site-instance.js";
 import { isLoopbackListenHost } from "./site-passphrase.js";
@@ -34,7 +34,7 @@ try {
   process.exit(1);
 }
 if (dev) {
-  const desk = openDesk(startup.env, { serveClient: false, listenHost: host });
+  const desk = openFolio(startup.env, { serveClient: false, listenHost: host });
   const viteHolder: { current?: ViteDevServer } = {};
   const listener = getRequestListener(desk.app.fetch);
   const server = createServer((req, res) => {
@@ -74,7 +74,7 @@ async function runProduction(): Promise<void> {
     process.argv[2] === `${instanceFlag}${nonce}` && process.argv[3] === `${dataFlag}${dataFingerprint(dataDir)}`
     ? nonce : undefined;
   const url = siteUrl(host, port);
-  let desk: OpenedDesk | undefined;
+  let desk: OpenedFolio | undefined;
   let ready = false;
   let stopping = false;
   let release: (() => void) | undefined;
@@ -135,7 +135,7 @@ async function runProduction(): Promise<void> {
     await listening;
     // An occupied port must not open, reconcile or migrate the daily database.
     if (stopping) return;
-    desk = openDesk(startup.env, { serveClient: true, listenHost: host });
+    desk = openFolio(startup.env, { serveClient: true, listenHost: host });
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
         commandHint: fileURLToPath(import.meta.url), logFile: siteLog(dataDir),
@@ -173,7 +173,7 @@ async function runProduction(): Promise<void> {
   }
 }
 
-function trackDirectBinding(server: Server, desk: OpenedDesk): void {
+function trackDirectBinding(server: Server, desk: OpenedFolio): void {
   if (desk.demo || isLoopbackListenHost(host)) return;
   try {
     server.once("close", trackDirectNonLoopback(desk.dataDir));

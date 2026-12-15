@@ -1,6 +1,6 @@
 import type { WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageInput } from "../store/templates.js";
@@ -67,7 +67,7 @@ export function customStartActivity(input: {
 }
 
 export function patchTaskWorkflow(
-  store: DeskStore,
+  store: FolioStore,
   taskId: string,
   request: ParsedWorkflowPatch,
   caller: PatchCaller,
@@ -114,7 +114,7 @@ export function patchTaskWorkflow(
   });
 }
 
-function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: string, ops: WorkflowPatchOp[]): void {
+function assertRunMayPatchFuture(store: FolioStore, task: TaskRow, stageRunId: string, ops: WorkflowPatchOp[]): void {
   const run = store.runs.getStageRun(stageRunId);
   const current = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   if (!current || current.task_id !== task.id || current.allow_agent_edit_future_stages !== 1) {
@@ -172,7 +172,7 @@ function protectedStage(runs: StageRunRow[], stageId: string): boolean {
   return runs.some((run) => run.task_stage_id === stageId && (OPEN_RUNS[run.status] === true || run.unreconciled_nonce != null || run.paseo_unreachable_at != null));
 }
 
-function assertOpenRun(store: DeskStore, taskId: string, stageRunId: string, tokenId: string): void {
+function assertOpenRun(store: FolioStore, taskId: string, stageRunId: string, tokenId: string): void {
   const token = store.auth.getRunToken(tokenId);
   const task = store.tasks.getTask(taskId);
   const run = store.runs.getStageRun(stageRunId);

@@ -7,15 +7,15 @@ import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentTaskLink } from "../present.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskLinkRow } from "../../store/tasks.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
 
-export function linkStages(store: DeskStore, taskId: string): LinkStageDto[] {
+export function linkStages(store: FolioStore, taskId: string): LinkStageDto[] {
   return store.workflow.listTaskStages(taskId).map(({ id, position, name }) => ({ id, position, name }));
 }
 
-export function presentHumanTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
+export function presentHumanTaskLink(store: FolioStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
   const link = presentTaskLink(store, row, taskId);
   if (row.relation === "blocks") {
     link.satisfied = isBlockSatisfied(store, row);
@@ -24,7 +24,7 @@ export function presentHumanTaskLink(store: DeskStore, row: TaskLinkRow, taskId:
   return link;
 }
 
-export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: DeskStore; engine: WorkflowEngine }): void {
+export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore; engine: WorkflowEngine }): void {
   app.post("/api/tasks/:id/links", async (c) => {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));

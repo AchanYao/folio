@@ -5,9 +5,9 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashToken } from "../server/crypto.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
@@ -607,7 +607,7 @@ describe("inject folio mcp", () => {
 
     // An in-flight create became visible on the host without an acknowledgement.
     const remote = dispatch === "in flight" ? await create(attempts[0]!) : null;
-    const upgraded = openDesk(
+    const upgraded = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => session, waitTimeoutMs: 30, timerPollMs: 0 },
     );
@@ -664,13 +664,13 @@ describe("inject folio mcp", () => {
     ).run("con_old", "旧宿主机", "ws://127.0.0.1:6767/ws", "direct", null, 1, "t", "t");
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     const columns = store.db.prepare("PRAGMA table_info(connections)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "inject_folio_mcp")).toBe(true);
     expect(store.connections.getConnection("con_old")?.inject_folio_mcp).toBe(1);
     store.close();
 
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.connections.getConnection("con_old")?.inject_folio_mcp).toBe(1);
     again.close();
     rmSync(root, { recursive: true, force: true });
@@ -747,7 +747,7 @@ describe("inject folio mcp", () => {
     await desk.close();
     opened.pop();
     const nextSession = new FakeSession();
-    const next = openDesk(
+    const next = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
       { opener: () => nextSession, waitTimeoutMs: 30 },
     );
@@ -1386,10 +1386,10 @@ function calls(session: FakeSession): { creates: number; sends: number; switches
 async function boot(
   session: FakeSession,
   opener?: (config: OpenConfig) => FakeSession,
-): Promise<OpenedDesk & { root: string; passphrase: string }> {
+): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-inject-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: opener ?? (() => session), waitTimeoutMs: 30 },
   );
@@ -1400,7 +1400,7 @@ async function boot(
 }
 
 async function connect(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   url = "ws://127.0.0.1:6767/ws",
   name = "本机",
@@ -1414,7 +1414,7 @@ async function connect(
   return body.connection.id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
@@ -1456,7 +1456,7 @@ function stage(
 }
 
 async function makeTemplate(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   stages: StageDraft[],
   rejectLimitPrompt = "",
@@ -1471,7 +1471,7 @@ async function makeTemplate(
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string | null): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", {
     projectId,
     title,
@@ -1486,7 +1486,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
 }
 
 async function issue(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   name: string,
 ): Promise<string> {
@@ -1495,7 +1495,7 @@ async function issue(
   return ((await token.json()) as { secret: string }).secret;
 }
 
-async function upload(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
+async function upload(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
   const form = new FormData();
   form.set("file", new File([new TextEncoder().encode("notes")], "notes.txt", { type: "text/plain" }));
   const headers = new Headers();
@@ -1505,7 +1505,7 @@ async function upload(desk: OpenedDesk, auth: { cookie: string; csrf: string }, 
   return desk.app.request(`http://localhost/api/tasks/${taskId}/attachments`, { method: "POST", headers, body: form });
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<{
@@ -1516,7 +1516,7 @@ async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, ta
   }>;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
 }
 
@@ -1562,7 +1562,7 @@ function holdJson(value: unknown): { stream: ReadableStream<Uint8Array>; started
   return { stream, started, release };
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown, language?: string) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown, language?: string) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(language ? { "x-folio-language": language } : {}) },

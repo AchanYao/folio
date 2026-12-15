@@ -1,6 +1,6 @@
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
@@ -29,7 +29,7 @@ export type IngestResult = {
   task: TaskRow | null;
 };
 
-export async function ingestExternalEvent(store: DeskStore, engine: WorkflowStarter, input: InboundEventInput): Promise<IngestResult> {
+export async function ingestExternalEvent(store: FolioStore, engine: WorkflowStarter, input: InboundEventInput): Promise<IngestResult> {
   const plan = planInboundEvent(store, input);
   if (plan.kind === "dedup" && plan.existing) return duplicated(store, plan.existing);
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
@@ -108,28 +108,28 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowStar
   return result;
 }
 
-export function existingDelivery(store: DeskStore, namespace: string, deliveryId: string | null): IngestResult | null {
+export function existingDelivery(store: FolioStore, namespace: string, deliveryId: string | null): IngestResult | null {
   if (!deliveryId) return null;
   const existing = store.events.findExternalEventByNamespace(namespace, deliveryId);
   return existing ? duplicated(store, existing) : null;
 }
 
-export function recordIgnoredInbound(store: DeskStore, input: InboundEventInput, reason: string): IngestResult {
+export function recordIgnoredInbound(store: FolioStore, input: InboundEventInput, reason: string): IngestResult {
   return finish(store, input, "ignored", null, reason);
 }
 
-export function dryRunExternalEvent(store: DeskStore, body: Record<string, unknown>) {
+export function dryRunExternalEvent(store: FolioStore, body: Record<string, unknown>) {
   const draft = Object.hasOwn(body, "routingRules") ? parseRoutingRules(body.routingRules) : undefined;
   const fields = { ...body };
   delete fields.routingRules;
   return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft));
 }
 
-export async function ingestFromBody(store: DeskStore, engine: WorkflowStarter, body: Record<string, unknown>): Promise<IngestResult> {
+export async function ingestFromBody(store: FolioStore, engine: WorkflowStarter, body: Record<string, unknown>): Promise<IngestResult> {
   return ingestExternalEvent(store, engine, inboundFromBody(store, body));
 }
 
-function inboundFromBody(store: DeskStore, body: Record<string, unknown>): InboundEventInput {
+function inboundFromBody(store: FolioStore, body: Record<string, unknown>): InboundEventInput {
   const sourceId = body.sourceId == null || body.sourceId === "" ? null : required(body.sourceId, "事件源");
   const source = sourceId ? store.events.getEventSource(sourceId) : null;
   if (sourceId && !source) throw httpError(400, "bad_source", "event.source_not_found");
@@ -159,7 +159,7 @@ function inboundFromBody(store: DeskStore, body: Record<string, unknown>): Inbou
 }
 
 function finish(
-  store: DeskStore,
+  store: FolioStore,
   input: InboundEventInput,
   status: "ignored" | "error",
   task: TaskRow | null,
@@ -192,7 +192,7 @@ function finish(
   return result;
 }
 
-function duplicated(store: DeskStore, existing: ExternalEventRow): IngestResult {
+function duplicated(store: FolioStore, existing: ExternalEventRow): IngestResult {
   const task = existing.task_id ? store.tasks.getTask(existing.task_id) : null;
   const result = {
     status: "deduplicated" as const,
@@ -208,14 +208,14 @@ function duplicated(store: DeskStore, existing: ExternalEventRow): IngestResult 
   return result;
 }
 
-function replay(store: DeskStore, input: InboundEventInput, error: unknown): IngestResult | null {
+function replay(store: FolioStore, input: InboundEventInput, error: unknown): IngestResult | null {
   if (!input.deliveryId || !isDeliveryDuplicate(error)) return null;
   const existing = store.events.findExternalEventByNamespace(sourceNamespace(input.sourceId, input.sourceType), input.deliveryId);
   return existing ? duplicated(store, existing) : null;
 }
 
 function insertEvent(
-  store: DeskStore,
+  store: FolioStore,
   input: InboundEventInput,
   status: "processed" | "ignored" | "error",
   taskId: string | null,
@@ -259,7 +259,7 @@ function runSummary(plan: InboundPlan, extra: { taskId?: string | null; commentI
   });
 }
 
-function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<Claim, { mode: "created" }>, startStatus: ExternalStartStatus, error: string | null): void {
+function settleCreatedStart(store: FolioStore, plan: InboundPlan, claim: Extract<Claim, { mode: "created" }>, startStatus: ExternalStartStatus, error: string | null): void {
   const summary = buildEventRunSummary({
     outcome: "created_task",
     matchedRuleIndex: plan.matchedRuleIndex,
@@ -274,7 +274,7 @@ function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<
   store.collaboration.updateActivityBody(claim.activityId, summary.summaryText);
 }
 
-function requireEvent(store: DeskStore, id: string): ExternalEventRow {
+function requireEvent(store: FolioStore, id: string): ExternalEventRow {
   const row = store.events.getExternalEvent(id);
   if (row) return row;
   throw httpError(500, "internal", "event.insert_failed");
@@ -324,7 +324,7 @@ function isSqliteBusy(error: unknown): boolean {
 }
 
 async function writeClaim(
-  store: DeskStore,
+  store: FolioStore,
   input: InboundEventInput,
   plan: Parameters<typeof claimInbound>[2],
 ): Promise<Claim> {
@@ -348,7 +348,7 @@ type Claim =
   | { mode: "created"; eventId: string; taskId: string; pending: boolean; activityId: string; templateId: string | null; artifactId: string | null };
 
 function claimInbound(
-  store: DeskStore,
+  store: FolioStore,
   input: InboundEventInput,
   plan: {
     projectId: string;

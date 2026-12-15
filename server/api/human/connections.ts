@@ -9,10 +9,10 @@ import type { PaseoBridge } from "../../paseo/bridge.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
 import type { ConnectionSecrets } from "../../secrets.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
 
-function presentConnection(opts: { bridge: PaseoBridge; store: DeskStore }, id: string) {
+function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore }, id: string) {
   const connection = opts.bridge.viewOne(id);
   return {
     ...connection,
@@ -21,7 +21,7 @@ function presentConnection(opts: { bridge: PaseoBridge; store: DeskStore }, id: 
   };
 }
 
-function withStageBindings(store: DeskStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
+function withStageBindings(store: FolioStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
   const generation = store.connections.getConnection(connectionId)?.endpoint_generation;
   const bindings = generation === undefined ? [] : store.runs.openStageBindings(connectionId, generation);
   const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
@@ -63,7 +63,7 @@ function chosenPassword(
 
 export function mountHumanConnectionsApi(
   app: Hono<AppEnv>,
-  opts: { store: DeskStore; bridge: PaseoBridge; secrets: ConnectionSecrets },
+  opts: { store: FolioStore; bridge: PaseoBridge; secrets: ConnectionSecrets },
 ): void {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);

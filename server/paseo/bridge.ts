@@ -2,7 +2,7 @@ import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import { renderError } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
@@ -115,7 +115,7 @@ export class PaseoBridge implements PaseoPort {
   private closed = false;
 
   constructor(
-    private store: DeskStore,
+    private store: FolioStore,
     private secrets: ConnectionSecrets,
     opener: (config: OpenConfig) => DeskSession = openLiveSession,
     options: PaseoBridgeOptions = {},

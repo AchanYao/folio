@@ -9,10 +9,10 @@ import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { Templates } from "../client/src/views/templates.js";
 import { newId } from "../server/crypto.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, cleanup } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 let view: Root | null = null;
 const browserRequest = globalThis.Request;
 
@@ -181,7 +181,7 @@ function taskStage(allowAgentEditTask: boolean): TaskStageDto {
   };
 }
 
-async function connectionFor(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<ConnectionDto> {
+async function connectionFor(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<ConnectionDto> {
   const created = await desk.app.request("http://localhost/api/connections", authed(auth, {
     method: "POST",
     body: JSON.stringify({ name: "目录", url: "ws://127.0.0.1:6767/ws" }),
@@ -190,7 +190,7 @@ async function connectionFor(desk: OpenedDesk, auth: { cookie: string; csrf: str
   return ((await created.json()) as { connection: ConnectionDto }).connection;
 }
 
-function route(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+function route(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const routed = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const pathName = raw.startsWith("http") ? new URL(raw).pathname : raw;
@@ -263,7 +263,7 @@ function setControl(label: string, value: string) {
   control.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function sessionFor(desk: OpenedDesk): { cookie: string; csrf: string } {
+function sessionFor(desk: OpenedFolio): { cookie: string; csrf: string } {
   const now = Date.now();
   const csrf = newId("csrf");
   const sessionId = newId("ses");

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
-import type { OpenedDesk } from "../server/open.js";
-import type { DeskStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import type { FolioStore } from "../server/store/index.js";
 import type { WorkflowStageInput } from "../server/store/templates.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
@@ -203,7 +203,7 @@ async function open() {
   return desk;
 }
 
-async function agedProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function agedProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await post(desk, auth, "/api/projects", { name });
   expect(response.status).toBe(201);
   const id = projectIdOf(await response.json());
@@ -213,7 +213,7 @@ async function agedProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return id;
 }
 
-function insertTemplate(store: DeskStore, id: string): void {
+function insertTemplate(store: FolioStore, id: string): void {
   const stage: WorkflowStageInput = {
     position: 0,
     name: "做",
@@ -250,7 +250,7 @@ function insertTemplate(store: DeskStore, id: string): void {
   }, [stage]);
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await post(desk, auth, "/api/tokens", { name });
   expect(response.status).toBe(201);
   const body = await response.json();
@@ -258,7 +258,7 @@ async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return body.secret;
 }
 
-function post(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathname: string, body: unknown, language?: "en"): Promise<Response> {
+function post(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathname: string, body: unknown, language?: "en"): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method: "POST",
     headers: language ? { "x-folio-language": language } : undefined,
@@ -266,12 +266,12 @@ function post(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathname
   })));
 }
 
-async function createHuman(desk: OpenedDesk, auth: { cookie: string; csrf: string }, body: Record<string, unknown>, language?: "en") {
+async function createHuman(desk: OpenedFolio, auth: { cookie: string; csrf: string }, body: Record<string, unknown>, language?: "en") {
   const response = await post(desk, auth, "/api/tasks", body, language);
   return { status: response.status, body: await objectBody(response) };
 }
 
-async function createAdmin(desk: OpenedDesk, token: string, body: Record<string, unknown>, language?: "en") {
+async function createAdmin(desk: OpenedFolio, token: string, body: Record<string, unknown>, language?: "en") {
   const response = await desk.app.request("http://localhost/api/agent/v1/tasks", {
     method: "POST",
     headers: {
@@ -284,7 +284,7 @@ async function createAdmin(desk: OpenedDesk, token: string, body: Record<string,
   return { status: response.status, body: await objectBody(response) };
 }
 
-async function createTool(desk: OpenedDesk, token: string, body: Record<string, unknown>) {
+async function createTool(desk: OpenedFolio, token: string, body: Record<string, unknown>) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -326,7 +326,7 @@ function projectIdOf(body: unknown): string {
   return project.id;
 }
 
-function stored(store: DeskStore, id: string): Record<string, unknown> {
+function stored(store: FolioStore, id: string): Record<string, unknown> {
   const row = store.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
   if (!row || typeof row !== "object") throw new Error("missing task row");
   return row as Record<string, unknown>;
@@ -346,7 +346,7 @@ function withoutActorDefaults(row: Record<string, unknown>): Record<string, unkn
   return copy;
 }
 
-function createdActivity(store: DeskStore, taskId: string) {
+function createdActivity(store: FolioStore, taskId: string) {
   const rows = store.collaboration.listActivity(taskId);
   expect(rows).toHaveLength(1);
   const row = rows[0];
@@ -360,7 +360,7 @@ function createdActivity(store: DeskStore, taskId: string) {
   };
 }
 
-function counts(store: DeskStore): { tasks: number; activity: number } {
+function counts(store: FolioStore): { tasks: number; activity: number } {
   const tasks = store.db.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number };
   const activity = store.db.prepare("SELECT COUNT(*) AS n FROM activity").get() as { n: number };
   return { tasks: tasks.n, activity: activity.n };

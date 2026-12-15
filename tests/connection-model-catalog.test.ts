@@ -3,9 +3,9 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import type { PaseoCatalog } from "../server/domain/ports/paseo.js";
 import type { ModelCatalogSnapshot } from "../shared/dto/connection.js";
 import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
@@ -58,7 +58,7 @@ describe("connection model catalog snapshots", () => {
     await desk.close();
     const restartedSession = new FakeSession();
     restartedSession.catalog = catalogOf("should-not-be-read");
-    const restarted = openDesk({ DESK_DATA_DIR: dataDir }, { opener: () => restartedSession, waitTimeoutMs: 30 });
+    const restarted = openFolio({ DESK_DATA_DIR: dataDir }, { opener: () => restartedSession, waitTimeoutMs: 30 });
     opened.push({ root, close: () => restarted.close() });
     const restartedAuth = await login(restarted.app, passphrase);
     const restored = (await connections(restarted, restartedAuth)).find((item) => item.id === id);
@@ -235,7 +235,7 @@ describe("connection model catalog snapshots", () => {
     `);
     raw.prepare("INSERT INTO connections(id, name, url, created_at, updated_at) VALUES ('con_old', '旧', 'ws://127.0.0.1:9/ws', 't0', 't0')").run();
     raw.close();
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(store.connections.getModelCatalog("con_old")).toBeNull();
     expect(store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'connection_model_catalogs'").get()).toBeTruthy();
     store.close();
@@ -263,27 +263,27 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-async function start(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string; session: FakeSession }> {
+async function start(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string; session: FakeSession }> {
   const desk = await boot({ session });
   opened.push(desk);
   return desk;
 }
 
-function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}` },
   }));
 }
 
-async function createHost(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, url = "ws://127.0.0.1:6767/ws"): Promise<string> {
+async function createHost(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, url = "ws://127.0.0.1:6767/ws"): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/connections", { name, url });
   expect(response.status).toBe(201);
   const body = await readConnection(response);
@@ -292,7 +292,7 @@ async function createHost(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return body.connection.id;
 }
 
-async function connections(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<Array<{ id: string; freshness: string; modelCatalog: ModelCatalogSnapshot | null }>> {
+async function connections(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<Array<{ id: string; freshness: string; modelCatalog: ModelCatalogSnapshot | null }>> {
   const response = await human(desk, auth, "GET", "/api/connections");
   expect(response.status).toBe(200);
   return (await readConnectionList(response)).connections;
@@ -304,11 +304,11 @@ function modelId(listed: Array<{ id: string; modelCatalog: ModelCatalogSnapshot 
   return snapshot.providers[0]?.models[0]?.id ?? "";
 }
 
-function snapshotRow(desk: OpenedDesk, id: string): { providers_json: string } | undefined {
+function snapshotRow(desk: OpenedFolio, id: string): { providers_json: string } | undefined {
   return desk.store.db.prepare("SELECT providers_json FROM connection_model_catalogs WHERE connection_id = ?").get(id) as { providers_json: string } | undefined;
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/tokens", { name: "目录" });
   expect(response.status).toBe(201);
   const body: unknown = await response.json();

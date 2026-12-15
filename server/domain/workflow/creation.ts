@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
 import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { stageEnvMissingText, type StageEnvGap } from "../../stage-env.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { isUnreconciledRun, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -75,7 +75,7 @@ export type CreationHost = {
 };
 
 export type CreationDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   agentBaseUrl: string;

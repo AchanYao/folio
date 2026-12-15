@@ -21,13 +21,13 @@ import { parsePriorityFilter } from "../../priority.js";
 import { redactSensitiveText } from "../../redact.js";
 import { startWorktreeFromBody } from "../../project-fields.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "../../task-event-http.js";
-import { booleanOrUndefined, empty, readBody, record, requireHuman, requireTask, type AppEnv, type DeskAppOptions } from "./context.js";
+import { booleanOrUndefined, empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { presentHumanTaskLink } from "./links.js";
 
-export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, waitTimeoutMs: number): void {
+export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, waitTimeoutMs: number): void {
   app.get("/api/tasks", (c) => {
     requireHuman(c, opts.store);
     const workflowState = c.req.query("workflowState");
@@ -253,7 +253,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: DeskAppOptions, wait
   });
 }
 
-function taskDetail(opts: DeskAppOptions, id: string) {
+function taskDetail(opts: FolioAppOptions, id: string) {
   const store = opts.store;
   const task = requireTask(store, id);
   const stages = store.workflow.listTaskStages(id);
@@ -315,7 +315,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
   };
 }
 
-function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
+function presentListedTask(store: FolioStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
   const stages = store.workflow.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
   const links = store.tasks.listTaskLinks(row.id);
@@ -339,7 +339,7 @@ function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCur
   };
 }
 
-function insertArtifact(store: DeskStore, taskId: string, body: Record<string, unknown>, createdBy: string) {
+function insertArtifact(store: FolioStore, taskId: string, body: Record<string, unknown>, createdBy: string) {
   const row = {
     id: newId("art"),
     task_id: taskId,

@@ -1,5 +1,5 @@
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
@@ -31,7 +31,7 @@ export function parseChildTaskBody(body: Record<string, unknown>, parentProjectI
 }
 
 export function insertSpawnedChildren(
-  store: DeskStore,
+  store: FolioStore,
   parent: TaskRow,
   stage: TaskStageRow,
   stageRunId: string,

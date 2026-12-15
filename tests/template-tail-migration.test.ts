@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools } from "../cli/mcp-tools.js";
 import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
-const opened: (OpenedDesk & { root: string })[] = [];
+const opened: (OpenedFolio & { root: string })[] = [];
 const human = { kind: "human_only" as const, autoAdvance: false, promptTemplate: "" };
 
 afterEach(async () => {
@@ -54,7 +54,7 @@ async function makeTemplate(f: { request: (path: string, method?: string, body?:
   return (await response.json()).template as { id: string; stages: WorkflowStageDto[] };
 }
 
-async function makeTask(f: { request: (path: string, method?: string, body?: unknown) => Promise<Response> | Response; projectId: string; store: OpenedDesk["store"] }, templateId: string, title = "待迁移") {
+async function makeTask(f: { request: (path: string, method?: string, body?: unknown) => Promise<Response> | Response; projectId: string; store: OpenedFolio["store"] }, templateId: string, title = "待迁移") {
   const response = await f.request("/tasks", "POST", { projectId: f.projectId, title, description: "保留正文", templateId });
   expect(response.status).toBe(201);
   const { task } = await response.json() as { task: { id: string } };
@@ -77,7 +77,7 @@ async function confirm(f: { request: (path: string, method?: string, body?: unkn
   return { status: response.status, body: await response.json() as { error?: { code: string; message: string }; stages?: Array<{ name: string; promptTemplate: string }> } };
 }
 
-function capture(f: { store: OpenedDesk["store"] }, taskId: string) {
+function capture(f: { store: OpenedFolio["store"] }, taskId: string) {
   return {
     task: f.store.tasks.getTask(taskId),
     stages: f.store.db.prepare("SELECT * FROM task_stages WHERE task_id = ? ORDER BY COALESCE(archived_at, ''), position, id").all(taskId),

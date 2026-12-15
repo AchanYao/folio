@@ -18,7 +18,7 @@ import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
 import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
 
-export class DeskStore {
+export class FolioStore {
   readonly db: Database.Database;
   readonly settings: SettingsStore;
   readonly audit: AdminAuditStore;

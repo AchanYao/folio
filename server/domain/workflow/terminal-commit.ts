@@ -1,7 +1,7 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
@@ -56,7 +56,7 @@ export type TerminalCommitHost = {
 };
 
 export type TerminalCommitDeps = {
-  store: DeskStore;
+  store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
   modelSwitch: ModelSwitchFlow;

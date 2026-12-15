@@ -12,9 +12,9 @@ import { getRequestListener } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { extendedTools, tools } from "../cli/mcp-tools.js";
 import { hashToken } from "../server/crypto.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
 import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -127,7 +127,7 @@ describe("agent mcp and admin", () => {
       expect(tasks.some((task) => task.id === id), q).toBe(matches);
     }
 
-    const reopened = new DeskStore(desk.store.db.name);
+    const reopened = new FolioStore(desk.store.db.name);
     try {
       expect(reopened.tasks.getTask(id)).toMatchObject({ owner_name: legacy.ownerName, reviewer_name: legacy.reviewerName, title: "Search title anchor" });
     } finally { reopened.close(); }
@@ -1341,10 +1341,10 @@ async function hashFile(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-m2b-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -1354,7 +1354,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await humanJson(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -1362,7 +1362,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
   const response = await humanJson(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
@@ -1392,7 +1392,7 @@ function stage(name: string, kind: StageBody["kind"], position: number): StageBo
   };
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: StageBody[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: StageBody[]): Promise<string> {
   const catalogConnectionId = stages.some((stage) => stage.kind === "agent") ? catalogConnectionFor(desk.store) : undefined;
   const response = await humanJson(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
@@ -1404,7 +1404,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
 }
 
 async function makeTask(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   projectId: string,
   title: string,
@@ -1421,7 +1421,7 @@ async function makeTask(
 }
 
 async function issueToken(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   name: string,
 ): Promise<string> {
@@ -1433,7 +1433,7 @@ async function issueToken(
   return body.secret;
 }
 
-function humanJson(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function humanJson(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(
     desk.app.request(
       `http://localhost${pathname}`,
@@ -1442,7 +1442,7 @@ function humanJson(desk: OpenedDesk, auth: { cookie: string; csrf: string }, met
   );
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(
     desk.app.request(`http://localhost${pathname}`, {
       method,
@@ -1455,7 +1455,7 @@ function agentJson(desk: OpenedDesk, token: string, method: string, pathname: st
   );
 }
 
-function uploadAgentFile(desk: OpenedDesk, token: string, taskId: string, filename: string, body: string | Uint8Array, mime: string): Promise<Response> {
+function uploadAgentFile(desk: OpenedFolio, token: string, taskId: string, filename: string, body: string | Uint8Array, mime: string): Promise<Response> {
   const form = new FormData();
   const encoded = typeof body === "string" ? new TextEncoder().encode(body) : body;
   const bytes = new Uint8Array(encoded.byteLength);
@@ -1469,7 +1469,7 @@ function uploadAgentFile(desk: OpenedDesk, token: string, taskId: string, filena
 }
 
 async function rpc(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   token: string,
   id: number,
   method: string,
@@ -1529,7 +1529,7 @@ function toolStatus(body: RpcBody): number {
   return 500;
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<{

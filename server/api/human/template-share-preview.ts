@@ -1,10 +1,10 @@
 import { diffPortableTemplates, summarizePortable } from "@shared/template-diff.js";
 import { exportTemplateShare, type TemplateImportPreview } from "@shared/template-share.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { presentTemplate } from "../present.js";
 
-export function importPreviewResponse(store: DeskStore, preview: TemplateImportPreview, targetId: string) {
+export function importPreviewResponse(store: FolioStore, preview: TemplateImportPreview, targetId: string) {
   const summary = summarizePortable(preview.template);
   if (!targetId) return { ...preview, mode: "create" as const, summary };
   const row = store.templates.getWorkflowTemplate(targetId);

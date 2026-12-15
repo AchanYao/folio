@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { readSchedulingSettings } from "../server/scheduling-settings.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
 
@@ -19,7 +19,7 @@ afterEach(async () => {
 
 describe("global scheduling settings", () => {
   it("defaults a fresh database to continue_current at version 0", () => {
-    const store = new DeskStore(":memory:");
+    const store = new FolioStore(":memory:");
     expect(store.settings.getSetting("scheduling.config.v1")).toBeNull();
     expect(readSchedulingSettings(store)).toEqual({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
     const columns = store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
@@ -31,12 +31,12 @@ describe("global scheduling settings", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-schedule-global-"));
     const file = path.join(root, "desk.sqlite");
     writeLegacy(file, ["continue_current", "continue_current"]);
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(projectColumns(store).some((column) => column.name === "scheduling_policy")).toBe(false);
     expect(JSON.parse(store.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "continue_current", version: 1 });
     store.settings.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "earlier_first", version: 4, updatedAt: "t" }));
     store.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(JSON.parse(again.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 4 });
     again.close();
     rmSync(root, { recursive: true, force: true });
@@ -46,12 +46,12 @@ describe("global scheduling settings", () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-schedule-earlier-"));
     const file = path.join(root, "desk.sqlite");
     writeLegacy(file, ["continue_current", "earlier_first"]);
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(projectColumns(store).some((column) => column.name === "scheduling_policy")).toBe(false);
     expect(JSON.parse(store.settings.getSetting("scheduling.config.v1")!)).toMatchObject({ schedulingPolicy: "earlier_first", version: 1 });
     store.settings.setSetting("scheduling.config.v1", JSON.stringify({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" }));
     store.close();
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(JSON.parse(again.settings.getSetting("scheduling.config.v1")!)).toEqual({ schedulingPolicy: "continue_current", version: 2, updatedAt: "t" });
     again.close();
     rmSync(root, { recursive: true, force: true });
@@ -167,7 +167,7 @@ function writeLegacy(file: string, policies: string[]) {
   raw.close();
 }
 
-function projectColumns(store: DeskStore): Array<{ name: string }> {
+function projectColumns(store: FolioStore): Array<{ name: string }> {
   return store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
 }
 
@@ -177,14 +177,14 @@ async function open() {
   return desk;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -192,7 +192,7 @@ function agentJson(desk: OpenedDesk, token: string, method: string, pathname: st
   });
 }
 
-async function rpc(desk: OpenedDesk, token: string, method: string, params: unknown) {
+async function rpc(desk: OpenedFolio, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -201,7 +201,7 @@ async function rpc(desk: OpenedDesk, token: string, method: string, params: unkn
   return response.json() as Promise<unknown>;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   return (await response.json() as { secret: string }).secret;

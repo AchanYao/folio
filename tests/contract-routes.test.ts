@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { cleanup, FakeSession } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -19,7 +19,7 @@ afterEach(async () => {
 describe("route contract", () => {
   it("snapshots every human and agent method and path", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-contract-routes-"));
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DEMO: "0", DESK_DATA_DIR: root },
       { opener: () => new FakeSession(), serveClient: false },
     );

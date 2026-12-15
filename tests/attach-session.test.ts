@@ -3,10 +3,10 @@ import { setImmediate } from "node:timers/promises";
 import type { StageRunDto, WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import type { TaskDto } from "../shared/dto/task.js";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
-const desks: Array<OpenedDesk & { root: string }> = [];
+const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
   vi.useRealTimers();
   for (const desk of desks.splice(0)) {

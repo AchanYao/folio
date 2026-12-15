@@ -1,6 +1,6 @@
 import { isUnreconciledRun } from "../store/stage-runs.js";
 import type { StageStopReasonDto } from "@shared/dto/workflow.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
@@ -41,7 +41,7 @@ const CLOSED_WORKFLOW: Record<string, true> = {
   waiting_timer: true,
 };
 
-export function readStageStopReason(store: DeskStore, task: TaskRow, stage: TaskStageRow | null, run: StageRunRow | null, secrets: readonly string[] = []): StageStopReasonDto | null {
+export function readStageStopReason(store: FolioStore, task: TaskRow, stage: TaskStageRow | null, run: StageRunRow | null, secrets: readonly string[] = []): StageStopReasonDto | null {
   const activity = store.collaboration.listActivity(task.id);
   const reason = deriveStageStopReason({
     taskStatus: task.status,
@@ -110,7 +110,7 @@ function stopRun(run: StageRunRow): StopRun {
   };
 }
 
-function readObservation(store: DeskStore, run: StageRunRow): ObservationFacts | null {
+function readObservation(store: FolioStore, run: StageRunRow): ObservationFacts | null {
   if (!run.connection_id || !run.paseo_agent_id) return null;
   if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return null;
   const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);

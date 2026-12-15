@@ -2,11 +2,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/dto/workflow.js";
 import { readStageRuns, readTaskContext } from "../server/api/agent/ops.js";
-import { DeskStore } from "../server/store/index.js";
-import type { OpenedDesk } from "../server/open.js";
+import { FolioStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindTaskSnapshot, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
 
-const opened: (OpenedDesk & { root: string })[] = [];
+const opened: (OpenedFolio & { root: string })[] = [];
 
 afterEach(async () => {
   for (const desk of opened.splice(0)) {
@@ -97,7 +97,7 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
 
 const arrange = (stages: object[]) => stages.map((stage, position) => ({ ...stage, position }));
 
-async function currentContext(f: Pick<OpenedDesk, "app">, taskId: string, token: string) {
+async function currentContext(f: Pick<OpenedFolio, "app">, taskId: string, token: string) {
   const response = await f.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task_context", arguments: { taskId, mode: "stage" } } }),
@@ -342,7 +342,7 @@ describe("task template migration", () => {
     const currentRunId = f.task().current_run_id;
     const file = path.join(f.root, "old-stage-context.sqlite");
     await f.store.db.backup(file);
-    const old = new DeskStore(file);
+    const old = new FolioStore(file);
     try {
       old.db.exec(`ALTER TABLE stage_runs DROP COLUMN rejection_json;
         ALTER TABLE stage_runs DROP COLUMN handoff_json;
@@ -351,7 +351,7 @@ describe("task template migration", () => {
       old.close();
     }
     for (let boot = 0; boot < 2; boot++) {
-      const migrated = new DeskStore(file);
+      const migrated = new FolioStore(file);
       try {
         expect(migrated.tasks.getTask(f.id)).toMatchObject({ current_run_id: currentRunId, pending_stage_rejection_json: null });
         expect(migrated.runs.listStageRuns(f.id)).toEqual([{
@@ -372,13 +372,13 @@ describe("task template migration", () => {
     const f = await setup();
     const file = path.join(f.root, "old-reuse.sqlite");
     await f.store.db.backup(file);
-    const old = new DeskStore(file);
+    const old = new FolioStore(file);
     try {
       old.db.exec("ALTER TABLE tasks DROP COLUMN reuse_stage_agent; ALTER TABLE workflow_templates DROP COLUMN reuse_stage_agent;");
     } finally {
       old.close();
     }
-    const migrated = new DeskStore(file);
+    const migrated = new FolioStore(file);
     try {
       expect(migrated.templates.getWorkflowTemplate(f.template.id)?.reuse_stage_agent).toBe(0);
       expect(migrated.tasks.getTask(f.id)?.reuse_stage_agent).toBe(0);
@@ -386,7 +386,7 @@ describe("task template migration", () => {
     } finally {
       migrated.close();
     }
-    const reopened = new DeskStore(file);
+    const reopened = new FolioStore(file);
     try {
       expect(reopened.templates.getWorkflowTemplate(f.template.id)?.reuse_stage_agent).toBe(1);
       expect(reopened.tasks.getTask(f.id)?.reuse_stage_agent).toBe(0);

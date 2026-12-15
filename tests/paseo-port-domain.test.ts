@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { WorkflowObservations } from "../server/domain/workflow-observations.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { isTempWorktreePath } from "../server/domain/ports/paseo-helpers.js";
@@ -96,7 +96,7 @@ describe("domain Paseo port", () => {
   it("accepts a port double in place of the Paseo adapter", async () => {
     const covers: PortCoversNarrowSlices = true;
     expect(covers).toBe(true);
-    const store = new DeskStore(":memory:");
+    const store = new FolioStore(":memory:");
     try {
       const engine = new WorkflowEngine(store, workflowPort(), "http://127.0.0.1:9");
       await engine.start();

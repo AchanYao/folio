@@ -42,7 +42,7 @@ import {
   requireTaskAccess,
 } from "./ops.js";
 import { hashToken, newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
@@ -654,7 +654,7 @@ function actorOf<E extends { Variables: FolioVariables }>(c: Context<E>): FolioA
   return c.get("folioActor");
 }
 
-function assertSetupProposalActor(store: DeskStore, actor: FolioActor, taskId: string): void {
+function assertSetupProposalActor(store: FolioStore, actor: FolioActor, taskId: string): void {
   if (actor.kind === "agent") return;
   if (actor.kind !== "run" || actor.taskId !== taskId) {
     throw httpError(403, "forbidden", "agent.setup_token_forbidden");
@@ -672,7 +672,7 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
   return actor;
 }
 
-function taskDetail(store: DeskStore, id: string) {
+function taskDetail(store: FolioStore, id: string) {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const evidences = listEvidence(store, id);
@@ -697,7 +697,7 @@ function taskDetail(store: DeskStore, id: string) {
   };
 }
 
-function record(store: DeskStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
+function record(store: FolioStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
   store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,
@@ -713,7 +713,7 @@ function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>
   return readJsonObject(c.req.raw, MAX_JSON_BYTES);
 }
 
-function recheckRun(store: DeskStore, actor: FolioActor): void {
+function recheckRun(store: FolioStore, actor: FolioActor): void {
   if (actor.kind !== "run") return;
   assertStageRunCurrent(store, actor.taskId, actor.stageRunId, actor.tokenId);
 }

@@ -1,11 +1,11 @@
 import { afterEach, expect, it } from "vitest";
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { TasksStore, type TaskChangeEvent, type TaskInsert } from "../server/store/tasks.js";
 
-const open: DeskStore[] = [];
+const open: FolioStore[] = [];
 
 afterEach(() => {
   while (open.length) open.pop()?.close();
@@ -54,14 +54,14 @@ const removedMethods = [
 
 const now = "2026-01-01T00:00:00.000Z";
 
-function newDesk(): DeskStore {
-  const desk = new DeskStore(":memory:");
+function newDesk(): FolioStore {
+  const desk = new FolioStore(":memory:");
   open.push(desk);
   return desk;
 }
 
-/** A second handle on the same database, outside DeskStore's commit layers. */
-function directStore(desk: DeskStore, events: TaskChangeEvent[] = []): TasksStore {
+/** A second handle on the same database, outside FolioStore's commit layers. */
+function directStore(desk: FolioStore, events: TaskChangeEvent[] = []): TasksStore {
   return new TasksStore(desk.db, desk.collaboration, {
     transaction: (fn) => desk.db.transaction(fn)(),
     appendTaskEvent: (event) => {
@@ -70,7 +70,7 @@ function directStore(desk: DeskStore, events: TaskChangeEvent[] = []): TasksStor
   });
 }
 
-function seedTask(desk: DeskStore, overrides: Partial<TaskInsert> & { id: string }): void {
+function seedTask(desk: FolioStore, overrides: Partial<TaskInsert> & { id: string }): void {
   const row = buildTaskRow({
     project_id: DEFAULT_PROJECT_ID,
     title: overrides.id,

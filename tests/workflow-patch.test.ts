@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
 import { applyWorkflowPatch } from "../server/domain/workflow-patch.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
 
-const opened: (OpenedDesk & { root: string })[] = [];
+const opened: (OpenedFolio & { root: string })[] = [];
 afterEach(async () => {
   for (const desk of opened.splice(0)) {
     await desk.close();

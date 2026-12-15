@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 import type { WorkflowEngine } from "../server/domain/workflow/engine.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { readBoundedBody } from "../server/http-body.js";
 import { HttpError } from "../server/errors.js";
@@ -602,9 +602,9 @@ describe("external events", () => {
           ('evt_b', NULL, 'jira', 'PROJ-1', 'legacy-del', 'issue.updated', '第二', 'processed', 't1');
     `);
     raw.close();
-    const first = new DeskStore(file);
+    const first = new FolioStore(file);
     first.close();
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     try {
       const legacy = store.db.prepare("SELECT id, source_namespace FROM external_events ORDER BY id").all() as Array<{ id: string; source_namespace: string }>;
       expect(legacy.map((row) => row.source_namespace)).toEqual(["legacy:jira:evt_a", "legacy:jira:evt_b"]);
@@ -983,10 +983,10 @@ function jira(webhookEvent: string, key: string, labels: string[], summary: stri
   });
 }
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-events-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -996,7 +996,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await human(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = ((await created.json()) as { connection: { id: string } }).connection.id;
@@ -1004,7 +1004,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/projects", {
     name,
     summary: "",
@@ -1014,7 +1014,7 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stageName = "处理"): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stageName = "处理"): Promise<string> {
   const response = await human(desk, auth, "POST", "/api/templates", {
     name: "事件模板",
     catalogConnectionId: catalogConnectionFor(desk.store),
@@ -1032,7 +1032,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
   return ((await response.json()) as { template: { id: string } }).template.id;
 }
 
-function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(
     desk.app.request(
       `http://localhost${pathname}`,
@@ -1041,7 +1041,7 @@ function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method:
   );
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(
     desk.app.request(`http://localhost${pathname}`, {
       method,
@@ -1054,7 +1054,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   );
 }
 
-function hook(desk: OpenedDesk, sourceId: string, raw: string, headers: Record<string, string>): Promise<Response> {
+function hook(desk: OpenedFolio, sourceId: string, raw: string, headers: Record<string, string>): Promise<Response> {
   return Promise.resolve(
     desk.app.request(`http://localhost/api/hooks/events/${sourceId}`, {
       method: "POST",
@@ -1064,7 +1064,7 @@ function hook(desk: OpenedDesk, sourceId: string, raw: string, headers: Record<s
   );
 }
 
-async function rpc(desk: OpenedDesk, token: string, params: unknown): Promise<{ status: number; body: { result?: { content?: Array<{ text?: string }>; isError?: boolean } } }> {
+async function rpc(desk: OpenedFolio, token: string, params: unknown): Promise<{ status: number; body: { result?: { content?: Array<{ text?: string }>; isError?: boolean } } }> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
-const opened: Array<OpenedDesk & { root: string }> = [];
+const opened: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
   for (const desk of opened.splice(0)) {
     await desk.close();

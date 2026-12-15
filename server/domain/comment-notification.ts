@@ -1,5 +1,5 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/dto/collaboration.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
@@ -15,7 +15,7 @@ function skipped(reason: SkippedReason): CommentNotificationResult {
   return { status: "skipped", reason };
 }
 
-type DeliveryContext = { store: DeskStore; bridge: CommentNotificationPaseoPort; engine: WorkflowEngine };
+type DeliveryContext = { store: FolioStore; bridge: CommentNotificationPaseoPort; engine: WorkflowEngine };
 type BoundRun = StageRunRow & { paseo_agent_id: string };
 type BoundStage = { index: number; stage: TaskStageRow; run: BoundRun };
 type ReceiptStatus = CommentNotificationResult | { status: "pending"; phase: "sending" };

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { httpError } from "../server/errors.js";
 import { errorBody } from "../server/i18n.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
-let desk: (OpenedDesk & { root: string }) | undefined;
+let desk: (OpenedFolio & { root: string }) | undefined;
 afterEach(async () => {
   if (!desk) return;
   await desk.close();

@@ -1,7 +1,7 @@
 import { newId } from "../../crypto.js";
 import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -14,7 +14,7 @@ import { OPEN_RUN_STATUS } from "./rules.js";
 
 export type TaskContentHost = { stamp(): string };
 
-export type TaskContentDeps = { store: DeskStore; host: TaskContentHost };
+export type TaskContentDeps = { store: FolioStore; host: TaskContentHost };
 
 export class TaskContent {
   constructor(private readonly deps: TaskContentDeps) {}

@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { CommentRow } from "../../store/collaboration.js";
@@ -39,7 +39,7 @@ const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
 const STAGE_CANDIDATES_BYTES = 1024;
 
-export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
+export function requireTaskAccess(store: FolioStore, id: string, actor: FolioActor): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   if (actor.kind === "run" && actor.taskId !== task.id) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
@@ -47,7 +47,7 @@ export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActo
 }
 
 export function listVisibleTasks(
-  store: DeskStore,
+  store: FolioStore,
   actor: FolioActor,
   query: { projectId?: string; status?: string; q?: string },
 ): TaskRow[] {
@@ -59,7 +59,7 @@ export function listVisibleTasks(
 }
 
 export function readTaskContext(
-  store: DeskStore,
+  store: FolioStore,
   actor: FolioActor,
   taskId: string,
   query: { mode?: unknown; runId?: unknown },
@@ -86,7 +86,7 @@ export function readTaskContext(
   return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
 }
 
-function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | null) {
+function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | null) {
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
@@ -197,7 +197,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   };
 }
 
-function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
+function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
   const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
   const commentRows = store.collaboration.listComments(taskId);
@@ -376,7 +376,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
 }
 
 export function readTaskComments(
-  store: DeskStore,
+  store: FolioStore,
   actor: FolioActor,
   taskId: string,
   query: { commentId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown },
@@ -402,7 +402,7 @@ export function readTaskComments(
 }
 
 export function readStageRuns(
-  store: DeskStore,
+  store: FolioStore,
   actor: FolioActor,
   taskId: string,
   query: { runId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown },
@@ -427,7 +427,7 @@ export function readStageRuns(
   };
 }
 
-export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
+export function linkedTaskContext(store: FolioStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
   requireTaskAccess(store, taskId, actor);
   const linked = store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
   if (!linked) throw httpError(403, "not_linked", "agent.task_not_linked");
@@ -437,7 +437,7 @@ export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: s
   return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
 
-export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: string, body: unknown, knownSecrets: readonly string[] = []) {
+export function addTaskComment(store: FolioStore, actor: FolioActor, taskId: string, body: unknown, knownSecrets: readonly string[] = []) {
   const task = requireTaskAccess(store, taskId, actor);
   let commentBody = text(body, "评论", 1, 20000);
   const row = store.transaction(() => {
@@ -463,7 +463,7 @@ export function addTaskComment(store: DeskStore, actor: FolioActor, taskId: stri
   return row;
 }
 
-export function addEvidenceForActor(store: DeskStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {
+export function addEvidenceForActor(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {
   return store.transaction(() => {
     const task = requireTaskAccess(store, taskId, actor);
     assertTaskNotClosed(task);
@@ -483,7 +483,7 @@ export function addEvidenceForActor(store: DeskStore, actor: FolioActor, taskId:
 }
 
 export async function deliverForActor(
-  store: DeskStore,
+  store: FolioStore,
   engine: WorkflowEngine,
   actor: FolioActor,
   taskId: string,
@@ -512,7 +512,7 @@ export async function deliverForActor(
   return store.tasks.getTask(task.id) ?? task;
 }
 
-function activeRun(store: DeskStore, taskId: string, stageId?: string) {
+function activeRun(store: FolioStore, taskId: string, stageId?: string) {
   return store.runs.listStageRuns(taskId).filter((run) => (!stageId || run.task_stage_id === stageId) && OPEN_RUN[run.status] === true).at(-1) ?? null;
 }
 
@@ -536,20 +536,20 @@ function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
-function hostOf(store: DeskStore, connectionId: string | null): string | null {
+function hostOf(store: FolioStore, connectionId: string | null): string | null {
   if (!connectionId) return null;
   const name = store.connections.getConnection(connectionId)?.name ?? "";
   return name.length > 0 ? name : null;
 }
 
-function commentOrigin(store: DeskStore, stageRunId: string | null): { paseoAgentId: string | null; hostName: string | null } {
+function commentOrigin(store: FolioStore, stageRunId: string | null): { paseoAgentId: string | null; hostName: string | null } {
   if (!stageRunId) return { paseoAgentId: null, hostName: null };
   const run = store.runs.getStageRun(stageRunId);
   if (!run) return { paseoAgentId: null, hostName: null };
   return { paseoAgentId: run.paseo_agent_id, hostName: hostOf(store, run.connection_id) };
 }
 
-function commentView(store: DeskStore, row: CommentRow, full: boolean) {
+function commentView(store: FolioStore, row: CommentRow, full: boolean) {
   const origin = commentOrigin(store, row.stage_run_id);
   const preview = full ? { text: row.body, truncated: false, length: row.body.length } : previewText(row.body);
   return {
@@ -568,7 +568,7 @@ function fieldPreview(value: string | null, full: boolean): { text: string | nul
   return { text: preview.text, truncated: preview.truncated, length: preview.length };
 }
 
-function runView(store: DeskStore, row: StageRunRow, full: boolean) {
+function runView(store: FolioStore, row: StageRunRow, full: boolean) {
   const summary = fieldPreview(row.delivery_summary, full);
   const error = fieldPreview(row.error, full);
   const last = fieldPreview(row.last_message, full);
@@ -585,7 +585,7 @@ function runView(store: DeskStore, row: StageRunRow, full: boolean) {
   };
 }
 
-function namedRun(store: DeskStore, row: StageRunRow, full: boolean) {
+function namedRun(store: FolioStore, row: StageRunRow, full: boolean) {
   const stage = store.workflow.getTaskStage(row.task_stage_id);
   return { ...runView(store, row, full), stageName: stage?.name ?? row.task_stage_id };
 }

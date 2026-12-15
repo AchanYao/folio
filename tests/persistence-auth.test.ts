@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { fixturePassphrase, authed, boot, cleanup, FakeSession, login } from "./helpers.js";
 import { DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
@@ -30,7 +30,7 @@ describe("persistence and human-only acceptance", () => {
     expect(created.status).toBe(201);
     opened.pop();
     await first.close();
-    const second = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: first.dataDir });
+    const second = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: first.dataDir });
     opened.push({ root: first.root, close: second.close });
     const again = await login(second.app, first.passphrase);
     const listed = await second.app.request("http://localhost/api/projects", authed(again));
@@ -168,7 +168,7 @@ describe("persistence and human-only acceptance", () => {
   it("stores a relay pairing key on the server and hands it to the client as e2ee", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-relay-"));
     const seen: OpenConfig[] = [];
-    const desk = openDesk(
+    const desk = openFolio(
       { DESK_DATA_DIR: path.join(root, "desk") },
       { opener: (config) => { seen.push(config); return new FakeSession(); } },
     );
@@ -234,7 +234,7 @@ describe("persistence and human-only acceptance", () => {
 describe("allowed public host", () => {
   it("serves the tunnel hostname and still refuses other names", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "folio-host-"));
-    const desk = openDesk({
+    const desk = openFolio({
       DESK_DEMO: "0",
       DESK_DATA_DIR: path.join(root, "desk"),
       DESK_ALLOWED_HOSTS: "folio.example.com",
@@ -269,7 +269,7 @@ describe("allowed public host", () => {
     expect(same.status).toBe(201);
 
     const root = await mkdtemp(path.join(tmpdir(), "folio-origin-"));
-    const desk = openDesk({
+    const desk = openFolio({
       DESK_DEMO: "0",
       DESK_DATA_DIR: path.join(root, "desk"),
       DESK_ALLOWED_HOSTS: "folio.example.com",

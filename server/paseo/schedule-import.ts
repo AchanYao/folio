@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/dto/schedules.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { ScheduleRunImportTask } from "../store/schedule-imports.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
@@ -16,7 +16,7 @@ import {
   scheduleImportExternalRef,
 } from "./schedule-task-draft.js";
 
-type ImportOptions = { store: DeskStore; bridge: PaseoBridge };
+type ImportOptions = { store: FolioStore; bridge: PaseoBridge };
 
 export type ScheduleTaskRowInput = {
   id: string;
@@ -33,7 +33,7 @@ export type ScheduleTaskRowInput = {
 const TRUNCATION_NOTE = /\[已截断\] 原脱敏输出 (\d+) 个字符，保留 (\d+) 个字符。$/;
 const previewKey = randomBytes(32);
 
-export function attachImportedTasks(store: DeskStore, connectionId: string, scheduleId: string, runs: ScheduleRunDto[]): ScheduleRunDto[] {
+export function attachImportedTasks(store: FolioStore, connectionId: string, scheduleId: string, runs: ScheduleRunDto[]): ScheduleRunDto[] {
   const imported = store.scheduleImports.listScheduleRunImports(connectionId, scheduleId);
   if (imported.length === 0) return runs;
   const byRun = new Map(imported.map((row) => [row.run_id, row]));
@@ -192,7 +192,7 @@ async function loadImportableRun(bridge: PaseoBridge, connectionId: string, sche
 }
 
 function previewExisting(
-  store: DeskStore,
+  store: FolioStore,
   connectionId: string,
   scheduleId: string,
   runId: string,
@@ -257,7 +257,7 @@ function requireExactSource(value: string, label: string, secrets: readonly stri
   }
 }
 
-function savedTask(store: DeskStore, taskId: string): ScheduleRunTaskResultDto["task"] {
+function savedTask(store: FolioStore, taskId: string): ScheduleRunTaskResultDto["task"] {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return presentTask(task);

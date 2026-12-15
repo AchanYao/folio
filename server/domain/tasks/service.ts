@@ -1,5 +1,5 @@
 import { newId } from "../../crypto.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { resolveTaskProject } from "../../default-project.js";
 import { httpError } from "../../errors.js";
@@ -41,13 +41,13 @@ type TaskWriteEngine = {
 };
 
 export type TaskWriteDeps = {
-  store: DeskStore;
+  store: FolioStore;
   engine: TaskWriteEngine;
   storage: AttachmentStorage;
 };
 
 /** One atomic create: validate, insert the row, record「建立了任务。」, and refresh the project timestamp. */
-export function createTask(store: DeskStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
+export function createTask(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
   const project = resolveTaskProject(store, body.projectId);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
   const now = new Date().toISOString();
@@ -159,13 +159,13 @@ export async function startTask(
   return deps.store.tasks.getTask(task.id) ?? task;
 }
 
-function requireTask(store: DeskStore, id: string): TaskRow {
+function requireTask(store: FolioStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
-function record(store: DeskStore, taskId: string, actor: TaskWriteActor, kind: string, body: string): void {
+function record(store: FolioStore, taskId: string, actor: TaskWriteActor, kind: string, body: string): void {
   store.collaboration.insertActivity({
     id: newId("act"),
     task_id: taskId,

@@ -1,6 +1,6 @@
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { SlotWaitDto } from "@shared/dto/workflow.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
@@ -16,7 +16,7 @@ function fieldsOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_stage_id" | 
 }
 
 /** Live reason a task is sitting in `waiting_slot`. Null when it is not. */
-export function presentSlotWait(store: DeskStore, task: TaskRow): SlotWaitDto | null {
+export function presentSlotWait(store: FolioStore, task: TaskRow): SlotWaitDto | null {
   if (task.workflow_state !== "waiting_slot") return null;
   const project = store.tasks.getProject(task.project_id);
   if (!project) return null;
@@ -59,7 +59,7 @@ export function presentSlotWait(store: DeskStore, task: TaskRow): SlotWaitDto | 
 
 export async function drainTaskProjects(
   engine: { drainWaitingSlots(projectId: string): Promise<void> },
-  store: DeskStore,
+  store: FolioStore,
   taskIds: Iterable<string>,
 ): Promise<void> {
   const projects = new Set<string>();

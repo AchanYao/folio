@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { newId } from "../server/crypto.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { authed, bindRunToken, FakeSession } from "../tests/helpers.js";
 import { seedTaskDetail, type TaskDetailFixtures } from "../tests/task-detail-fixtures.js";
 
@@ -27,7 +27,7 @@ if (existsSync(dataDir)) {
 
 const session = new FakeSession();
 session.holdWaits = true;
-const desk = openDesk(
+const desk = openFolio(
   { DESK_DATA_DIR: dataDir, DESK_DEMO: "0", DESK_PORT: "0" },
   { opener: () => session, waitTimeoutMs: 30 },
 );

@@ -4,8 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { StageKind } from "@shared/vocab.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 type Draft = {
@@ -573,10 +573,10 @@ function agent(
   };
 }
 
-async function boot(session: FakeSession, replacement?: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession, replacement?: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-isolation-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: ({ url }) => url === "ws://127.0.0.1:6768/ws" ? replacement ?? session : session, waitTimeoutMs: 30, timerPollMs: 0 },
   );
@@ -586,7 +586,7 @@ async function boot(session: FakeSession, replacement?: FakeSession): Promise<Op
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const id = await idOf(created, "connection");
@@ -594,12 +594,12 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
   return id;
 }
 
-async function retarget(desk: OpenedDesk, auth: { cookie: string; csrf: string }, connectionId: string): Promise<void> {
+async function retarget(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string): Promise<void> {
   expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
   expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
 }
 
-async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string, connectionId: string, cwd: string): Promise<string> {
+async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string, cwd: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
@@ -610,30 +610,30 @@ async function makeProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   return idOf(response, "project");
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${stages.length}`, stages, catalogConnectionId: catalogConnectionFor(desk.store) });
   expect(response.status).toBe(201);
   return templateIdOf(response);
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   return idOf(response, "task");
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
 }
 
-async function deliverCurrent(desk: OpenedDesk, taskId: string): Promise<void> {
+async function deliverCurrent(desk: OpenedFolio, taskId: string): Promise<void> {
   const task = desk.store.tasks.getTask(taskId);
   const runId = task?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
@@ -655,7 +655,7 @@ async function until(ready: () => boolean | Promise<boolean>): Promise<void> {
   }
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   const body: unknown = await response.json();
@@ -663,7 +663,7 @@ async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return body.secret;
 }
 
-async function rpc(desk: OpenedDesk, token: string, name: string, args: unknown): Promise<unknown> {
+async function rpc(desk: OpenedFolio, token: string, name: string, args: unknown): Promise<unknown> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

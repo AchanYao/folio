@@ -2,7 +2,7 @@ import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -45,7 +45,7 @@ export type TimersHost = {
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
-export type TimersDeps = { store: DeskStore; clock: () => Date; timerPollMs: number; host: TimersHost };
+export type TimersDeps = { store: FolioStore; clock: () => Date; timerPollMs: number; host: TimersHost };
 
 export class Timers {
   private timer: NodeJS.Timeout | undefined;
@@ -53,7 +53,7 @@ export class Timers {
 
   constructor(private readonly deps: TimersDeps) {}
 
-  private get store(): DeskStore {
+  private get store(): FolioStore {
     return this.deps.store;
   }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
-import type { OpenedDesk } from "../server/open.js";
-import type { DeskStore } from "../server/store/index.js";
+import type { OpenedFolio } from "../server/open.js";
+import type { FolioStore } from "../server/store/index.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const STAMP = "2026-08-15T03:04:05.000Z";
@@ -395,7 +395,7 @@ async function openFrozen() {
 }
 
 async function makeProject(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   name: string,
   options?: { connection?: boolean; maxConcurrency?: number },
@@ -415,7 +415,7 @@ async function makeProject(
   return project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: object[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: object[]): Promise<string> {
   const connectionId = stages.some((stage) => "kind" in stage && stage.kind === "agent") ? catalogConnectionFor(desk.store) : undefined;
   const response = await post(desk, auth, "/api/templates", {
     name: `模板${stages.length}-${taskIds(desk.store).length}`,
@@ -442,13 +442,13 @@ function agentStage(name: string, position: number) {
   };
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId?: string): Promise<string> {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId?: string): Promise<string> {
   const response = await post(desk, auth, "/api/tasks", { projectId, title, ...(templateId ? { templateId } : {}) });
   expect(response.status).toBe(201);
   return taskOf(response.body).id;
 }
 
-async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
+async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string): Promise<string> {
   const response = await post(desk, auth, "/api/tokens", { name });
   expect(response.status).toBe(201);
   const secret = response.body.secret;
@@ -458,28 +458,28 @@ async function issueAdmin(desk: OpenedDesk, auth: { cookie: string; csrf: string
 
 type Entry = "human" | "admin" | "tool";
 
-async function update(desk: OpenedDesk, auth: { cookie: string; csrf: string }, token: string, entry: Entry, id: string, body: Record<string, unknown>) {
+async function update(desk: OpenedFolio, auth: { cookie: string; csrf: string }, token: string, entry: Entry, id: string, body: Record<string, unknown>) {
   if (entry === "human") return send(desk, auth, "PATCH", `/api/tasks/${id}`, body);
   if (entry === "admin") return agentJson(desk, token, "PATCH", `/api/agent/v1/tasks/${id}`, body);
   return toolCall(desk, token, "update_task", { ...body, taskId: id });
 }
 
-async function remove(desk: OpenedDesk, auth: { cookie: string; csrf: string }, token: string, entry: "human" | "admin", id: string) {
+async function remove(desk: OpenedFolio, auth: { cookie: string; csrf: string }, token: string, entry: "human" | "admin", id: string) {
   if (entry === "human") return send(desk, auth, "DELETE", `/api/tasks/${id}`);
   return agentJson(desk, token, "DELETE", `/api/agent/v1/tasks/${id}`);
 }
 
-async function start(desk: OpenedDesk, auth: { cookie: string; csrf: string }, token: string, entry: Entry, id: string, body: Record<string, unknown>) {
+async function start(desk: OpenedFolio, auth: { cookie: string; csrf: string }, token: string, entry: Entry, id: string, body: Record<string, unknown>) {
   if (entry === "human") return send(desk, auth, "POST", `/api/tasks/${id}/start`, body);
   if (entry === "admin") return agentJson(desk, token, "POST", `/api/agent/v1/tasks/${id}/start`, body);
   return toolCall(desk, token, "start_workflow", { ...body, taskId: id });
 }
 
-async function post(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathname: string, body?: unknown) {
+async function post(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathname: string, body?: unknown) {
   return send(desk, auth, "POST", pathname, body);
 }
 
-async function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+async function send(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   const response = await desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -487,7 +487,7 @@ async function send(desk: OpenedDesk, auth: { cookie: string; csrf: string }, me
   return { status: response.status, body: await objectBody(response) };
 }
 
-async function agentJson(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+async function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   const response = await desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -496,11 +496,11 @@ async function agentJson(desk: OpenedDesk, token: string, method: string, pathna
   return { status: response.status, body: await objectBody(response) };
 }
 
-async function agentPatch(desk: OpenedDesk, token: string, id: string, body: Record<string, unknown>) {
+async function agentPatch(desk: OpenedFolio, token: string, id: string, body: Record<string, unknown>) {
   return agentJson(desk, token, "PATCH", `/api/agent/v1/tasks/${id}`, body);
 }
 
-async function toolCall(desk: OpenedDesk, token: string, name: string, args: Record<string, unknown>) {
+async function toolCall(desk: OpenedFolio, token: string, name: string, args: Record<string, unknown>) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -533,7 +533,7 @@ function taskOf(body: Record<string, unknown>): { id: string; title?: string; st
   return task as { id: string; title?: string; status?: string; priority?: string; ownerName?: string; workflowState?: string };
 }
 
-function stored(store: DeskStore, id: string): Record<string, unknown> {
+function stored(store: FolioStore, id: string): Record<string, unknown> {
   const row = store.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
   if (!row || typeof row !== "object") throw new Error("missing task row");
   return row as Record<string, unknown>;
@@ -551,7 +551,7 @@ function comparableTask(row: Record<string, unknown>): Record<string, unknown> {
   return copy;
 }
 
-function updatedActivity(store: DeskStore, taskId: string) {
+function updatedActivity(store: FolioStore, taskId: string) {
   const row = store.collaboration.listActivity(taskId).find((item) => item.kind === "updated");
   if (!row) throw new Error("missing updated activity");
   return {
@@ -563,7 +563,7 @@ function updatedActivity(store: DeskStore, taskId: string) {
   };
 }
 
-function stageShape(store: DeskStore, taskId: string) {
+function stageShape(store: FolioStore, taskId: string) {
   return store.workflow.listTaskStages(taskId).map((stage) => ({
     position: stage.position,
     name: stage.name,
@@ -574,7 +574,7 @@ function stageShape(store: DeskStore, taskId: string) {
   }));
 }
 
-function activityShape(store: DeskStore, taskId: string) {
+function activityShape(store: FolioStore, taskId: string) {
   return store.collaboration.listActivity(taskId).map((item) => ({
     actor_type: item.actor_type,
     actor_name: item.actor_name,
@@ -583,17 +583,17 @@ function activityShape(store: DeskStore, taskId: string) {
   })).sort((left, right) => `${left.kind}:${left.body}`.localeCompare(`${right.kind}:${right.body}`));
 }
 
-function templateStageId(store: DeskStore, templateId: string, name: string): string {
+function templateStageId(store: FolioStore, templateId: string, name: string): string {
   const stage = store.templates.listWorkflowStages(templateId).find((item) => item.name === name);
   if (!stage) throw new Error(name);
   return stage.id;
 }
 
-function taskIds(store: DeskStore): string[] {
+function taskIds(store: FolioStore): string[] {
   return (store.db.prepare("SELECT id FROM tasks ORDER BY id").all() as Array<{ id: string }>).map((row) => row.id);
 }
 
-function attach(store: DeskStore, taskId: string, backend: "local" | "s3", storageKey: string): void {
+function attach(store: FolioStore, taskId: string, backend: "local" | "s3", storageKey: string): void {
   const stamp = new Date().toISOString();
   store.collaboration.insertAttachment({
     id: `att_${backend}_${storageKey.replaceAll("/", "_")}`,
@@ -611,7 +611,7 @@ function attach(store: DeskStore, taskId: string, backend: "local" | "s3", stora
   });
 }
 
-function pending(store: DeskStore, storageKey: string): { storage_backend: string; storage_key: string; attempts: number } | undefined {
+function pending(store: FolioStore, storageKey: string): { storage_backend: string; storage_key: string; attempts: number } | undefined {
   return store.db.prepare("SELECT storage_backend, storage_key, attempts FROM pending_attachment_deletes WHERE storage_key = ?").get(storageKey) as {
     storage_backend: string;
     storage_key: string;
@@ -619,7 +619,7 @@ function pending(store: DeskStore, storageKey: string): { storage_backend: strin
   } | undefined;
 }
 
-async function settledDeletes(store: DeskStore, localKey: string, remoteKey: string): Promise<void> {
+async function settledDeletes(store: FolioStore, localKey: string, remoteKey: string): Promise<void> {
   // The delete drain is armed with a real zero-delay timer on the storage gate. Fake timers would not prove that arming.
   const started = Date.now();
   while (Date.now() - started < 2000) {

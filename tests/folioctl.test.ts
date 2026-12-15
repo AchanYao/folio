@@ -10,7 +10,7 @@ import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runCli, type CliDeps } from "../cli/folioctl.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
 const SECRET = "folio-token-should-not-leak";
@@ -507,7 +507,7 @@ describe("folioctl config", () => {
 });
 
 describe("folioctl upload and download", () => {
-  let desk: OpenedDesk & { root: string; passphrase: string };
+  let desk: OpenedFolio & { root: string; passphrase: string };
   let taskId = "";
   let token = "";
 
@@ -837,7 +837,7 @@ describe("folioctl secret output and incomplete downloads", () => {
 });
 
 describe("folioctl real process", () => {
-  let desk: OpenedDesk & { root: string; passphrase: string };
+  let desk: OpenedFolio & { root: string; passphrase: string };
   let taskId = "";
   let token = "";
   let base = "";
@@ -1589,7 +1589,7 @@ function ioFor(
 }
 
 async function run(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   cwd: string,
   token: string,
   argv: string[],
@@ -1608,7 +1608,7 @@ async function run(
   return { code, out: bytes.toString("utf8"), err: Buffer.concat(err).toString("utf8"), bytes };
 }
 
-async function human(desk: OpenedDesk, auth: { cookie: string; csrf: string }, pathname: string, body: unknown): Promise<Response> {
+async function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, pathname: string, body: unknown): Promise<Response> {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, { method: "POST", body: JSON.stringify(body) }));
 }
 

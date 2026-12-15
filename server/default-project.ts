@@ -1,10 +1,10 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type { DeskStore } from "./store/index.js";
+import type { FolioStore } from "./store/index.js";
 import type { ProjectRow } from "./store/tasks.js";
 import { httpError } from "./errors.js";
 
 /** Omitted, null, or blank project ids land on the default project. Anything else must already exist. */
-export function resolveTaskProject(store: DeskStore, projectId: unknown): ProjectRow {
+export function resolveTaskProject(store: FolioStore, projectId: unknown): ProjectRow {
   if (projectId === undefined || projectId === null || (typeof projectId === "string" && projectId.trim() === "")) {
     return store.tasks.ensureDefaultProject();
   }

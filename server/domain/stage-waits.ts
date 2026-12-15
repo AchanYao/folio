@@ -1,6 +1,6 @@
 import type { StageWaitDto } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
-import type { DeskStore } from "../store/index.js";
+import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow, StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";
 import type { TaskLinkRow, TaskRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
@@ -33,7 +33,7 @@ export function parseStageWaitBody(body: Record<string, unknown>, secrets: reado
 }
 
 function dependencyWouldCycle(
-  store: DeskStore,
+  store: FolioStore,
   edges: Array<{ upstreamId: string; downstreamId: string }>,
 ): boolean {
   const next = new Map<string, string[]>();
@@ -72,7 +72,7 @@ type RegisteredCondition = {
   trigger: StageWaitDto["conditions"][number] | null;
 };
 
-function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
+function assessCondition(store: FolioStore, condition: WaitConditionInput, at: string): RegisteredCondition {
   const target = store.tasks.getTask(condition.targetTaskId);
   if (!target) throw httpError(404, "not_found", "stage.wait_target_missing");
   const stage = condition.targetStageId ? store.workflow.getActiveTaskStage(condition.targetStageId) : null;
@@ -111,7 +111,7 @@ function assessCondition(store: DeskStore, condition: WaitConditionInput, at: st
 }
 
 export function buildWaitRows(
-  store: DeskStore,
+  store: FolioStore,
   task: TaskRow,
   stage: TaskStageRow,
   runId: string,
@@ -149,7 +149,7 @@ export function buildWaitRows(
   };
 }
 
-export function presentStageWait(store: DeskStore, wait: StageWaitRow): StageWaitDto {
+export function presentStageWait(store: FolioStore, wait: StageWaitRow): StageWaitDto {
   const conditions = store.workflow.stageWaitConditions(wait.id).map((row) => {
     const blocked = conditionBlocked(store, row);
     return toConditionDto(store, row, blocked);
@@ -162,14 +162,14 @@ export function presentStageWait(store: DeskStore, wait: StageWaitRow): StageWai
   };
 }
 
-export function blockedStageWait(store: DeskStore, taskId: string): StageWaitDto | null {
+export function blockedStageWait(store: FolioStore, taskId: string): StageWaitDto | null {
   const wait = store.workflow.activeStageWait(taskId);
   if (!wait) return null;
   const presented = presentStageWait(store, wait);
   return presented.blocked ? presented : null;
 }
 
-export function waitResumeText(store: DeskStore, runId: string): string | null {
+export function waitResumeText(store: FolioStore, runId: string): string | null {
   const wait = store.workflow.stageWaitForRun(runId);
   if (!wait || wait.status !== "satisfied") return null;
   const lines = store.workflow.stageWaitConditions(wait.id).map((row) => {
@@ -184,7 +184,7 @@ export function waitResumeText(store: DeskStore, runId: string): string | null {
   ].filter(Boolean).join("\n");
 }
 
-function conditionBlocked(store: DeskStore, row: StageWaitConditionRow): boolean {
+function conditionBlocked(store: FolioStore, row: StageWaitConditionRow): boolean {
   if (row.satisfied_at) return false;
   const target = store.tasks.getTask(row.target_task_id);
   if (!target) return true;
@@ -195,7 +195,7 @@ function conditionBlocked(store: DeskStore, row: StageWaitConditionRow): boolean
   return !stage || stage.task_id !== target.id;
 }
 
-function toConditionDto(store: DeskStore, row: StageWaitConditionRow, blocked: boolean): StageWaitDto["conditions"][number] {
+function toConditionDto(store: FolioStore, row: StageWaitConditionRow, blocked: boolean): StageWaitDto["conditions"][number] {
   const target = store.tasks.getTask(row.target_task_id);
   const stage = row.target_stage_id ? store.workflow.getTaskStage(row.target_stage_id) : null;
   const summary = parseSummary(row.summary_json);
@@ -267,7 +267,7 @@ function textReason(value: unknown): string {
   return value.trim();
 }
 
-function blockStillOpen(store: DeskStore, link: TaskLinkRow): boolean {
+function blockStillOpen(store: FolioStore, link: TaskLinkRow): boolean {
   if (link.relation !== "blocks") return false;
   const source = store.tasks.getTask(link.source_task_id);
   if (!source || source.status === "done") return false;

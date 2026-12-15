@@ -12,11 +12,11 @@ import { readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
 import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "../present.js";
 import type { ConnectionSecrets } from "../../secrets.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { EventSourceRow } from "../../store/events.js";
 
 export type EventApiOptions = {
-  store: DeskStore;
+  store: FolioStore;
   secrets: ConnectionSecrets;
   engine: WorkflowEngine;
 };
@@ -96,7 +96,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
   });
 }
 
-function sourceRow(store: DeskStore, current: EventSourceRow | null, body: Record<string, unknown>, now: string): EventSourceRow {
+function sourceRow(store: FolioStore, current: EventSourceRow | null, body: Record<string, unknown>, now: string): EventSourceRow {
   const name = body.name === undefined && current ? current.name : text(body.name, "事件源名称", 1, 80);
   const sourceType = body.sourceType === undefined && current ? current.source_type : text(body.sourceType, "来源类型", 1, 40);
   const enabled = body.enabled === undefined ? (current ? current.enabled : 1) : flag(body.enabled, "启用") ;
@@ -134,7 +134,7 @@ function revealSecret(body: Record<string, unknown>, create: boolean): { stored:
   return { stored: secret, reveal: secret };
 }
 
-function checkedRules(store: DeskStore, value: unknown): RoutingRule[] {
+function checkedRules(store: FolioStore, value: unknown): RoutingRule[] {
   const rules = parseRoutingRules(value);
   for (const rule of rules) {
     if (rule.projectId && !store.tasks.getProject(rule.projectId)) throw httpError(400, "bad_project", "event.routing_project_missing");
@@ -143,7 +143,7 @@ function checkedRules(store: DeskStore, value: unknown): RoutingRule[] {
   return rules;
 }
 
-function refId(store: DeskStore, value: unknown, kind: "project" | "template"): string | null {
+function refId(store: FolioStore, value: unknown, kind: "project" | "template"): string | null {
   if (value == null || value === "") return null;
   const id = text(value, kind === "project" ? "默认项目" : "默认模板", 1, 80);
   if (kind === "project" && !store.tasks.getProject(id)) throw httpError(400, "bad_project", "project.not_found");

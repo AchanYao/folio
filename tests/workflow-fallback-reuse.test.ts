@@ -1,15 +1,15 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { DeskStore } from "../server/store/index.js";
+import type { FolioStore } from "../server/store/index.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login } from "./helpers.js";
 
 const human = { kind: "human", name: "Owner" } as const;
-type RunningDesk = OpenedDesk & { root: string; passphrase: string; session: FakeSession };
+type RunningDesk = OpenedFolio & { root: string; passphrase: string; session: FakeSession };
 const opened: RunningDesk[] = [];
 afterEach(async () => {
   for (const desk of opened.splice(0)) {
@@ -26,7 +26,7 @@ interface FallbackDesk {
   inject: boolean;
   connectionId: string;
   session: FakeSession;
-  store: DeskStore;
+  store: FolioStore;
   engine: WorkflowEngine;
   bridge: { drain: () => Promise<void> };
   template: { id: string; stages: Array<{ kind: string }> };
@@ -90,7 +90,7 @@ function bearerOf(session: { creates: Array<{ options: { env?: Record<string, st
   return session.creates[index]?.options.env?.FOLIO_TOKEN ?? "";
 }
 
-function tokenRow(store: DeskStore, secret: string) {
+function tokenRow(store: FolioStore, secret: string) {
   return store.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(secret)) as { revoked_at: string | null } | undefined;
 }
 

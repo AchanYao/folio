@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
-type Desk = OpenedDesk & { root: string; passphrase: string };
+type Desk = OpenedFolio & { root: string; passphrase: string };
 type ErrorBody = {
   error?: {
     code?: string;
@@ -237,13 +237,13 @@ describe("human language workflow", () => {
   });
 });
 
-async function project(opened: OpenedDesk, auth: Auth, name: string): Promise<string> {
+async function project(opened: OpenedFolio, auth: Auth, name: string): Promise<string> {
   const response = await call(opened, auth, "POST", "/api/projects", { body: { name } });
   expect(response.status).toBe(201);
   return await idOf(response, "project");
 }
 
-async function template(opened: OpenedDesk, auth: Auth, stages: object[]): Promise<string> {
+async function template(opened: OpenedFolio, auth: Auth, stages: object[]): Promise<string> {
   const response = await call(opened, auth, "POST", "/api/templates", {
     body: { name: `语言模板-${Math.random()}`, stages: stages.map((item, position) => ({ ...item, position })) },
   });
@@ -252,7 +252,7 @@ async function template(opened: OpenedDesk, auth: Auth, stages: object[]): Promi
 }
 
 async function task(
-  opened: OpenedDesk,
+  opened: OpenedFolio,
   auth: Auth,
   projectId: string,
   title: string,
@@ -269,7 +269,7 @@ async function task(
 }
 
 function call(
-  opened: OpenedDesk,
+  opened: OpenedFolio,
   auth: Auth,
   method: string,
   pathname: string,
@@ -285,7 +285,7 @@ function call(
   return Promise.resolve(opened.app.request(`http://localhost${pathname}`, authed(auth, init)));
 }
 
-function upload(opened: OpenedDesk, auth: Auth, taskId: string, language: string): Promise<Response> {
+function upload(opened: OpenedFolio, auth: Auth, taskId: string, language: string): Promise<Response> {
   const size = MAX_ATTACHMENT_BYTES + 1;
   const form = new FormData();
   form.set("file", new File([Buffer.alloc(size)], "big.bin", { type: "application/octet-stream" }));

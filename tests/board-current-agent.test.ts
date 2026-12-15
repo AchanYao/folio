@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { StageRunRow } from "../server/store/stage-runs.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import type { TaskCurrentAgentDto, TaskDto } from "../shared/dto/task.js";
 import { resolveListedCurrentAgents } from "../server/paseo/current-agent.js";
 import type { FakeSession } from "./helpers.js";
@@ -37,7 +37,7 @@ describe("paseo agent url", () => {
 type ListedTask = TaskDto & { currentAgent?: TaskCurrentAgentDto | null };
 
 type BoardAgentFixture = {
-  desk: OpenedDesk & { root: string; passphrase: string; session: FakeSession };
+  desk: OpenedFolio & { root: string; passphrase: string; session: FakeSession };
   request: (method: string, route: string, data?: unknown) => Response | Promise<Response>;
   connectionA: string;
   connectionB: string;

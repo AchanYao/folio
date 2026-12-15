@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { openDesk, type OpenedDesk } from "../server/open.js";
+import { openFolio, type OpenedFolio } from "../server/open.js";
 import { defaultFaultRules, defaultModelSwitchConfig, type ModelSwitchConfig } from "../shared/model-switch.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, FakeSession, login } from "./helpers.js";
 
@@ -19,26 +19,26 @@ async function deskOf(session = new FakeSession()) {
   return { desk, auth, session };
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-async function readConfig(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<ModelSwitchConfig> {
+async function readConfig(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<ModelSwitchConfig> {
   const response = await json(desk, auth, "GET", "/api/model-switch/config");
   expect(response.status).toBe(200);
   return ((await response.json()) as { config: ModelSwitchConfig }).config;
 }
 
-async function agentToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function agentToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/tokens", { name: "管家" });
   expect(response.status).toBe(201);
   return ((await response.json()) as { secret: string }).secret;
 }
 
-async function runToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function runToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const connection = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   const connectionId = ((await connection.json()) as { connection: { id: string } }).connection.id;
   const project = await json(desk, auth, "POST", "/api/projects", { name: "项目", defaultConnectionId: connectionId, defaultCwd: "/work/app" });
@@ -83,7 +83,7 @@ it("persists policy, rules, mappings, and the global chain across a restart", as
   const index = opened.indexOf(desk);
   if (index >= 0) opened.splice(index, 1);
   await desk.close();
-  const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
+  const again = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: dataDir }, { opener: () => new FakeSession(), waitTimeoutMs: 30 });
   opened.push({ ...again, root: desk.root });
   const reauth = await login(again.app, desk.passphrase);
   const reloaded = await readConfig(again, reauth);

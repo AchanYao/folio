@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -135,7 +135,7 @@ function assertNarrow(catalog: ListedTool[], name: string, keys: string[], requi
 }
 
 async function stageToken(
-  desk: OpenedDesk & { root: string },
+  desk: OpenedFolio & { root: string },
   auth: { cookie: string; csrf: string },
   projectId: string,
   connectionId: string,
@@ -198,7 +198,7 @@ function humanStage(name: string, position: number) {
   return { name, position, kind: "human_only", autoAdvance: true, promptTemplate: "确认" };
 }
 
-async function tools(desk: OpenedDesk, token: string): Promise<ListedTool[]> {
+async function tools(desk: OpenedFolio, token: string): Promise<ListedTool[]> {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -261,7 +261,7 @@ function stringField(body: unknown, key: string): string {
 }
 
 function send(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   method: string,
   pathname: string,

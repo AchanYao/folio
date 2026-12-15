@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 
 const requested = process.env.DESK_DATA_DIR?.trim();
 assert.ok(requested, "Set DESK_DATA_DIR to an empty demo directory outside the repository.");
@@ -11,7 +11,7 @@ assert.ok(path.basename(dataDir) === "demo" && dataDir !== repository &&
   !dataDir.startsWith(`${repository}${path.sep}`) && !readdirSync(dataDir).length,
   "DESK_DATA_DIR must be an empty demo directory outside the repository.");
 
-const desk = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: dataDir });
+const desk = openFolio({ DESK_DEMO: "1", DESK_DATA_DIR: dataDir });
 try {
   const flow = desk.store.tasks.listTasks({}).find((task) => task.status === "awaiting_review" && task.external_ref);
   assert.ok(flow, "Expected the demo task with workflow progress and an external reference.");

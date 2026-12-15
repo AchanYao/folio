@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { exportTemplateShare } from "../shared/template-share.js";
-import type { OpenedDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
 import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -262,31 +262,31 @@ function humanStage(name: string, position: number) {
   return { name, position, kind: "human_only", autoAdvance: true };
 }
 
-async function templateStage(desk: OpenedDesk, templateId: string, name: string) {
+async function templateStage(desk: OpenedFolio, templateId: string, name: string) {
   const stage = desk.store.templates.listWorkflowStages(templateId).find((item) => item.name === name);
   if (!stage) throw new Error(name);
   return stage;
 }
 
-async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string) {
+async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string }, projectId: string, title: string, templateId: string) {
   const response = await json(desk, auth, "POST", "/api/tasks", { projectId, title, templateId });
   expect(response.status).toBe(201);
   return (await response.json() as { task: { id: string } }).task.id;
 }
 
-async function issueToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function issueToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const token = await json(desk, auth, "POST", "/api/tokens", { name: "管理" });
   expect(token.status).toBe(201);
   return (await token.json() as { secret: string }).secret;
 }
 
-function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }));
 }
 
-function agent(desk: OpenedDesk, token: string, method: string, pathname: string, body?: unknown) {
+function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -294,7 +294,7 @@ function agent(desk: OpenedDesk, token: string, method: string, pathname: string
   });
 }
 
-function mcp(desk: OpenedDesk, token: string, method: string, params: unknown) {
+function mcp(desk: OpenedFolio, token: string, method: string, params: unknown) {
   return Promise.resolve(desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -306,7 +306,7 @@ function toolJson(body: { result?: { content?: Array<{ text?: string }> } }) {
   return JSON.parse(body.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
-async function templateDto(desk: OpenedDesk, auth: { cookie: string; csrf: string }, templateId: string) {
+async function templateDto(desk: OpenedFolio, auth: { cookie: string; csrf: string }, templateId: string) {
   const response = await json(desk, auth, "GET", `/api/templates/${templateId}`);
   expect(response.status).toBe(200);
   return (await response.json() as { template: Parameters<typeof exportTemplateShare>[0] }).template;

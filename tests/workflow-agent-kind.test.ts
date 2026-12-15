@@ -5,10 +5,10 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { inboxBadge } from "@/lib/labels";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
-import type { OpenedDesk } from "../server/open.js";
-import { openDesk } from "../server/open.js";
+import type { OpenedFolio } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { finishFromWait } from "../server/paseo/official.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
 
@@ -770,7 +770,7 @@ describe("unified agent stage", () => {
     };
     raw.close();
 
-    const store = new DeskStore(file);
+    const store = new FolioStore(file);
     expect(store.db.pragma("foreign_key_check")).toEqual([]);
     expect(store.db.pragma("foreign_keys", { simple: true })).toBe(1);
     assertKindMapped(before.stages, store.db.prepare("SELECT * FROM workflow_stages ORDER BY id").all() as Array<Record<string, unknown>>);
@@ -788,7 +788,7 @@ describe("unified agent stage", () => {
     store.db.exec("CREATE INDEX idx_agent_kind_probe ON workflow_stages(name)");
     store.close();
 
-    const again = new DeskStore(file);
+    const again = new FolioStore(file);
     expect(again.db.pragma("foreign_key_check")).toEqual([]);
     expect(again.runs.getStageRun("run_running")?.status).toBe("running");
     expect(again.runs.getStageRun("run_done")?.status).toBe("delivered");
@@ -954,7 +954,7 @@ describe("unified agent stage", () => {
   });
 
   it("writes the clarify role prompt only when the standard template is inserted", () => {
-    const store = new DeskStore(":memory:");
+    const store = new FolioStore(":memory:");
     const first = seedStandardWorkflowTemplate(store.templates);
     expect(first).toEqual({ id: STANDARD_TEMPLATE_ID, created: true });
     const stages = store.templates.listWorkflowStages(first.id);
@@ -1170,10 +1170,10 @@ type StageDraft = {
   isolateWorkspace: boolean;
 };
 
-async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; passphrase: string }> {
+async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "folio-agent-kind-"));
   const dataDir = path.join(root, "desk");
-  const desk = openDesk(
+  const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir, FOLIO_AGENT_BASE_URL: "http://folio.test" },
     { opener: () => session, waitTimeoutMs: 30 },
   );
@@ -1183,7 +1183,7 @@ async function boot(session: FakeSession): Promise<OpenedDesk & { root: string; 
   return openedDesk;
 }
 
-async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string }): Promise<string> {
+async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }): Promise<string> {
   const created = await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:6767/ws" });
   expect(created.status).toBe(201);
   const body = await created.json() as { connection: { id: string } };
@@ -1193,7 +1193,7 @@ async function connect(desk: OpenedDesk, auth: { cookie: string; csrf: string })
 }
 
 async function makeProject(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   name: string,
   connectionId: string,
@@ -1209,7 +1209,7 @@ async function makeProject(
   return ((await response.json()) as { project: { id: string } }).project.id;
 }
 
-async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {
+async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
     catalogConnectionId: stages.some((item) => item.kind === "agent") ? catalogConnectionFor(desk.store) : undefined,
@@ -1220,7 +1220,7 @@ async function makeTemplate(desk: OpenedDesk, auth: { cookie: string; csrf: stri
 }
 
 async function makeTask(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   projectId: string,
   title: string,
@@ -1237,7 +1237,7 @@ async function makeTask(
   return ((await response.json()) as { task: { id: string } }).task.id;
 }
 
-async function startAgent(desk: OpenedDesk, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {
+async function startAgent(desk: OpenedFolio, auth: { cookie: string; csrf: string }, session: FakeSession, providers: string[]): Promise<string> {
   const connectionId = await connect(desk, auth);
   const project = await makeProject(desk, auth, "单阶段", connectionId, 0);
   const templateId = await makeTemplate(desk, auth, [stage("开发", 0, "agent", providers)]);
@@ -1247,7 +1247,7 @@ async function startAgent(desk: OpenedDesk, auth: { cookie: string; csrf: string
   return taskId;
 }
 
-async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string) {
+async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(response.status).toBe(200);
   return response.json() as Promise<{
@@ -1264,14 +1264,14 @@ async function load(desk: OpenedDesk, auth: { cookie: string; csrf: string }, ta
   }>;
 }
 
-async function inboxItems(desk: OpenedDesk, auth: { cookie: string; csrf: string }) {
+async function inboxItems(desk: OpenedFolio, auth: { cookie: string; csrf: string }) {
   const response = await desk.app.request("http://localhost/api/inbox", authed(auth));
   expect(response.status).toBe(200);
   return ((await response.json()) as { items: Array<{ taskId: string; reason: string; detail: string; stageKind: string | null }> }).items;
 }
 
 function json(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   auth: { cookie: string; csrf: string },
   method: string,
   pathname: string,
@@ -1284,7 +1284,7 @@ function json(
 }
 
 async function mcpCall(
-  desk: OpenedDesk,
+  desk: OpenedFolio,
   secret: string,
   arguments_: { name: string; catalogConnectionId?: string; stages: unknown[] },
 ): Promise<{ isError: boolean; body: { status?: number; code?: string; template?: { stages?: Array<{ kind?: string }> } } }> {
@@ -1305,7 +1305,7 @@ async function mcpCall(
 
 type HeldRig = {
   session: FakeSession;
-  desk: OpenedDesk & { root: string; passphrase: string };
+  desk: OpenedFolio & { root: string; passphrase: string };
   auth: { cookie: string; csrf: string };
   project: string;
   first: string;

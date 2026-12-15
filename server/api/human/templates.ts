@@ -21,7 +21,7 @@ import { readBoundedBody, readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
 import { presentTemplate } from "../present.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate, type WorkflowTemplateRow } from "../../store/templates.js";
 import { auditOriginOf, templateChangeAudit } from "../../template-change.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "../../template-deletion.js";
@@ -44,7 +44,7 @@ function rejectRunShare(c: { req: { header(name: string): string | undefined } }
   }
 }
 
-export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: DeskStore; engine: WorkflowEngine }): void {
+export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioStore; engine: WorkflowEngine }): void {
   app.get("/api/templates", (c) => {
     requireHuman(c, opts.store);
     return c.json({ templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });

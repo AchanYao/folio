@@ -4,7 +4,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
-import type { DeskStore } from "../../store/index.js";
+import type { FolioStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
@@ -114,7 +114,7 @@ function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
   }
 }
 
-export function parseCatalogConnectionId(store: DeskStore, value: unknown): string {
+export function parseCatalogConnectionId(store: FolioStore, value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || !store.connections.getConnection(value)) {
     throw httpError(400, "bad_catalog_connection", "stage_config.catalog_connection");
   }

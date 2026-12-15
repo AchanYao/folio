@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { DeskStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/store/templates.js";
-import { openDesk } from "../server/open.js";
+import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
 describe("workflow schema upgrade", () => {
@@ -116,7 +116,7 @@ describe("workflow schema upgrade", () => {
         `);
         raw.close();
 
-        const store = new DeskStore(file);
+        const store = new FolioStore(file);
         const project = store.tasks.getProject("prj_old");
         const task = store.tasks.getTask("tsk_old");
         expect(project?.name).toBe("旧项目");
@@ -163,7 +163,7 @@ describe("workflow schema upgrade", () => {
         }
 
         store.close();
-        const again = new DeskStore(file);
+        const again = new FolioStore(file);
         expect(again.tasks.getTask("tsk_old")?.title).toBe("旧任务");
         expect(again.templates.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
         again.close();
@@ -174,7 +174,7 @@ describe("workflow schema upgrade", () => {
     it("seeds the standard template only when asked, and deletes cascade", () => {
       const root = mkdtempSync(path.join(tmpdir(), "folio-workflow-seed-"));
       try {
-        const store = new DeskStore(path.join(root, "desk.sqlite"));
+        const store = new FolioStore(path.join(root, "desk.sqlite"));
         expect(store.templates.listWorkflowTemplates()).toEqual([]);
         const first = seedStandardWorkflowTemplate(store.templates);
         const second = seedStandardWorkflowTemplate(store.templates);
@@ -272,7 +272,7 @@ describe("workflow schema upgrade", () => {
     it("does not duplicate a renamed preset or adopt a custom template with the preset name", () => {
       const root = mkdtempSync(path.join(tmpdir(), "folio-preset-id-"));
       try {
-        const store = new DeskStore(path.join(root, "desk.sqlite"));
+        const store = new FolioStore(path.join(root, "desk.sqlite"));
         const now = "2026-11-25T00:00:00.000Z";
         store.templates.insertWorkflowTemplate({
           id: "tpl_custom_same_name",
@@ -311,7 +311,7 @@ describe("workflow schema upgrade", () => {
         ) VALUES ('tsk_old', 'prj_old', '旧任务', '', 'backlog', 'human', '负责人', NULL, '负责人', '', '', 't0', 't0')`).run();
         raw.close();
 
-        const desk = openDesk(
+        const desk = openFolio(
           { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
           { opener: () => new FakeSession(), waitTimeoutMs: 30 },
         );
@@ -433,7 +433,7 @@ describe("workflow schema upgrade", () => {
 
         await desk.close();
         opened.pop();
-        const again = new DeskStore(file);
+        const again = new FolioStore(file);
         expect(again.tasks.getTask("tsk_old")?.title).toBe("旧任务");
         expect(again.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         again.close();
@@ -503,7 +503,7 @@ describe("workflow schema upgrade", () => {
           ) VALUES ('tstg_mid', 'tsk_mid', 0, '开发快照', 'agent_auto', 'codex/gpt-6.1-sol', NULL, NULL, '[]', 't0', 't0');
         `);
         raw.close();
-        const store = new DeskStore(file);
+        const store = new FolioStore(file);
         expect(JSON.parse((store.db.prepare("SELECT model_candidates_json FROM workflow_stages WHERE id = 'stg_mid'").get() as { model_candidates_json: string }).model_candidates_json)).toEqual([
           { provider: "omp/cursor/grok-4.7", modeId: "full", thinkingOptionId: "high" },
         ]);
@@ -512,7 +512,7 @@ describe("workflow schema upgrade", () => {
         ]);
         expect(store.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         store.close();
-        const again = new DeskStore(file);
+        const again = new FolioStore(file);
         expect(JSON.parse((again.db.prepare("SELECT model_candidates_json FROM task_stages WHERE id = 'tstg_mid'").get() as { model_candidates_json: string }).model_candidates_json)[0].provider).toBe("codex/gpt-6.1-sol");
         again.close();
       } finally {

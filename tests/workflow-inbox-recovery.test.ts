@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DeskStore } from "../server/store/index.js";
+import type { FolioStore } from "../server/store/index.js";
 import type { TaskStageRow } from "../server/store/workflow.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { TaskRow } from "../server/store/tasks.js";
@@ -79,6 +79,6 @@ function inbox(task: Partial<TaskRow>, runPatch: Partial<StageRunRow>) {
     workflow: {
       listTaskStages: () => [stage],
     },
-  } as unknown as DeskStore;
+  } as unknown as FolioStore;
   return buildInbox(store);
 }
