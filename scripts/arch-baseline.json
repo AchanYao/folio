@@ -18,7 +18,7 @@
     "server/agent-mcp.ts": 972,
     "server/app.ts": 1117,
     "server/domain/setup-proposal.ts": 901,
-    "server/domain/workflow.ts": 5528,
+    "server/domain/workflow.ts": 4631,
     "server/paseo/bridge.ts": 1414,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102

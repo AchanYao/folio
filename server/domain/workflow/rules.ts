@@ -38,6 +38,12 @@ export const TERMINAL_RUN_STATUS: Record<string, true> = {
   canceled: true,
 };
 export const UNRECONCILED_SPAWN_KIND = "spawn_unreconciled";
+export const MAX_CREATE_RETRIES = 2;
+export const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
+
+export function stagePromptRecord(prompt: string): string {
+  return prompt.trim() === "" ? "" : prompt;
+}
 export const UNRECONCILED_UNSUPPORTED_BODY = "宿主不支持创建账本核查，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
 export const UNRECONCILED_UNKNOWN_OUTCOME_BODY = "远端创建结果未知，未能自动重试。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。";
 export const CREATE_RETRY_EXHAUSTED = "创建在途多次断连，远端确认仍未受理，已停止自动重试。";

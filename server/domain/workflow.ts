@@ -1,10 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
-import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, ModelSwitchEvent, ModelSwitchMode, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
+import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
@@ -19,26 +18,28 @@ import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { WorkflowObservations } from "./workflow-observations.js";
-import { IncompleteArchiveDirectory, type CommandOutcome, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type ObservationTarget, type ObservationTicket, type ProviderSwitchCall, type WaitReceipt, type WorkflowObservation, type WorkflowPaseoPort } from "./ports/paseo.js";
-import { listModelSwitchCooldowns, readModelSwitchConfig, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../model-switch.js";
+import { IncompleteArchiveDirectory, type CommandOutcome, type CreateAgentOptions, type CreatedAgent, type CreationLedgerSnapshot, type ObservationTarget, type ObservationTicket, type WaitReceipt, type WorkflowObservation, type WorkflowPaseoPort } from "./ports/paseo.js";
+import { rememberModelSwitchEvent } from "../model-switch.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
 import { effectiveWorktreeBase, effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
-import { assertSetupProposalSettled, computeStageWakeAt, CREATE_RETRY_EXHAUSTED, isBlockSatisfied, observedPermissions, OPEN_RUN_STATUS, ownUnreachableRun, resolveWorkflowClose, stageLimitOf, TERMINAL_RUN_STATUS, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY, workflowAlreadyDone, workflowCloseBlocked, workspaceLost, type WorkflowActor } from "./workflow/rules.js";
+import { assertSetupProposalSettled, computeStageWakeAt, CREATE_RETRY_EXHAUSTED, isBlockSatisfied, MAX_CREATE_RETRIES, observedPermissions, OPEN_RUN_STATUS, ownUnreachableRun, resolveWorkflowClose, RETARGETED_RUN, stageLimitOf, stagePromptRecord, TERMINAL_RUN_STATUS, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY, workflowAlreadyDone, workflowCloseBlocked, workspaceLost, type WorkflowActor } from "./workflow/rules.js";
+import { ModelSwitchFlow, type ModelSwitchHost } from "./workflow/model-switch-flow.js";
+import { handoffFromPendingSwitch, parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./workflow/model-switch-state.js";
+import { workspaceSpawnFields, type WorkspacePlacement } from "./workflow/workspace-placement.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "./child-tasks.js";
 import { buildWaitRows, parseStageWaitBody, waitResumeText } from "./stage-waits.js";
-import { openUsageRange, reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "./attach-session.js";
-import { spawnWorkspaceBinding, workspaceOriginCwd, WorkflowArchive } from "./workflow-archive.js";
+import { spawnWorkspaceBinding, WorkflowArchive } from "./workflow-archive.js";
 import { applyWorkflowPatch, tryCompileWorkflowPatch } from "./workflow-patch.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "./task-workflow.js";
 import { stageEnvMissingText, type StageEnvGap } from "../stage-env.js";
 import { ensureSetupTaskEnvironment } from "./setup-task.js";
 
 const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
-const MAX_CREATE_RETRIES = 2;
 const DEFAULT_CREATE_CONFIRM_DELAYS_MS = [3_000, 10_000];
 const IN_PROGRESS_PHASES: Record<string, true> = {
   accepted: true,
@@ -46,7 +47,6 @@ const IN_PROGRESS_PHASES: Record<string, true> = {
   agent_ready: true,
   prompt_started: true,
 };
-const RETARGETED_RUN = "连接端点已变更，无法继续这次运行。";
 const TITLE_UNITS = 180;
 const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
   archived: "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
@@ -63,21 +63,6 @@ type LedgerRead =
   | { kind: "failed"; snapshot: CreationLedgerSnapshot }
   | { kind: "not_live"; retargeted: boolean }
   | { kind: "unknown" };
-
-type WorkspacePlacement =
-  | { mode: "local" }
-  | { mode: "branch-off" }
-  | { mode: "reuse"; workspaceId: string; connectionId: string; endpointGeneration: number; plain?: true }
-  | { mode: "unverified"; error: string; unreachable: boolean }
-  | { mode: "fail"; error: string; workspaceInvalid?: true };
-
-function workspaceSpawnFields(run: StageRunRow, placement: WorkspacePlacement, nonce: string, cwd: string, recordCreation = true) {
-  if (placement.mode !== "reuse" && recordCreation) return { workspace_creation_nonce: nonce, cwd };
-  if (placement.mode !== "reuse") return { workspace_creation_nonce: null, cwd };
-  const retainsOrigin = run.workspace_created_by_folio === 1 && run.paseo_workspace_id === placement.workspaceId
-    && run.connection_id === placement.connectionId && (run.paseo_endpoint_generation ?? 0) === placement.endpointGeneration;
-  return { workspace_creation_nonce: null, workspace_creation_cwd: retainsOrigin ? workspaceOriginCwd(run) : null };
-}
 
 type RunResult = WaitReceipt;
 type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string };
@@ -98,16 +83,6 @@ type TurnBaseline = {
   switchCount: number;
 };
 
-type SwitchMeta = {
-  source: ModelSwitchSource;
-  ruleId: string | null;
-  ruleName: string | null;
-  fromModeId: string | null;
-  fromThinkingOptionId: string | null;
-  toModeId: string | null;
-  toThinkingOptionId: string | null;
-};
-
 type ReuseDispatch = {
   agentId: string;
   title: string | null;
@@ -116,11 +91,6 @@ type ReuseDispatch = {
   baseline: ReuseBaseline;
   usageBaseline?: AgentUsageDto | null;
   usageBaselineUpdatedAt?: string;
-};
-
-type ReuseBaseline = {
-  turnId: string | null;
-  messageId?: string; // set when a same-session 429 continuation replaces the initial reuse prompt
 };
 
 const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
@@ -152,7 +122,6 @@ export class WorkflowEngine {
   // in-flight receipt belong to that turn. The old completion must not clear the
   // replacement's tracked bit or park the run.
   private watches = new Map<string, { serial: number; turnId: string | null; boundAtStart: boolean }>();
-  private consumedQuota = new Set<string>();
   private missingStartProbes = new Map<string, number>();
   private chains = new Map<string, Promise<void>>();
   private agentNotes = new Map<string, AgentNote>();
@@ -175,6 +144,7 @@ export class WorkflowEngine {
   private batchCompetitors = new Set<string>();
   private readonly unavailablePlainWorkspaces = new Set<string>();
   private readonly archive: WorkflowArchive;
+  private readonly modelSwitch: ModelSwitchFlow;
 
   constructor(
     private store: DeskStore,
@@ -190,12 +160,88 @@ export class WorkflowEngine {
     this.missingStartRetries = options?.missingStartRetries ?? 2;
     this.createConfirmDelaysMs = options?.createConfirmDelaysMs?.length ? options.createConfirmDelaysMs : DEFAULT_CREATE_CONFIRM_DELAYS_MS;
     this.observations = new WorkflowObservations(bridge, (event) => this.onObservation(event));
+    this.modelSwitch = new ModelSwitchFlow({
+      store,
+      bridge,
+      observations: this.observations,
+      stamp: () => this.stamp(),
+      host: this.switchHost(),
+    });
     this.store.setKnownSecrets(() => this.bridge.knownSecrets());
     this.store.onCommit((batch) => {
       for (const taskId of batch.readyTaskIds) {
         if (!this.readyTaskIds.includes(taskId)) this.readyTaskIds.push(taskId);
       }
     });
+  }
+
+  // The model-switch collaborator never sees tracked/launching/watches/agentNotes or
+  // any other mutable container. Everything it may do is one of these closures.
+  private switchHost(): ModelSwitchHost {
+    return {
+      stopped: () => this.stopped,
+      candidates: (stage) => this.candidates(stage),
+      turnGenerationOf: (runId) => this.turnGenerationOf(runId),
+      runStillOpen: (runId, status, candidateIndex, generation) => this.runStillOpen(runId, status, candidateIndex, generation),
+      runIsCurrent: (runId, status, candidateIndex) => this.runIsCurrent(runId, status, candidateIndex),
+      isLaunching: (runId) => this.launching.has(runId),
+      runOnCurrentEndpoint: (run) => this.runOnCurrentEndpoint(run),
+      ownsObservation: (run, ticket) => this.ownsObservation(run, ticket),
+      injectsFolioMcp: (connectionId) => this.injectsFolioMcp(connectionId),
+      stageAgentWasReused: (run) => this.stageAgentWasReused(run),
+      humanBlockHeld: (task) => this.humanBlockHeld(task),
+      switchBaseline: (runId) => this.baselines.get(runId) ?? null,
+      deferredToken: (runId) => this.deferredTokens.get(runId),
+      clearDeferredToken: (runId) => {
+        this.deferredTokens.delete(runId);
+      },
+      clearMissingStartProbes: (runId) => {
+        this.missingStartProbes.delete(runId);
+      },
+      forgetAgentNote: (connectionId, agentId) => {
+        this.agentNotes.delete(`${connectionId}:${agentId}`);
+      },
+      advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
+      consumeAgentError: (run, error) => this.consumeAgentError(run, error),
+      rememberBaseline: (run, error) => this.rememberBaseline(run, error),
+      resumeRun: (run, follow, keepParkedMessage) => this.resumeRun(run, follow, keepParkedMessage),
+      issueToken: (run, stage, now) => this.issueToken(run, stage, now),
+      agentOptions: (input) => this.agentOptions(input.stage, input.run, input.token, input.model, input.respawn, input.nonce, input.connectionId, input.placement, input.cwd, input.prompt),
+      finishCreate: (input) => this.finishCreate(input.expected, input.connectionId, input.nonce, input.generation, input.placement, input.token, input.outcome),
+      captureCachedUsage: (run) => this.captureCachedUsage(run),
+      captureUsage: (run, usage, updatedAt, usageScopeKey) => this.captureUsage(run, usage, updatedAt, usageScopeKey),
+      resolveSharedWorkspace: (task, stage, run) => this.resolveSharedWorkspace(task, stage, run),
+      attemptFallbackReuse: (input) => this.attemptFallbackReuse(
+        input.run, input.task, input.stage, input.selected, input.targetIndex, input.placement,
+        input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta,
+      ),
+      failRun: (run, reason) => this.failRun(run, reason),
+      failWorkspacePlacement: (run, placement) => this.failWorkspacePlacement(run, placement),
+      holdForRecovery: (run, reason, unreachable) => this.holdForRecovery(run, reason, unreachable),
+      markUnreachable: (run, reason) => this.markUnreachable(run, reason),
+      clearUnreachable: (run, outcome) => this.clearUnreachable(run, outcome),
+      parkExecutionError: (run, error) => this.parkExecutionError(run, error),
+      parkPermission: (run, message) => this.parkPermission(run, message),
+      followCreated: (runId) => this.followCreated(runId),
+      activity: (taskId, kind, body) => {
+        this.activity(taskId, { kind: "system", name: "Folio" }, kind, body);
+      },
+      lockRun: (runId) => {
+        this.launching.add(runId);
+      },
+      unlockRun: (runId) => {
+        this.launching.delete(runId);
+      },
+      withLaunchLock: async <T>(runId: string, fn: () => Promise<T>): Promise<T | undefined> => {
+        if (this.launching.has(runId)) return undefined;
+        this.launching.add(runId);
+        try {
+          return await fn();
+        } finally {
+          this.launching.delete(runId);
+        }
+      },
+    };
   }
 
   isRunLaunching(runId: string): boolean {
@@ -1940,10 +1986,6 @@ export class WorkflowEngine {
     return false;
   }
 
-  private faultMatches(message: string | null | undefined, provider: string | null): boolean {
-    return matchFaultRule(message, provider, readModelSwitchConfig(this.store).rules) !== null;
-  }
-
   private onObservation(event: WorkflowObservation): void | Promise<void> {
     if (this.stopped) return;
     switch (event.kind) {
@@ -2152,7 +2194,7 @@ export class WorkflowEngine {
       }
       const pendingContinue = parsePendingSwitch(run.pending_switch_json);
       if (agent && pendingContinue?.transport === "continue" && pendingContinue.phase !== "intent") {
-        await this.settleObservedProviderContinue(run, agent, pendingContinue);
+        await this.modelSwitch.settleObservedProviderContinue(run, agent, pendingContinue);
         return;
       }
       if (agent && this.needsCommentTurnProof(run, agent)) {
@@ -2255,7 +2297,7 @@ export class WorkflowEngine {
     if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at || task.reuse_stage_agent === 1)) {
       const pending = parsePendingSwitch(run.pending_switch_json);
       if (pending) {
-        await this.continuePendingSwitch(run, stage, task, pending);
+        await this.modelSwitch.continuePendingSwitch(run, stage, task, pending);
         return;
       }
       const token = deferred ?? this.store.transaction(() => {
@@ -2304,7 +2346,7 @@ export class WorkflowEngine {
     }
     this.missingStartProbes.delete(fresh.id);
     if (!remote && pending) {
-      await this.continuePendingSwitch(fresh, stage, task, pending);
+      await this.modelSwitch.continuePendingSwitch(fresh, stage, task, pending);
       return;
     }
     const prepared = this.store.transaction(() => {
@@ -2374,7 +2416,7 @@ export class WorkflowEngine {
       const tokens = this.store.auth.activeRunTokens(current.id);
       const tokenOk = switchPlan ? tokens.some((row) => row.id === switchPlan.newTokenId) : tokens.length > 0;
       if (!tokenOk) return false;
-      const recoveredHandoff = switchPlan && !current.handoff_json ? this.handoffFromPendingSwitch(current, switchPlan, now) : null;
+      const recoveredHandoff = switchPlan && !current.handoff_json ? handoffFromPendingSwitch(current, switchPlan, now, this.bridge.knownSecrets()) : null;
       const history = parseHistory(current.fallback_history_json);
       if (switchPlan) {
         const switchReason = recoveredHandoff?.reason ?? switchPlan.reason;
@@ -2715,7 +2757,7 @@ export class WorkflowEngine {
     if (!stage || !task) return;
     this.clearCreateConfirm(fresh.id);
     if (pending?.targetProvider) {
-      await this.continuePendingSwitch(fresh, stage, task, pending, false, true);
+      await this.modelSwitch.continuePendingSwitch(fresh, stage, task, pending, false, true);
       return;
     }
     await this.spawnAgent(fresh, this.deferredTokens.get(fresh.id) ?? "", true);
@@ -2784,166 +2826,6 @@ export class WorkflowEngine {
   private clearCreateConfirms(): void {
     for (const pending of this.createConfirms.values()) clearTimeout(pending.timer);
     this.createConfirms.clear();
-  }
-
-  private handoffFromPendingSwitch(run: StageRunRow, pending: PendingSwitch, switchedAt: string): ModelRespawnHandoff {
-    const secrets = this.bridge.knownSecrets();
-    return {
-      kind: "model_switch_respawn",
-      fromProvider: run.provider ?? "",
-      toProvider: pending.targetProvider,
-      fromCandidateIndex: run.candidate_index,
-      toCandidateIndex: pending.targetCandidateIndex,
-      reason: redactSensitiveText(pending.reason, secrets, "model_handoff"),
-      // The generic last_message may belong to a different turn, not this switch.
-      lastMessage: pending.lastMessage === null ? null : redactSensitiveText(pending.lastMessage, secrets, "model_handoff"),
-      previousAgentId: pending.oldAgentId,
-      switchedAt,
-    };
-  }
-
-  private storedHandoff(run: StageRunRow): ModelRespawnHandoff | null {
-    if (!run.handoff_json) return null;
-    try {
-      const value = JSON.parse(run.handoff_json) as Partial<ModelRespawnHandoff>;
-      if (value?.kind !== "model_switch_respawn" || typeof value.toProvider !== "string") return null;
-      return value as ModelRespawnHandoff;
-    } catch {
-      return null;
-    }
-  }
-
-  private async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false, countRetry = false): Promise<void> {
-    if (pending.transport === "continue") return;
-    if (this.stopped || this.launching.has(run.id) || !run.connection_id) return;
-    const selected: ModelCandidate = {
-      provider: pending.targetProvider,
-      modeId: pending.targetModeId,
-      thinkingOptionId: pending.targetThinkingOptionId,
-    };
-    if (!selected.provider || pending.targetCandidateIndex < 0) {
-      this.failRun(run, "切换目标缺少模型。");
-      return;
-    }
-    const expectedIndex = run.candidate_index;
-    if (!this.runIsCurrent(run.id, "starting", expectedIndex)) return;
-    this.launching.add(run.id);
-    try {
-      const nonce = randomBytes(16).toString("base64url");
-      const now = this.stamp();
-      let token = "";
-      const hinted = run.paseo_agent_id || !pending.oldAgentId ? run : { ...run, paseo_agent_id: pending.oldAgentId };
-      const placement = await this.resolveSharedWorkspace(task, stage, hinted);
-      if (!placement || !this.runIsCurrent(run.id, "starting", expectedIndex)) return;
-      if (placement.mode === "unverified") {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
-        return;
-      }
-      if (placement.mode === "fail") {
-        this.failWorkspacePlacement(this.store.runs.getStageRun(run.id) ?? run, placement);
-        return;
-      }
-      const connectionId = placement.mode === "reuse" ? placement.connectionId : run.connection_id;
-      const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : run.paseo_endpoint_generation ?? 0;
-      if (!this.observations.ready(connectionId)) {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
-        return;
-      }
-      const cwd = run.cwd || this.store.tasks.getProject(task.project_id)?.default_cwd || "";
-      // Empty newTokenId: the cross-provider switch has not chosen creation yet.
-      // Recovery rechecks the previous stage agent before issuing a token.
-      if (!reuseChecked && pending.newTokenId === "" && task.reuse_stage_agent === 1
-        && (run.provider ?? "").split("/")[0] !== pending.targetProvider.split("/")[0]) {
-        const current = this.store.runs.getStageRun(run.id) ?? run;
-        const handoff = this.storedHandoff(current) ?? this.handoffFromPendingSwitch(current, pending, now);
-        const decision = await this.attemptFallbackReuse(
-          current, task, stage, selected, pending.targetCandidateIndex, placement, connectionId, endpointGeneration,
-          pending.oldAgentId || handoff.previousAgentId || "", handoff, metaOf(pending),
-        );
-        if (decision === "handled") return;
-      }
-      let frozenPrompt = "";
-      const armed = this.store.transaction(() => {
-        const current = this.store.runs.getStageRun(run.id);
-        if (!current || current.paseo_agent_id || !this.runIsCurrent(current.id, "starting", expectedIndex)) return false;
-        if ((current.spawn_nonce ?? null) !== (run.spawn_nonce ?? null)) return false;
-        const plan = parsePendingSwitch(current.pending_switch_json);
-        if (!plan) return false;
-        const retryCount = current.create_retry_count ?? 0;
-        if (countRetry && retryCount >= MAX_CREATE_RETRIES) return false;
-        if (countRetry) {
-          this.store.auth.revokeRunTokens(current.id, now);
-          this.deferredTokens.delete(run.id);
-          token = this.issueToken(current, stage, now);
-        } else {
-          token = this.deferredTokens.get(run.id) ?? "";
-          if (!token) {
-            this.store.auth.revokeRunToken(plan.newTokenId, now);
-            token = this.issueToken(current, stage, now);
-          }
-        }
-        const tokenRow = this.store.auth.findRunTokenByHash(hashToken(token));
-        if (!tokenRow) return false;
-        const recoveredHandoff = current.handoff_json ? null : this.handoffFromPendingSwitch(current, plan, now);
-        frozenPrompt = this.store.workflow.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
-        this.store.runs.updateStageRun(current.id, {
-          spawn_nonce: nonce,
-          ...workspaceSpawnFields(current, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.tasks.getProject(task.project_id))),
-          ...(placement.mode === "reuse" && connectionId !== current.connection_id
-            ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
-            : {}),
-          pending_switch_json: JSON.stringify({
-            nonce,
-            targetCandidateIndex: plan.targetCandidateIndex,
-            targetProvider: plan.targetProvider,
-            targetModeId: plan.targetModeId,
-            targetThinkingOptionId: plan.targetThinkingOptionId,
-            newTokenId: tokenRow.id,
-            newTokenHash: tokenRow.token_hash,
-            reason: recoveredHandoff?.reason ?? plan.reason,
-            lastMessage: recoveredHandoff?.lastMessage ?? plan.lastMessage,
-            oldAgentId: connectionId === current.connection_id ? plan.oldAgentId : null,
-            ...metaOf(plan),
-          } satisfies PendingSwitch),
-          ...(countRetry ? {
-            create_retry_count: retryCount + 1,
-            unreconciled_nonce: null,
-            paseo_unreachable_at: null,
-            paseo_unreachable_reason: null,
-          } : {}),
-          ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
-          updated_at: now,
-        });
-        if (countRetry) {
-          const taskNow = this.store.tasks.getTask(current.task_id);
-          if (taskNow && taskNow.current_run_id === current.id) {
-            this.store.tasks.updateTask(current.task_id, {
-              workflow_state: "running",
-              status: this.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
-              updated_at: now,
-            });
-          }
-          this.activity(current.task_id, { kind: "system", name: "Folio" }, "spawn_retry",
-            `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
-        }
-        this.store.runs.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt));
-        return true;
-      });
-      if (!armed || !token) return;
-      const generation = this.observations.connectionGeneration(connectionId);
-      const outcome = await this.observations.command(() => this.bridge.createAgent(
-          connectionId,
-          this.agentOptions(stage, { ...run, spawn_nonce: nonce }, token, selected, true, nonce, connectionId, placement, cwd, frozenPrompt),
-          endpointGeneration,
-      ));
-      if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
-        if (pending.oldAgentId && run.connection_id) this.agentNotes.delete(`${run.connection_id}:${pending.oldAgentId}`);
-        this.activity(task.id, { kind: "system", name: "Folio" }, "model_switched",
-          `因配额或限流，从 ${run.provider ?? ""} 自动切到 ${selected.provider}（重建代理）。`);
-      }
-    } finally {
-      this.launching.delete(run.id);
-    }
   }
 
   private async spawnAgent(run: StageRunRow, suppliedToken: string, countRetry = false): Promise<void> {
@@ -3601,7 +3483,7 @@ export class WorkflowEngine {
         continue;
       }
       if (agent.status === "error") {
-        if (this.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) continue;
+        if (this.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) continue;
         void this.onTerminal(
           ticket,
           { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
@@ -3633,7 +3515,7 @@ export class WorkflowEngine {
       return true;
     }
     if (agent.status === "error") {
-      if (this.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) return true;
+      if (this.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) return true;
       void this.onTerminal(
         ticket,
         { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
@@ -3688,9 +3570,7 @@ export class WorkflowEngine {
       }
       if (result.status === "error") {
         const stage = this.store.workflow.getTaskStage(run.task_stage_id);
-        const candidates = stage ? this.candidates(stage) : [];
-        const config = readModelSwitchConfig(this.store);
-        const maySwitch = candidateIndex + 1 < candidates.length || config.mappings.some((item) => item.enabled) || config.globalFallbackChain.length > 0;
+        const maySwitch = this.modelSwitch.maySwitch(stage, candidateIndex);
         const needsSnapshot = !confirmedSnapshot && (result.turnId || maySwitch);
         const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
         if (!this.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !this.ownsObservation(run, ticket)) return;
@@ -3700,48 +3580,16 @@ export class WorkflowEngine {
         }
         const errorText = needsSnapshot && observedError !== null
           ? redactSensitiveText(observedError, this.bridge.knownSecrets()) : observedError;
-        const current = currentModel(run, candidates);
-        const decision = decideModelSwitch({
-          config,
+        await this.modelSwitch.handleFailure({
+          run,
+          ticket,
+          stage,
           errorText,
-          current,
-          stageCandidates: candidates,
-          candidateIndex: run.candidate_index,
-          history: parseHistory(run.fallback_history_json),
-          cooledProviders: listModelSwitchCooldowns(this.store, this.stamp()).map((row) => row.provider),
+          observedError,
+          lastMessage: result.lastMessage || null,
+          safeLastMessage: safeLast,
+          turnId: result.turnId ?? null,
         });
-        const switching = decision.action === "switch";
-        const storedLast = switching && result.lastMessage
-          ? redactSensitiveText(result.lastMessage, this.bridge.knownSecrets(), "model_handoff") : safeLast;
-        if (storedLast) this.store.runs.updateStageRun(run.id, { last_message: storedLast, updated_at: this.stamp() });
-        if (decision.action !== "ignore" && result.turnId && !this.claimQuotaSwitch(run, result.turnId, errorText ?? "")) return;
-        if (decision.action !== "ignore" && config.cooldownSeconds > 0 && current.provider) {
-          const failedAt = this.stamp();
-          const expiresAt = new Date(Date.parse(failedAt) + config.cooldownSeconds * 1000).toISOString();
-          rememberModelSwitchCooldown(this.store, {
-            provider: current.provider,
-            failedAt,
-            expiresAt,
-            ruleId: decision.match.ruleId,
-            reason: errorText ?? "",
-          }, this.bridge.knownSecrets());
-        }
-        if (decision.action === "switch") {
-          this.consumeAgentError(run, errorText ?? "");
-          this.rememberBaseline(run, errorText ?? "");
-          if (run.status !== "running") this.resumeRun(run, false, true);
-          await this.switchModel(run, ticket, errorText ?? decision.match.excerpt, safeLast, {
-            reason: observedError ?? errorText ?? decision.match.excerpt, lastMessage: result.lastMessage || null,
-          }, result.turnId ?? null, decision);
-          return;
-        }
-        if (decision.action === "skip") {
-          this.consumeAgentError(run, errorText ?? "");
-          this.rememberBaseline(run, errorText ?? "");
-          this.parkSwitchSkip(run, decision, errorText ?? "");
-          return;
-        }
-        this.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
       }
     });
   }
@@ -3750,576 +3598,6 @@ export class WorkflowEngine {
     const agentId = run.paseo_agent_id;
     if (!agentId) return false;
     return this.store.collaboration.listActivity(run.task_id).some((row) => row.kind === "stage_agent_reused" && row.body.includes(agentId));
-  }
-
-  private async switchModel(
-    run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null,
-    interruption: Pick<ModelRespawnHandoff, "reason" | "lastMessage">, failedTurnId: string | null,
-    plan: Extract<ModelSwitchDecision, { action: "switch" }>,
-  ): Promise<void> {
-    const secrets = this.bridge.knownSecrets();
-    reason = redactSensitiveText(reason, secrets);
-    lastMessage = lastMessage ? redactSensitiveText(lastMessage, secrets) : null;
-    const stage = this.store.workflow.getTaskStage(run.task_stage_id);
-    const task = this.store.tasks.getTask(run.task_id);
-    if (!stage || !task || !run.connection_id || !run.paseo_agent_id) {
-      this.failRun(run, reason);
-      return;
-    }
-    const sourceConnectionId = run.connection_id;
-    const sourceAgentId = run.paseo_agent_id;
-    const list = this.candidates(stage);
-    const next = plan.target;
-    const nextIndex = plan.nextCandidateIndex;
-    const current = currentModel(run, list);
-    const currentProvider = current.provider;
-    const meta = switchMeta(current, next, plan);
-    if (!next.provider) {
-      this.failRun(run, reason);
-      return;
-    }
-    let mode: ModelSwitchMode = plan.mode;
-    const allowRespawn = readModelSwitchConfig(this.store).sameProviderMode !== "in_place_only";
-    const expectedIndex = run.candidate_index;
-    const expectedGeneration = this.turnGenerationOf(run.id);
-    const still = (status: StageRunRow["status"]): boolean => this.runStillOpen(run.id, status, expectedIndex, expectedGeneration);
-    const stillOnEndpoint = (): boolean => {
-      if (!still("running")) return false;
-      if (this.runOnCurrentEndpoint(run)) return this.ownsObservation(run, ticket);
-      this.markUnreachable(this.store.runs.getStageRun(run.id) ?? run, RETARGETED_RUN);
-      return false;
-    };
-    if (!stillOnEndpoint()) return;
-    if (mode === "continue") {
-      const legacy = await this.switchAcrossProviders(
-        run, sourceConnectionId, sourceAgentId, next, nextIndex, currentProvider, meta, reason, lastMessage, stillOnEndpoint,
-      );
-      if (!legacy) return;
-      mode = "respawn";
-    }
-    let continuationMessageId: string | null = null;
-    // A cleared reuse fence is not "never reused". Only that run keeps a continuation
-    // baseline; a normal in-place switch must not grow one or the next 429 waits forever.
-    const reuseFence = Boolean(run.reuse_baseline_json) || this.stageAgentWasReused(run);
-    if (mode === "in_place") {
-      let outcome = await this.observations.command(() => this.bridge.switchAgentModel(sourceConnectionId, sourceAgentId, {
-          provider: next.provider,
-          modeId: next.modeId ?? null,
-          thinkingOptionId: next.thinkingOptionId ?? null,
-      }));
-      if (!stillOnEndpoint()) return;
-      if (outcome.kind === "accepted") {
-        // Same session is not reconfigured. folio.mcp=1 is written only when that session was created with MCP.
-        const sessionHasMcp = this.bridge.cachedAgent(run.connection_id, run.paseo_agent_id)?.labels?.["folio.mcp"] === "1";
-        continuationMessageId = newId("msg");
-        const messageId = continuationMessageId;
-        outcome = await this.observations.command(() => this.bridge.send(
-          sourceConnectionId,
-          sourceAgentId,
-          continuationText(reason, lastMessage, this.injectsFolioMcp(sourceConnectionId) && sessionHasMcp),
-          {
-            messageId,
-            activeTurnBehavior: "interrupt",
-          },
-        ));
-        // The admitted continuation may publish a new active turn before its
-        // ACK and supersede the failure's observation ticket. That does not
-        // invalidate the send. This cannot depend on the old reuse fence: a
-        // proven dispatch clears it before the switch is recorded.
-        if (reuseFence && outcome.kind === "accepted") {
-          if (!still("running") || !this.runOnCurrentEndpoint(run)
-            || !this.observations.currentConnection(sourceConnectionId, ticket.generation)) return;
-        } else if (!stillOnEndpoint()) return;
-      }
-      if (outcome.kind === "rejected") {
-        if (!allowRespawn) {
-          this.parkSwitchFailure(run, plan, reason);
-          return;
-        }
-        mode = "respawn";
-      } else if (outcome.kind !== "accepted") {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, outcome.reason);
-        return;
-      }
-    }
-    const now = this.stamp();
-    if (mode === "respawn") {
-      const placement = await this.resolveSharedWorkspace(task, stage, run);
-      if (!placement || !stillOnEndpoint()) return;
-      if (placement.mode === "unverified") {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
-        return;
-      }
-      if (placement.mode === "fail") {
-        this.failWorkspacePlacement(run, placement);
-        return;
-      }
-      const connectionId = placement.mode === "reuse" ? placement.connectionId : run.connection_id;
-      const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : run.paseo_endpoint_generation ?? 0;
-      if (!this.observations.ready(connectionId)) {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
-        return;
-      }
-      const oldAgentId = run.paseo_agent_id;
-      const cwd = run.cwd || this.store.tasks.getProject(task.project_id)?.default_cwd || "";
-      const handoff: ModelRespawnHandoff = {
-        kind: "model_switch_respawn",
-        fromProvider: currentProvider,
-        toProvider: next.provider,
-        fromCandidateIndex: expectedIndex,
-        toCandidateIndex: nextIndex,
-        reason: redactSensitiveText(interruption.reason, secrets, "model_handoff"),
-        lastMessage: interruption.lastMessage === null ? null : redactSensitiveText(interruption.lastMessage, secrets, "model_handoff"),
-        previousAgentId: oldAgentId,
-        switchedAt: now,
-      };
-      const crossProvider = currentProvider.split("/")[0] !== next.provider.split("/")[0];
-      if (task.reuse_stage_agent === 1 && crossProvider) {
-        this.launching.add(run.id);
-        const decision = await this.attemptFallbackReuse(
-          run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, oldAgentId, handoff, meta,
-        ).finally(() => {
-          this.launching.delete(run.id);
-        });
-        if (decision === "handled") return;
-        const fresh = this.store.runs.getStageRun(run.id) ?? run;
-        const pendingReuse = parsePendingSwitch(fresh.pending_switch_json);
-        if (fresh.status === "starting" && pendingReuse?.newTokenId === "") {
-          await this.continuePendingSwitch(fresh, stage, task, pendingReuse, true);
-          return;
-        }
-      }
-      const nonce = randomBytes(16).toString("base64url");
-      let token = "";
-      let frozenPrompt = "";
-      const armed = this.store.transaction(() => {
-        if (!still("running")) return false;
-        this.captureCachedUsage(run);
-        this.store.auth.revokeRunTokens(run.id, now);
-        token = this.issueToken(run, stage, now);
-        const tokenRow = this.store.auth.findRunTokenByHash(hashToken(token));
-        if (!tokenRow) return false;
-        frozenPrompt = this.store.workflow.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
-        this.store.runs.updateStageRun(run.id, {
-          status: "starting",
-          paseo_agent_id: null,
-          // The old workspace stays. The detail link hides while this run is starting
-          // without an agent, and a failed replacement still has a worktree to reuse.
-          spawn_nonce: nonce,
-          ...workspaceSpawnFields(this.store.runs.getStageRun(run.id) ?? run, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.store.tasks.getProject(task.project_id))),
-          ...(placement.mode === "reuse" && connectionId !== run.connection_id
-            ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
-            : {}),
-          pending_switch_json: JSON.stringify({
-            nonce,
-            targetCandidateIndex: nextIndex,
-            targetProvider: next.provider,
-            targetModeId: next.modeId ?? null,
-            targetThinkingOptionId: next.thinkingOptionId ?? null,
-            newTokenId: tokenRow.id,
-            newTokenHash: tokenRow.token_hash,
-            reason: handoff.reason,
-            lastMessage: handoff.lastMessage,
-            oldAgentId: connectionId === run.connection_id ? oldAgentId : null,
-            ...meta,
-          } satisfies PendingSwitch),
-          handoff_json: JSON.stringify(handoff),
-          updated_at: now,
-        });
-        this.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt));
-        return true;
-      });
-      if (!armed || !token) return;
-      this.launching.add(run.id);
-      try {
-        const generation = this.observations.connectionGeneration(connectionId);
-        const outcome = await this.observations.command(() => this.bridge.createAgent(
-          connectionId,
-          this.agentOptions(stage, run, token, next, true, nonce, connectionId, placement, cwd, frozenPrompt),
-          endpointGeneration,
-        ));
-        if (this.finishCreate(run, connectionId, nonce, generation, placement, token, outcome)) {
-          this.agentNotes.delete(`${run.connection_id}:${oldAgentId}`);
-          this.activity(task.id, { kind: "system", name: "Folio" }, "model_switched",
-            `因配额或限流，从 ${currentProvider} 自动切到 ${next.provider}（重建代理）。`);
-        }
-      } finally {
-        this.launching.delete(run.id);
-      }
-      return;
-    }
-    if (!still("running")) return;
-    const history = parseHistory(run.fallback_history_json);
-    history.push(faultHistory(current, next, reason, now, mode, meta));
-    const applied = this.store.transaction(() => {
-      if (!still("running") || !this.runOnCurrentEndpoint(run)) return false;
-      this.store.runs.updateStageRun(run.id, {
-        status: "running",
-        provider: next.provider,
-        candidate_index: nextIndex,
-        fallback_history_json: JSON.stringify(history),
-        pending_switch_json: null,
-        reuse_baseline_json: reuseFence && continuationMessageId
-          ? JSON.stringify({ turnId: failedTurnId, messageId: continuationMessageId } satisfies ReuseBaseline)
-          : run.reuse_baseline_json,
-        updated_at: now,
-      });
-      return true;
-    });
-    if (!applied) return;
-    this.missingStartProbes.delete(run.id);
-    this.activity(
-      task.id,
-      { kind: "system", name: "Folio" },
-      "model_switched",
-      `因配额或限流，从 ${currentProvider} 自动切到 ${next.provider}（原地切换）。`,
-    );
-    this.noteSwitched(run, stage.name, currentProvider, next.provider, meta, mode, reason);
-    this.advanceTurnGeneration(run.id);
-    this.deferredTokens.delete(run.id);
-    this.followCreated(run.id);
-  }
-
-  private parkSwitchSkip(run: StageRunRow, decision: Extract<ModelSwitchDecision, { action: "skip" }>, error: string): void {
-    const sentence = skipSentence(decision.reason, decision.match.ruleName);
-    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
-    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_skipped", sentence);
-    rememberModelSwitchEvent(this.store, {
-      outcome: "skipped",
-      taskId: run.task_id,
-      stageName: this.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "",
-      fromProvider: run.provider ?? "",
-      toProvider: null,
-      source: null,
-      mode: null,
-      ruleId: decision.match.ruleId,
-      ruleName: decision.match.ruleName,
-      reasonCode: decision.reason,
-      errorExcerpt: safe,
-    }, this.stamp(), this.bridge.knownSecrets());
-  }
-
-  private async switchAcrossProviders(
-    run: StageRunRow, connectionId: string, agentId: string, next: ModelCandidate, nextIndex: number,
-    fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null, stillOnEndpoint: () => boolean,
-  ): Promise<boolean> {
-    const handoffSecrets = this.bridge.knownSecrets();
-    reason = redactSensitiveText(reason, handoffSecrets, "model_handoff");
-    lastMessage = lastMessage == null ? null : redactSensitiveText(lastMessage, handoffSecrets, "model_handoff");
-    const existing = parsePendingSwitch(this.store.runs.getStageRun(run.id)?.pending_switch_json ?? run.pending_switch_json);
-    if (existing?.transport === "continue") {
-      return this.resumeProviderContinue(run, existing, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
-    }
-    if (!stillOnEndpoint()) return false;
-    if (this.bridge.providerSwitching(connectionId) === false) return true;
-    const pending = this.continueIntent(run, next, nextIndex, agentId, meta, reason, lastMessage, newId("msg"));
-    if (!pending) return false;
-    if (this.bridge.providerSwitching(connectionId) === null) {
-      this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, "尚未确认当前 Paseo 是否支持原对话切换。");
-      return false;
-    }
-    return this.dispatchProviderContinue(run, pending, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
-  }
-
-  private continueIntent(
-    run: StageRunRow, next: ModelCandidate, nextIndex: number, agentId: string, meta: SwitchMeta,
-    reason: string, lastMessage: string | null, messageId: string,
-  ): PendingSwitch | null {
-    const pending: PendingSwitch = {
-      nonce: messageId, targetCandidateIndex: nextIndex, targetProvider: next.provider,
-      targetModeId: next.modeId ?? null, targetThinkingOptionId: next.thinkingOptionId ?? null,
-      newTokenId: "", newTokenHash: "", reason, lastMessage, oldAgentId: agentId,
-      transport: "continue", phase: "intent", messageId, resumed: false, ...meta,
-    };
-    const wrote = this.store.transaction(() => {
-      const current = this.store.runs.getStageRun(run.id);
-      const task = current ? this.store.tasks.getTask(current.task_id) : null;
-      if (!current || !task || task.current_run_id !== current.id || current.status !== "running") return false;
-      if (current.paseo_agent_id !== agentId || current.candidate_index !== run.candidate_index) return false;
-      this.store.runs.updateStageRun(current.id, { pending_switch_json: JSON.stringify(pending), updated_at: this.stamp() });
-      return true;
-    });
-    return wrote ? pending : null;
-  }
-
-  private async resumeProviderContinue(
-    run: StageRunRow, pending: PendingSwitch, connectionId: string, agentId: string, next: ModelCandidate,
-    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null,
-    stillOnEndpoint: () => boolean,
-  ): Promise<boolean> {
-    if (pending.phase === "intent") {
-      const capability = this.bridge.providerSwitching(connectionId);
-      if (capability === false) {
-        this.clearContinuePending(run.id);
-        return true;
-      }
-      if (capability === null) {
-        this.holdForRecovery(this.store.runs.getStageRun(run.id) ?? run, "尚未确认当前 Paseo 是否支持原对话切换。");
-        return false;
-      }
-      return this.dispatchProviderContinue(run, pending, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
-    }
-    const answer = await this.observations.inspect(connectionId, agentId);
-    if (!answer.ok || !answer.value) {
-      this.parkContinue(this.store.runs.getStageRun(run.id) ?? run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", answer.ok ? "" : answer.reason);
-      return false;
-    }
-    await this.settleObservedProviderContinue(run, answer.value, pending);
-    return false;
-  }
-
-  private async dispatchProviderContinue(
-    run: StageRunRow, pending: PendingSwitch, connectionId: string, agentId: string, next: ModelCandidate,
-    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, lastMessage: string | null,
-    stillOnEndpoint: () => boolean,
-  ): Promise<boolean> {
-    if (!stillOnEndpoint()) return false;
-    const fresh = this.store.runs.getStageRun(run.id) ?? run;
-    const armed: PendingSwitch = { ...pending, phase: "armed", resumed: false };
-    if (!this.store.transaction(() => {
-      const current = this.store.runs.getStageRun(run.id);
-      if (!current || current.status !== "running" || current.paseo_agent_id !== agentId) return false;
-      this.store.runs.updateStageRun(current.id, { pending_switch_json: JSON.stringify(armed), updated_at: this.stamp() });
-      return true;
-    })) return false;
-    const cached = this.bridge.cachedAgent(connectionId, agentId);
-    const sealed = openUsageRange(fresh, cached?.usageScopeKey ?? null);
-    if (sealed) this.store.runs.updateStageRun(fresh.id, { usage_json: sealed, updated_at: fresh.updated_at });
-    const text = continuationText(reason, lastMessage, this.injectsFolioMcp(connectionId) && cached?.labels?.["folio.mcp"] === "1");
-    const endpoint = fresh.paseo_endpoint_generation ?? 0;
-    const generation = this.observations.connectionGeneration(connectionId);
-    const outcome = await this.observations.command(() => this.bridge.switchAgentProvider(connectionId, agentId, {
-      provider: next.provider, modeId: next.modeId ?? null, thinkingOptionId: next.thinkingOptionId ?? null,
-      text, messageId: pending.messageId ?? pending.nonce,
-    }, endpoint));
-    const current = this.store.runs.getStageRun(run.id) ?? run;
-    const pendingNow = parsePendingSwitch(current.pending_switch_json);
-    const sameIntent = pendingNow?.transport === "continue"
-      && (pendingNow.messageId ?? pendingNow.nonce) === (armed.messageId ?? armed.nonce)
-      && pendingNow.phase === "armed";
-    if (current.status !== "running" || current.paseo_agent_id !== agentId || !sameIntent) return false;
-    if (outcome.kind === "not_sent") {
-      if (outcome.reason.includes("不支持在原对话")) {
-        this.clearContinuePending(run.id);
-        return true;
-      }
-      const intent: PendingSwitch = { ...armed, phase: "intent", attempts: (armed.attempts ?? 0) + 1 };
-      this.store.runs.updateStageRun(current.id, { pending_switch_json: JSON.stringify(intent), updated_at: this.stamp() });
-      if ((intent.attempts ?? 0) >= 2) {
-        this.holdForRecovery(current, outcome.reason);
-        return false;
-      }
-      // The call never left. A dead endpoint cannot be retried; a dropped connection
-      // retries once reconcile sees this generation again. Do not leave phase armed,
-      // or the next check treats the unsent switch as an unverified delivery.
-      if (!this.runOnCurrentEndpoint(current)) {
-        this.markUnreachable(current, RETARGETED_RUN);
-        return false;
-      }
-      if (this.observations.currentConnection(connectionId, generation) && this.observations.ready(connectionId)) {
-        return this.dispatchProviderContinue(run, intent, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
-      }
-      this.holdForRecovery(current, outcome.reason);
-      return false;
-    }
-    // A late success, rejection, or unknown receipt must not confirm the switch,
-    // clear the intent, or send the continuation again.
-    if (!this.runOnCurrentEndpoint(current)) {
-      this.markUnreachable(current, RETARGETED_RUN);
-      return false;
-    }
-    if (!this.observations.currentConnection(connectionId, generation)) {
-      this.holdForRecovery(current, "原对话切换回执跨连接代，等待查证。");
-      return false;
-    }
-    if (outcome.kind !== "accepted") {
-      this.holdForRecovery(current, outcome.reason, outcome.kind !== "rejected");
-      return false;
-    }
-    await this.applyProviderSwitchReply(current, armed, outcome.value, connectionId, agentId, nextIndex, fromProvider, meta, reason, text);
-    return false;
-  }
-
-  private async applyProviderSwitchReply(
-    run: StageRunRow, pending: PendingSwitch, reply: ProviderSwitchCall, connectionId: string, agentId: string,
-    nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string, text: string,
-  ): Promise<void> {
-    const switched = reply.agent ? agentOnTarget(reply.agent, pending.targetProvider) : false;
-    if (!reply.accepted && !switched) {
-      const refusal = /busy|忙碌/i.test(reply.reason) ? "busy" : /permission|权限/i.test(reply.reason) ? "permission" : "rejected";
-      const sentence = refusal === "busy"
-        ? `命中规则「${pending.ruleName ?? ""}」，原对话切换时代理正忙，未另建代理。`
-        : refusal === "permission"
-          ? `命中规则「${pending.ruleName ?? ""}」，原对话切换需要人处理权限，未另建代理。`
-          : `命中规则「${pending.ruleName ?? ""}」，原对话切换被拒绝，未另建代理。`;
-      this.parkContinue(run, pending, sentence, refusal === "busy" ? "provider_switch_busy" : refusal === "permission" ? "provider_switch_permission" : "provider_switch_rejected", reply.reason);
-      if (refusal === "permission") this.parkPermission(run, reply.reason);
-      return;
-    }
-    if (!this.recordProviderContinue(run, pending, nextIndex, fromProvider, meta, reason)) return;
-    const agent = reply.agent;
-    if (reply.accepted && reply.agent?.lastUsage) this.captureUsage(run, reply.agent.lastUsage, reply.agent.updatedAt, reply.agent.usageScopeKey ?? null);
-    await this.finishProviderContinueTurn(this.store.runs.getStageRun(run.id) ?? run, { ...pending, phase: "landed" }, agent, connectionId, agentId, text, reply.accepted ? reply.deliveryStatus : null);
-  }
-
-  private recordProviderContinue(run: StageRunRow, pending: PendingSwitch, nextIndex: number, fromProvider: string, meta: SwitchMeta, reason: string): boolean {
-    const now = this.stamp();
-    const applied = this.store.transaction(() => {
-      const current = this.store.runs.getStageRun(run.id);
-      const task = current ? this.store.tasks.getTask(current.task_id) : null;
-      if (!current || !task || task.current_run_id !== current.id) return false;
-      if (current.status !== "running" && current.status !== "awaiting_delivery") return false;
-      const history = parseHistory(current.fallback_history_json);
-      const recorded = history.at(-1)?.mode === "continue" && history.at(-1)?.toProvider === pending.targetProvider;
-      if (!recorded) {
-        history.push(faultHistory(
-          { provider: fromProvider, modeId: meta.fromModeId, thinkingOptionId: meta.fromThinkingOptionId },
-          { provider: pending.targetProvider, modeId: pending.toModeId, thinkingOptionId: pending.toThinkingOptionId },
-          reason, now, "continue", meta,
-        ));
-      }
-      this.store.runs.updateStageRun(current.id, {
-        status: current.status === "awaiting_delivery" ? current.status : "running",
-        provider: pending.targetProvider,
-        candidate_index: nextIndex,
-        fallback_history_json: JSON.stringify(history),
-        pending_switch_json: JSON.stringify({ ...pending, phase: "landed" } satisfies PendingSwitch),
-        updated_at: now,
-      });
-      return !recorded;
-    });
-    if (!applied && !this.store.runs.getStageRun(run.id)?.provider) return false;
-    if (applied) {
-      const stageName = this.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "";
-      this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switched", `因配额或限流，从 ${fromProvider} 自动切到 ${pending.targetProvider}（原对话续跑）。`);
-      this.noteSwitched(run, stageName, fromProvider, pending.targetProvider, meta, "continue", reason);
-      this.advanceTurnGeneration(run.id);
-      this.missingStartProbes.delete(run.id);
-      this.deferredTokens.delete(run.id);
-    }
-    const saved = this.store.runs.getStageRun(run.id);
-    return saved?.provider === pending.targetProvider;
-  }
-
-  private async finishProviderContinueTurn(
-    run: StageRunRow, pending: PendingSwitch, agent: NormalizedAgent | null, connectionId: string, agentId: string,
-    text: string, deliveryStatus: "queued" | null,
-  ): Promise<void> {
-    if (agent?.pendingPermissions.length) {
-      this.parkPermission(run, agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。");
-      return;
-    }
-    const messageId = pending.messageId ?? pending.nonce;
-    const liveTurn = Boolean(agent && (agent.status === "running" || agent.activeTurn));
-    if (deliveryStatus === "queued") {
-      this.clearUnreachable(run, "原对话切换已在当前代理上继续。");
-      this.clearContinuePending(run.id);
-      this.followCreated(run.id);
-      return;
-    }
-    if (pending.resumed || !agent || !agentOnTarget(agent, pending.targetProvider)) {
-      this.parkContinue(run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
-      return;
-    }
-    const proof = await this.observations.openingPrompt(connectionId, agent, run.paseo_endpoint_generation ?? 0);
-    const fresh = this.store.runs.getStageRun(run.id) ?? run;
-    if (fresh.status !== "running" || fresh.paseo_agent_id !== agentId || !this.runOnCurrentEndpoint(fresh)) return;
-    if (!proof.ok) {
-      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", proof.reason);
-      return;
-    }
-    if (proof.value == null) {
-      // No active turn, a timeline gap, or a changed snapshot is not proof the continuation never started.
-      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
-      return;
-    }
-    if (proof.value.messageId === messageId) {
-      this.clearUnreachable(fresh, "原对话切换已在当前代理上继续。");
-      this.clearContinuePending(fresh.id);
-      this.followCreated(fresh.id);
-      return;
-    }
-    if (liveTurn) {
-      this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", "");
-      return;
-    }
-    const resumed: PendingSwitch = { ...pending, phase: "landed", resumed: true };
-    this.store.runs.updateStageRun(fresh.id, { pending_switch_json: JSON.stringify(resumed), updated_at: this.stamp() });
-    const send = await this.observations.command(() => this.bridge.send(connectionId, agentId, text, {
-      messageId, activeTurnBehavior: "interrupt",
-    }, fresh.paseo_endpoint_generation ?? 0));
-    if (send.kind === "accepted") {
-      this.clearContinuePending(fresh.id);
-      this.followCreated(fresh.id);
-      return;
-    }
-    this.parkContinue(fresh, resumed, "原对话已切换，首轮尚未启动，未另建代理。", "provider_switch_unverified", send.reason);
-  }
-
-  private async settleObservedProviderContinue(run: StageRunRow, agent: NormalizedAgent, pending: PendingSwitch): Promise<void> {
-    if (pending.phase === "landed" || agentOnTarget(agent, pending.targetProvider)) {
-      this.recordProviderContinue(run, pending, pending.targetCandidateIndex, run.provider ?? "", metaOf(pending), pending.reason);
-      const cached = this.bridge.cachedAgent(run.connection_id ?? "", run.paseo_agent_id ?? "");
-      const text = continuationText(pending.reason, pending.lastMessage, this.injectsFolioMcp(run.connection_id ?? "") && cached?.labels?.["folio.mcp"] === "1");
-      await this.finishProviderContinueTurn(this.store.runs.getStageRun(run.id) ?? run, { ...pending, phase: "landed", resumed: pending.resumed === true }, agent, run.connection_id ?? "", run.paseo_agent_id ?? "", text, null);
-      return;
-    }
-    this.parkContinue(run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", agent.lastError ?? "");
-  }
-
-  private clearContinuePending(runId: string): void {
-    const current = this.store.runs.getStageRun(runId);
-    if (!current?.pending_switch_json) return;
-    if (parsePendingSwitch(current.pending_switch_json)?.transport !== "continue") return;
-    this.store.runs.updateStageRun(runId, { pending_switch_json: null, updated_at: this.stamp() });
-  }
-
-  private parkContinue(run: StageRunRow, pending: PendingSwitch, sentence: string, reasonCode: string, error: string): void {
-    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
-    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_failed", sentence);
-    rememberModelSwitchEvent(this.store, {
-      outcome: "failed", taskId: run.task_id, stageName: this.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "",
-      fromProvider: run.provider ?? "", toProvider: pending.targetProvider, source: pending.source, mode: "continue",
-      ruleId: pending.ruleId, ruleName: pending.ruleName, reasonCode, errorExcerpt: safe,
-    }, this.stamp(), this.bridge.knownSecrets());
-  }
-
-  private parkSwitchFailure(run: StageRunRow, plan: Extract<ModelSwitchDecision, { action: "switch" }>, error: string): void {
-    const sentence = `命中规则「${plan.match.ruleName}」，同提供方原地切换被拒绝且不允许重建，阶段停靠。`;
-    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
-    this.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, "model_switch_failed", sentence);
-    rememberModelSwitchEvent(this.store, {
-      outcome: "failed",
-      taskId: run.task_id,
-      stageName: this.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "",
-      fromProvider: run.provider ?? "",
-      toProvider: plan.target.provider,
-      source: plan.source,
-      mode: "in_place",
-      ruleId: plan.match.ruleId,
-      ruleName: plan.match.ruleName,
-      reasonCode: "in_place_rejected",
-      errorExcerpt: safe,
-    }, this.stamp(), this.bridge.knownSecrets());
-  }
-
-  private noteSwitched(run: StageRunRow, stageName: string, fromProvider: string, toProvider: string, meta: SwitchMeta, mode: ModelSwitchMode, reason: string): void {
-    rememberModelSwitchEvent(this.store, {
-      outcome: "switched",
-      taskId: run.task_id,
-      stageName,
-      fromProvider,
-      toProvider,
-      source: meta.source,
-      mode,
-      ruleId: meta.ruleId,
-      ruleName: meta.ruleName,
-      reasonCode: "switched",
-      errorExcerpt: reason,
-    }, this.stamp(), this.bridge.knownSecrets());
   }
 
   private parkIdle(run: StageRunRow, collected = false): void {
@@ -4630,7 +3908,7 @@ export class WorkflowEngine {
           || !this.runIsCurrent(current.id, "starting", current.candidate_index)) return;
         const plan = parsePendingSwitch(current.pending_switch_json);
         if (!plan || plan.transport === "continue") return;
-        void this.continuePendingSwitch(current, stage, task, plan);
+        void this.modelSwitch.continuePendingSwitch(current, stage, task, plan);
       });
       return;
     }
@@ -4984,19 +4262,14 @@ export class WorkflowEngine {
         const pending = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
         if (!fresh || fresh.status !== "running" || !fresh.paseo_agent_id || !fresh.connection_id
           || pending?.transport !== "continue" || pending.phase !== "intent" || !this.runOnCurrentEndpoint(fresh)) return;
-        await this.resumeProviderContinue(
-          fresh, pending, fresh.connection_id, fresh.paseo_agent_id,
-          { provider: pending.targetProvider, modeId: pending.targetModeId, thinkingOptionId: pending.targetThinkingOptionId },
-          pending.targetCandidateIndex, fresh.provider ?? "", metaOf(pending), pending.reason, pending.lastMessage,
-          () => {
-            const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
-            if (current.status !== "running" || !this.runOnCurrentEndpoint(current)) {
-              if (current.status === "running") this.markUnreachable(current, RETARGETED_RUN);
-              return false;
-            }
-            return Boolean(current.connection_id && this.observations.ready(current.connection_id));
-          },
-        );
+        await this.modelSwitch.resumeProviderContinue(fresh, pending, () => {
+          const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
+          if (current.status !== "running" || !this.runOnCurrentEndpoint(current)) {
+            if (current.status === "running") this.markUnreachable(current, RETARGETED_RUN);
+            return false;
+          }
+          return Boolean(current.connection_id && this.observations.ready(current.connection_id));
+        });
       });
       return;
     }
@@ -5154,18 +4427,6 @@ export class WorkflowEngine {
     });
   }
 
-  private claimQuotaSwitch(run: StageRunRow, turnId: string, error: string): boolean {
-    const baseline = this.baselines.get(run.id);
-    // A switch moves the claim generation. The same turn must not be parked again
-    // when the host replays the error that already caused that switch.
-    if (baseline?.turnId && baseline.turnId === turnId && (baseline.lastError ?? "") === error) return false;
-    const generation = parseHistory(run.fallback_history_json).length;
-    const key = `${run.connection_id ?? ""}:${run.paseo_agent_id ?? ""}:switch:${generation}:turn:${turnId}`;
-    if (this.consumedQuota.has(key)) return false;
-    this.consumedQuota.add(key);
-    return true;
-  }
-
   private async mergedRunError(run: StageRunRow, reported: string | null): Promise<string | null> {
     const generation = this.turnGenerationOf(run.id);
     let agent: NormalizedAgent | null = null;
@@ -5176,9 +4437,9 @@ export class WorkflowEngine {
     if (!this.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
     const snapshot = agent?.lastError ?? null;
     const current = agent ? this.quotaFailureIsCurrent(run, agent) : false;
-    return current && this.faultMatches(snapshot, run.provider)
+    return current && this.modelSwitch.faultMatches(snapshot, run.provider)
       ? snapshot
-      : this.faultMatches(reported, run.provider)
+      : this.modelSwitch.faultMatches(reported, run.provider)
         ? reported
         : reported ?? (current ? snapshot : null);
   }
@@ -5258,25 +4519,11 @@ function uniqueCandidates(list: ModelCandidate[]): ModelCandidate[] {
   return unique;
 }
 
-function continuationText(reason: string, lastMessage: string | null, inject: boolean): string {
-  return [
-    `The previous model was interrupted by quota or rate limits: ${reason}`,
-    lastMessage ? `Output before the interruption:\n${lastMessage}` : "",
-    inject ? "Resume from where you left off, complete this stage and call deliver_stage." : "Resume from where you left off and complete this stage.",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
 const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
 
 function appendStageInstructions(lead: string, promptTemplate: string): string {
   if (promptTemplate.trim() === "") return lead;
   return `${lead}\n\nStage instructions:\n${promptTemplate}`;
-}
-
-function stagePromptRecord(prompt: string): string {
-  return prompt.trim() === "" ? "" : prompt;
 }
 
 function reuseStagePrompt(currentPrompt: string, lastConfirmed: string | null): { messagePrompt: string; record: string } {
@@ -5295,152 +4542,8 @@ function reuseContinuation(stageName: string, attempt: number, runId: string, in
   return appendStageInstructions(`${header}\n\n${STAGE_FIRST_READ}`, promptTemplate);
 }
 
-function currentModel(run: StageRunRow, candidates: ModelCandidate[]): ModelCandidate {
-  const provider = run.provider ?? candidates[run.candidate_index]?.provider ?? "";
-  const stageItem = candidates[run.candidate_index];
-  if (stageItem && stageItem.provider === provider) return stageItem;
-  const last = parseHistory(run.fallback_history_json).at(-1);
-  if (last && last.toProvider === provider) return { provider, modeId: last.toModeId ?? null, thinkingOptionId: last.toThinkingOptionId ?? null };
-  return { provider, modeId: null, thinkingOptionId: null };
-}
-
-function switchMeta(from: ModelCandidate, to: ModelCandidate, plan: Extract<ModelSwitchDecision, { action: "switch" }>): SwitchMeta {
-  return {
-    source: plan.source,
-    ruleId: plan.match.ruleId,
-    ruleName: plan.match.ruleName,
-    fromModeId: from.modeId ?? null,
-    fromThinkingOptionId: from.thinkingOptionId ?? null,
-    toModeId: to.modeId ?? null,
-    toThinkingOptionId: to.thinkingOptionId ?? null,
-  };
-}
-
-function metaOf(pending: PendingSwitch): SwitchMeta {
-  return {
-    source: pending.source,
-    ruleId: pending.ruleId,
-    ruleName: pending.ruleName,
-    fromModeId: pending.fromModeId,
-    fromThinkingOptionId: pending.fromThinkingOptionId,
-    toModeId: pending.toModeId,
-    toThinkingOptionId: pending.toThinkingOptionId,
-  };
-}
-
-function faultHistory(from: ModelCandidate, to: ModelCandidate, reason: string, switchedAt: string, mode: ModelSwitchMode, meta: SwitchMeta): ModelSwitchEvent {
-  return {
-    fromProvider: from.provider,
-    toProvider: to.provider,
-    fromModeId: meta.fromModeId,
-    fromThinkingOptionId: meta.fromThinkingOptionId,
-    toModeId: meta.toModeId,
-    toThinkingOptionId: meta.toThinkingOptionId,
-    reason,
-    switchedAt,
-    mode,
-    source: meta.source,
-    ruleId: meta.ruleId,
-    ruleName: meta.ruleName,
-  };
-}
-
-function respawnHistory(fromProvider: string, pending: PendingSwitch, reason: string, switchedAt: string): ModelSwitchEvent {
-  return faultHistory(
-    { provider: fromProvider, modeId: pending.fromModeId, thinkingOptionId: pending.fromThinkingOptionId },
-    { provider: pending.targetProvider, modeId: pending.toModeId, thinkingOptionId: pending.toThinkingOptionId },
-    reason,
-    switchedAt,
-    "respawn",
-    metaOf(pending),
-  );
-}
-
-function skipSentence(reason: "disabled" | "no_target" | "max_switches_reached" | "all_targets_in_cooldown", ruleName: string): string {
-  const rule = `命中规则「${ruleName}」`;
-  if (reason === "disabled") return `${rule}，自动切模型已关闭，阶段停靠。`;
-  if (reason === "no_target") return `${rule}，没有可切换的目标模型，阶段停靠。`;
-  if (reason === "max_switches_reached") return `${rule}，已达本次运行自动切换上限，阶段停靠。`;
-  return `${rule}，候选模型都在冷却中，阶段停靠。`;
-}
-
-function parseHistory(raw: string): ModelSwitchEvent[] {
-  try {
-    const value = JSON.parse(raw) as unknown;
-    return Array.isArray(value) ? (value as ModelSwitchEvent[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-type PendingSwitch = {
-  nonce: string;
-  targetCandidateIndex: number;
-  targetProvider: string;
-  targetModeId: string | null;
-  targetThinkingOptionId: string | null;
-  newTokenId: string;
-  newTokenHash: string;
-  reason: string;
-  lastMessage: string | null;
-  oldAgentId: string | null;
-  transport?: "respawn" | "continue";
-  phase?: "intent" | "armed" | "landed";
-  messageId?: string | null;
-  resumed?: boolean;
-  attempts?: number;
-} & SwitchMeta;
-
-function parsePendingSwitch(raw: string | null): PendingSwitch | null {
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Partial<PendingSwitch>;
-    if (
-      !value ||
-      typeof value.nonce !== "string" ||
-      typeof value.targetProvider !== "string" ||
-      typeof value.targetCandidateIndex !== "number" ||
-      typeof value.newTokenId !== "string"
-    ) {
-      return null;
-    }
-    return {
-      nonce: value.nonce,
-      targetCandidateIndex: value.targetCandidateIndex,
-      targetProvider: value.targetProvider,
-      targetModeId: typeof value.targetModeId === "string" ? value.targetModeId : null,
-      targetThinkingOptionId: typeof value.targetThinkingOptionId === "string" ? value.targetThinkingOptionId : null,
-      newTokenId: value.newTokenId,
-      newTokenHash: typeof value.newTokenHash === "string" ? value.newTokenHash : "",
-      reason: typeof value.reason === "string" ? value.reason : "",
-      lastMessage: typeof value.lastMessage === "string" ? value.lastMessage : null,
-      oldAgentId: typeof value.oldAgentId === "string" ? value.oldAgentId : null,
-      transport: value.transport === "continue" ? "continue" : "respawn",
-      phase: value.phase === "armed" || value.phase === "landed" || value.phase === "intent" ? value.phase : "intent",
-      messageId: typeof value.messageId === "string" ? value.messageId : null,
-      resumed: value.resumed === true,
-      attempts: typeof value.attempts === "number" && Number.isFinite(value.attempts) ? value.attempts : 0,
-      source: value.source === "mapping" || value.source === "global_fallback" || value.source === "stage_candidate" ? value.source : "stage_candidate",
-      ruleId: typeof value.ruleId === "string" ? value.ruleId : null,
-      ruleName: typeof value.ruleName === "string" ? value.ruleName : null,
-      fromModeId: typeof value.fromModeId === "string" ? value.fromModeId : null,
-      fromThinkingOptionId: typeof value.fromThinkingOptionId === "string" ? value.fromThinkingOptionId : null,
-      toModeId: typeof value.toModeId === "string" ? value.toModeId : null,
-      toThinkingOptionId: typeof value.toThinkingOptionId === "string" ? value.toThinkingOptionId : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function commandLooksUnreachable(error: unknown): boolean {
   return commandFailureKind(error) !== "rejected";
-}
-
-function agentOnTarget(agent: NormalizedAgent, target: string): boolean {
-  if (agent.provider === target) return true;
-  const prefix = target.split("/")[0] ?? "";
-  return prefix.length > 0 && (agent.provider === prefix || target.startsWith(`${agent.provider}/`));
 }
 
 function matchSpawn(agents: NormalizedAgent[], run: StageRunRow, pending: PendingSwitch | null): NormalizedAgent | null {
