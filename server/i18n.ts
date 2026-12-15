@@ -3,12 +3,13 @@ import type { ErrorTranslationsDto, ExplainedError, FolioLanguage, LocalizedText
 import { explainedMeta } from "./paseo/explain.js";
 
 /**
- * Server-side localization for the human HTTP interface only.
+ * Server-side localization for the HTTP interfaces.
  *
  * The request language never changes which error is raised, the status code,
  * the `error.code`, or anything written to the database. It only selects the
- * `message` / `hint` returned to the browser. Agent REST and MCP requests are
- * always served in the legacy Chinese wording (see `requestLanguage`).
+ * `message` / `hint` returned to the caller. Human requests honor
+ * `x-folio-language`; Agent REST and MCP requests always use standard English
+ * (`AGENT_LANGUAGE`); hooks keep the legacy Chinese wording.
  *
  * Every translatable string comes from the shared error catalog: an error that
  * carries no catalog key is shown as-is, because its text came from another
@@ -18,6 +19,9 @@ import { explainedMeta } from "./paseo/explain.js";
 export type RequestLanguage = { language: FolioLanguage; explicit: boolean };
 
 export const LEGACY_LANGUAGE: RequestLanguage = { language: "zh-CN", explicit: false };
+
+/** Agent REST and Streamable HTTP MCP always answer in standard English. */
+export const AGENT_LANGUAGE: RequestLanguage = { language: "en", explicit: false };
 
 /** The English rendering of an error, for callers that compose their own bilingual text. */
 export const ENGLISH_REQUEST: RequestLanguage = { language: "en", explicit: true };
@@ -65,11 +69,14 @@ export function browserLanguage(acceptLanguage: string | undefined): FolioLangua
 
 export function errorBody(input: ErrorBodyInput, request: RequestLanguage, external = false): LocalizedErrorBody {
   const chinese = { message: input.message, hint: input.hint };
-  if (!request.explicit || external) return { code: input.code, ...chinese };
+  if (external || (!request.explicit && request.language === "zh-CN")) return { code: input.code, ...chinese };
   const english: LocalizedTextDto = {
     message: input.englishMessage ?? (input.errorKey ? renderError(input.errorKey, "en", input.errorParams) : input.message),
     hint: input.hint === undefined ? undefined : englishHint(input, input.hint),
   };
+  if (!request.explicit) {
+    return { code: input.code, message: english.message, ...(english.hint !== undefined ? { hint: english.hint } : {}) };
+  }
   const translations = { "zh-CN": chinese, en: english };
   return { code: input.code, ...translations[request.language], translations };
 }

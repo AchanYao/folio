@@ -82,14 +82,14 @@ describe("catalog-backed error rendering", () => {
     expect(error.message).toBe("流程名需要是文字。");
   });
 
-  it("keeps the agent API Chinese even when the caller asks for English", async () => {
+  it("serves the agent API in standard English regardless of the language header", async () => {
     const opened = desk = await boot();
     const response = await opened.app.request("http://localhost/api/agent/v1/tasks/nope", {
       headers: { authorization: "Bearer desk_none", "x-folio-language": "en", "accept-language": "en" },
     });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: {
-      code: "agent_auth", message: "令牌无效或已吊销。",
+      code: "agent_auth", message: "The token is invalid or revoked.",
     } });
   });
 });

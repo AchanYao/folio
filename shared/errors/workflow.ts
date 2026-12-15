@@ -7,6 +7,7 @@ export const workflowErrors = {
   "workflow.start_custom_bound": { zh: "任务已绑定流程，不能在启动时再定制阶段。", en: "This task already has a workflow snapshot and cannot be customized at start." },
   "workflow.start_template_bound": { zh: "任务已绑定流程，不能通过启动更换模板。", en: "This task already has a workflow snapshot and cannot switch templates at start." },
   "workflow.start_run_failed": { zh: "阶段运行已失败，请打回重做。", en: "Send the failed stage back to redo it." },
+  "workflow.start_failed": { zh: "流程启动失败。", en: "Failed to start the workflow." },
   "workflow.start_already_started": { zh: "流程已经启动。", en: "The workflow has already started." },
   "workflow.attach_human_only": { zh: "只有登录的人可以把游离会话关联到阶段。", en: "Only a signed-in person can link an unmanaged session to a stage." },
   "workflow.run_not_current": { zh: "这次运行已经不是当前阶段。", en: "This run is no longer in the current stage." },

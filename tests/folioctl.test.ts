@@ -666,7 +666,7 @@ describe("folioctl upload and download", () => {
     const agentBody = record(await agent.json());
     const agentError = record(agentBody.error);
     expect(textField(agentError, "code")).toBe("bad_file");
-    expect(textField(agentError, "message")).toContain("空");
+    expect(textField(agentError, "message")).toBe("The attachment is empty.");
     expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(beforeRows);
     expect(await storedObjects(desk.root, taskId)).toEqual(beforeFiles);
 

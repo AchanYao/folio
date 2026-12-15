@@ -32,8 +32,8 @@ export class ExternalHttpError extends HttpError {}
 
 /**
  * Builds an `HttpError` from the shared catalog. The Chinese copy is rendered
- * here so legacy callers, stored errors and agent responses keep the exact
- * wording; the key travels with the error so the human API can render English.
+ * here so legacy human callers and stored errors keep the exact wording; the
+ * key travels with the error so English and bilingual responses can render it.
  */
 export function httpError(
   status: number,

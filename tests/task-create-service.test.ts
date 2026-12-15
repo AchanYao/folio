@@ -147,6 +147,7 @@ describe("unified task creation", () => {
         status: 400,
         code: "bad_project",
         message: "请选择一个项目。",
+        agentMessage: "Select a project.",
       },
       {
         name: "done status before priority",
@@ -154,6 +155,7 @@ describe("unified task creation", () => {
         status: 403,
         code: "human_accept_required",
         message: "完成只能由人在待验收时点验收通过。",
+        agentMessage: "Only a human can mark a task done by accepting it while it awaits acceptance.",
       },
       {
         name: "priority before template",
@@ -161,6 +163,7 @@ describe("unified task creation", () => {
         status: 400,
         code: "bad_priority",
         message: "不认识的优先级。",
+        agentMessage: "Unknown priority.",
       },
       {
         name: "missing template",
@@ -168,6 +171,7 @@ describe("unified task creation", () => {
         status: 400,
         code: "bad_template",
         message: "流程模板不存在或已删除，请重新选择。",
+        agentMessage: "The workflow template does not exist or was deleted. Choose another template.",
       },
     ];
 
@@ -177,8 +181,8 @@ describe("unified task creation", () => {
       const admin = await createAdmin(desk, token, item.body);
       const tool = await createTool(desk, token, item.body);
       expect(failureOf(human.status, human.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
-      expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
-      expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
+      expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.agentMessage });
+      expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.agentMessage });
       expect(counts(desk.store), item.name).toEqual(before);
       expect(desk.store.tasks.getProject(projectId)?.updated_at, item.name).toBe(EARLIER);
     }
@@ -190,7 +194,7 @@ describe("unified task creation", () => {
       message: "Only a human can mark a task done by accepting it while it awaits acceptance.",
     });
     const agentEnglish = await createAdmin(desk, token, { projectId, title: "代理仍中文", status: "done" }, "en");
-    expect(failureOf(agentEnglish.status, agentEnglish.body).message).toBe("完成只能由人在待验收时点验收通过。");
+    expect(failureOf(agentEnglish.status, agentEnglish.body).message).toBe("Only a human can mark a task done by accepting it while it awaits acceptance.");
     expect(desk.store.tasks.listTasks({ projectId })).toEqual([]);
   });
 });

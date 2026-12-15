@@ -208,7 +208,7 @@ it("names every missing launch setting and does not block a save, a human stage,
   expect(autoResponse.status).toBe(201);
   const autoBody = await readJson<{ started: boolean; startError?: string; task: { id: string; workflowState: string } }>(autoResponse);
   expect(autoBody.started).toBe(false);
-  expect(autoBody.startError).toContain("缺工作目录");
+  expect(autoBody.startError).toContain("Missing working directory");
   expect(autoBody.task.workflowState).toBe("idle");
   expect(desk.store.tasks.getTask(autoBody.task.id)).toBeTruthy();
 

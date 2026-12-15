@@ -520,7 +520,7 @@ describe("agent mcp and admin", () => {
       expect(start.status).toBe(409);
       expect(await start.json()).toMatchObject({ error: {
         code: "send_back_required",
-        message: entry === "human REST" ? "Send the failed stage back to redo it." : "阶段运行已失败，请打回重做。",
+        message: "Send the failed stage back to redo it.",
       } });
     }
     expect(desk.store.tasks.getTask(taskId)).toEqual(failed);
@@ -580,7 +580,7 @@ describe("agent mcp and admin", () => {
     expect([...tools, ...extendedTools].map((tool) => tool.name)).not.toContain("retry_stage");
     for (const token of [admin, stageToken]) {
       const result = await rpc(desk, token, 2, "tools/call", { name: "retry_stage", arguments: { taskId } });
-      expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "没有这个工具：retry_stage" } } });
+      expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "Unknown tool: retry_stage" } } });
     }
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
     expect(desk.store.runs.getStageRun(run)?.status).toBe("running");

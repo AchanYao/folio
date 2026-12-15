@@ -1,4 +1,5 @@
 import { isTaskStatus } from "@shared/vocab.js";
+import { renderError } from "@shared/errors.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import { type FolioStore } from "../../store/index.js";
@@ -11,7 +12,8 @@ import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag,
 import { isTaskLinkDuplicate, relationOf, unlockOf } from "../../domain/task-links.js";
 import { createTask, startTask } from "../../domain/tasks/service.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
-import { HttpError, httpError } from "../../errors.js";
+import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
+import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { requiredRunId, text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { redactSensitiveText } from "../../redact.js";
@@ -330,11 +332,13 @@ function concurrencyOf(value: unknown): number {
 }
 
 function startFailureText(opts: AdminOptions, error: unknown): string {
-  const raw = error instanceof HttpError || error instanceof Error ? error.message : "流程启动失败。";
+  const raw = error instanceof HttpError
+    ? errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError).message
+    : error instanceof Error ? error.message : renderError("workflow.start_failed", "en");
   return redactSensitiveText(raw, opts.bridge.knownSecrets());
 }
 
 function failedStartReason(opts: AdminOptions, taskId: string): string {
   const reason = [...opts.store.runs.listStageRuns(taskId)].reverse().find((run) => run.error)?.error;
-  return redactSensitiveText(reason || "流程启动失败。", opts.bridge.knownSecrets());
+  return redactSensitiveText(reason || renderError("workflow.start_failed", "en"), opts.bridge.knownSecrets());
 }

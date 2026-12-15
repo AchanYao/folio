@@ -1187,7 +1187,7 @@ describe("inject folio mcp", () => {
       arguments: { filename: "both.txt", contentText: "hello", contentBase64: Buffer.from("hello").toString("base64") },
     });
     expect(failed.body.error?.code).toBe(-32602);
-    expect(failed.body.error?.message).toContain("没有这个工具");
+    expect(failed.body.error?.message).toBe("Unknown tool: upload_attachment");
     expect(desk.store.collaboration.listAttachments(taskId)).toHaveLength(before);
   });
 

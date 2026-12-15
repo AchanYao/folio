@@ -127,7 +127,7 @@ describe("human language workflow", () => {
     expect(zhBody.error?.translations?.en?.message).toBe(enBody.error?.message);
   });
 
-  it("keeps Agent REST and MCP in Chinese while human routes honor the header", async () => {
+  it("serves Agent REST and MCP in standard English while human routes honor the header", async () => {
     const opened = desk = await boot();
     const language = { "x-folio-language": "en" };
 
@@ -135,7 +135,7 @@ describe("human language workflow", () => {
     expect(rest.status).toBe(401);
     const restBody = await rest.json() as ErrorBody;
     expect(restBody.error?.code).toBe("agent_auth");
-    expect(restBody.error?.message).toBe("代理接口需要 Bearer 令牌。浏览器会话不能代替它。");
+    expect(restBody.error?.message).toBe("The agent API requires a Bearer token; a browser session cannot replace it.");
     expect(restBody.error?.translations).toBeUndefined();
 
     const mcp = await opened.app.request("http://localhost/api/agent/v1/mcp", {

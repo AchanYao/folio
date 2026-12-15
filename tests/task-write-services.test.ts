@@ -111,11 +111,11 @@ describe("task update, delete, and start write the same rows from every entry", 
     const projectId = await makeProject(desk, auth, "校验");
     const ids = await Promise.all([0, 1, 2].map(() => makeTask(desk, auth, projectId, "原标题")));
     const cases = [
-      { name: "done", body: { status: "done", priority: "nope" }, status: 403, code: "human_accept_required", message: "完成只能由人在待验收时点验收通过。" },
-      { name: "closed", body: { status: "closed" }, status: 400, code: "bad_status", message: "请使用专用关闭操作。" },
-      { name: "unknown", body: { status: "nope" }, status: 400, code: "bad_status", message: "不认识的状态。" },
-      { name: "missing project", body: { projectId: "prj_missing", title: "不该写上" }, status: 400, code: "bad_project", message: "项目不存在。" },
-      { name: "null reviewer", body: { reviewerName: null }, status: 400, code: "bad_field", message: "验收人需要是文字。" },
+      { name: "done", body: { status: "done", priority: "nope" }, status: 403, code: "human_accept_required", message: "完成只能由人在待验收时点验收通过。", agentMessage: "Only a human can mark a task done by accepting it while it awaits acceptance." },
+      { name: "closed", body: { status: "closed" }, status: 400, code: "bad_status", message: "请使用专用关闭操作。", agentMessage: "Use the dedicated close action." },
+      { name: "unknown", body: { status: "nope" }, status: 400, code: "bad_status", message: "不认识的状态。", agentMessage: "Unknown status." },
+      { name: "missing project", body: { projectId: "prj_missing", title: "不该写上" }, status: 400, code: "bad_project", message: "项目不存在。", agentMessage: "Project not found." },
+      { name: "null reviewer", body: { reviewerName: null }, status: 400, code: "bad_field", message: "验收人需要是文字。", agentMessage: "Reviewer must be a string." },
     ];
     for (const [index, item] of cases.entries()) {
       const id = ids[index % ids.length]!;
@@ -125,16 +125,17 @@ describe("task update, delete, and start write the same rows from every entry", 
       const admin = await update(desk, auth, token, "admin", id, item.body);
       const tool = await update(desk, auth, token, "tool", id, item.body);
       expect(failureOf(human.status, human.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
-      expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
-      expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
+      expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.agentMessage });
+      expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.agentMessage });
       expect(stored(desk.store, id), item.name).toEqual(before);
       expect(desk.store.collaboration.listActivity(id), item.name).toHaveLength(activities);
     }
     const missing = await update(desk, auth, token, "human", "tsk_missing", { title: "没有" });
     const missingAdmin = await update(desk, auth, token, "admin", "tsk_missing", { title: "没有" });
     const missingTool = await update(desk, auth, token, "tool", "tsk_missing", { title: "没有" });
-    for (const result of [missing, missingAdmin, missingTool]) {
-      expect(failureOf(result.status, result.body)).toEqual({ status: 404, code: "not_found", message: "任务不存在。" });
+    expect(failureOf(missing.status, missing.body)).toEqual({ status: 404, code: "not_found", message: "任务不存在。" });
+    for (const result of [missingAdmin, missingTool]) {
+      expect(failureOf(result.status, result.body)).toEqual({ status: 404, code: "not_found", message: "Task not found." });
     }
   });
 
@@ -153,11 +154,16 @@ describe("task update, delete, and start write the same rows from every entry", 
     const review = await update(desk, auth, token, "human", flowing, { status: "awaiting_review" });
     const reviewAdmin = await update(desk, auth, token, "admin", flowing, { status: "awaiting_review" });
     const reviewTool = await update(desk, auth, token, "tool", flowing, { status: "awaiting_review" });
-    for (const result of [review, reviewAdmin, reviewTool]) {
+    expect(failureOf(review.status, review.body)).toEqual({
+      status: 409,
+      code: "workflow_managed",
+      message: "有流程的任务不能直接改成待验收或完成。",
+    });
+    for (const result of [reviewAdmin, reviewTool]) {
       expect(failureOf(result.status, result.body)).toEqual({
         status: 409,
         code: "workflow_managed",
-        message: "有流程的任务不能直接改成待验收或完成。",
+        message: "A workflow task cannot be set directly to awaiting acceptance or done.",
       });
     }
     expect(stored(desk.store, flowing)).toEqual(beforeFlowing);
@@ -169,11 +175,16 @@ describe("task update, delete, and start write the same rows from every entry", 
     const reopened = await update(desk, auth, token, "admin", finished, { status: "backlog" });
     const reopenedHuman = await update(desk, auth, token, "human", finished, { status: "backlog" });
     const reopenedTool = await update(desk, auth, token, "tool", finished, { status: "backlog" });
-    for (const result of [reopened, reopenedHuman, reopenedTool]) {
+    expect(failureOf(reopenedHuman.status, reopenedHuman.body)).toEqual({
+      status: 409,
+      code: "workflow_managed",
+      message: "已完成的流程任务不能从看板改状态，请打回阶段重开。",
+    });
+    for (const result of [reopened, reopenedTool]) {
       expect(failureOf(result.status, result.body)).toEqual({
         status: 409,
         code: "workflow_managed",
-        message: "已完成的流程任务不能从看板改状态，请打回阶段重开。",
+        message: "A completed workflow task cannot change status from the board. Send back a stage to reopen it.",
       });
     }
     expect(stored(desk.store, finished)).toEqual(beforeFinished);
@@ -286,7 +297,7 @@ describe("task update, delete, and start write the same rows from every entry", 
     const missing = await remove(desk, auth, token, "human", "tsk_missing");
     const missingAdmin = await remove(desk, auth, token, "admin", "tsk_missing");
     expect(failureOf(missing.status, missing.body)).toEqual({ status: 404, code: "not_found", message: "任务不存在。" });
-    expect(failureOf(missingAdmin.status, missingAdmin.body)).toEqual({ status: 404, code: "not_found", message: "任务不存在。" });
+    expect(failureOf(missingAdmin.status, missingAdmin.body)).toEqual({ status: 404, code: "not_found", message: "Task not found." });
   });
 
   it("starts the same snapshot from every entry and keeps custom start on the admin side", async () => {
@@ -343,11 +354,11 @@ describe("task update, delete, and start write the same rows from every entry", 
     expect(desk.store.workflow.taskHasStages(adminConflict)).toBe(false);
     const adminPatches = await makeTask(desk, auth, projectId, "管理拒绝补丁", templateId);
     const badRest = await start(desk, auth, token, "admin", adminPatches, { stagePatches: "nope" });
-    expect(failureOf(badRest.status, badRest.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches 需要是列表。" });
+    expect(failureOf(badRest.status, badRest.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches must be a list." });
     expect(desk.store.workflow.taskHasStages(adminPatches)).toBe(false);
     const toolPatches = await makeTask(desk, auth, projectId, "工具拒绝补丁", templateId);
     const badTool = await start(desk, auth, token, "tool", toolPatches, { stagePatches: "nope" });
-    expect(failureOf(badTool.status, badTool.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches类型不对。" });
+    expect(failureOf(badTool.status, badTool.body)).toMatchObject({ status: 400, code: "bad_field", message: "stagePatches has the wrong type." });
     expect(desk.store.workflow.taskHasStages(toolPatches)).toBe(false);
 
     const custom = await makeTask(desk, auth, projectId, "管理自定义");

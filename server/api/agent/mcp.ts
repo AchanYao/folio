@@ -1,11 +1,13 @@
 import type { Hono } from "hono";
 import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
+import { renderError } from "@shared/errors.js";
 import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
 import { toolSchema } from "./mcp-schemas.js";
-import { HttpError, httpError } from "../../errors.js";
+import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
+import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { responseFinished } from "../../response-finished.js";
 import { readBoundedBody } from "../../http-body.js";
 import type { ConnectionSecrets } from "../../secrets.js";
@@ -80,10 +82,10 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
       message = JSON.parse(raw.length === 0 ? "" : raw.toString("utf8")) as JsonRpcRequest;
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "请求体不是 JSON。" } }, 400);
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: renderError("body.invalid_json", "en") } }, 400);
     }
     if (!message || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
-      return c.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32600, message: "非法的 JSON-RPC。" } }, 400);
+      return c.json({ jsonrpc: "2.0", id: message?.id ?? null, error: { code: -32600, message: renderError("agent.mcp_invalid_jsonrpc", "en") } }, 400);
     }
     if (message.id === undefined) return c.body(null, 202);
     const id = message.id ?? null;
@@ -134,12 +136,12 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const params = asRecord(message.params);
         const name = typeof params?.name === "string" ? params.name : "";
         const args = asRecord(params?.arguments) ?? {};
-        if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: "缺少工具名。" } });
+        if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_tool_name_required", "en") } });
         if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
-          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", "当前阶段不允许创建子任务。") });
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", renderError("workflow.child_spawn_disabled", "en")) });
         }
         if (SETUP_SET[name] && actor.kind === "run" && !runSetupProposalAllowed(opts.store, actor)) {
-          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", "当前阶段不能提交初始化方案。") });
+          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", renderError("agent.setup_stage_disabled", "en")) });
         }
         const runRejectCall = name === "reject_stage" && actor.kind === "run";
         const runEditCall = name === "update_task" && actor.kind === "run";
@@ -150,25 +152,27 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
           || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
           || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
         if (!known) {
-          return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: `没有这个工具：${name}` } });
+          return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_unknown_tool", "en", { name }) } });
         }
-        if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", "当前令牌不能调用这个工具。") });
+        if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
         const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
         return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
       }
-      return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "方法不存在" } });
+      return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: renderError("agent.mcp_method_not_found", "en") } });
     } catch (error) {
       if (error instanceof HttpError) {
-        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, error.message) });
+        const body = errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError);
+        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, body.message, body.hint) });
       }
       console.error("[folio]", error instanceof Error ? error.name : "error");
-      return c.json({ jsonrpc: "2.0", id, result: toolError(500, "internal", "调用失败。") });
+      return c.json({ jsonrpc: "2.0", id, result: toolError(500, "internal", renderError("http.internal", "en")) });
     }
   });
 }
 
-function toolError(status: number, code: string, message: string) {
-  return { content: [{ type: "text", text: JSON.stringify({ status, code, message }) }], isError: true };
+function toolError(status: number, code: string, message: string, hint?: string) {
+  const body = hint === undefined ? { status, code, message } : { status, code, message, hint };
+  return { content: [{ type: "text", text: JSON.stringify(body) }], isError: true };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

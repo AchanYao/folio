@@ -20,7 +20,7 @@ import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
 import { ExternalHttpError, HttpError, httpError } from "./errors.js";
-import { browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
+import { AGENT_LANGUAGE, browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
 
@@ -41,7 +41,9 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   app.use("*", async (c, next) => {
     const pathname = c.req.path;
-    if (pathname.startsWith("/api/") && !pathname.startsWith("/api/agent/") && !pathname.startsWith("/api/hooks/")) {
+    if (pathname.startsWith("/api/agent/")) {
+      c.set("requestLanguage", AGENT_LANGUAGE);
+    } else if (pathname.startsWith("/api/") && !pathname.startsWith("/api/hooks/")) {
       c.set("requestLanguage", requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER)));
     }
     c.header("X-Content-Type-Options", "nosniff");

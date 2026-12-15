@@ -255,7 +255,7 @@ describe("workflow template deletion", () => {
     expect(toolPayload(typed)).toMatchObject({ status: 400, code: "bad_field" });
     const missing = await agent(desk, token, "DELETE", "/api/agent/v1/templates/tpl_missing");
     expect(missing.status).toBe(404);
-    expect(await missing.json()).toMatchObject({ error: { code: "not_found", message: "流程模板不存在。" } });
+    expect(await missing.json()).toMatchObject({ error: { code: "not_found", message: "Workflow template not found." } });
     expect(auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted")).toHaveLength(2);
     expect(deletionLogs()).toHaveLength(2);
     const listed = toolPayload(await rpc(desk, token, "list_templates", {})) as { templates: Array<{ id: string }> };
@@ -354,7 +354,7 @@ describe("workflow template deletion", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("translates a missing human delete and keeps the agent wording in Chinese", async () => {
+  it("translates a missing human delete and serves the agent wording in English", async () => {
     const desk = await boot();
     opened.push(desk);
     const auth = await login(desk.app, desk.passphrase);
@@ -370,7 +370,7 @@ describe("workflow template deletion", () => {
       headers: { authorization: `Bearer ${token}`, "x-folio-language": "en" },
     });
     expect(agentMissing.status).toBe(404);
-    expect(await agentMissing.json()).toMatchObject({ error: { code: "not_found", message: "流程模板不存在。" } });
+    expect(await agentMissing.json()).toMatchObject({ error: { code: "not_found", message: "Workflow template not found." } });
     expect(auditRows(desk.store)).toEqual([]);
   });
 });

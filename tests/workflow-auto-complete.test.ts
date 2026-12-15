@@ -420,7 +420,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(late.status).toBe(409);
     const lateError = objectField(await late.json(), "error");
     expect(stringField(lateError, "code")).toBe("already_done");
-    expect(stringField(lateError, "message")).toBe("任务已完成，代理不能再改。");
+    expect(stringField(lateError, "message")).toBe("The task is already done; an agent can no longer change it.");
   });
 
   it("does not complete a last stage when a published permission outlives the blocked flag", async () => {

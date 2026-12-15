@@ -99,4 +99,9 @@ describe("server error copy", () => {
       expect(i18n).not.toContain(legacy);
     }
   });
+
+  it("keeps the MCP endpoint free of hand-written Chinese copy", () => {
+    const mcp = readFileSync(new URL("../server/api/agent/mcp.ts", import.meta.url), "utf8");
+    expect(CJK.test(mcp)).toBe(false);
+  });
 });
