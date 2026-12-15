@@ -1,0 +1,258 @@
+import type { Hono } from "hono";
+import { SUGGESTED_DAEMON_URL, type AgentViewDto } from "@shared/types.js";
+import { newId } from "../../crypto.js";
+import { ExternalHttpError, HttpError } from "../../errors.js";
+import { text } from "../../http/validate.js";
+import { englishErrorMessage, explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
+import type { PaseoBridge } from "../../paseo/bridge.js";
+import { readExplained } from "../../paseo/explain.js";
+import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
+import type { ConnectionSecrets } from "../../secrets.js";
+import type { DeskStore } from "../../store/index.js";
+import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
+
+function presentConnection(opts: { bridge: PaseoBridge; store: DeskStore }, id: string) {
+  const connection = opts.bridge.viewOne(id);
+  return {
+    ...connection,
+    agents: withStageBindings(opts.store, id, connection.agents),
+    modelCatalog: opts.store.connections.getModelCatalog(id),
+  };
+}
+
+function withStageBindings(store: DeskStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
+  const generation = store.connections.getConnection(connectionId)?.endpoint_generation;
+  const bindings = generation === undefined ? [] : store.runs.openStageBindings(connectionId, generation);
+  const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
+    taskId: binding.taskId,
+    taskTitle: binding.taskTitle,
+    stageId: binding.stageId,
+    stageName: binding.stageName,
+    runId: binding.runId,
+  }]));
+  return agents.map((agent) => ({ ...agent, activeStageBinding: byAgent.get(agent.id) ?? null }));
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object" || !("code" in error) || typeof error.code !== "string") return undefined;
+  return error.code;
+}
+
+function optionalSecret(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  return text(value, "密码", 1, 500);
+}
+
+function explicitPassword(body: Record<string, unknown>): string | null | undefined {
+  if (!Object.hasOwn(body, "password")) return undefined;
+  return optionalSecret(body.password);
+}
+
+function chosenPassword(
+  body: Record<string, unknown>,
+  target: Exclude<ResolvedConnection, { ok: false }>,
+): string | null | undefined {
+  const explicit = explicitPassword(body);
+  const linkPassword = target.transport === "relay" ? target.password ?? null : null;
+  if (typeof explicit === "string") return explicit;
+  if (linkPassword) return linkPassword;
+  if (explicit === null) return null;
+  return undefined;
+}
+
+export function mountHumanConnectionsApi(
+  app: Hono<AppEnv>,
+  opts: { store: DeskStore; bridge: PaseoBridge; secrets: ConnectionSecrets },
+): void {
+  app.get("/api/connections", (c) => {
+    requireHuman(c, opts.store);
+    // Snapshots ride the connection list so both pages share one read and never
+    // hit the host until someone explicitly fetches. Liveness stays on the view.
+    const connections = opts.bridge.view().map((connection) => ({
+      ...connection,
+      agents: withStageBindings(opts.store, connection.id, connection.agents),
+      modelCatalog: opts.store.connections.getModelCatalog(connection.id),
+    }));
+    const request = c.get("requestLanguage");
+    if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
+    const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
+    return c.json({ connections: connections.map((connection) => {
+      const relayUrl = relayUrls.get(connection.id);
+      const error = connection.lastError?.message;
+      return {
+        ...connection,
+        placeText: { "zh-CN": connection.place, en: relayUrl ? relayPlace(relayUrl, "en") : connection.place },
+        lastError: connection.lastError ? explainedErrorBody(connection.lastError, request) : null,
+        overviewText: {
+          "zh-CN": error ?? connection.place,
+          en: error ? englishErrorMessage(error) : relayUrl ? relayPlace(relayUrl, "en") : connection.place,
+        },
+      };
+    }), suggestedUrl: SUGGESTED_DAEMON_URL });
+  });
+
+  app.post("/api/connections", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
+    const target = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
+    if (!target.ok) throw new HttpError(400, "bad_url", target.message, target.hint);
+    const now = new Date().toISOString();
+    const row = {
+      id: newId("con"),
+      name: text(body.name, "连接名", 1, 40),
+      url: target.url,
+      transport: target.transport,
+      relay_security: target.transport === "relay" ? target.minimumSecurityMode : null,
+      watch_enabled: 0,
+      inject_folio_mcp: injectFolioMcp === false ? 0 : 1,
+      server_id: target.transport === "relay" ? target.serverId : null,
+      endpoint_generation: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    opts.store.connections.insertConnection(row);
+    const password = chosenPassword(body, target);
+    if (password) opts.secrets.set(row.id, password);
+    if (target.transport === "relay") opts.secrets.setDaemonKey(row.id, target.daemonPublicKeyB64);
+    return c.json({ connection: presentConnection(opts, row.id) }, 201);
+  });
+
+  app.patch("/api/connections/:id", async (c) => {
+    requireHuman(c, opts.store);
+    const id = c.req.param("id");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    const body = await readBody(c);
+    const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
+    const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
+    let target: Exclude<ResolvedConnection, { ok: false }> | null = null;
+    if (body.url !== undefined) {
+      const resolved = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
+      if (!resolved.ok) throw new HttpError(400, "bad_url", resolved.message, resolved.hint);
+      target = resolved;
+    }
+    const current = opts.store.connections.getConnection(id);
+    if (!current) throw new HttpError(404, "not_found", "连接不存在。");
+    const nextKey = target == null ? undefined : target.transport === "relay" ? target.daemonPublicKeyB64 : null;
+    const previousKey = opts.secrets.getDaemonKey(id) ?? null;
+    const keyChanged = nextKey !== undefined && nextKey !== previousKey;
+    const urlChanged = target !== null && target.url !== current.url;
+    const transportChanged = target !== null && target.transport !== (current.transport === "relay" ? "relay" : "direct");
+    const resetServerId = urlChanged || transportChanged || keyChanged;
+    if (resetServerId) {
+      await opts.bridge.unwatch(id);
+      opts.store.connections.clearObservations(id);
+    }
+    // Re-read at commit. Two overlapping retargets must not both add 1 to the same generation.
+    opts.store.transaction(() => {
+      const latest = opts.store.connections.getConnection(id);
+      if (!latest) throw new HttpError(404, "not_found", "连接不存在。");
+      const latestKey = opts.secrets.getDaemonKey(id) ?? null;
+      const keyChangedNow = nextKey !== undefined && nextKey !== latestKey;
+      const urlChangedNow = target !== null && target.url !== latest.url;
+      const transportChangedNow = target !== null && target.transport !== (latest.transport === "relay" ? "relay" : "direct");
+      const resetNow = urlChangedNow || transportChangedNow || keyChangedNow;
+      const patch: {
+        name?: string;
+        url?: string;
+        transport?: string;
+        relay_security?: string | null;
+        inject_folio_mcp?: number;
+        server_id?: string | null;
+        endpoint_generation?: number;
+        updated_at: string;
+      } = { updated_at: new Date().toISOString() };
+      if (name !== undefined) patch.name = name;
+      if (target) {
+        patch.url = target.url;
+        patch.transport = target.transport;
+        patch.relay_security = target.transport === "relay" ? target.minimumSecurityMode : null;
+        if (resetNow) {
+          patch.server_id = target.transport === "relay" ? target.serverId : null;
+          patch.endpoint_generation = latest.endpoint_generation + 1;
+          opts.store.connections.clearModelCatalog(id);
+        }
+      }
+      if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
+      opts.store.connections.updateConnection(id, patch);
+    });
+    const password = target ? chosenPassword(body, target) : explicitPassword(body);
+    if (password !== undefined) opts.secrets.set(id, password);
+    if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
+    return c.json({ connection: presentConnection(opts, id) });
+  });
+
+  app.delete("/api/connections/:id", async (c) => {
+    requireHuman(c, opts.store);
+    const current = opts.store.connections.getConnection(c.req.param("id"));
+    if (!current) throw new HttpError(404, "not_found", "连接不存在。");
+    await opts.bridge.unwatch(current.id, false);
+    opts.secrets.delete(current.id);
+    opts.store.connections.deleteConnection(current.id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/connections/:id/test", async (c) => {
+    requireHuman(c, opts.store);
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    const result = await opts.bridge.test(c.req.param("id"));
+    if (result.ok) return c.json(result);
+    return c.json({ ok: false, error: explainedErrorBody(result.error, c.get("requestLanguage") ?? LEGACY_LANGUAGE) });
+  });
+
+  app.post("/api/connections/:id/watch", async (c) => {
+    requireHuman(c, opts.store);
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    try {
+      await opts.bridge.watch(c.req.param("id"));
+    } catch (error) {
+      const explained = (error as { explained?: { code: string; message: string; hint: string } }).explained;
+      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      throw error;
+    }
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
+  });
+
+  app.post("/api/connections/:id/unwatch", async (c) => {
+    requireHuman(c, opts.store);
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    await opts.bridge.unwatch(c.req.param("id"));
+    return c.json({ connection: presentConnection(opts, c.req.param("id")) });
+  });
+
+  app.get("/api/connections/:id/branches", async (c) => {
+    requireHuman(c, opts.store);
+    const id = c.req.param("id");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    const cwd = c.req.query("cwd") ?? "";
+    if (!cwd.trim()) throw new HttpError(400, "bad_field", "工作目录不能为空。");
+    if (!opts.bridge.isLive(id)) throw new HttpError(409, "not_live", "宿主机当前未连接。");
+    let result;
+    try {
+      result = await opts.bridge.getBranchSuggestions(id, cwd);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      if (errorCode(error) === "not_live") throw new HttpError(409, "not_live", "宿主机当前未连接。");
+      if (error instanceof Error && error.message) throw new ExternalHttpError(502, "paseo_unavailable", error.message);
+      throw new HttpError(502, "paseo_unavailable", "暂时读不到分支。");
+    }
+    if (result.error) throw new ExternalHttpError(502, "paseo_error", result.error);
+    return c.json({
+      branches: result.branches,
+      ...(result.branchDetails !== undefined ? { branchDetails: result.branchDetails } : {}),
+    });
+  });
+
+  app.get("/api/connections/:id/catalog", async (c) => {
+    requireHuman(c, opts.store);
+    const id = c.req.param("id");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    try {
+      return c.json(await opts.bridge.listCatalog(id));
+    } catch (error) {
+      const explained = readExplained(error);
+      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      throw new HttpError(502, "paseo_unavailable", "暂时读不到这台 Paseo 的目录。");
+    }
+  });
+}

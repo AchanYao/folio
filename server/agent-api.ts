@@ -23,7 +23,7 @@ import {
 } from "./agent-admin.js";
 import { deleteTask, startTask, updateTask } from "./domain/tasks/service.js";
 import { mountAgentMcp } from "./agent-mcp.js";
-import { mountAgentModelSwitchApi } from "./model-switch-api.js";
+import { mountModelSwitchRoutes } from "./api/shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "./scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "./task-event-http.js";
 import { responseFinished } from "./response-finished.js";
@@ -47,7 +47,7 @@ import { HttpError } from "./errors.js";
 import { text } from "./http/validate.js";
 import { readExplained } from "./paseo/explain.js";
 import { readJsonObject } from "./http-body.js";
-import { mountAgentEventRoutes, type EventApiOptions } from "./events-api.js";
+import { mountEventRoutes, type EventApiOptions } from "./api/shared/events.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, listEvidence } from "./domain/acceptance.js";
 import { assertTaskNotClosed } from "./domain/task-closure.js";
@@ -640,8 +640,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 
-  mountAgentEventRoutes(app, opts, (c) => requireAdmin(c));
-  mountAgentModelSwitchApi(app, { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => requireAdmin(c));
+  mountEventRoutes(app, "/api/agent/v1", opts, (c) => {
+    requireAdmin(c);
+  }, false);
+  mountModelSwitchRoutes(app, "/api/agent/v1/model-switch", { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => {
+    const actor = requireAdmin(c);
+    return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
+  });
   mountAgentMcp(app, opts);
 }
 

@@ -1,9 +1,9 @@
 import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES } from "@shared/types.js";
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
-import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
-import { readJsonObject } from "./http-body.js";
+import type { DeskStore } from "../../store/index.js";
+import { HttpError } from "../../errors.js";
+import { readJsonObject } from "../../http-body.js";
 import {
   clearModelSwitchCooldowns,
   diagnoseModelSwitch,
@@ -12,7 +12,7 @@ import {
   readModelSwitchConfig,
   resetModelSwitchBuiltins,
   saveModelSwitchConfig,
-} from "./model-switch.js";
+} from "../../model-switch.js";
 
 type Audit = {
   actorType: HumanAgentActorType;
@@ -21,29 +21,7 @@ type Audit = {
   entry: AdminAuditEntry;
 };
 
-export function mountHumanModelSwitchApi<E extends { Variables: object }>(
-  app: Hono<E>,
-  opts: { store: DeskStore; secrets: () => Iterable<string | null | undefined> },
-  human: (c: Context<E>) => { name: string },
-): void {
-  mount(app, "/api/model-switch", opts, (c) => {
-    human(c);
-    return undefined;
-  });
-}
-
-export function mountAgentModelSwitchApi<E extends { Variables: object }>(
-  app: Hono<E>,
-  opts: { store: DeskStore; secrets: () => Iterable<string | null | undefined> },
-  admin: (c: Context<E>) => { name: string; tokenId: string },
-): void {
-  mount(app, "/api/agent/v1/model-switch", opts, (c) => {
-    const actor = admin(c);
-    return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
-  });
-}
-
-function mount<E extends { Variables: object }>(
+export function mountModelSwitchRoutes<E extends { Variables: object }>(
   app: Hono<E>,
   base: string,
   opts: { store: DeskStore; secrets: () => Iterable<string | null | undefined> },

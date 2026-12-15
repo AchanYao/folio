@@ -1,14 +1,15 @@
-import type { Context, Hono } from "hono";
-import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
-import { buildTaskRow } from "./domain/tasks/factory.js";
+import type { Hono } from "hono";
+import type { DeskStore } from "../../store/index.js";
+import { HttpError } from "../../errors.js";
+import { buildTaskRow } from "../../domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/types.js";
-import { readJsonObject } from "./http-body.js";
-import { optionalText, text } from "./http/validate.js";
-import type { PaseoBridge } from "./paseo/bridge.js";
-import { attachImportedTasks, confirmScheduleRunTask, previewScheduleRunTask } from "./paseo/schedule-import.js";
-import type { ScheduleCreateInput, ScheduleUpdateInput } from "./paseo/schedule-session.js";
-import { splitProviderModel } from "./paseo/schedule-session.js";
+import { readJsonObject } from "../../http-body.js";
+import { optionalText, text } from "../../http/validate.js";
+import type { PaseoBridge } from "../../paseo/bridge.js";
+import { attachImportedTasks, confirmScheduleRunTask, previewScheduleRunTask } from "../../paseo/schedule-import.js";
+import type { ScheduleCreateInput, ScheduleUpdateInput } from "../../paseo/schedule-session.js";
+import { splitProviderModel } from "../../paseo/schedule-session.js";
+import { requireHuman, type AppEnv } from "./context.js";
 
 const CRON_MACRO = /^@(yearly|annually|monthly|weekly|daily|midnight|hourly)$/;
 const CRON_FIELD = /^[\d*A-Za-z?,/-]+$/;
@@ -16,26 +17,25 @@ const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d
 const AGENT_GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const NEW_AGENT_FIELDS = ["provider", "cwd", "modeId", "thinkingOptionId", "isolation", "archiveOnFinish"] as const;
 
-export function mountScheduleApi<E extends { Variables: object }>(
-  app: Hono<E>,
+export function mountHumanSchedulesApi(
+  app: Hono<AppEnv>,
   opts: { store: DeskStore; bridge: PaseoBridge },
-  human: (c: Context<E>, forceWriteChecks?: boolean) => { name: string },
 ): void {
   app.get("/api/schedules", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     const connectionId = empty(c.req.query("connectionId"));
     if (connectionId && !opts.store.connections.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 
   app.get("/api/connections/:id/schedules", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     return c.json({ schedules: await opts.bridge.listHostSchedules(c.req.param("id")) });
   });
 
   app.post("/api/connections/:id/schedules", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     rejectMcp(body);
@@ -58,13 +58,13 @@ export function mountScheduleApi<E extends { Variables: object }>(
   });
 
   app.get("/api/connections/:id/schedules/:scheduleId", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     return c.json({ schedule: await opts.bridge.inspectSchedule(c.req.param("id"), c.req.param("scheduleId")) });
   });
 
   app.get("/api/connections/:id/schedules/:scheduleId/logs", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     const connectionId = c.req.param("id");
     const scheduleId = c.req.param("scheduleId");
@@ -73,13 +73,13 @@ export function mountScheduleApi<E extends { Variables: object }>(
   });
 
   app.get("/api/connections/:id/schedules/:scheduleId/runs/:runId/task-preview", async (c) => {
-    human(c, true);
+    requireHuman(c, opts.store, true);
     requireConnection(opts.store, c.req.param("id"));
     return c.json(await previewScheduleRunTask(opts, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId")));
   });
 
   app.post("/api/connections/:id/schedules/:scheduleId/runs/:runId/task", async (c) => {
-    const actor = human(c);
+    const actor = requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     const result = await confirmScheduleRunTask({ ...opts, buildTaskRow }, c.req.param("id"), c.req.param("scheduleId"), c.req.param("runId"), body, actor.name);
@@ -87,7 +87,7 @@ export function mountScheduleApi<E extends { Variables: object }>(
   });
 
   app.patch("/api/connections/:id/schedules/:scheduleId", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     rejectMcp(body);
@@ -136,25 +136,25 @@ export function mountScheduleApi<E extends { Variables: object }>(
   });
 
   app.post("/api/connections/:id/schedules/:scheduleId/pause", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     return c.json({ schedule: await opts.bridge.pauseSchedule(c.req.param("id"), c.req.param("scheduleId")) });
   });
 
   app.post("/api/connections/:id/schedules/:scheduleId/resume", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     return c.json({ schedule: await opts.bridge.resumeSchedule(c.req.param("id"), c.req.param("scheduleId")) });
   });
 
   app.post("/api/connections/:id/schedules/:scheduleId/run-once", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     return c.json(await opts.bridge.runScheduleOnce(c.req.param("id"), c.req.param("scheduleId")));
   });
 
   app.delete("/api/connections/:id/schedules/:scheduleId", async (c) => {
-    human(c);
+    requireHuman(c, opts.store);
     requireConnection(opts.store, c.req.param("id"));
     await opts.bridge.deleteSchedule(c.req.param("id"), c.req.param("scheduleId"));
     return c.json({ ok: true });

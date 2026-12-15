@@ -19,10 +19,10 @@
 // follows relative paths, the @/ and @shared/ aliases, and a .js suffix mapped
 // onto .ts/.tsx/.mjs. Unresolved CSS and packages are not nodes.
 //
-// Route modules are top-level server files that export mount* or server/app.ts.
-// Service files are the other top-level server files except the composition
-// roots main.ts and open.ts. domain → api/present counts domain imports of
-// server/present.ts or a route module.
+// Route modules are every server/api/** module plus top-level server files that
+// export mount* or server/app.ts. Service files are the other top-level server
+// files except the composition roots main.ts and open.ts. domain → api/present
+// counts domain imports of server/present.ts or a route module.
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -206,7 +206,10 @@ function isTopServer(file) {
   return file.startsWith("server/") && !file.slice("server/".length).includes("/");
 }
 
+// The human API layer lives under server/api/**; every module there is route layer,
+// including context/helper files, so domain and service code cannot reach into it.
 function isRouteModule(file, text) {
+  if (file.startsWith("server/api/")) return true;
   return isTopServer(file) && (file === "server/app.ts" || /export\s+function\s+mount[A-Za-z0-9_]*/.test(text));
 }
 
@@ -410,7 +413,7 @@ function metrics(root) {
       testFiles: "*.test.ts and *.test.tsx only",
       testLines: "every code file under tests/, including helpers",
       imports: "static import/export, require, import(), type imports, and a continued `} from` line; .js maps to .ts/.tsx/.mjs",
-      routeModule: "top-level server file exporting mount*, plus server/app.ts",
+      routeModule: "every server/api/** module, plus top-level server files exporting mount* and server/app.ts",
       serviceFile: "other top-level server files, excluding server/main.ts and server/open.ts",
       zeroReference: "exported name with no other identifier hit in source or tests after comment and string blanking; not a deletion list",
       processEnv: "occurrences of the identifier process.env in source text; values are not read",

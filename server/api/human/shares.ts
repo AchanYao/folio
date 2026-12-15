@@ -1,9 +1,10 @@
 import type { Context, Hono } from "hono";
 import { SHARE_HEADER } from "@shared/share-link.js";
-import { newId } from "./crypto.js";
-import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
-import { ownerHashKey } from "./site-passphrase.js";
+import { newId } from "../../crypto.js";
+import type { DeskStore } from "../../store/index.js";
+import { HttpError } from "../../errors.js";
+import { ownerHashKey } from "../../site-passphrase.js";
+import { readBody, requireHuman, type AppEnv, type Human } from "./context.js";
 import {
   booleanFlag,
   hashShareToken,
@@ -14,9 +15,8 @@ import {
   resolveShareExpiry,
   shareDisabled,
   shareUnavailable,
-} from "./share.js";
+} from "../../share.js";
 
-type Human = { kind: "human"; name: string };
 
 type ShareApiOptions = {
   store: DeskStore;
@@ -28,11 +28,7 @@ function shareLinksEnabled(store: DeskStore, demo: boolean): boolean {
   return demo || Boolean(store.settings.getSetting(ownerHashKey));
 }
 
-export function mountShareApi<E extends { Variables: object }>(
-  app: Hono<E>,
-  opts: ShareApiOptions,
-  human: (c: Context) => Human,
-): void {
+export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): void {
   app.get("/api/share", (c) => {
     if (!shareLinksEnabled(opts.store, opts.demo)) throw shareUnavailable();
     const token = c.req.header(SHARE_HEADER)?.trim() ?? "";
@@ -51,7 +47,7 @@ export function mountShareApi<E extends { Variables: object }>(
 
   app.get("/api/tasks/:id/shares", (c) => {
     if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
-    human(c);
+    requireHuman(c, opts.store);
     const task = opts.store.tasks.getTask(c.req.param("id"));
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     const now = Date.now();
@@ -59,7 +55,7 @@ export function mountShareApi<E extends { Variables: object }>(
   });
 
   app.post("/api/tasks/:id/shares", async (c) => {
-    requireShareWriter(c, human);
+    requireShareWriter(c, opts.store);
     const body = await readBody(c);
     const now = Date.now();
     const expiresAt = resolveShareExpiry(body, now);
@@ -79,7 +75,7 @@ export function mountShareApi<E extends { Variables: object }>(
     };
     await opts.beforeShareWrite?.();
     opts.store.transaction(() => {
-      const current = requireShareWriter(c, human);
+      const current = requireShareWriter(c, opts.store);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(row.task_id);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
@@ -98,14 +94,14 @@ export function mountShareApi<E extends { Variables: object }>(
   });
 
   app.post("/api/tasks/:id/shares/:shareId/revoke", async (c) => {
-    requireShareWriter(c, human);
+    requireShareWriter(c, opts.store);
     const taskId = c.req.param("id");
     const shareId = c.req.param("shareId");
     const now = Date.now();
     const revokedAt = new Date(now).toISOString();
     await opts.beforeShareWrite?.();
     const saved = opts.store.transaction(() => {
-      const current = requireShareWriter(c, human);
+      const current = requireShareWriter(c, opts.store);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(taskId);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
@@ -130,20 +126,10 @@ export function mountShareApi<E extends { Variables: object }>(
   });
 }
 
-function requireShareWriter(c: Context, human: (c: Context) => Human): Human {
-  const actor = human(c);
+function requireShareWriter(c: Context, store: DeskStore): Human {
+  const actor = requireHuman(c, store);
   if (!c.req.header("origin")) {
     throw new HttpError(403, "origin", "来源不被接受。", undefined, "The origin is not accepted.");
   }
   return actor;
-}
-
-async function readBody(c: Context): Promise<Record<string, unknown>> {
-  try {
-    const value = await c.req.json();
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return value as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 }

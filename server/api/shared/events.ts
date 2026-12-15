@@ -1,20 +1,18 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { MAX_JSON_BYTES, type RoutingRule } from "@shared/types.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
-import type { FolioVariables, DeskAgentActor } from "./actors.js";
-import { newId } from "./crypto.js";
-import type { DeskStore } from "./store/index.js";
-import type { EventSourceRow } from "./store/events.js";
-import { dryRunExternalEvent, existingDelivery, ingestExternalEvent, ingestFromBody, recordIgnoredInbound, sourceNamespace, type InboundEventInput } from "./domain/events.js";
-import type { WorkflowEngine } from "./domain/workflow.js";
-import { HttpError } from "./errors.js";
-import { text } from "./http/validate.js";
-import { getEventAdapter } from "./events/adapters.js";
-import { parseRoutingRules } from "./events/rules.js";
-import { MAX_HOOK_BYTES, readBoundedBody, readJsonObject } from "./http-body.js";
-import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "./present.js";
-import type { ConnectionSecrets } from "./secrets.js";
+import { newId } from "../../crypto.js";
+import { dryRunExternalEvent, ingestFromBody } from "../../domain/events.js";
+import type { WorkflowEngine } from "../../domain/workflow.js";
+import { HttpError } from "../../errors.js";
+import { parseRoutingRules } from "../../events/rules.js";
+import { readJsonObject } from "../../http-body.js";
+import { text } from "../../http/validate.js";
+import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "../../present.js";
+import type { ConnectionSecrets } from "../../secrets.js";
+import type { DeskStore } from "../../store/index.js";
+import type { EventSourceRow } from "../../store/events.js";
 
 export type EventApiOptions = {
   store: DeskStore;
@@ -22,91 +20,7 @@ export type EventApiOptions = {
   engine: WorkflowEngine;
 };
 
-export function mountHumanEventApi<E extends { Variables: object }>(
-  app: Hono<E>,
-  opts: EventApiOptions,
-  human: (c: Context<E>) => { name: string },
-): void {
-  mountEventRoutes(app, "/api", opts, (c) => {
-    human(c);
-  }, true);
-  app.post("/api/hooks/events/:sourceId", async (c) => {
-    const source = opts.store.events.getEventSource(c.req.param("sourceId"));
-    if (!source) throw new HttpError(404, "not_found", "事件源不存在。");
-    if (source.enabled !== 1) throw new HttpError(403, "source_disabled", "事件源已停用。");
-    const secret = opts.secrets.getEventSecret(source.id);
-    if (!secret) throw new HttpError(401, "hook_secret", "这个事件源没有配置 Webhook 密钥。");
-    const rawBytes = await readBoundedBody(c.req.raw, MAX_HOOK_BYTES, "Webhook 请求体不能超过 1MB。");
-    const folio = c.req.header("x-folio-signature-256");
-    const hub = c.req.header("x-hub-signature-256");
-    const authorization = c.req.header("authorization");
-    if (!signatureOk(secret, rawBytes, folio) && !signatureOk(secret, rawBytes, hub) && !bearerOk(secret, authorization)) {
-      throw new HttpError(401, "bad_signature", "Webhook 签名无效。");
-    }
-    const raw = rawBytes.toString("utf8");
-    let parsed: unknown = null;
-    if (raw.trim()) {
-      try {
-        parsed = JSON.parse(raw) as unknown;
-      } catch {
-        throw new HttpError(400, "bad_json", "Webhook 请求体不是合法的 JSON。");
-      }
-    }
-    const normalized = getEventAdapter(source.source_type).normalize(c.req.raw.headers, raw, parsed);
-    const deliveryId = normalized.deliveryId;
-    const replay = existingDelivery(opts.store, sourceNamespace(source.id, source.source_type), deliveryId);
-    if (replay) return c.json(presentExternalEventIngest(replay));
-    if ("ignored" in normalized) {
-      return c.json(presentExternalEventIngest(recordIgnoredInbound(opts.store, {
-        sourceId: source.id,
-        sourceType: source.source_type,
-        externalKey: `ignored:${deliveryId ?? newId("raw")}`,
-        deliveryId,
-        eventType: "ignored",
-        title: normalized.reason,
-        body: "",
-        externalUrl: "",
-        author: "",
-        labels: [],
-        priority: null,
-        projectId: null,
-        templateId: null,
-        autoStart: null,
-        payload: parsed ?? {},
-      }, normalized.reason)));
-    }
-    const input: InboundEventInput = {
-      sourceId: source.id,
-      sourceType: source.source_type,
-      externalKey: normalized.externalKey,
-      deliveryId: normalized.deliveryId,
-      eventType: normalized.eventType,
-      title: normalized.title,
-      body: normalized.body,
-      externalUrl: normalized.externalUrl,
-      author: normalized.author,
-      labels: normalized.labels,
-      priority: normalized.priority ?? null,
-      projectId: normalized.projectId ?? null,
-      templateId: normalized.templateId ?? null,
-      autoStart: normalized.autoStart ?? null,
-      payload: normalized.payload,
-    };
-    return c.json(presentExternalEventIngest(await ingestExternalEvent(opts.store, opts.engine, input)));
-  });
-}
-
-export function mountAgentEventRoutes<E extends { Variables: FolioVariables }>(
-  app: Hono<E>,
-  opts: EventApiOptions,
-  admin: (c: Context<E>) => DeskAgentActor,
-): void {
-  mountEventRoutes(app, "/api/agent/v1", opts, (c) => {
-    admin(c);
-  }, false);
-}
-
-function mountEventRoutes<E extends { Variables: object }>(
+export function mountEventRoutes<E extends { Variables: object }>(
   app: Hono<E>,
   prefix: string,
   opts: EventApiOptions,
@@ -246,24 +160,7 @@ function limitOf(value: string | undefined): number {
   return parsed;
 }
 
-function signatureOk(secret: string, raw: Buffer, header: string | undefined): boolean {
-  const mac = createHmac("sha256", secret).update(raw).digest();
-  const match = header ? /^sha256=([0-9a-fA-F]+)$/.exec(header.trim()) : null;
-  const given = match?.[1] ? Buffer.from(match[1], "hex") : Buffer.alloc(0);
-  if (given.length !== mac.length || given.length === 0) {
-    timingSafeEqual(mac, mac);
-    return false;
-  }
-  return timingSafeEqual(given, mac);
-}
 
-function bearerOk(secret: string, header: string | undefined): boolean {
-  const match = header ? /^Bearer\s+(\S+)$/i.exec(header.trim()) : null;
-  const presented = match?.[1] ?? "";
-  const left = createHash("sha256").update(secret).digest();
-  const right = createHash("sha256").update(presented).digest();
-  return timingSafeEqual(left, right) && presented.length > 0;
-}
 
 function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
   return readJsonObject(c.req.raw, MAX_JSON_BYTES);

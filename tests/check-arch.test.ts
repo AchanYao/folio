@@ -342,6 +342,60 @@ describe("architecture ratchet", () => {
     expect(run(exact.root, exact.baselinePath).status).toBe(0);
   });
 
+  it("treats every server/api module as route layer", () => {
+    const domainImport = fixture(
+      {
+        "server/domain/core.ts": "import \"../api/human/tasks.js\";\n",
+        "server/api/human/tasks.ts": "export function mountHumanTasksApi() {}\n",
+      },
+      baseline(),
+    );
+    const domainRun = run(domainImport.root, domainImport.baselinePath);
+    expect(domainRun.status).toBe(1);
+    expect(domainRun.stderr).toContain(
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/tasks.ts 出现 1 次，基线允许 0 次",
+    );
+
+    // Helper modules under server/api/ export no mount*; the prefix decides, not the name.
+    const domainHelper = fixture(
+      {
+        "server/domain/core.ts": "import \"../api/human/context.js\";\n",
+        "server/api/human/context.ts": "export const cookie = \"x\";\n",
+      },
+      baseline(),
+    );
+    expect(run(domainHelper.root, domainHelper.baselinePath).stderr).toContain(
+      "cross:domainToApiPresent: server/domain/core.ts -> server/api/human/context.ts 出现 1 次，基线允许 0 次",
+    );
+
+    const serviceImport = fixture(
+      {
+        "server/service.ts": "import \"./api/human/tasks.js\";\n",
+        "server/api/human/tasks.ts": "export function mountHumanTasksApi() {}\n",
+      },
+      baseline(),
+    );
+    const serviceRun = run(serviceImport.root, serviceImport.baselinePath);
+    expect(serviceRun.status).toBe(1);
+    expect(serviceRun.stderr).toContain(
+      "cross:serviceToRouteModule: server/service.ts -> server/api/human/tasks.ts 出现 1 次，基线允许 0 次",
+    );
+
+    const legal = fixture(
+      {
+        "server/app.ts": "import \"./api/human/tasks.js\";\nimport \"./api/human/links.js\";\n",
+        "server/api/human/tasks.ts": "import \"./context.js\";\nexport function mountHumanTasksApi() {}\n",
+        "server/api/human/links.ts": "import \"./context.js\";\nexport function mountHumanLinksApi() {}\n",
+        "server/api/human/context.ts": "export const cookie = \"x\";\n",
+        "server/service.ts": "export {}\n",
+      },
+      baseline(),
+    );
+    const legalRun = run(legal.root, legal.baselinePath);
+    expect(legalRun.status).toBe(0);
+    expect(legalRun.stderr).toBe("");
+  });
+
   it("reports every violation instead of stopping at the first", () => {
     const both = fixture(
       {

@@ -1,0 +1,172 @@
+import type { Context } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
+import { MAX_JSON_BYTES } from "@shared/types.js";
+import type { FolioActor } from "../../actors.js";
+import { newId } from "../../crypto.js";
+import type { WorkflowEngine } from "../../domain/workflow.js";
+import { HttpError } from "../../errors.js";
+import { readJsonObject } from "../../http-body.js";
+import { humanName } from "../../human-name.js";
+import type { RequestLanguage } from "../../i18n.js";
+import type { PaseoBridge } from "../../paseo/bridge.js";
+import type { ConnectionSecrets } from "../../secrets.js";
+import type { AttachmentStorage } from "../../storage/attachments.js";
+import type { DeskStore } from "../../store/index.js";
+import type { TaskRow } from "../../store/tasks.js";
+import { requestHostname } from "../../url.js";
+
+export const COOKIE = "folio_session";
+const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
+
+export type DeskAppOptions = {
+  store: DeskStore;
+  bridge: PaseoBridge;
+  secrets: ConnectionSecrets;
+  demo: boolean;
+  dataDirName: string;
+  sdkVersion: string;
+  sdkPin: string;
+  waitTimeoutMs?: number;
+  serveClient?: boolean;
+  clientDir?: string;
+  allowedHosts: Record<string, true>;
+  storage: AttachmentStorage;
+  engine: WorkflowEngine;
+  paseoWebBaseUrl: string;
+  beforeShareWrite?: () => void | Promise<void>;
+};
+
+export type Human = { kind: "human"; name: string };
+
+export type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
+
+export function requireHuman<E extends { Variables: object }>(c: Context<E>, store: DeskStore, forceWriteChecks = false): Human {
+  const session = requireSession(c, store);
+  if (forceWriteChecks || (c.req.method !== "GET" && c.req.method !== "HEAD")) {
+    assertOrigin(c);
+    assertCsrf(c, session.csrf);
+  }
+  return { kind: "human", name: humanName(store) };
+}
+
+function requireSession(c: Context, store: DeskStore) {
+  const session = readSession(c, store);
+  if (!session) throw sessionRequired();
+  return session;
+}
+
+export function sessionRequired() {
+  return new HttpError(401, "unauthorized", "需要先登录。");
+}
+
+export function createSession(store: DeskStore) {
+  const now = new Date();
+  const session = {
+    id: newId("ses"),
+    csrf: newId("csrf"),
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + SESSION_MS).toISOString(),
+  };
+  store.auth.insertSession(session);
+  return session;
+}
+
+export function setSessionCookie(c: Context, sessionId: string): void {
+  setCookie(c, COOKIE, sessionId, { httpOnly: true, sameSite: "Strict", path: "/", secure: false, maxAge: SESSION_MS / 1000 });
+}
+
+export function readSession(c: Context, store: DeskStore) {
+  const id = getCookie(c, COOKIE);
+  if (!id) return null;
+  const session = store.auth.getSession(id);
+  if (!session) return null;
+  if (Date.parse(session.expires_at) < Date.now()) {
+    store.auth.deleteSession(session.id);
+    return null;
+  }
+  return session;
+}
+
+export function assertCsrf(c: Context, csrf: string): void {
+  const header = c.req.header("x-desk-csrf") ?? "";
+  if (!header || header !== csrf) throw new HttpError(403, "csrf", "缺少或错误的 CSRF 令牌。请刷新页面后再试。");
+}
+
+export function assertOrigin(c: Context): void {
+  const origin = c.req.header("origin");
+  if (!origin) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    throw new HttpError(403, "origin", "来源不被接受。");
+  }
+  if (parsed.username || parsed.password) throw new HttpError(403, "origin", "来源不被接受。");
+  const allowed = (c as Context<AppEnv>).get("allowedHosts");
+  const hostHeader = requestHostname(c.req.header("host"));
+  if (isExternalAllowedHost(hostHeader, allowed)) {
+    if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === hostHeader && explicitPort(parsed) === "443") return;
+    throw new HttpError(403, "origin", "请求来源和 Folio 不是同一个地址。");
+  }
+  const requestUrl = new URL(c.req.url);
+  if (parsed.protocol === requestUrl.protocol && parsed.hostname.toLowerCase() === requestUrl.hostname.toLowerCase() && explicitPort(parsed) === explicitPort(requestUrl)) {
+    return;
+  }
+  throw new HttpError(403, "origin", "请求来源和 Folio 不是同一个地址。");
+}
+
+function isExternalAllowedHost(host: string, allowed: Record<string, true> | undefined): boolean {
+  if (!host || host === "127.0.0.1" || host === "localhost" || host === "::1") return false;
+  return allowed?.[host] === true;
+}
+
+function explicitPort(url: URL): string {
+  if (url.port) return url.port;
+  if (url.protocol === "https:") return "443";
+  if (url.protocol === "http:") return "80";
+  return "";
+}
+
+export async function readBody(c: { req: { json(): Promise<unknown> } }): Promise<Record<string, unknown>> {
+  try {
+    const value = await c.req.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return value as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/** Strict reader for resource writes: oversized or malformed JSON is an error, not an empty body. */
+export function readStrictBody(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
+  return readJsonObject(c.req.raw, MAX_JSON_BYTES);
+}
+
+export function requireTask(store: DeskStore, id: string): TaskRow {
+  const task = store.tasks.getTask(id);
+  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  return task;
+}
+
+export function record(store: DeskStore, taskId: string, actor: Human, kind: string, body: string, at = new Date().toISOString()): void {
+  store.collaboration.insertActivity({
+    id: newId("act"),
+    task_id: taskId,
+    actor_type: actor.kind,
+    actor_name: actor.name,
+    kind,
+    body,
+    created_at: at,
+  });
+}
+
+export function booleanOrUndefined(value: unknown, label: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  return value;
+}
+
+export function empty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
