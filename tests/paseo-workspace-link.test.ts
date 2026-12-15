@@ -349,7 +349,7 @@ describe("current paseo workspace", () => {
     session.createdWorkspaceId = "ws_1";
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
-    const connectionId = desk.store.listConnections().find((item) => item.server_id === "srv_test")?.id
+    const connectionId = desk.store.connections.listConnections().find((item) => item.server_id === "srv_test")?.id
       ?? await connect(desk, auth);
     const project = await makeProject(desk, auth, connectionId);
 
@@ -498,7 +498,7 @@ describe("current paseo workspace", () => {
     session.serverId = "srv_B";
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
     release();
     expect((await pending).status).toBe(200);
     const detail = await load(desk, auth, taskId);
@@ -531,7 +531,7 @@ describe("current paseo workspace", () => {
     session.serverId = "srv_B";
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
     release();
     await until(() => session.creates.length >= 2);
     const detail = await load(desk, auth, taskId);
@@ -589,7 +589,7 @@ describe("current paseo workspace", () => {
     session.serverId = "srv_B";
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
     const after = await load(desk, auth, taskId);
     expect(after.currentWorkspace).toBeNull();
     expect(after.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_from_A");
@@ -639,12 +639,12 @@ describe("paseo server id", () => {
     const createdBody: unknown = await created.json();
     expect(JSON.stringify(createdBody)).not.toContain("daemon-secret-HIDE");
     const connectionId = idFrom(createdBody, "connection");
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_laptop_01");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_laptop_01");
 
-    desk.store.updateConnection(connectionId, { server_id: null, updated_at: new Date().toISOString() });
+    desk.store.connections.updateConnection(connectionId, { server_id: null, updated_at: new Date().toISOString() });
     session.serverId = null;
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBeNull();
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBeNull();
     const project = await makeProject(desk, auth, connectionId);
     session.createdWorkspaceId = "ws_relay";
     session.holdWaits = true;
@@ -655,9 +655,9 @@ describe("paseo server id", () => {
 
     const next = relayLink("srv_phone");
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: next })).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_phone");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_phone");
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBeNull();
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBeNull();
   });
 
   it("remembers a direct server id from watch, test, and catalog, and keeps it after disconnect", async () => {
@@ -666,21 +666,21 @@ describe("paseo server id", () => {
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const watched = await connect(desk, auth);
-    expect(desk.store.getConnection(watched)?.server_id).toBe("srv_watch");
+    expect(desk.store.connections.getConnection(watched)?.server_id).toBe("srv_watch");
     expect((await json(desk, auth, "POST", `/api/connections/${watched}/unwatch`, {})).status).toBe(200);
-    expect(desk.store.getConnection(watched)?.server_id).toBe("srv_watch");
+    expect(desk.store.connections.getConnection(watched)?.server_id).toBe("srv_watch");
 
     session.serverId = "srv_test_call";
     const tested = await json(desk, auth, "POST", "/api/connections", { name: "探测", url: "ws://127.0.0.1:6767/ws" });
     const testedId = idFrom(await tested.json(), "connection");
     expect((await json(desk, auth, "POST", `/api/connections/${testedId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(testedId)?.server_id).toBe("srv_test_call");
+    expect(desk.store.connections.getConnection(testedId)?.server_id).toBe("srv_test_call");
 
     session.serverId = "srv_catalog";
     const catalog = await json(desk, auth, "POST", "/api/connections", { name: "目录", url: "ws://127.0.0.1:6767/ws" });
     const catalogId = idFrom(await catalog.json(), "connection");
     expect((await json(desk, auth, "GET", `/api/connections/${catalogId}/catalog`, {})).status).toBe(200);
-    expect(desk.store.getConnection(catalogId)?.server_id).toBe("srv_catalog");
+    expect(desk.store.connections.getConnection(catalogId)?.server_id).toBe("srv_catalog");
   });
 
   it("does not attach an existing workspace to a host the connection was switched onto", async () => {
@@ -697,7 +697,7 @@ describe("paseo server id", () => {
     session.serverId = "srv_B";
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
     const after = await load(desk, auth, taskId);
     expect(after.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_from_A");
     expect(after.currentWorkspace).toBeNull();
@@ -729,10 +729,10 @@ describe("paseo server id", () => {
     await until(() => openedCount >= 1);
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
     releaseConnect();
     expect((await first).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_B");
   });
 
   it("advances the endpoint generation for each overlapping retarget", async () => {
@@ -747,7 +747,7 @@ describe("paseo server id", () => {
     gate.release();
     expect((await first).status).toBe(200);
     expect((await second).status).toBe(200);
-    const row = desk.store.getConnection(connectionId);
+    const row = desk.store.connections.getConnection(connectionId);
     expect(row?.endpoint_generation).toBe(2);
     expect(["ws://127.0.0.1:6768/ws", "ws://127.0.0.1:6769/ws"]).toContain(row?.url);
   });
@@ -781,7 +781,7 @@ describe("paseo server id", () => {
 
     expect(desk.bridge.cachedAgent(connectionId, "agt_old")).toBeNull();
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_next");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_next");
     expect(desk.bridge.cachedAgent(connectionId, "agt_old")).toBeNull();
     expect(await desk.bridge.inspect(connectionId, "agt_old")).toBeNull();
     expect(oldWatch.refreshCalls).toBe(0);
@@ -816,16 +816,16 @@ describe("paseo server id", () => {
     const created = await json(desk, auth, "POST", "/api/connections", { name: "搬家", url: "ws://127.0.0.1:6767/ws" });
     const connectionId = idFrom(await created.json(), "connection");
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.endpoint_generation).toBe(1);
+    expect(desk.store.connections.getConnection(connectionId)?.endpoint_generation).toBe(1);
     const first = json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {});
     await until(() => openedCount >= 1);
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: "ws://127.0.0.1:6769/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_FINAL");
-    expect(desk.store.getConnection(connectionId)?.endpoint_generation).toBe(2);
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_FINAL");
+    expect(desk.store.connections.getConnection(connectionId)?.endpoint_generation).toBe(2);
     releaseConnect();
     expect((await first).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_FINAL");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_FINAL");
   });
 
   it("does not claim a directory agent published by the previous endpoint", async () => {
@@ -850,7 +850,7 @@ describe("paseo server id", () => {
     await until(() => previous.subscribeCalls >= 1);
     expect((await json(desk, auth, "PATCH", `/api/connections/${prepared.connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${prepared.connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(prepared.connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(prepared.connectionId)?.server_id).toBe("srv_B");
     releaseAgents();
     await starting;
     const detail = await load(desk, auth, prepared.taskId);
@@ -875,7 +875,7 @@ describe("paseo server id", () => {
     await until(() => previous.listCalls >= 1);
     expect((await json(desk, auth, "PATCH", `/api/connections/${prepared.connectionId}`, { url: "ws://127.0.0.1:6768/ws" })).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/connections/${prepared.connectionId}/test`, {})).status).toBe(200);
-    expect(desk.store.getConnection(prepared.connectionId)?.server_id).toBe("srv_B");
+    expect(desk.store.connections.getConnection(prepared.connectionId)?.server_id).toBe("srv_B");
     previous.agents = [sampleAgent({
       id: "agt_listed",
       workspaceId: "ws_created_on_A",

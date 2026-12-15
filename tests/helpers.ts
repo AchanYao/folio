@@ -582,11 +582,11 @@ export function authed(auth: { cookie: string; csrf: string }, init: RequestInit
 }
 
 export function catalogConnectionFor(store: DeskStore): string {
-  const existing = store.listConnections()[0];
+  const existing = store.connections.listConnections()[0];
   if (existing) return existing.id;
   const now = new Date().toISOString();
   const id = `con_catalog_${Math.random().toString(36).slice(2, 10)}`;
-  store.insertConnection({
+  store.connections.insertConnection({
     id,
     name: "目录夹具",
     url: "ws://127.0.0.1:9/ws",

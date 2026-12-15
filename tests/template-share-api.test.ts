@@ -37,7 +37,7 @@ it("exports only the committed portable definition and imports it into a second 
   const target = await instance();
   const url = "ws://localhost:6213/private-source/ws";
   const host = (await result<{ connection: { id: string } }>(await source.post("/connections", { name: "源端宿主机名称", url, password: "fixture-relay-password" }), 201)).connection;
-  source.store.updateConnection(host.id, { server_id: "source-daemon-identity", updated_at: new Date().toISOString() });
+  source.store.connections.updateConnection(host.id, { server_id: "source-daemon-identity", updated_at: new Date().toISOString() });
   const localHost = (await result<{ connection: { id: string } }>(await target.post("/connections", { name: "目标宿主机", url: "ws://localhost:6214/ws" }), 201)).connection;
   const { token } = await result<{ token: string }>(await source.post("/tokens", { name: "测试令牌" }), 201);
   const stages = [

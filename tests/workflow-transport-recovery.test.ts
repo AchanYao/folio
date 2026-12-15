@@ -326,7 +326,7 @@ it.each(["running", "paseo_unreachable", "awaiting_delivery"] as const)("direct 
   const response = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Vendor shipped it", expectedRunId: runId });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ canceledRunIds: [runId], remoteNotice: {
-    hadActiveAgent: true, agentId: remote.id, hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false,
+    hadActiveAgent: true, agentId: remote.id, hostName: desk.store.connections.getConnection(connectionId)!.name, remoteStopped: false,
   } });
   for (const [suffix, method] of [["/deliver", "POST"], ["/reject", "POST"], ["", "PATCH"]]) {
     const res = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}${suffix}`, {
@@ -366,7 +366,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   const closed = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Not needed", expectedRunId: runId });
   expect(closed.status).toBe(200);
   expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
-    hostName: desk.store.getConnection(connectionId)!.name, remoteStopped: false } });
+    hostName: desk.store.connections.getConnection(connectionId)!.name, remoteStopped: false } });
   expect(desk.store.auth.activeRunTokens(runId)).toEqual([]);
   expect(desk.store.countRunningTasks(projectId, nextId)).toBe(0);
   await until(() => desk.session.creates.length === 2);
@@ -1264,7 +1264,7 @@ describe("Paseo workflow transport recovery", () => {
       }
       const patched = await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { url: nextUrl });
       expect(patched.status).toBe(200);
-      expect(desk.store.getConnection(connectionId)).toMatchObject({ id: connectionId, url: nextUrl, endpoint_generation: 1 });
+      expect(desk.store.connections.getConnection(connectionId)).toMatchObject({ id: connectionId, url: nextUrl, endpoint_generation: 1 });
       await assertHeld("retarget committed; ACK still held", true);
     } finally {
       if (replyError) ack.reject(replyError);
@@ -1274,7 +1274,7 @@ describe("Paseo workflow transport recovery", () => {
     await assertHeld("old create response processed", true);
 
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
-    expect(desk.store.getConnection(connectionId)?.server_id).toBe("srv_new");
+    expect(desk.store.connections.getConnection(connectionId)?.server_id).toBe("srv_new");
     expect(await desk.bridge.listAgentsLive(connectionId)).toEqual([]);
     await desk.engine.reconcileAfterConnect();
     await assertHeld("new daemon online with an empty directory; reconciliation complete", true);
@@ -1780,8 +1780,8 @@ describe("Paseo workflow transport recovery", () => {
     const desk = await bootControlled(session, undefined, undefined, [250]);
     const fixture = await beginLostCreate(desk);
     await until(() => session.creationReads.length >= 1);
-    const connection = desk.store.getConnection(fixture.connectionId)!;
-    desk.store.updateConnection(fixture.connectionId, {
+    const connection = desk.store.connections.getConnection(fixture.connectionId)!;
+    desk.store.connections.updateConnection(fixture.connectionId, {
       endpoint_generation: connection.endpoint_generation + 1,
       updated_at: new Date().toISOString(),
     });
@@ -1795,7 +1795,7 @@ describe("Paseo workflow transport recovery", () => {
     const other = await bootControlled(moved, undefined, undefined, [250]);
     const retargeted = await beginLostCreate(other);
     await until(() => moved.creationReads.length >= 1);
-    other.store.updateConnection(retargeted.connectionId, { server_id: "srv_other", updated_at: new Date().toISOString() });
+    other.store.connections.updateConnection(retargeted.connectionId, { server_id: "srv_other", updated_at: new Date().toISOString() });
     await until(() => (other.store.getStageRun(retargeted.runId)?.paseo_unreachable_reason ?? "").includes("端点已变"));
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(moved.creates).toHaveLength(1);

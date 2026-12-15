@@ -100,7 +100,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
   }));
   const attachmentsTotal = store.countAttachments(task.id);
   const external = run?.external_session === 1;
-  const inject = !external && (!run?.connection_id || store.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
+  const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject;
   const deliveryGuidance = inject
     ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
@@ -535,7 +535,7 @@ function jsonBytes(value: unknown): number {
 
 function hostOf(store: DeskStore, connectionId: string | null): string | null {
   if (!connectionId) return null;
-  const name = store.getConnection(connectionId)?.name ?? "";
+  const name = store.connections.getConnection(connectionId)?.name ?? "";
   return name.length > 0 ? name : null;
 }
 

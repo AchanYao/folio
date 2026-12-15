@@ -1,4 +1,5 @@
-import type { ConnectionRow, DeskStore, StageRunRow, TaskRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskRow } from "../db.js";
+import type { ConnectionRow } from "../store/connections.js";
 import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/types.js";
 import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
 import { buildPaseoWorkspaceUrl } from "./web-url.js";
@@ -24,7 +25,7 @@ export function resolveCurrentWorkspace(input: {
   // the worktree reuse anchor for a later retry, including a failed 429 replacement.
   if (!textId(run.paseo_agent_id)) return null;
   if (!run.connection_id) return null;
-  const connection = input.store.getConnection(run.connection_id);
+  const connection = input.store.connections.getConnection(run.connection_id);
   if (!sameEndpoint(run, connection)) return null;
   const workspaceId = resolveWorkspace(run, input.store, input.bridge);
   const serverId = resolveServerId(connection);
@@ -45,7 +46,7 @@ function resolveWorkspace(run: StageRunRow, store: DeskStore, bridge: WorkspaceC
   if (!run.connection_id || !run.paseo_agent_id) return null;
   const cached = textId(bridge.cachedAgent(run.connection_id, run.paseo_agent_id)?.workspaceId ?? null);
   if (cached) return cached;
-  const row = store.getObservation(run.connection_id, run.paseo_agent_id);
+  const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
   if (!row) return null;
   try {
     const payload = JSON.parse(row.payload_json) as { workspaceId?: unknown };

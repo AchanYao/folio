@@ -420,7 +420,7 @@ describe("workflow recovery and failover", () => {
       timingOut.failConnect = new Error("Connection timed out");
       const bridge = new PaseoBridge(desk.store, desk.secrets, () => timingOut);
       await bridge.restoreWatches();
-      expect(desk.store.getConnection(connectionId)?.watch_enabled).toBe(1);
+      expect(desk.store.connections.getConnection(connectionId)?.watch_enabled).toBe(1);
       const engine = new WorkflowEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0, connectionGraceMs: 60_000 });
       try {
         await engine.start();

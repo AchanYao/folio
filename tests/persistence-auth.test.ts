@@ -201,7 +201,7 @@ describe("persistence and human-only acceptance", () => {
     expect(created.connection.place).toContain("relay.paseo.sh:443");
     expect(desk.secrets.get(created.connection.id)).toBe("daemon-pass-HIDE");
     expect(desk.secrets.getDaemonKey(created.connection.id)).toBe(key);
-    const stored = desk.store.getConnection(created.connection.id);
+    const stored = desk.store.connections.getConnection(created.connection.id);
     expect(stored?.url).toContain("role=client");
     expect(stored?.url).not.toContain(key);
     const tested = await desk.app.request(`http://localhost/api/connections/${created.connection.id}/test`, authed(auth, { method: "POST" }));

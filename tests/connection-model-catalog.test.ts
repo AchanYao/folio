@@ -82,10 +82,10 @@ describe("connection model catalog snapshots", () => {
     expect((await human(desk, auth, "PATCH", `/api/connections/${first}`, { name: "甲改名" })).status).toBe(200);
     expect((await human(desk, auth, "PATCH", `/api/connections/${first}`, { injectFolioMcp: false })).status).toBe(200);
     expect(modelId(await connections(desk, auth), first)).toBe("alpha");
-    expect(desk.store.getConnection(first)?.endpoint_generation).toBe(0);
+    expect(desk.store.connections.getConnection(first)?.endpoint_generation).toBe(0);
 
     expect((await human(desk, auth, "PATCH", `/api/connections/${second}`, { url: "ws://127.0.0.1:6770/ws" })).status).toBe(200);
-    expect(desk.store.getConnection(second)?.endpoint_generation).toBe(1);
+    expect(desk.store.connections.getConnection(second)?.endpoint_generation).toBe(1);
     expect(modelId(await connections(desk, auth), second)).toBeNull();
     expect(snapshotRow(desk, second)).toBeUndefined();
 
@@ -236,7 +236,7 @@ describe("connection model catalog snapshots", () => {
     raw.prepare("INSERT INTO connections(id, name, url, created_at, updated_at) VALUES ('con_old', '旧', 'ws://127.0.0.1:9/ws', 't0', 't0')").run();
     raw.close();
     const store = new DeskStore(file);
-    expect(store.getModelCatalog("con_old")).toBeNull();
+    expect(store.connections.getModelCatalog("con_old")).toBeNull();
     expect(store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'connection_model_catalogs'").get()).toBeTruthy();
     store.close();
     rmSync(root, { recursive: true, force: true });

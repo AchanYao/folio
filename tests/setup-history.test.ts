@@ -171,7 +171,7 @@ async function watchHost(desk: OpenedDesk, auth: { cookie: string; csrf: string 
 function insertHost(desk: OpenedDesk, name: string): string {
   const now = new Date().toISOString();
   const id = `con_${Math.random().toString(36).slice(2, 8)}`;
-  desk.store.insertConnection({
+  desk.store.connections.insertConnection({
     id, name, url: "ws://127.0.0.1:9/ws", transport: "direct", relay_security: null,
     watch_enabled: 0, inject_folio_mcp: 1, server_id: null, endpoint_generation: 0, created_at: now, updated_at: now,
   });

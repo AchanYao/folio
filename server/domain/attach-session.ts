@@ -57,7 +57,7 @@ export async function performAttachExternalSession(
   assertEnterable(task, ctx.store.listStageRuns(task.id));
   assertWorktreeMutable(task, input.worktree);
   const plan = resolveTarget(ctx.store, task, project, input);
-  const connection = ctx.store.getConnection(input.connectionId);
+  const connection = ctx.store.connections.getConnection(input.connectionId);
   if (!connection) throw new HttpError(404, "not_found", "连接不存在。", undefined, "Connection not found.");
   if (!ctx.ready(input.connectionId)) throw unreachable("宿主机不在线，不能关联会话。", "The host is offline, so the session cannot be linked.");
   const inspected = await ctx.inspect(input.connectionId, input.agentId);
@@ -95,7 +95,7 @@ function reserve(
   const task = requireOpenTask(store, taskId);
   const project = store.getProject(task.project_id);
   if (!project) throw new HttpError(404, "not_found", "项目不存在。", undefined, "Project not found.");
-  const connection = store.getConnection(input.connectionId);
+  const connection = store.connections.getConnection(input.connectionId);
   if (!connection || connection.endpoint_generation !== endpointGeneration) {
     throw unreachable("查证期间宿主机端点已变化。", "The host endpoint changed while the session was being verified.");
   }
@@ -484,7 +484,7 @@ function workspaceDecision(
     assertFirstOwner(target, project, connectionId, agent);
     return null;
   }
-  const connection = source.connection_id ? store.getConnection(source.connection_id) : null;
+  const connection = source.connection_id ? store.connections.getConnection(source.connection_id) : null;
   if (!sameEndpoint(source, connection)) throw mismatch();
   const workspaceId = source.paseo_workspace_id || (known?.sourceRunId === source.id ? known.workspaceId : null);
   if (!workspaceId || connectionId !== source.connection_id || agent.workspaceId !== workspaceId) throw mismatch();

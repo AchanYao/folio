@@ -1,0 +1,206 @@
+import type Database from "better-sqlite3";
+import type { ModelCatalogProvider, ModelCatalogSnapshot } from "@shared/types.js";
+
+export type ConnectionRow = {
+  id: string;
+  name: string;
+  url: string;
+  transport: string;
+  relay_security: string | null;
+  watch_enabled: number;
+  inject_folio_mcp: number;
+  server_id: string | null;
+  endpoint_generation: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ObservationRow = {
+  connection_id: string;
+  agent_id: string;
+  payload_json: string;
+  observed_at: string;
+};
+
+export class ConnectionsStore {
+  constructor(private readonly db: Database.Database) {}
+
+  listConnections(): ConnectionRow[] {
+    return this.db.prepare("SELECT * FROM connections ORDER BY created_at ASC").all() as ConnectionRow[];
+  }
+
+  getConnection(id: string): ConnectionRow | null {
+    return (this.db.prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined) ?? null;
+  }
+
+  insertConnection(row: ConnectionRow): void {
+    this.db
+      .prepare(
+        "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, server_id, endpoint_generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        row.id,
+        row.name,
+        row.url,
+        row.transport,
+        row.relay_security,
+        row.watch_enabled,
+        row.inject_folio_mcp,
+        row.server_id,
+        row.endpoint_generation,
+        row.created_at,
+        row.updated_at,
+      );
+  }
+
+  updateConnection(
+    id: string,
+    patch: {
+      name?: string;
+      url?: string;
+      transport?: string;
+      relay_security?: string | null;
+      watch_enabled?: number;
+      inject_folio_mcp?: number;
+      server_id?: string | null;
+      endpoint_generation?: number;
+      updated_at: string;
+    },
+  ): void {
+    const current = this.getConnection(id);
+    if (!current) return;
+    this.db
+      .prepare(
+        "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(
+        patch.name ?? current.name,
+        patch.url ?? current.url,
+        patch.transport ?? current.transport,
+        patch.relay_security === undefined ? current.relay_security : patch.relay_security,
+        patch.watch_enabled ?? current.watch_enabled,
+        patch.inject_folio_mcp ?? current.inject_folio_mcp,
+        patch.server_id === undefined ? current.server_id : patch.server_id,
+        patch.endpoint_generation ?? current.endpoint_generation,
+        patch.updated_at,
+        id,
+      );
+  }
+
+  deleteConnection(id: string): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL WHERE catalog_connection_id = ?").run(id);
+      this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
+    });
+    tx();
+  }
+
+  replaceObservations(connectionId: string, rows: ObservationRow[]): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+      const insert = this.db.prepare(
+        "INSERT INTO agent_observations(connection_id, agent_id, payload_json, observed_at) VALUES (?, ?, ?, ?)",
+      );
+      for (const row of rows) insert.run(row.connection_id, row.agent_id, row.payload_json, row.observed_at);
+    });
+    tx();
+  }
+
+  listObservations(connectionId: string): ObservationRow[] {
+    return this.db
+      .prepare("SELECT * FROM agent_observations WHERE connection_id = ?")
+      .all(connectionId) as ObservationRow[];
+  }
+
+  getObservation(connectionId: string, agentId: string): ObservationRow | null {
+    return (this.db
+      .prepare("SELECT * FROM agent_observations WHERE connection_id = ? AND agent_id = ?")
+      .get(connectionId, agentId) as ObservationRow | undefined) ?? null;
+  }
+
+  clearObservations(connectionId: string): void {
+    this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+  }
+
+  /**
+   * Number this fetch before the host call. A later success stores a higher
+   * seq and an earlier success must not overwrite it; a later failure stores
+   * nothing, so the earlier success can still land.
+   */
+  reserveModelCatalogFetch(connectionId: string, endpointGeneration: number): number | null {
+    return this.db.transaction(() => {
+      const connection = this.getConnection(connectionId);
+      if (!connection || connection.endpoint_generation !== endpointGeneration) return null;
+      const existing = this.db.prepare(
+        "SELECT endpoint_generation FROM connection_model_catalogs WHERE connection_id = ?",
+      ).get(connectionId) as { endpoint_generation: number } | undefined;
+      if (!existing) {
+        this.db.prepare(
+          `INSERT INTO connection_model_catalogs(connection_id, endpoint_generation, providers_json, fetched_at, source_seq, issued_seq)
+           VALUES (?, ?, NULL, NULL, 0, 0)`,
+        ).run(connectionId, endpointGeneration);
+      } else if (existing.endpoint_generation !== endpointGeneration) {
+        this.db.prepare(
+          `UPDATE connection_model_catalogs
+           SET endpoint_generation = ?, providers_json = NULL, fetched_at = NULL, source_seq = 0, issued_seq = 0
+           WHERE connection_id = ?`,
+        ).run(endpointGeneration, connectionId);
+      }
+      const row = this.db.prepare(
+        `UPDATE connection_model_catalogs
+         SET issued_seq = issued_seq + 1
+         WHERE connection_id = ? AND endpoint_generation = ?
+         RETURNING issued_seq`,
+      ).get(connectionId, endpointGeneration) as { issued_seq: number } | undefined;
+      return row?.issued_seq ?? null;
+    }).immediate();
+  }
+
+  saveModelCatalog(input: {
+    connectionId: string;
+    endpointGeneration: number;
+    seq: number;
+    providers: ModelCatalogProvider[];
+    fetchedAt: string;
+  }): boolean {
+    return this.db.transaction(() => {
+      const connection = this.getConnection(input.connectionId);
+      if (!connection || connection.endpoint_generation !== input.endpointGeneration) return false;
+      const info = this.db.prepare(
+        `UPDATE connection_model_catalogs
+         SET providers_json = ?, fetched_at = ?, source_seq = ?
+         WHERE connection_id = ? AND endpoint_generation = ? AND source_seq <= ?`,
+      ).run(
+        JSON.stringify(input.providers),
+        input.fetchedAt,
+        input.seq,
+        input.connectionId,
+        input.endpointGeneration,
+        input.seq,
+      );
+      return info.changes === 1;
+    }).immediate();
+  }
+
+  getModelCatalog(connectionId: string): ModelCatalogSnapshot | null {
+    const connection = this.getConnection(connectionId);
+    if (!connection) return null;
+    const row = this.db.prepare(
+      "SELECT endpoint_generation, providers_json, fetched_at FROM connection_model_catalogs WHERE connection_id = ?",
+    ).get(connectionId) as { endpoint_generation: number; providers_json: string | null; fetched_at: string | null } | undefined;
+    if (!row || row.providers_json == null || row.fetched_at == null) return null;
+    if (row.endpoint_generation !== connection.endpoint_generation) return null;
+    let providers: unknown;
+    try {
+      providers = JSON.parse(row.providers_json);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(providers)) return null;
+    return { providers: providers as ModelCatalogProvider[], fetchedAt: row.fetched_at };
+  }
+
+  clearModelCatalog(connectionId: string): void {
+    this.db.prepare("DELETE FROM connection_model_catalogs WHERE connection_id = ?").run(connectionId);
+  }
+}

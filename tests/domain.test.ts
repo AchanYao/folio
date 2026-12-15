@@ -205,7 +205,7 @@ describe("daemon url", () => {
     )`);
     raw.close();
     const store = new DeskStore(file);
-    store.insertConnection({
+    store.connections.insertConnection({
       id: "con_old",
       name: "旧",
       url: "ws://127.0.0.1:6767/ws",
@@ -218,8 +218,8 @@ describe("daemon url", () => {
       created_at: "t",
       updated_at: "t",
     });
-    expect(store.getConnection("con_old")?.transport).toBe("direct");
-    expect(store.getConnection("con_old")?.server_id).toBeNull();
+    expect(store.connections.getConnection("con_old")?.transport).toBe("direct");
+    expect(store.connections.getConnection("con_old")?.server_id).toBeNull();
     store.close();
     rmSync(root, { recursive: true, force: true });
   });

@@ -623,7 +623,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
     requireAdmin(c);
     const id = c.req.param("id");
-    if (!opts.store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
@@ -636,7 +636,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/schedules", async (c) => {
     requireAdmin(c);
     const connectionId = queryOf(c.req.query("connectionId"));
-    if (connectionId && !opts.store.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 

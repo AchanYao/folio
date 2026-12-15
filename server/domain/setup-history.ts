@@ -1,5 +1,6 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
-import type { ConnectionRow, DeskStore, TaskRow } from "../db.js";
+import type { DeskStore, TaskRow } from "../db.js";
+import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
 import type { HistoryAgentRecord, SetupHistoryPaseoPort } from "./ports/paseo.js";
@@ -39,7 +40,7 @@ export async function listSetupHistory(
   const scope = parseSetupScope(task.description);
   if (!scope.allowHistory) throw historyDisabled();
   const secrets = secretList(bridge, knownSecrets);
-  const hosts = await Promise.all(store.listConnections().map((connection) => readHost(bridge, connection, scope, task.id, secrets, now)));
+  const hosts = await Promise.all(store.connections.listConnections().map((connection) => readHost(bridge, connection, scope, task.id, secrets, now)));
   const kept = hosts.flatMap((host) => host.sessions);
   kept.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   const sessions = kept.slice(0, SESSION_LIMIT).map(publicSession);
@@ -71,7 +72,7 @@ export async function readSetupHistorySession(
   }
   const connectionId = requiredText(body.connectionId, "宿主机", { english: true });
   const agentId = requiredText(body.agentId, "会话", { english: true });
-  const connection = store.getConnection(connectionId);
+  const connection = store.connections.getConnection(connectionId);
   if (!connection) throw new HttpError(404, "not_found", "连接不存在。", undefined, "The connection does not exist.");
   if (!hostAllowed(scope, connection)) {
     throw new HttpError(403, "setup_history_out_of_scope", "该宿主机不在读取范围内。", undefined, "That host is outside the reading scope.");

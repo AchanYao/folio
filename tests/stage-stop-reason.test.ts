@@ -66,9 +66,9 @@ describe("stage stop reason", () => {
     desk.store.updateStageRun(run.id, { last_message: null, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "turn_finished", text: null, message: null, collected: false });
 
-    desk.store.updateConnection(connectionId, { endpoint_generation: 4, updated_at: at });
+    desk.store.connections.updateConnection(connectionId, { endpoint_generation: 4, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({ kind: "unrecorded", text: null, message: null, collected: false });
-    desk.store.updateConnection(connectionId, { endpoint_generation: run.paseo_endpoint_generation ?? 0, updated_at: at });
+    desk.store.connections.updateConnection(connectionId, { endpoint_generation: run.paseo_endpoint_generation ?? 0, updated_at: at });
 
     desk.store.updateStageRun(run.id, { last_message: "回收前的说明", paseo_runtime_collected: 1, updated_at: at });
     expect(await reason(desk, auth, taskId)).toEqual({
@@ -279,7 +279,7 @@ describe("stage stop reason", () => {
     agent.updatedAt = "2026-12-07T00:00:05.000Z";
     session.emitAgents();
     await until(async () => (await detail(desk, auth, taskId)).task.workflowState === "blocked");
-    const stored = desk.store.getObservation(connectionId, agent.id)?.payload_json ?? "";
+    const stored = desk.store.connections.getObservation(connectionId, agent.id)?.payload_json ?? "";
     expect(stored).not.toContain(password);
     expect(stored).not.toContain(oldSecret);
     const live = await reason(desk, auth, taskId);
@@ -345,7 +345,7 @@ describe("stage stop reason", () => {
 });
 
 function observe(desk: OpenedDesk, connectionId: string, agentId: string, payload: Record<string, unknown>): void {
-  desk.store.replaceObservations(connectionId, [{
+  desk.store.connections.replaceObservations(connectionId, [{
     connection_id: connectionId,
     agent_id: agentId,
     payload_json: JSON.stringify({ id: agentId, pendingPermissions: [], ...payload }),

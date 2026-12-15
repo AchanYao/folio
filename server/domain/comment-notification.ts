@@ -60,7 +60,7 @@ async function deliverCommentGroup(
   task: TaskRow, comment: CommentRow, group: BoundStage[], publish: (entries: BoundStage[], status: ReceiptStatus) => void,
 ): Promise<CommentNotificationResult> {
   const { run } = group[0]!;
-  const connection = run.connection_id ? store.getConnection(run.connection_id) : null;
+  const connection = run.connection_id ? store.connections.getConnection(run.connection_id) : null;
   if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
   if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))) return skipped("archiving");
   if (!bridge.isLive(connection.id)) return skipped("offline");
@@ -69,7 +69,7 @@ async function deliverCommentGroup(
   try {
     agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
   } catch (error) {
-    if (!sameEndpoint(run, store.getConnection(connection.id))) return skipped("endpoint_changed");
+    if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
     // Nothing was sent, even if the lookup itself had an unknown outcome.
     return skipped(commandFailureKind(error) === "not_sent" ? "offline" : "inspection_failed");
   }
@@ -85,7 +85,7 @@ async function deliverCommentGroup(
   const currentTask = store.getTask(task.id);
   if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
   if (!store.getComment(comment.id)) return skipped("target_changed");
-  if (!sameEndpoint(run, store.getConnection(connection.id))) return skipped("endpoint_changed");
+  if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
   const eligible: BoundStage[] = [];
   const unbound: BoundStage[] = [];
   const changed: BoundStage[] = [];
@@ -123,7 +123,7 @@ async function deliverCommentGroup(
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);
     if (guardedRun && outcome !== "unknown") store.removeCommentTurnDispatch(guardedRun.id, messageId);
     switch (outcome) {
-      case "not_sent": return skipped(sameEndpoint(run, store.getConnection(connection.id)) ? "offline" : "endpoint_changed");
+      case "not_sent": return skipped(sameEndpoint(run, store.connections.getConnection(connection.id)) ? "offline" : "endpoint_changed");
       case "rejected": return { status: "failed", reason: "rejected" };
       case "unknown": return { status: "unknown", reason: "unconfirmed" };
     }

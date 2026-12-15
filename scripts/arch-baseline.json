@@ -21,10 +21,10 @@
   "over800": {
     "server/agent-mcp.ts": 973,
     "server/app.ts": 1117,
-    "server/db.ts": 2870,
+    "server/db.ts": 2671,
     "server/domain/setup-proposal.ts": 907,
     "server/domain/workflow.ts": 5547,
-    "server/paseo/bridge.ts": 1415,
+    "server/paseo/bridge.ts": 1414,
     "server/paseo/official.ts": 1036,
     "shared/types.ts": 1102
   }

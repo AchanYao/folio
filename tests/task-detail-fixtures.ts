@@ -12,7 +12,7 @@ export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: st
     return await response.json() as T;
   }
   const connectionId = catalogConnectionFor(desk.store);
-  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  desk.store.connections.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
   await post(`/api/connections/${connectionId}/watch`, {});
   const { project } = await post<{ project: { id: string } }>("/api/projects", {
     name: "末段接手验证", defaultConnectionId: connectionId, defaultCwd: "/work/app",
@@ -42,7 +42,7 @@ export async function seedNonFinalAwaitingDelivery(desk: OpenedDesk, auth: { coo
     return await response.json() as T;
   }
   const connectionId = catalogConnectionFor(desk.store);
-  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  desk.store.connections.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
   await post(`/api/connections/${connectionId}/watch`, {});
   const { project } = await post<{ project: { id: string } }>("/api/projects", {
     name: "非末段待补交付", defaultConnectionId: connectionId, defaultCwd: "/work/app",
@@ -75,7 +75,7 @@ export async function seedFinalManualAwaitingDelivery(desk: OpenedDesk, auth: { 
     return await response.json() as T;
   }
   const connectionId = catalogConnectionFor(desk.store);
-  desk.store.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
+  desk.store.connections.updateConnection(connectionId, { inject_folio_mcp: injectFolioMcp ? 1 : 0, updated_at: new Date().toISOString() });
   await post(`/api/connections/${connectionId}/watch`, {});
   const { project } = await post<{ project: { id: string } }>("/api/projects", {
     name: "末段人工验收", defaultConnectionId: connectionId, defaultCwd: "/work/app",
@@ -229,7 +229,7 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
   desk.store.updateTask(waitingSlot.id, { workflow_state: "waiting_slot", updated_at: stateAt });
   desk.store.updateStageRun(permission.runId, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: stateAt });
   desk.store.updateTask(permission.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
-  desk.store.replaceObservations(connectionId, [{
+  desk.store.connections.replaceObservations(connectionId, [{
     connection_id: connectionId, agent_id: agentId, payload_json: JSON.stringify(observation), observed_at: stateAt,
   }]);
   desk.store.updateStageRun(unreachable.runId, {

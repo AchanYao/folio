@@ -1,7 +1,8 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { classifyExecution } from "@shared/liveness.js";
 import type { NormalizedAgent, TaskCurrentAgentDto, TaskCurrentAgentState } from "@shared/types.js";
-import type { ConnectionRow, DeskStore, StageRunRow, TaskRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskRow } from "../db.js";
+import type { ConnectionRow } from "../store/connections.js";
 import { isUnreconciledRun } from "../db.js";
 import { redactSensitiveText } from "../redact.js";
 import { resolveServerId } from "./current-workspace.js";
@@ -36,7 +37,7 @@ export function resolveListedCurrentAgents(
   const loadConnection = (id: string): ConnectionRow | null => {
     const cached = connections.get(id);
     if (cached !== undefined) return cached;
-    const row = store.getConnection(id);
+    const row = store.connections.getConnection(id);
     connections.set(id, row);
     return row;
   };

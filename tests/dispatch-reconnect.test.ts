@@ -227,7 +227,7 @@ describe("dispatch and reconnect", () => {
       try {
         const start = Date.now();
         await expect(bridge.watch(id)).rejects.toThrow("连接失败");
-        expect(desk.store.getConnection(id)?.watch_enabled).toBe(1);
+        expect(desk.store.connections.getConnection(id)?.watch_enabled).toBe(1);
         expect(bridge.viewOne(id).retrying).toBe(true);
         expect(bridge.viewOne(id).retryAttempt).toBe(1);
         expect(Date.parse(bridge.viewOne(id).nextRetryAt!) - start).toBe(2_000);
@@ -254,7 +254,7 @@ describe("dispatch and reconnect", () => {
         const authBridge = new PaseoBridge(desk.store, desk.secrets, () => authSession);
         try {
           await expect(authBridge.watch(id)).rejects.toThrow("认证");
-          expect(desk.store.getConnection(id)?.watch_enabled).toBe(0);
+          expect(desk.store.connections.getConnection(id)?.watch_enabled).toBe(0);
           expect(authBridge.viewOne(id).retrying).toBe(false);
         } finally {
           await authBridge.shutdown();

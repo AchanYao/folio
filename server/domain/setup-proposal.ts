@@ -153,8 +153,8 @@ export function setupContext(store: DeskStore, taskId: string, connectionStatus:
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
   const proposal = store.latestSetupProposal(taskId);
   return {
-    connections: store.listConnections().map((connection) => {
-      const catalog = store.getModelCatalog(connection.id);
+    connections: store.connections.listConnections().map((connection) => {
+      const catalog = store.connections.getModelCatalog(connection.id);
       return {
         id: connection.id,
         name: connection.name,
@@ -412,7 +412,7 @@ function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string
     throw fail(400, "bad_field", "初始化方案里的流程不能再开启提交方案权限。", "A workflow in a setup proposal cannot itself submit setup proposals.");
   }
   assertStageConnections(store, stages);
-  if (item.catalogConnectionId && !store.getConnection(item.catalogConnectionId)) {
+  if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) {
     throw fail(400, "connection_missing", "模型目录宿主机已不存在。", "The model-catalog host no longer exists.");
   }
   if (templateNeedsCatalogConnection(stages) && !item.catalogConnectionId) {
@@ -437,7 +437,7 @@ function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string
 }
 
 function importProject(store: DeskStore, item: StoredSetupProject, now: string): { status: "created" | "already_exists"; projectId: string; projectName: string } {
-  if (!store.getConnection(item.connectionId)) {
+  if (!store.connections.getConnection(item.connectionId)) {
     throw fail(400, "connection_missing", "宿主机已不存在，没有导入项目。", "The host no longer exists, so the project was not imported.");
   }
   const root = catalogRootKey(item.defaultCwd);
@@ -634,7 +634,7 @@ function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<st
     throw fail(400, "bad_field", "项目不能同时指定新建流程和已有流程。", "A project cannot name both a new workflow and an existing workflow.");
   }
   const connectionId = text(record.connectionId, "宿主机", 1, 80, { english: true });
-  if (!store.getConnection(connectionId)) {
+  if (!store.connections.getConnection(connectionId)) {
     throw fail(400, "bad_field", "项目宿主机不存在。", "The project host does not exist.");
   }
   if (templateKey && !templateKeys.has(templateKey)) {
@@ -666,7 +666,7 @@ function cloneStage(value: unknown, knownSecrets: readonly string[]): StoredSetu
 
 function assertStageConnections(store: DeskStore, stages: WorkflowStageInput[]) {
   for (const stage of stages) {
-    if (stage.connection_id && !store.getConnection(stage.connection_id)) {
+    if (stage.connection_id && !store.connections.getConnection(stage.connection_id)) {
       throw fail(400, "bad_field", "阶段宿主机不存在。", "A stage host does not exist.");
     }
   }
@@ -717,7 +717,7 @@ function clearFailure(item: StoredItemResult) {
 }
 
 function presentTemplate(store: DeskStore, item: StoredSetupTemplate, result: StoredItemResult | null): SetupProposalTemplateView {
-  const connection = item.catalogConnectionId ? store.getConnection(item.catalogConnectionId) : null;
+  const connection = item.catalogConnectionId ? store.connections.getConnection(item.catalogConnectionId) : null;
   return {
     key: item.key,
     name: item.name,
@@ -737,7 +737,7 @@ function presentProject(
   templateNames: Map<string, string>,
   result: StoredItemResult | null,
 ): SetupProposalProjectView {
-  const connection = store.getConnection(item.connectionId);
+  const connection = store.connections.getConnection(item.connectionId);
   const root = catalogRootKey(item.defaultCwd);
   const existing = store.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
   const existingTemplate = item.existingTemplateId ? store.getWorkflowTemplate(item.existingTemplateId) : null;

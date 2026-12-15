@@ -143,8 +143,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   async restoreWatches(): Promise<void> {
-    const jobs = this.store
-      .listConnections()
+    const jobs = this.store.connections.listConnections()
       .filter((connection) => connection.watch_enabled)
       .map(async (connection) => {
         try {
@@ -162,16 +161,16 @@ export class PaseoBridge implements PaseoPort {
   }
 
   view(): ConnectionRuntimeView[] {
-    return this.store.listConnections().map((connection) => this.viewOne(connection.id));
+    return this.store.connections.listConnections().map((connection) => this.viewOne(connection.id));
   }
 
   viewOne(id: string): ConnectionRuntimeView {
-    const connection = this.store.getConnection(id);
+    const connection = this.store.connections.getConnection(id);
     if (!connection) {
       throw new Error("missing connection");
     }
     const runtime = this.runtimes.get(id);
-    const stored = this.store.listObservations(id);
+    const stored = this.store.connections.listObservations(id);
     const agents = runtime && runtime.agents.size > 0 ? [...runtime.agents.values()] : stored.map((row) => JSON.parse(row.payload_json) as NormalizedAgent);
     const observedAt = runtime?.observedAt ?? stored[0]?.observed_at ?? null;
     const connectionPhase = runtime?.connection ?? "idle";
@@ -238,7 +237,7 @@ export class PaseoBridge implements PaseoPort {
 
   async watch(id: string): Promise<void> {
     const connection = this.requireConnection(id);
-    this.store.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
+    this.store.connections.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
     await this.unwatch(id, false);
     const runtime = this.runtime(id);
     const gen = ++runtime.watchGen;
@@ -284,7 +283,7 @@ export class PaseoBridge implements PaseoPort {
         await session.close().catch(() => undefined);
         return;
       }
-      const current = this.store.getConnection(id);
+      const current = this.store.connections.getConnection(id);
       if (!current || current.endpoint_generation !== runtime.endpointGeneration) {
         await release().catch(() => undefined);
         await session.close().catch(() => undefined);
@@ -299,7 +298,7 @@ export class PaseoBridge implements PaseoPort {
       runtime.connection = this.phase(session.getConnectionState().status);
       this.emitWorkflowState(id);
       this.notifyOnline(id);
-      this.store.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
+      this.store.connections.updateConnection(id, { watch_enabled: 1, updated_at: new Date().toISOString() });
       this.poll(id);
     } catch (error) {
       const explained = this.scrub(id, error);
@@ -314,7 +313,7 @@ export class PaseoBridge implements PaseoPort {
         runtime.retryAttempt = 0;
         runtime.nextRetryAt = null;
         this.emitWorkflowState(id);
-        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+        this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       } else {
         runtime.connection = "connecting";
         this.scheduleRetry(id, gen);
@@ -326,8 +325,8 @@ export class PaseoBridge implements PaseoPort {
   async unwatch(id: string, persist = true): Promise<void> {
     const runtime = this.runtimes.get(id);
     if (!runtime) {
-      if (persist && this.store.getConnection(id)) {
-        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+      if (persist && this.store.connections.getConnection(id)) {
+        this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       }
       return;
     }
@@ -354,24 +353,24 @@ export class PaseoBridge implements PaseoPort {
     this.emitWorkflowState(id);
     if (release) await release().catch(() => undefined);
     if (session) await session.close().catch(() => undefined);
-    if (persist && this.store.getConnection(id)) {
-      this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+    if (persist && this.store.connections.getConnection(id)) {
+      this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
     }
   }
 
   async inspect(connectionId: string, agentId: string): Promise<NormalizedAgent | null> {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!connection || (runtime && runtime.endpointGeneration !== connection.endpoint_generation)) return null;
     if (!runtime?.session || runtime.connection !== "connected") {
-      const stored = this.store.getObservation(connectionId, agentId);
+      const stored = this.store.connections.getObservation(connectionId, agentId);
       return stored ? this.redactAgent(JSON.parse(stored.payload_json) as NormalizedAgent) : null;
     }
     const watchGen = runtime.watchGen;
     const endpointGeneration = runtime.endpointGeneration;
     const fresh = await runtime.session.refreshAgent(agentId);
     const still = this.runtimes.get(connectionId);
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return null;
     if (!fresh) return null;
     const clean = this.redactAgent(fresh);
@@ -383,7 +382,7 @@ export class PaseoBridge implements PaseoPort {
   cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null {
     const runtime = this.runtimes.get(connectionId);
     if (!runtime) return null;
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     if (!current || current.endpoint_generation !== runtime.endpointGeneration) return null;
     return runtime.agents.get(agentId) ?? null;
   }
@@ -425,7 +424,7 @@ export class PaseoBridge implements PaseoPort {
    */
   async inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null> {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || !connection) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
     if (runtime.endpointGeneration !== connection.endpoint_generation) throw liveReadError("not_live", "Paseo 端点已变化，没有查证代理。");
     const watchGen = runtime.watchGen;
@@ -438,7 +437,7 @@ export class PaseoBridge implements PaseoPort {
     }
     const fresh = await session.refreshAgent(agentId);
     const still = this.runtimes.get(connectionId);
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) {
       throw liveReadError("unknown", "查证期间连接或端点已变化，代理状态未知。");
     }
@@ -461,7 +460,7 @@ export class PaseoBridge implements PaseoPort {
    */
   acceptWorkflowObservation(connectionId: string, agent: NormalizedAgent): void {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || !connection) return;
     if (runtime.endpointGeneration !== connection.endpoint_generation) return;
     this.applyConnectionState(connectionId, runtime.session.getConnectionState());
@@ -498,7 +497,7 @@ export class PaseoBridge implements PaseoPort {
 
   async inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult> {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || !connection) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有核对创建账本。");
     if (runtime.endpointGeneration !== endpointGeneration || connection.endpoint_generation !== endpointGeneration) {
       throw liveReadError("not_live", "Paseo 端点已变化，没有核对创建账本。");
@@ -523,7 +522,7 @@ export class PaseoBridge implements PaseoPort {
   async createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }> {
     const session = this.requireLive(connectionId);
     const endpointGeneration = this.runtimes.get(connectionId)?.endpointGeneration ?? -1;
-    if (endpointGeneration !== expectedEndpointGeneration || this.store.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) {
+    if (endpointGeneration !== expectedEndpointGeneration || this.store.connections.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) {
       throw new Error("连接端点已变更，这次创建没有发送。");
     }
     const created = await session.createAgent(options);
@@ -570,7 +569,7 @@ export class PaseoBridge implements PaseoPort {
     const watchGen = runtime?.watchGen;
     const result = await session.switchAgentProvider(agentId, options);
     const still = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!still || still.session !== session || still.sessionEpoch !== epoch || still.watchGen !== watchGen
       || still.connection !== "connected" || connection?.endpoint_generation !== expectedEndpointGeneration
       || still.endpointGeneration !== expectedEndpointGeneration) {
@@ -582,11 +581,11 @@ export class PaseoBridge implements PaseoPort {
   async listCatalog(connectionId: string): Promise<PaseoCatalog> {
     const started = this.requireConnection(connectionId);
     const generation = started.endpoint_generation;
-    const seq = this.store.reserveModelCatalogFetch(connectionId, generation);
+    const seq = this.store.connections.reserveModelCatalogFetch(connectionId, generation);
     if (seq == null) throw this.endpointChanged();
     try {
       const catalog = await this.fetchCatalog(connectionId);
-      const saved = this.store.saveModelCatalog({
+      const saved = this.store.connections.saveModelCatalog({
         connectionId,
         endpointGeneration: generation,
         seq,
@@ -594,7 +593,7 @@ export class PaseoBridge implements PaseoPort {
         fetchedAt: new Date().toISOString(),
       });
       if (!saved) {
-        const current = this.store.getConnection(connectionId);
+        const current = this.store.connections.getConnection(connectionId);
         if (!current || current.endpoint_generation !== generation) throw this.endpointChanged();
       }
       return catalog;
@@ -608,7 +607,7 @@ export class PaseoBridge implements PaseoPort {
   private async fetchCatalog(connectionId: string): Promise<PaseoCatalog> {
     const live = this.runtimes.get(connectionId);
     if (live?.session && live.connection === "connected") {
-      const current = this.store.getConnection(connectionId);
+      const current = this.store.connections.getConnection(connectionId);
       if (current && live.endpointGeneration === current.endpoint_generation) {
         this.rememberServerId(connectionId, live.session, live.endpointGeneration);
       }
@@ -635,7 +634,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   async listAllSchedules(connectionId?: string): Promise<HostSchedulesDto[]> {
-    const connections = this.store.listConnections().filter((item) => !connectionId || item.id === connectionId);
+    const connections = this.store.connections.listConnections().filter((item) => !connectionId || item.id === connectionId);
     return Promise.all(connections.map(async (connection) => {
       if (!this.isLive(connection.id)) {
         return { connectionId: connection.id, connectionName: connection.name, online: false, error: "宿主机当前未连接。", schedules: [] };
@@ -698,7 +697,7 @@ export class PaseoBridge implements PaseoPort {
 
   private async verifyScheduleAgent(connectionId: string, agentId: string): Promise<void> {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || runtime.connection !== "connected" || !connection || runtime.endpointGeneration !== connection.endpoint_generation) {
       throw new HttpError(409, "not_live", "宿主机当前未连接。");
     }
@@ -715,7 +714,7 @@ export class PaseoBridge implements PaseoPort {
     if (agent.status === "closed" && agent.resumable !== true) {
       throw new HttpError(409, "target_agent_unavailable", "该 Agent 已关闭且不可续跑，不能作为定时任务目标。");
     }
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     const still = this.runtimes.get(connectionId);
     if (!still?.session || still.session !== session || still.connection !== "connected" || !current
       || current.endpoint_generation !== generation || still.endpointGeneration !== generation) {
@@ -772,7 +771,7 @@ export class PaseoBridge implements PaseoPort {
 
   workflowConnectionState(connectionId: string): WorkflowConnectionState {
     const runtime = this.runtimes.get(connectionId);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!runtime) {
       return { phase: "idle", ready: false, reason: null, retryAttempt: 0 };
     }
@@ -805,7 +804,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   isRestoring(connectionId: string): boolean {
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!connection || connection.watch_enabled !== 1) return false;
     const runtime = this.runtimes.get(connectionId);
     if (!runtime) return true;
@@ -821,7 +820,7 @@ export class PaseoBridge implements PaseoPort {
     const watchGen = runtime?.watchGen;
     const agents = await session.listAgents();
     const still = this.runtimes.get(connectionId);
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return [];
     return agents;
   }
@@ -888,7 +887,7 @@ export class PaseoBridge implements PaseoPort {
   private async withHistorySession<T>(connectionId: string, run: (session: DeskSession) => Promise<T>): Promise<T> {
     const live = this.liveHistorySession(connectionId);
     if (live) return run(live);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!connection) throw Object.assign(new Error("连接不存在。"), { code: "not_found" });
     const session = this.opener(this.openConfig(connectionId, connection, `folio-history-${connectionId}`, false));
     const owned = ![...this.runtimes.values()].some((runtime) => runtime.session === session);
@@ -908,7 +907,7 @@ export class PaseoBridge implements PaseoPort {
 
   private liveHistorySession(connectionId: string): DeskSession | null {
     const live = this.runtimes.get(connectionId);
-    const current = this.store.getConnection(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
     if (live?.session && live.connection === "connected" && current && live.endpointGeneration === current.endpoint_generation) {
       return live.session;
     }
@@ -922,7 +921,7 @@ export class PaseoBridge implements PaseoPort {
 
   private requireLiveEndpoint(connectionId: string, expectedEndpointGeneration: number): DeskSession {
     const session = this.requireLive(connectionId);
-    if (this.store.getConnection(connectionId)?.endpoint_generation !== expectedEndpointGeneration
+    if (this.store.connections.getConnection(connectionId)?.endpoint_generation !== expectedEndpointGeneration
       || this.runtimes.get(connectionId)?.endpointGeneration !== expectedEndpointGeneration) {
       throw new Error("Paseo 连接端点已变更。");
     }
@@ -1051,7 +1050,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   private requireConnection(id: string) {
-    const connection = this.store.getConnection(id);
+    const connection = this.store.connections.getConnection(id);
     if (!connection) {
       const error = new Error("连接不存在。");
       (error as { status?: number }).status = 404;
@@ -1063,7 +1062,7 @@ export class PaseoBridge implements PaseoPort {
   private runtime(id: string): Runtime {
     let runtime = this.runtimes.get(id);
     if (!runtime) {
-      const stored = this.store.listObservations(id);
+      const stored = this.store.connections.listObservations(id);
       runtime = {
         session: null,
         release: null,
@@ -1096,7 +1095,7 @@ export class PaseoBridge implements PaseoPort {
     if (this.closed) return;
     const runtime = this.runtimes.get(id);
     if (!runtime || runtime.watchGen !== expectedGen) return;
-    const connection = this.store.getConnection(id);
+    const connection = this.store.connections.getConnection(id);
     if (!connection || connection.watch_enabled !== 1) return;
     this.clearRetry(runtime);
     const attempt = runtime.retryAttempt;
@@ -1106,7 +1105,7 @@ export class PaseoBridge implements PaseoPort {
     runtime.retryTimer = setTimeout(() => {
       runtime.retryTimer = undefined;
       if (this.closed || runtime.watchGen !== expectedGen) return;
-      const latest = this.store.getConnection(id);
+      const latest = this.store.connections.getConnection(id);
       if (!latest || latest.watch_enabled !== 1) {
         runtime.nextRetryAt = null;
         this.emitWorkflowState(id);
@@ -1122,7 +1121,7 @@ export class PaseoBridge implements PaseoPort {
   private async retryWatch(id: string, expectedGen: number): Promise<void> {
     const runtime = this.runtimes.get(id);
     if (!runtime || runtime.watchGen !== expectedGen || this.closed) return;
-    const connection = this.store.getConnection(id);
+    const connection = this.store.connections.getConnection(id);
     if (!connection || connection.watch_enabled !== 1) return;
     runtime.nextRetryAt = null;
     runtime.connection = "connecting";
@@ -1161,7 +1160,7 @@ export class PaseoBridge implements PaseoPort {
         await session.close().catch(() => undefined);
         return;
       }
-      const current = this.store.getConnection(id);
+      const current = this.store.connections.getConnection(id);
       if (!current || current.endpoint_generation !== runtime.endpointGeneration) {
         await release().catch(() => undefined);
         await session.close().catch(() => undefined);
@@ -1190,7 +1189,7 @@ export class PaseoBridge implements PaseoPort {
         runtime.retryAttempt = 0;
         runtime.nextRetryAt = null;
         this.emitWorkflowState(id);
-        this.store.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
+        this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       } else {
         runtime.connection = "connecting";
         this.scheduleRetry(id, expectedGen);
@@ -1201,7 +1200,7 @@ export class PaseoBridge implements PaseoPort {
   private publish(id: string, agents: NormalizedAgent[], subscription: SubscriptionPhase, watchGen: number, complete = true): void {
     const runtime = this.runtimes.get(id);
     if (!runtime || runtime.watchGen !== watchGen || !runtime.session) return;
-    const current = this.store.getConnection(id);
+    const current = this.store.connections.getConnection(id);
     if (!current || current.endpoint_generation !== runtime.endpointGeneration) return;
     this.applyConnectionState(id, runtime.session.getConnectionState());
     if (!complete && !runtime.snapshotReady) return;
@@ -1224,7 +1223,7 @@ export class PaseoBridge implements PaseoPort {
 
   private persist(id: string, runtime: Runtime): void {
     const observedAt = runtime.observedAt ?? new Date().toISOString();
-    this.store.replaceObservations(
+    this.store.connections.replaceObservations(
       id,
       [...runtime.agents.values()].map((agent) => ({
         connection_id: id,
@@ -1237,10 +1236,10 @@ export class PaseoBridge implements PaseoPort {
 
   private rememberServerId(id: string, session: DeskSession, endpointGeneration: number): void {
     const next = session.getServerId?.()?.trim() ?? "";
-    const current = this.store.getConnection(id);
+    const current = this.store.connections.getConnection(id);
     if (!current || current.endpoint_generation !== endpointGeneration) return;
     if (!next || current.server_id === next) return;
-    this.store.updateConnection(id, { server_id: next, updated_at: new Date().toISOString() });
+    this.store.connections.updateConnection(id, { server_id: next, updated_at: new Date().toISOString() });
   }
 
   private redactAgent(agent: NormalizedAgent): NormalizedAgent {
@@ -1276,7 +1275,7 @@ export class PaseoBridge implements PaseoPort {
     if (runtime.watchGen !== expectedGen) return;
     if (runtime.connection !== "connected") {
       if (runtime.connection === "disposed" || runtime.connection === "error") {
-        const connection = this.store.getConnection(id);
+        const connection = this.store.connections.getConnection(id);
         if (connection?.watch_enabled === 1 && !runtime.retryTimer) {
           const session = runtime.session;
           const release = runtime.release;
@@ -1337,7 +1336,7 @@ export class PaseoBridge implements PaseoPort {
       const agents = await session.listAgents();
       if (runtime.watchGen !== expectedGen || runtime.session !== session || runtime.sessionEpoch !== epoch) return;
       if (runtime.snapshotReady) return; // A full subscription snapshot already restored this link.
-      const current = this.store.getConnection(id);
+      const current = this.store.connections.getConnection(id);
       if (!current || current.endpoint_generation !== endpointGeneration) return;
       runtime.lastError = null;
       runtime.disconnectReason = undefined;

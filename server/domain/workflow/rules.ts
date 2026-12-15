@@ -140,8 +140,8 @@ export function ownUnreachableRun(run: StageRunRow, actor?: WorkflowActor): bool
 
 export function observedPermissions(store: DeskStore, run: StageRunRow): string[] {
   if (!run.connection_id || !run.paseo_agent_id) return [];
-  if (!sameEndpoint(run, store.getConnection(run.connection_id))) return [];
-  const row = store.getObservation(run.connection_id, run.paseo_agent_id);
+  if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return [];
+  const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
   if (!row) return [];
   let parsed: unknown;
   try {

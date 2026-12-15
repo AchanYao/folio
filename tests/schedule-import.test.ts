@@ -77,7 +77,7 @@ describe("schedule run import", () => {
 
     await session.archiveAgent(run.agentId!);
     await session.archiveWorkspace(run.workspaceId!);
-    desk.store.deleteConnection(live);
+    desk.store.connections.deleteConnection(live);
     const kept = await human(desk, auth, "GET", `/api/tasks/${created.body.task.id}`);
     expect((await kept.json() as { task: TaskDto }).task.description).toBe(preview.draft.description);
     expect(desk.store.getScheduleRunImport(live, "sch_morning", run.id)?.task_id).toBe(created.body.task.id);
@@ -394,7 +394,7 @@ describe("schedule run import", () => {
     expect(created.body.task.description).toContain(live);
     expect(desk.store.getTask(created.body.task.id)?.description).toBe(preview.draft.description);
 
-    desk.store.updateConnection(live, { name: "改名 Bearer fresh-secret-991", updated_at: new Date().toISOString() });
+    desk.store.connections.updateConnection(live, { name: "改名 Bearer fresh-secret-991", updated_at: new Date().toISOString() });
     const existing = await readPreview(desk, auth, live, "run_ok");
     expect(JSON.stringify(existing)).not.toContain("fresh-secret-991");
     expect(existing.draft.description).toBe(created.body.task.description);

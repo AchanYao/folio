@@ -265,7 +265,7 @@ export class WorkflowArchive {
       if (!canBind()) return run;
       const current = this.store.getStageRun(run.id);
       if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.spawn_nonce !== run.spawn_nonce
-        || !sameEndpoint(current, this.store.getConnection(connectionId))) return run;
+        || !sameEndpoint(current, this.store.connections.getConnection(connectionId))) return run;
       if (!current.paseo_workspace_id && workspaceId) {
         const binding = spawnWorkspaceBinding(current, workspaceId);
         this.store.updateStageRun(run.id, { ...binding, updated_at: this.stamp() });
@@ -279,7 +279,7 @@ export class WorkflowArchive {
 
   private onlineGeneration(run: StageRunRow): number {
     const id = run.connection_id;
-    const connection = id ? this.store.getConnection(id) : null;
+    const connection = id ? this.store.connections.getConnection(id) : null;
     if (!id || !connection) throw new ArchiveSkip("Paseo 连接不存在");
     if (!sameEndpoint(run, connection)) throw new ArchiveSkip("Paseo 连接端点已变更");
     if (!this.bridge.isLive(id)) throw new ArchiveSkip("Paseo 连接未在线");

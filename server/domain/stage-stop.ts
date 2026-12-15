@@ -107,8 +107,8 @@ function stopRun(run: StageRunRow): StopRun {
 
 function readObservation(store: DeskStore, run: StageRunRow): ObservationFacts | null {
   if (!run.connection_id || !run.paseo_agent_id) return null;
-  if (!sameEndpoint(run, store.getConnection(run.connection_id))) return null;
-  const row = store.getObservation(run.connection_id, run.paseo_agent_id);
+  if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return null;
+  const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
   if (!row) return null;
   let parsed: unknown;
   try {

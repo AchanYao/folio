@@ -326,7 +326,7 @@ it("deletes confirmed stage prompts with the task and with the project", async (
   expect(projectDesk.store.getTask(projectDesk.id)).toBeNull();
   expect(projectDesk.store.listStageRuns(projectDesk.id)).toEqual([]);
   expect(confirmationCount(projectDesk.store, projectDesk.id, marker)).toBe(0);
-  expect(projectDesk.store.getConnection(connectionId)).toBeTruthy();
+  expect(projectDesk.store.connections.getConnection(connectionId)).toBeTruthy();
   expect(projectDesk.store.getWorkflowTemplate(projectDesk.template.id)).toBeTruthy();
 });
 

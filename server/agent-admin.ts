@@ -315,7 +315,7 @@ function projectRef(store: DeskStore, value: unknown, kind: "template" | "connec
     if (!store.getWorkflowTemplate(id)) throw new HttpError(400, "bad_template", "流程模板不存在。");
     if (store.listWorkflowStages(id).length === 0) throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
   }
-  if (kind === "connection" && !store.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
+  if (kind === "connection" && !store.connections.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
   return id;
 }
 

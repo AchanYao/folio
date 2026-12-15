@@ -114,7 +114,7 @@ function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
 }
 
 export function parseCatalogConnectionId(store: DeskStore, value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || !store.getConnection(value)) {
+  if (typeof value !== "string" || value.length === 0 || !store.connections.getConnection(value)) {
     throw new HttpError(400, "bad_catalog_connection", "模型目录宿主机不存在或格式不对。");
   }
   return value;

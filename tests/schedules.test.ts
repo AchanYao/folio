@@ -651,8 +651,8 @@ describe("paseo schedules", () => {
 
     const moved = vi.spyOn(session, "refreshAgent").mockImplementation(async (agentId) => {
       const agent = session.agents.find((item) => item.id === agentId) ?? null;
-      const current = desk.store.getConnection(live);
-      if (current) desk.store.updateConnection(live, { endpoint_generation: current.endpoint_generation + 1, updated_at: "2026-12-07T00:00:00.000Z" });
+      const current = desk.store.connections.getConnection(live);
+      if (current) desk.store.connections.updateConnection(live, { endpoint_generation: current.endpoint_generation + 1, updated_at: "2026-12-07T00:00:00.000Z" });
       return agent;
     });
     const drifted = await human(desk, auth, "POST", `/api/connections/${live}/schedules`, agentScheduleBody(activeId));

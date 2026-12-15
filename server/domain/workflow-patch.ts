@@ -6,13 +6,13 @@ import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
 import {
   STAGE_CONFIG_COLUMNS,
-  type ConnectionRow,
   type DeskStore,
   type ProjectRow,
   type StageRunRow,
   type TaskRow,
   type TaskStageRow,
 } from "../db.js";
+import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
@@ -547,7 +547,7 @@ function resolvedDirectory(stage: MutableStage, project: ProjectRow | null): str
 }
 
 function connectionOf(store: DeskStore, id: string | null): ConnectionRow | null {
-  return id ? store.getConnection(id) : null;
+  return id ? store.connections.getConnection(id) : null;
 }
 
 function signature(item: PatchIssue): string {

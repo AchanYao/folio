@@ -147,7 +147,7 @@ async function resolveSetupEnv(
 ): Promise<ResolvedEnv> {
   const connectionId = pickConnection(store, bridge, explicit.connectionId, project.default_connection_id);
   const explicitModels = explicit.modelCandidates ?? [];
-  const stored = connectionId ? store.getModelCatalog(connectionId) : null;
+  const stored = connectionId ? store.connections.getModelCatalog(connectionId) : null;
   const cwdGiven = explicit.cwd?.trim() || project.default_cwd.trim();
   const needModels = explicitModels.length === 0 && !stored;
   let projects: CatalogProject[] = [];
@@ -158,14 +158,14 @@ async function resolveSetupEnv(
       projects = [];
     }
   }
-  const catalog = connectionId ? store.getModelCatalog(connectionId) ?? stored : stored;
+  const catalog = connectionId ? store.connections.getModelCatalog(connectionId) ?? stored : stored;
   const cwd = cwdGiven || projectRoot(projects) || observedCwd(store, connectionId);
   const candidates = explicitModels.length > 0 ? explicitModels : catalogModel(catalog);
   return { connectionId, cwd: cwd || null, candidates };
 }
 
 function pickConnection(store: DeskStore, bridge: SetupTaskPaseoPort, explicit: string | undefined, fallbackId: string | null): string | null {
-  const connections = store.listConnections();
+  const connections = store.connections.listConnections();
   const requested = explicit?.trim();
   if (requested) return connections.some((item) => item.id === requested) ? requested : null;
   if (fallbackId && connections.some((item) => item.id === fallbackId)) return fallbackId;
@@ -178,7 +178,7 @@ function projectRoot(projects: CatalogProject[]): string | null {
 
 function observedCwd(store: DeskStore, connectionId: string | null): string | null {
   if (!connectionId) return null;
-  for (const row of store.listObservations(connectionId)) {
+  for (const row of store.connections.listObservations(connectionId)) {
     try {
       const payload: unknown = JSON.parse(row.payload_json);
       const cwd = payload && typeof payload === "object" && "cwd" in payload && typeof payload.cwd === "string" ? payload.cwd.trim() : "";

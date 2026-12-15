@@ -157,7 +157,7 @@ describe("board current agent projection", () => {
     expect(listed.currentAgent?.url).toContain(`/agent/${agentId}`);
 
     await fx.reset("Alpha");
-    fx.desk.store.updateConnection(fx.connectionA, { server_id: null, updated_at: new Date().toISOString() });
+    fx.desk.store.connections.updateConnection(fx.connectionA, { server_id: null, updated_at: new Date().toISOString() });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("running");
     expect(listed.currentAgent?.url).toBeNull();
@@ -217,7 +217,7 @@ describe("board current agent projection", () => {
     expect(listed.currentAgent?.url).toContain("/agent/");
 
     await fx.reset("Alpha");
-    fx.desk.store.updateConnection(fx.connectionA, { endpoint_generation: 1, updated_at: new Date().toISOString() });
+    fx.desk.store.connections.updateConnection(fx.connectionA, { endpoint_generation: 1, updated_at: new Date().toISOString() });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent).toMatchObject({ state: "unknown", url: null });
 
@@ -281,7 +281,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
   const connectionA = catalogConnectionFor(store);
   const now = new Date().toISOString();
   const connectionB = "con_beta_host01";
-  store.insertConnection({
+  store.connections.insertConnection({
     id: connectionB,
     name: "Mac",
     url: "ws://127.0.0.1:9/ws",
@@ -294,7 +294,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
     created_at: now,
     updated_at: now,
   });
-  store.updateConnection(connectionA, { name: "Mac", updated_at: now });
+  store.connections.updateConnection(connectionA, { name: "Mac", updated_at: now });
   session.serverId = "srv_alpha";
   await bridge.watch(connectionA);
   session.serverId = "srv_beta";
@@ -334,7 +334,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
   const originals = new Map<string, { agentId: string | null; serverId: string | null; generation: number }>();
   for (const title of ["Alpha", "Beta"]) {
     const run = store.getStageRun(store.getTask(ids.get(title)!)!.current_run_id!)!;
-    const connection = store.getConnection(run.connection_id!)!;
+    const connection = store.connections.getConnection(run.connection_id!)!;
     originals.set(title, { agentId: run.paseo_agent_id, serverId: connection.server_id, generation: connection.endpoint_generation });
   }
 
@@ -384,7 +384,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
         paseo_unreachable_reason: null,
         updated_at: at,
       });
-      store.updateConnection(run.connection_id!, {
+      store.connections.updateConnection(run.connection_id!, {
         server_id: saved.serverId,
         endpoint_generation: saved.generation,
         updated_at: at,

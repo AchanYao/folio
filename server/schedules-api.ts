@@ -24,7 +24,7 @@ export function mountScheduleApi<E extends { Variables: object }>(
   app.get("/api/schedules", async (c) => {
     human(c);
     const connectionId = empty(c.req.query("connectionId"));
-    if (connectionId && !opts.store.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw new HttpError(404, "not_found", "连接不存在。");
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
   });
 
@@ -162,7 +162,7 @@ export function mountScheduleApi<E extends { Variables: object }>(
 }
 
 function requireConnection(store: DeskStore, id: string): void {
-  if (!store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+  if (!store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
 }
 
 function rejectMcp(value: unknown): void {

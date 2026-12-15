@@ -444,7 +444,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const body = await readBody(c);
     const connectionId = text(body.connectionId, "连接", 1, 80);
     const agentId = text(body.agentId, "会话", 1, 200);
-    const connection = opts.store.getConnection(connectionId);
+    const connection = opts.store.connections.getConnection(connectionId);
     if (!connection) throw new HttpError(404, "not_found", "连接不存在。");
     const existing = opts.store.getAssociation(task.id, connectionId, agentId);
     if (existing) return c.json({ association: presentAssociation(existing) });
@@ -574,11 +574,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const connections = opts.bridge.view().map((connection) => ({
       ...connection,
       agents: withStageBindings(opts.store, connection.id, connection.agents),
-      modelCatalog: opts.store.getModelCatalog(connection.id),
+      modelCatalog: opts.store.connections.getModelCatalog(connection.id),
     }));
     const request = c.get("requestLanguage");
     if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
-    const relayUrls = new Map(opts.store.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
+    const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
     return c.json({ connections: connections.map((connection) => {
       const relayUrl = relayUrls.get(connection.id);
       const error = connection.lastError?.message;
@@ -614,7 +614,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertConnection(row);
+    opts.store.connections.insertConnection(row);
     const password = chosenPassword(body, target);
     if (password) opts.secrets.set(row.id, password);
     if (target.transport === "relay") opts.secrets.setDaemonKey(row.id, target.daemonPublicKeyB64);
@@ -624,7 +624,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.patch("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
     const body = await readBody(c);
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
@@ -634,7 +634,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (!resolved.ok) throw new HttpError(400, "bad_url", resolved.message, resolved.hint);
       target = resolved;
     }
-    const current = opts.store.getConnection(id);
+    const current = opts.store.connections.getConnection(id);
     if (!current) throw new HttpError(404, "not_found", "连接不存在。");
     const nextKey = target == null ? undefined : target.transport === "relay" ? target.daemonPublicKeyB64 : null;
     const previousKey = opts.secrets.getDaemonKey(id) ?? null;
@@ -644,11 +644,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const resetServerId = urlChanged || transportChanged || keyChanged;
     if (resetServerId) {
       await opts.bridge.unwatch(id);
-      opts.store.clearObservations(id);
+      opts.store.connections.clearObservations(id);
     }
     // Re-read at commit. Two overlapping retargets must not both add 1 to the same generation.
     opts.store.transaction(() => {
-      const latest = opts.store.getConnection(id);
+      const latest = opts.store.connections.getConnection(id);
       if (!latest) throw new HttpError(404, "not_found", "连接不存在。");
       const latestKey = opts.secrets.getDaemonKey(id) ?? null;
       const keyChangedNow = nextKey !== undefined && nextKey !== latestKey;
@@ -673,11 +673,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
         if (resetNow) {
           patch.server_id = target.transport === "relay" ? target.serverId : null;
           patch.endpoint_generation = latest.endpoint_generation + 1;
-          opts.store.clearModelCatalog(id);
+          opts.store.connections.clearModelCatalog(id);
         }
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
-      opts.store.updateConnection(id, patch);
+      opts.store.connections.updateConnection(id, patch);
     });
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
@@ -687,17 +687,17 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.delete("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
-    const current = opts.store.getConnection(c.req.param("id"));
+    const current = opts.store.connections.getConnection(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "连接不存在。");
     await opts.bridge.unwatch(current.id, false);
     opts.secrets.delete(current.id);
-    opts.store.deleteConnection(current.id);
+    opts.store.connections.deleteConnection(current.id);
     return c.json({ ok: true });
   });
 
   app.post("/api/connections/:id/test", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     const result = await opts.bridge.test(c.req.param("id"));
     if (result.ok) return c.json(result);
     return c.json({ ok: false, error: explainedErrorBody(result.error, c.get("requestLanguage") ?? LEGACY_LANGUAGE) });
@@ -705,7 +705,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.post("/api/connections/:id/watch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     try {
       await opts.bridge.watch(c.req.param("id"));
     } catch (error) {
@@ -718,7 +718,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.post("/api/connections/:id/unwatch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(c.req.param("id"))) throw new HttpError(404, "not_found", "连接不存在。");
     await opts.bridge.unwatch(c.req.param("id"));
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
@@ -726,7 +726,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.get("/api/connections/:id/branches", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
     const cwd = c.req.query("cwd") ?? "";
     if (!cwd.trim()) throw new HttpError(400, "bad_field", "工作目录不能为空。");
     if (!opts.bridge.isLive(id)) throw new HttpError(409, "not_live", "宿主机当前未连接。");
@@ -873,12 +873,12 @@ function presentConnection(opts: Pick<DeskAppOptions, "bridge" | "store">, id: s
   return {
     ...connection,
     agents: withStageBindings(opts.store, id, connection.agents),
-    modelCatalog: opts.store.getModelCatalog(id),
+    modelCatalog: opts.store.connections.getModelCatalog(id),
   };
 }
 
 function withStageBindings(store: DeskStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
-  const generation = store.getConnection(connectionId)?.endpoint_generation;
+  const generation = store.connections.getConnection(connectionId)?.endpoint_generation;
   const bindings = generation === undefined ? [] : store.openStageBindings(connectionId, generation);
   const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
     taskId: binding.taskId,
@@ -899,7 +899,7 @@ function projectRef(store: DeskStore, value: unknown, kind: "template" | "connec
       throw new HttpError(400, "empty_template", "流程模板没有阶段，不能设为默认。");
     }
   }
-  if (kind === "connection" && !store.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
+  if (kind === "connection" && !store.connections.getConnection(id)) throw new HttpError(400, "bad_connection", "连接不存在。");
   return id;
 }
 

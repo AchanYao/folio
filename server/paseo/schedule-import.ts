@@ -198,7 +198,7 @@ function previewExisting(
   secrets: readonly string[],
 ): ScheduleRunTaskPreviewDto {
   const task = savedTask(store, existing.task_id);
-  const connection = store.getConnection(connectionId);
+  const connection = store.connections.getConnection(connectionId);
   const connectionName = redactScheduleText(connection?.name ?? connectionId, secrets);
   return {
     existingTask: toImported(existing),

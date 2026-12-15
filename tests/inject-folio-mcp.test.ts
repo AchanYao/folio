@@ -667,11 +667,11 @@ describe("inject folio mcp", () => {
     const store = new DeskStore(file);
     const columns = store.db.prepare("PRAGMA table_info(connections)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "inject_folio_mcp")).toBe(true);
-    expect(store.getConnection("con_old")?.inject_folio_mcp).toBe(1);
+    expect(store.connections.getConnection("con_old")?.inject_folio_mcp).toBe(1);
     store.close();
 
     const again = new DeskStore(file);
-    expect(again.getConnection("con_old")?.inject_folio_mcp).toBe(1);
+    expect(again.connections.getConnection("con_old")?.inject_folio_mcp).toBe(1);
     again.close();
     rmSync(root, { recursive: true, force: true });
 
@@ -702,7 +702,7 @@ describe("inject folio mcp", () => {
     expect(offBody.connection.watchEnabled).toBe(true);
     expect(session.state.status).toBe("connected");
     expect(calls(session)).toEqual(before);
-    expect(desk.store.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
+    expect(desk.store.connections.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
 
     const listed = await desk.app.request("http://localhost/api/connections", authed(auth));
     const live = ((await listed.json()) as { connections: Array<{ id: string; injectFolioMcp: boolean }> }).connections;
@@ -713,7 +713,7 @@ describe("inject folio mcp", () => {
       expect(rejected.status).toBe(400);
       const error = await rejected.json() as { error: { code: string } };
       expect(error.error.code).toBe("bad_field");
-      expect(desk.store.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
+      expect(desk.store.connections.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
       expect(session.state.status).toBe("connected");
     }
 
@@ -723,7 +723,7 @@ describe("inject folio mcp", () => {
       injectFolioMcp: "true",
     });
     expect(badCreate.status).toBe(400);
-    expect(desk.store.listConnections().some((row) => row.name === "坏布尔")).toBe(false);
+    expect(desk.store.connections.listConnections().some((row) => row.name === "坏布尔")).toBe(false);
 
     const explicit = await json(desk, auth, "POST", "/api/connections", {
       name: "显式关闭",
@@ -740,7 +740,7 @@ describe("inject folio mcp", () => {
       body: JSON.stringify({ injectFolioMcp: true }),
     });
     expect(agentPatch.status).toBe(401);
-    expect(desk.store.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
+    expect(desk.store.connections.getConnection(connectionId)?.inject_folio_mcp).toBe(0);
 
     const dataDir = desk.dataDir;
     const passphrase = desk.passphrase;
@@ -774,7 +774,7 @@ describe("inject folio mcp", () => {
     const edited = await endpointEdit;
     expect(edited.status).toBe(200);
 
-    const row = desk.store.getConnection(connectionId);
+    const row = desk.store.connections.getConnection(connectionId);
     expect(row?.url).toBe(nextUrl);
     expect(row?.inject_folio_mcp).toBe(0);
     expect(row?.name).toBe("本机");
@@ -811,7 +811,7 @@ describe("inject folio mcp", () => {
     const switched = await turnedOff;
     expect(switched.status).toBe(200);
 
-    const row = desk.store.getConnection(connectionId);
+    const row = desk.store.connections.getConnection(connectionId);
     expect(row?.name).toBe("改过的名字");
     expect(row?.url).toBe(nextUrl);
     expect(row?.transport).toBe("direct");
@@ -872,7 +872,7 @@ describe("inject folio mcp", () => {
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth);
-    expect(desk.store.getConnection(connectionId)?.inject_folio_mcp).toBe(1);
+    expect(desk.store.connections.getConnection(connectionId)?.inject_folio_mcp).toBe(1);
     const project = await makeProject(desk, auth, "开启注入", connectionId);
     const templateId = await makeTemplate(desk, auth, [
       stage("澄清", "agent", 0, ["omp/viate/grok-4.7"]),

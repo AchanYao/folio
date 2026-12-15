@@ -1,4 +1,5 @@
-import type { ConnectionRow, StageRunRow } from "../../db.js";
+import type { StageRunRow } from "../../db.js";
+import type { ConnectionRow } from "../../store/connections.js";
 
 export function sameEndpoint(run: StageRunRow, connection: ConnectionRow | null): connection is ConnectionRow {
   // Legacy bindings predate endpoint generations and only belong to unretargeted connections.

@@ -413,7 +413,7 @@ export class WorkflowEngine {
     return {
       hadActiveAgent: run !== undefined,
       agentId: run?.paseo_agent_id ?? null,
-      hostName: run?.connection_id ? this.store.getConnection(run.connection_id)?.name ?? null : null,
+      hostName: run?.connection_id ? this.store.connections.getConnection(run.connection_id)?.name ?? null : null,
       remoteStopped: false,
       workspaceArchiveOnClose: isTaskClosed(task)
         ? this.store.hasActivity(task.id, `act_close_archive_${task.id}`, "task_closed")
@@ -2361,7 +2361,7 @@ export class WorkflowEngine {
   }
 
   private adoptMatchedStart(run: StageRunRow, found: NormalizedAgent): boolean {
-    const connection = run.connection_id ? this.store.getConnection(run.connection_id) : null;
+    const connection = run.connection_id ? this.store.connections.getConnection(run.connection_id) : null;
     if (!sameEndpoint(run, connection) || matchSpawn([found], run, parsePendingSwitch(run.pending_switch_json))?.id !== found.id) return false;
     return this.bindStartedAgent(run, found.id, found.title, {
       ...spawnWorkspaceBinding(run, found.workspaceId),
@@ -2383,7 +2383,7 @@ export class WorkflowEngine {
       const current = this.store.getStageRun(run.id);
       if (!current || current.paseo_agent_id || !this.runIsCurrent(run.id, "starting", run.candidate_index)
         || current.connection_id !== run.connection_id || current.spawn_nonce !== run.spawn_nonce) return false;
-      const connection = current.connection_id ? this.store.getConnection(current.connection_id) : null;
+      const connection = current.connection_id ? this.store.connections.getConnection(current.connection_id) : null;
       if (!sameEndpoint(current, connection)) return false;
       const switchPlan = parsePendingSwitch(current.pending_switch_json);
       const tokens = this.store.auth.activeRunTokens(current.id);
@@ -2659,7 +2659,7 @@ export class WorkflowEngine {
       this.clearUnreachable(fresh, "远端创建已完成，继续跟踪原代理。");
       const bound = this.store.getStageRun(fresh.id) ?? fresh;
       if (!this.sameMissingSpawn(bound, run)) return;
-      const connection = this.store.getConnection(run.connection_id);
+      const connection = this.store.connections.getConnection(run.connection_id);
       this.bindStartedAgent(bound, agent.id, agent.title, {
         ...spawnWorkspaceBinding(bound, agent.workspaceId),
         paseo_endpoint_generation: connection?.endpoint_generation ?? bound.paseo_endpoint_generation,
@@ -2750,7 +2750,7 @@ export class WorkflowEngine {
 
   private async readCreationLedger(run: StageRunRow): Promise<LedgerRead> {
     if (!run.connection_id || !run.spawn_nonce) return { kind: "unknown" };
-    const connection = this.store.getConnection(run.connection_id);
+    const connection = this.store.connections.getConnection(run.connection_id);
     if (!connection || connection.endpoint_generation !== (run.paseo_endpoint_generation ?? 0)) {
       return { kind: "not_live", retargeted: true };
     }
@@ -3019,7 +3019,7 @@ export class WorkflowEngine {
       }
       return;
     }
-    const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : this.store.getConnection(connectionId)?.endpoint_generation;
+    const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : this.store.connections.getConnection(connectionId)?.endpoint_generation;
     if (endpointGeneration === undefined) {
       if (this.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) this.failRun(fresh, stageEnvMissingText(["connection"]).zh);
       return;
@@ -3107,7 +3107,7 @@ export class WorkflowEngine {
       this.activity(task.id, system, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
       return { token };
     };
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     const family = selected.provider.split("/")[0];
     const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
     if (!connection) return skip("宿主机或端点已变更");
@@ -3118,7 +3118,7 @@ export class WorkflowEngine {
     const generation = this.observations.connectionGeneration(connectionId);
     const stillCurrent = () => !this.stopped && this.runIsCurrent(run.id, "starting", run.candidate_index);
     const sameDispatchSettings = () => {
-      const latest = this.store.getConnection(connectionId);
+      const latest = this.store.connections.getConnection(connectionId);
       return latest?.endpoint_generation === endpointGeneration && latest.inject_folio_mcp === connection.inject_folio_mcp
         && this.observations.currentConnection(connectionId, generation);
     };
@@ -3277,7 +3277,7 @@ export class WorkflowEngine {
     task: TaskRow, stage: TaskStageRow, candidate: StageRunRow, selected: ModelCandidate,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
   ): string | null {
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     const family = selected.provider.split("/")[0];
     const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
     if (!connection || !sameEndpoint(candidate, connection) || connection.endpoint_generation !== endpointGeneration) return "宿主机或端点已变更";
@@ -3409,7 +3409,7 @@ export class WorkflowEngine {
     const stage = this.store.getTaskStage(run.task_stage_id);
     const now = this.stamp();
     const confirmed = this.store.transaction(() => {
-      const connection = run.connection_id ? this.store.getConnection(run.connection_id) : null;
+      const connection = run.connection_id ? this.store.connections.getConnection(run.connection_id) : null;
       // Delivery identifies the Agent to bind, but a policy change in flight can
       // forbid reactivating its bearer. Keep the token ID as history, not access.
       if (run.agent_token_id && sameEndpoint(run, connection) && connection.inject_folio_mcp === 1
@@ -3543,7 +3543,7 @@ export class WorkflowEngine {
 
   private onAgents(connectionId: string, generation: number, agents: NormalizedAgent[], first: boolean): void {
     this.claimDirectoryStarts(connectionId, agents);
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     const byId = new Map(agents.map((agent) => [agent.id, agent]));
     for (const candidate of this.store.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
       if (candidate.connection_id !== connectionId || !candidate.paseo_agent_id) continue;
@@ -4501,7 +4501,7 @@ export class WorkflowEngine {
   }
 
   private runOnCurrentEndpoint(run: StageRunRow): boolean {
-    return sameEndpoint(run, run.connection_id ? this.store.getConnection(run.connection_id) : null);
+    return sameEndpoint(run, run.connection_id ? this.store.connections.getConnection(run.connection_id) : null);
   }
 
   private async resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null> {
@@ -4527,7 +4527,7 @@ export class WorkflowEngine {
     }
     const connectionId = source.connection_id;
     if (!connectionId) return { mode: "fail", error: stageEnvMissingText(["connection"]).zh };
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     const retargeted = { mode: "fail", workspaceInvalid: true, error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
     if (!sameEndpoint(source, connection)) return retargeted;
     const endpointGeneration = connection.endpoint_generation;
@@ -4535,13 +4535,13 @@ export class WorkflowEngine {
 
     const agentId = source.paseo_agent_id;
     const answer = agentId ? await this.observations.inspect(connectionId, agentId) : null;
-    if (!sameEndpoint(source, this.store.getConnection(connectionId))) return retargeted;
+    if (!sameEndpoint(source, this.store.connections.getConnection(connectionId))) return retargeted;
     if (answer && !answer.ok) return { mode: "unverified", error: answer.reason, unreachable: answer.unreachable };
     const inspected = answer?.value ?? null;
     return this.store.transaction<WorkspacePlacement | null>(() => {
       // The requester, not the historical source run, authorizes this backfill.
       if (!this.runIsCurrent(run.id, run.status, run.candidate_index)) return null;
-      const latest = this.store.getConnection(connectionId);
+      const latest = this.store.connections.getConnection(connectionId);
       if (!sameEndpoint(source, latest)) return retargeted;
       const workspaceId = inspected?.workspaceId?.trim();
       if (!workspaceId) return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：阶段『${owner.name}』的代理 ${agentId ?? ""} 没有 workspace` };
@@ -4564,7 +4564,7 @@ export class WorkflowEngine {
     const connectionId = run.connection_id;
     const cwd = run.cwd ?? "";
     if (!connectionId) return { mode: "local" };
-    const connection = this.store.getConnection(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
     if (!connection) return { mode: "local" };
     const wanted = isolationGroupKey(connectionId, cwd);
     const blocked = this.unavailablePlainWorkspaceIds(task.id);
@@ -4769,7 +4769,7 @@ export class WorkflowEngine {
   }
 
   private injectsFolioMcp(connectionId: string): boolean {
-    return this.store.getConnection(connectionId)?.inject_folio_mcp !== 0;
+    return this.store.connections.getConnection(connectionId)?.inject_folio_mcp !== 0;
   }
 
   private stageTools(task: TaskRow, stage: TaskStageRow): string[] {

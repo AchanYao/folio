@@ -502,7 +502,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.get("/api/connections/:id/catalog", async (c) => {
     human(c);
     const id = c.req.param("id");
-    if (!opts.store.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
+    if (!opts.store.connections.getConnection(id)) throw new HttpError(404, "not_found", "连接不存在。");
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {

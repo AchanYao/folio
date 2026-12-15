@@ -25,7 +25,7 @@ describe("setup proposal", () => {
     const auth = await login(desk.app, desk.passphrase);
     const hostA = await watchHost(desk, auth);
     const hostB = insertHost(desk.store, "第二台");
-    const generation = desk.store.getConnection(hostA)?.endpoint_generation ?? 0;
+    const generation = desk.store.connections.getConnection(hostA)?.endpoint_generation ?? 0;
     desk.store.db.prepare(`INSERT INTO connection_model_catalogs(connection_id, endpoint_generation, providers_json, fetched_at, source_seq, issued_seq)
       VALUES (?, ?, ?, ?, 1, 1)`).run(hostA, generation, JSON.stringify([{
       id: "prov", label: "Prov", enabled: true, status: "ok", modes: [], models: [{ id: "model-a", label: "Model A" }],
@@ -86,7 +86,7 @@ describe("setup proposal", () => {
     expect(accepted.status).toBe(409);
     expect((await accepted.json() as { error: { code: string } }).error.code).toBe("setup_proposal_open");
 
-    desk.store.deleteConnection(hostB);
+    desk.store.connections.deleteConnection(hostB);
     const applied = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
       proposalId: draft.id,
       revision: draft.revision,
@@ -355,7 +355,7 @@ async function createTask(desk: OpenedDesk, auth: { cookie: string; csrf: string
 
 function insertHost(store: DeskStore, name: string, id = `con_${Math.random().toString(36).slice(2, 10)}`): string {
   const now = new Date().toISOString();
-  store.insertConnection({
+  store.connections.insertConnection({
     id,
     name,
     url: "ws://127.0.0.1:9/ws",
