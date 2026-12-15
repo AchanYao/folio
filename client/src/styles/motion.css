@@ -41,6 +41,9 @@
   .console-body, .view-entry {
     animation: view-enter var(--motion-entry) var(--motion-ease);
   }
+  .ui-disclosure-chevron {
+    transition: transform var(--motion-feedback) var(--motion-ease);
+  }
 
   @keyframes overlay-enter {
     from { opacity: 0; }
