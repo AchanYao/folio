@@ -1,0 +1,685 @@
+import type { AgentUsageDto, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
+import { redactSensitiveText } from "../../redact.js";
+import type { DeskStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import { isTaskClosed } from "../task-closure.js";
+import { updateUsageHistory } from "../task-cost.js";
+import { spawnWorkspaceBinding } from "../workflow-archive.js";
+import type { WorkflowObservations } from "../workflow-observations.js";
+import { sameEndpoint } from "../ports/paseo-helpers.js";
+import type { ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "../ports/paseo.js";
+import { reuseMessageId } from "./agent-reuse.js";
+import type { CreationFlow } from "./creation.js";
+import type { ModelSwitchFlow } from "./model-switch-flow.js";
+import { parseHistory, parsePendingSwitch, type ReuseBaseline } from "./model-switch-state.js";
+import { OPEN_RUN_STATUS } from "./rules.js";
+import { TerminalCommit, type RunResult, type TerminalCommitHost } from "./terminal-commit.js";
+import type { WorkspacePlacement } from "./workspace-placement.js";
+
+// Post-observation commit. Three layers meet here, and only this module crosses
+// from the first into the third:
+//
+// 1. Paseo adapter (`server/paseo/bridge.ts`, implementing WorkflowObservationPaseoPort)
+//    answers callbacks, pushes directory snapshots and serves live RPC reads.
+// 2. Observation boundary (`server/domain/workflow-observations.ts`) owns the
+//    connection generation, check tickets, retry backoff and de-duplication. It
+//    normalizes adapter answers into a WorkflowObservation and publishes it. It
+//    never writes the store and never advances the state machine.
+// 3. This module consumes those observations and turn receipts: it checks ticket
+//    ownership, session binding and receipt freshness, then commits the local
+//    workflow transitions (park, resume, fail, deliver) through the engine's
+//    narrow host callbacks.
+//
+// The tracking containers below (tracked / watches / agentNotes / baselines /
+// unresolvedCommentProofs / directoryTerminal) live here, not in the engine.
+
+type AgentNote = {
+  turnId: string | null;
+  updatedAt: string;
+  lastError: string;
+  status: string;
+  permissions: number;
+  candidateIndex: number;
+  consumedError: string | null;
+};
+
+type TurnBaseline = {
+  turnId: string | null;
+  updatedAt: string;
+  lastError: string | null;
+  switchCount: number;
+};
+
+type Watch = { serial: number; turnId: string | null; boundAtStart: boolean };
+
+export type ObservationsCommitHost = {
+  stopped(): boolean;
+  isLaunching(runId: string): boolean;
+  exclusive<T>(runId: string, fn: () => Promise<T>): Promise<T>;
+  reconcileRun(runId: string): Promise<void>;
+  reportReconcile(error: unknown): void;
+  runOnCurrentEndpoint(run: StageRunRow): boolean;
+  turnGenerationOf(runId: string): number;
+  runStillOpen(runId: string, status: StageRunRow["status"], candidateIndex: number, generation: number): boolean;
+  advanceTurnGeneration(runId: string): void;
+  forgetRun(runId: string): void;
+  humanBlockHeld(task: TaskRow): boolean;
+  settleLaunchingEvents(): void;
+  drainWaitingSlots(projectId: string): Promise<void>;
+  activity(taskId: string, kind: string, body: string): void;
+  stamp(): string;
+};
+
+export type ObservationsCommitDeps = {
+  store: DeskStore;
+  bridge: WorkflowPaseoPort;
+  observations: WorkflowObservations;
+  modelSwitch: ModelSwitchFlow;
+  creation: CreationFlow;
+  waitTimeoutMs: number;
+  directoryRetryMs: number;
+  host: ObservationsCommitHost;
+};
+
+export class ObservationsCommit {
+  private readonly tracked = new Set<string>();
+  // One waitForFinish belongs to one Paseo turn. Ownership is only the turnId
+  // already visible when that wait started (boundAtStart). A later first sighting
+  // is remembered so a different turn can replace the wait; it does not make the
+  // in-flight receipt belong to that turn. The old completion must not clear the
+  // replacement's tracked bit or park the run.
+  private readonly watches = new Map<string, Watch>();
+  private readonly agentNotes = new Map<string, AgentNote>();
+  private readonly baselines = new Map<string, TurnBaseline>();
+  private readonly unresolvedCommentProofs = new Map<string, string>();
+  private readonly directoryTerminal = new Map<string, string>();
+  private readonly terminal: TerminalCommit;
+
+  constructor(private readonly deps: ObservationsCommitDeps) {
+    this.terminal = new TerminalCommit({
+      store: deps.store,
+      bridge: deps.bridge,
+      observations: deps.observations,
+      modelSwitch: deps.modelSwitch,
+      directoryRetryMs: deps.directoryRetryMs,
+      host: this.terminalHost(),
+    });
+  }
+
+  private terminalHost(): TerminalCommitHost {
+    return {
+      ...this.deps.host,
+      observedRun: (runId) => this.observedRun(runId),
+      ownsObservation: (run, ticket) => this.ownsObservation(run, ticket),
+      captureCachedUsage: (run) => this.captureCachedUsage(run),
+      quotaFailureIsCurrent: (run, agent) => this.quotaFailureIsCurrent(run, agent),
+      follow: (runId) => this.follow(runId),
+      isTracked: (runId) => this.tracked.has(runId),
+      untrack: (runId) => {
+        this.tracked.delete(runId);
+      },
+      watch: (runId) => this.watches.get(runId),
+      agentNote: (connectionId, agentId) => this.agentNotes.get(`${connectionId}:${agentId}`),
+    };
+  }
+
+  onObservation(event: WorkflowObservation): void | Promise<void> {
+    const { store, observations, host } = this.deps;
+    if (host.stopped()) return;
+    switch (event.kind) {
+      case "connection": {
+        const { connectionId, generation, state } = event;
+        if (state.ready && !observations.currentConnection(connectionId, generation)) return;
+        for (const run of store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
+          if (run.connection_id !== connectionId) continue;
+          if (state.ready) {
+            this.directoryTerminal.delete(run.id);
+            if (!host.isLaunching(run.id)) observations.clearRetry(run.id);
+            void host.reconcileRun(run.id).catch((error: unknown) => host.reportReconcile(error));
+          } else {
+            this.terminal.markUnreachable(run, state.reason ?? "连接尚未就绪。");
+          }
+        }
+        return;
+      }
+      case "directory":
+        if (observations.currentConnection(event.connectionId, event.generation)) this.onAgents(event.connectionId, event.generation, event.agents, event.first);
+        return;
+      case "retry": return host.reconcileRun(event.runId);
+      case "wait": return this.commitWait(event);
+      case "check": return this.commitCheck(event);
+    }
+  }
+
+  isTracked(runId: string): boolean {
+    return this.tracked.has(runId);
+  }
+
+  markUnreachable(run: StageRunRow, reason: string): void {
+    this.terminal.markUnreachable(run, reason);
+  }
+
+  clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
+    this.terminal.clearUnreachable(run, outcome, once);
+  }
+
+  silenceUnreachable(run: StageRunRow): void {
+    this.terminal.silenceUnreachable(run);
+  }
+
+  holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {
+    this.terminal.holdForRecovery(run, reason, unreachable);
+  }
+
+  failSession(run: StageRunRow, reason: PaseoSessionFailure, error?: string): void {
+    this.terminal.failSession(run, reason, error);
+  }
+
+  failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void {
+    this.terminal.failWorkspacePlacement(run, placement);
+  }
+
+  failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false, sessionFailure?: PaseoSessionFailure): void {
+    this.terminal.failRun(run, error, workspaceRestoreSuggested, sessionFailure);
+  }
+
+  parkExecutionError(run: StageRunRow, error: string): void {
+    this.terminal.parkExecutionError(run, error);
+  }
+
+  parkPermission(run: StageRunRow, message: string): void {
+    this.terminal.parkPermission(run, message);
+  }
+
+  resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false): void {
+    this.terminal.resumeRun(run, follow, keepParkedMessage);
+  }
+
+  switchBaseline(runId: string): TurnBaseline | null {
+    return this.baselines.get(runId) ?? null;
+  }
+
+  clearBaseline(runId: string): void {
+    this.baselines.delete(runId);
+  }
+
+  forgetAgentNote(connectionId: string | null, agentId: string): void {
+    this.agentNotes.delete(`${connectionId}:${agentId}`);
+  }
+
+  forgetRun(runId: string): void {
+    this.tracked.delete(runId);
+    this.watches.delete(runId);
+    this.baselines.delete(runId);
+    this.unresolvedCommentProofs.delete(runId);
+    this.directoryTerminal.delete(runId);
+    const run = this.deps.store.runs.getStageRun(runId);
+    if (run?.connection_id && run.paseo_agent_id) this.agentNotes.delete(`${run.connection_id}:${run.paseo_agent_id}`);
+  }
+
+  rememberBaseline(run: StageRunRow, error: string): void {
+    const note = run.connection_id && run.paseo_agent_id ? this.agentNotes.get(`${run.connection_id}:${run.paseo_agent_id}`) : undefined;
+    this.baselines.set(run.id, {
+      turnId: note?.turnId ?? null,
+      updatedAt: note?.updatedAt ?? this.deps.host.stamp(),
+      lastError: error,
+      switchCount: parseHistory(run.fallback_history_json).length,
+    });
+  }
+
+  private quotaFailureIsCurrent(run: StageRunRow, agent: NormalizedAgent): boolean {
+    const baseline = this.baselines.get(run.id);
+    if (!baseline) return true;
+    const turnId = agent.activeTurn?.turnId ?? null;
+    const error = agent.lastError ?? "";
+    const switches = parseHistory(run.fallback_history_json).length;
+    if (turnId && turnId !== baseline.turnId) return true;
+    if (switches > baseline.switchCount && error !== (baseline.lastError ?? "")) return true;
+    if (turnId && baseline.turnId && turnId === baseline.turnId) return false;
+    if (agent.updatedAt > baseline.updatedAt && error !== (baseline.lastError ?? "")) return true;
+    return false;
+  }
+
+  observationTarget(run: StageRunRow): ObservationTarget | null {
+    if (!run.connection_id || !run.paseo_agent_id) return null;
+    return { runId: run.id, connectionId: run.connection_id, agentId: run.paseo_agent_id,
+      candidateIndex: run.candidate_index, turnGeneration: this.deps.host.turnGenerationOf(run.id) };
+  }
+
+  requestLiveCheck(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
+    const { observations, directoryRetryMs, host } = this.deps;
+    return observations.verify(target, supersede, finish).then((outcome) => {
+      if (outcome === "not_ready" && !host.stopped()) observations.retry(target.runId, directoryRetryMs);
+    });
+  }
+
+  observedRun(runId: string): StageRunRow | null {
+    const { store } = this.deps;
+    const run = store.runs.getStageRun(runId);
+    if (!run || run.kind !== "agent" || run.auto_reject_parked === 1 || !OPEN_RUN_STATUS[run.status]) return null;
+    const task = store.tasks.getTask(run.task_id);
+    return task?.current_run_id === runId && task.workflow_state !== "waiting_slot" && !isTaskClosed(task) ? run : null;
+  }
+
+  ownsObservation(run: StageRunRow, ticket: ObservationTicket): boolean {
+    return this.deps.observations.current(ticket) && this.matchesSessionBinding(run, ticket)
+      && run.candidate_index === ticket.candidateIndex && this.deps.host.turnGenerationOf(run.id) === ticket.turnGeneration;
+  }
+
+  private matchesSessionBinding(run: StageRunRow, ticket: ObservationTarget): boolean {
+    return this.deps.host.runOnCurrentEndpoint(run)
+      && run.connection_id === ticket.connectionId && run.paseo_agent_id === ticket.agentId;
+  }
+
+  captureUsage(run: StageRunRow, usage: AgentUsageDto, updatedAt?: string, usageScopeKey?: string | null): void {
+    const { store, host } = this.deps;
+    const current = store.runs.getStageRun(run.id);
+    if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.connection_id !== run.connection_id
+      || current.paseo_endpoint_generation !== run.paseo_endpoint_generation || !host.runOnCurrentEndpoint(current)
+      || !OPEN_RUN_STATUS[current.status] || store.tasks.getTask(run.task_id)?.current_run_id !== current.id) return;
+    const history = updateUsageHistory(current, { usage, updatedAt, observedAt: host.stamp(), usageScopeKey: usageScopeKey ?? null });
+    if (history) store.runs.updateStageRun(current.id, { usage_json: history, updated_at: current.updated_at });
+  }
+
+  captureCachedUsage(run: StageRunRow): void {
+    const { bridge } = this.deps;
+    if (!run.connection_id || !run.paseo_agent_id) return;
+    const snapshot = bridge.cachedAgent(run.connection_id, run.paseo_agent_id);
+    if (snapshot?.lastUsage) this.captureUsage(run, snapshot.lastUsage, snapshot.updatedAt, snapshot.usageScopeKey ?? null);
+  }
+
+  private async commitWait({ ticket, serial, answer }: Extract<WorkflowObservation, { kind: "wait" }>): Promise<void> {
+    const { observations, host } = this.deps;
+    const run = this.observedRun(ticket.runId);
+    if (!run) return;
+    // Cumulative counters belong to the session binding, not to the check
+    // sequence or to the prompt that happened to end. Execution still needs both.
+    if (answer.ok && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
+      && observations.currentConnection(ticket.connectionId, ticket.generation)) {
+      this.captureUsage(run, answer.value.lastUsage, answer.value.usageUpdatedAt, answer.value.usageScopeKey ?? null);
+    }
+    if (!this.ownsObservation(run, ticket) || this.watches.get(run.id)?.serial !== serial) {
+      // The wait already ended. A generation change used to return here without arming another
+      // check, and the run stayed in `tracked`, so a later startup scan skipped it too.
+      if (this.watches.get(run.id)?.serial === serial) {
+        this.tracked.delete(run.id);
+        if (!answer.ok) {
+          const fresh = this.observedRun(run.id);
+          if (fresh && host.runOnCurrentEndpoint(fresh) && (fresh.status === "starting" || fresh.status === "running")
+            && !observations.verifying(fresh.id) && !observations.retryPending(fresh.id)) {
+            this.terminal.holdForRecovery(fresh, answer.reason, answer.unreachable);
+          }
+        }
+      }
+      return;
+    }
+    if (!answer.ok) {
+      await host.exclusive(run.id, async () => {
+        if (host.stopped()) return;
+        const fresh = this.observedRun(run.id);
+        if (!fresh || !this.ownsObservation(fresh, ticket) || this.watches.get(run.id)?.serial !== serial) return;
+        this.terminal.holdForRecovery(fresh, answer.reason, answer.unreachable);
+      });
+    } else if (run.reuse_baseline_json && answer.value.status !== "timeout") {
+      await this.requestLiveCheck(ticket, false, answer.value);
+    } else {
+      await this.terminal.onTerminal(ticket, answer.value, serial);
+    }
+    if (!host.stopped() && this.watches.get(run.id)?.serial === serial && this.ownsObservation(run, ticket)) this.tracked.delete(run.id);
+  }
+
+  private async commitCheck({ ticket, answer, finish }: Extract<WorkflowObservation, { kind: "check" }>): Promise<void> {
+    const { store, bridge, observations, modelSwitch, directoryRetryMs, host } = this.deps;
+    let receipt: RunResult | null = null;
+    let settlesStart = false;
+    await host.exclusive(ticket.runId, async () => {
+      if (host.stopped()) return;
+      const run = this.observedRun(ticket.runId);
+      if (!run) return;
+      if (answer.ok && answer.value?.id === ticket.agentId && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
+        && observations.currentConnection(ticket.connectionId, ticket.generation)) {
+        this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt, answer.value.usageScopeKey ?? null);
+      }
+      if (!this.ownsObservation(run, ticket)) {
+        // A newer check suppresses another read only while that check or its retry is still
+        // outstanding. A finished check whose retry was lost has to be replaced, or the outage sticks.
+        const abandoned = Boolean(run.paseo_unreachable_at)
+          && !observations.verifying(run.id) && !observations.retryPending(run.id);
+        if (abandoned || !observations.newerCheck(ticket)) {
+          const target = this.observationTarget(run);
+          if (target && host.runOnCurrentEndpoint(run)) {
+            void this.requestLiveCheck(target);
+          }
+        }
+        return;
+      }
+      if (!answer.ok) {
+        this.terminal.holdForRecovery(run, answer.reason, answer.unreachable);
+        return;
+      }
+      const agent = answer.value;
+      const stale = () => {
+        const directory = bridge.cachedAgent(ticket.connectionId, ticket.agentId);
+        return agent && directory && agent.updatedAt < directory.updatedAt;
+      };
+      if (stale()) {
+        // A current request can still return a snapshot older than one already received.
+        observations.retry(run.id, directoryRetryMs);
+        return;
+      }
+      const pendingContinue = parsePendingSwitch(run.pending_switch_json);
+      if (agent && pendingContinue?.transport === "continue" && pendingContinue.phase !== "intent") {
+        await modelSwitch.settleObservedProviderContinue(run, agent, pendingContinue);
+        return;
+      }
+      if (agent && this.needsCommentTurnProof(run, agent)) {
+        const proof = await observations.openingPrompt(ticket.connectionId, agent, run.paseo_endpoint_generation ?? 0);
+        const fresh = this.observedRun(run.id);
+        if (host.stopped() || !fresh || !this.ownsObservation(fresh, ticket)) return;
+        if (stale()) {
+          if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
+          return;
+        }
+        // A directory status alone does not distinguish a comment turn from a human resume.
+        const messageId = proof.ok ? proof.value?.messageId : null;
+        if (!messageId) {
+          if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
+          return;
+        }
+        if (observations.newerCheck(ticket)) return;
+        this.unresolvedCommentProofs.delete(run.id);
+        observations.clearRetry(run.id);
+        if (store.collaboration.hasCommentTurnDispatch(fresh, messageId)) {
+          observations.accept(ticket, agent);
+          this.noteAgent(ticket.connectionId, agent, run.candidate_index);
+          return;
+        }
+      }
+      const baseline = run.reuse_baseline_json ? JSON.parse(run.reuse_baseline_json) as ReuseBaseline : null;
+      let turnId = agent?.activeTurn?.turnId ?? null;
+      if (baseline && agent && !agent.archivedAt && agent.pendingPermissions.length === 0
+        && (agent.status === "unknown" || (turnId && turnId === baseline.turnId))) {
+        observations.retry(run.id, directoryRetryMs);
+        return;
+      }
+      if (baseline && agent && !agent.archivedAt && !(agent.status === "closed" && agent.resumable === false)
+        && (agent.status === "error" || agent.status === "idle" || agent.status === "closed" || agent.pendingPermissions.length > 0)) {
+        // Authority over session status is not authority over which prompt
+        // ended. Only the exact admitted dispatch may change this run's state.
+        const messageId = baseline.messageId ?? (run.spawn_nonce && reuseMessageId(run.id, run.spawn_nonce));
+        const proof = messageId && run.paseo_endpoint_generation != null
+          ? await observations.matchPromptTurn(ticket.connectionId, ticket.agentId, messageId,
+            { kind: "observed", previousTurnId: baseline.turnId, snapshot: agent }, run.paseo_endpoint_generation)
+          : null;
+        const fresh = this.observedRun(run.id);
+        if (host.stopped() || !fresh || !this.ownsObservation(fresh, ticket)) return;
+        if (!proof?.ok || !proof.value || stale()) {
+          observations.retry(run.id, directoryRetryMs);
+          return;
+        }
+        turnId = proof.value;
+        store.runs.updateStageRun(run.id, { reuse_baseline_json: null, updated_at: host.stamp() });
+      }
+      observations.clearRetry(run.id);
+      if (!agent) return this.terminal.failSession(run, "missing");
+      if (agent.archivedAt) return this.terminal.failSession(run, "archived");
+      if (agent.status === "closed" && agent.resumable === false) return this.terminal.failSession(run, "not_resumable");
+      settlesStart = run.status === "starting";
+      this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
+        : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
+        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
+      observations.accept(ticket, agent);
+      if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
+      const pending = agent.pendingPermissions[0];
+      const lastMessage = finish && !finish.finalActivity && finish.status === agent.status
+        && (finish.turnId === turnId || (!baseline && finish.turnId == null)) && (finish.status !== "error" || finish.error === agent.lastError)
+        ? finish.lastMessage : null;
+      if (pending) {
+        this.terminal.resumeRun(run, false);
+        this.terminal.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
+        this.follow(run.id);
+      } else if (agent.status === "closed") {
+        this.terminal.parkIdle(run, true);
+      } else if (agent.status === "idle") {
+        if (lastMessage) store.runs.updateStageRun(run.id, { last_message: redactSensitiveText(lastMessage, bridge.knownSecrets()), updated_at: host.stamp() });
+        if (run.status !== "awaiting_delivery" || run.paseo_unreachable_at) this.terminal.parkIdle(run);
+      } else if (agent.status === "error") {
+        receipt = { status: "error", error: agent.lastError, lastMessage, turnId };
+      } else {
+        if (run.paseo_unreachable_at || run.status !== "running" || store.tasks.getTask(run.task_id)?.workflow_state === "blocked") {
+          this.terminal.resumeRun(run, false);
+        }
+        this.follow(run.id);
+      }
+    });
+    if (receipt) await this.terminal.onTerminal(ticket, receipt, null, true);
+    if (settlesStart && !host.stopped()) host.settleLaunchingEvents();
+  }
+
+  followCreated(runId: string): void {
+    const run = this.observedRun(runId);
+    if (run?.paseo_unreachable_at) {
+      const target = this.observationTarget(run);
+      if (target) void this.requestLiveCheck(target);
+    } else {
+      this.follow(runId);
+    }
+  }
+
+  private follow(runId: string): void {
+    const { store, observations, host } = this.deps;
+    if (host.stopped()) return;
+    const run = store.runs.getStageRun(runId);
+    if (!run?.paseo_agent_id || !run.connection_id || run.status !== "running" || !host.runOnCurrentEndpoint(run)
+      || !observations.ready(run.connection_id)) return;
+    this.followTurn(runId, run.connection_id, run.paseo_agent_id, run.candidate_index, host.turnGenerationOf(runId));
+  }
+
+  private followTurn(
+    runId: string,
+    connectionId: string,
+    agentId: string,
+    expectedCandidateIndex: number,
+    expectedGeneration: number,
+  ): void {
+    const { observations } = this.deps;
+    const serial = (this.watches.get(runId)?.serial ?? 0) + 1;
+    const turnId = this.agentNotes.get(`${connectionId}:${agentId}`)?.turnId ?? null;
+    this.watches.set(runId, { serial, turnId, boundAtStart: turnId != null });
+    this.tracked.add(runId);
+    observations.wait({ runId, connectionId, agentId, candidateIndex: expectedCandidateIndex, turnGeneration: expectedGeneration }, serial, this.deps.waitTimeoutMs);
+  }
+
+  private onAgents(connectionId: string, generation: number, agents: NormalizedAgent[], first: boolean): void {
+    const { store, observations, creation } = this.deps;
+    creation.claimDirectoryStarts(connectionId, agents);
+    const connection = store.connections.getConnection(connectionId);
+    const byId = new Map(agents.map((agent) => [agent.id, agent]));
+    for (const candidate of store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
+      if (candidate.connection_id !== connectionId || !candidate.paseo_agent_id) continue;
+      const run = this.observedRun(candidate.id);
+      if (!run || !this.deps.host.runOnCurrentEndpoint(run)) continue;
+      const target = this.observationTarget(run);
+      if (!target) continue;
+      const agent = byId.get(target.agentId);
+      const needsCheck = !agent ? "missing" : agent.archivedAt ? `archived:${agent.archivedAt}`
+        : agent.status === "closed" ? (agent.resumable === false ? "not_resumable" : "closed") : null;
+      const key = needsCheck ? `${generation}:${needsCheck}` : null;
+      const abandoned = Boolean(run.paseo_unreachable_at)
+        && !observations.verifying(run.id) && !observations.retryPending(run.id);
+      if (key && (this.directoryTerminal.get(run.id) !== key || abandoned)) {
+        this.directoryTerminal.set(run.id, key);
+        void this.requestLiveCheck(target, !first);
+      } else if (!key && this.directoryTerminal.delete(run.id) && observations.verifying(run.id)) {
+        void this.requestLiveCheck(target, true);
+      }
+    }
+    for (const agent of agents) {
+      const run = store.runs.currentRunForAgent(connectionId, agent.id);
+      if (!run || !sameEndpoint(run, connection)) continue;
+      if (agent.lastUsage && this.observedRun(run.id)) this.captureUsage(run, agent.lastUsage, agent.updatedAt, agent.usageScopeKey ?? null);
+      if (agent.archivedAt || agent.status === "closed") continue;
+      const target = this.observationTarget(run);
+      if (!target) continue;
+      if (this.needsCommentTurnProof(run, agent)) {
+        const fingerprint = `${agent.status}\0${agent.updatedAt}\0${agent.activeTurn?.turnId ?? ""}\0${agent.pendingPermissions.map((permission) => permission.id).join(",")}`;
+        const changed = this.noteAgent(connectionId, agent, run.candidate_index);
+        const unresolved = this.unresolvedCommentProofs.get(run.id) === fingerprint;
+        if (changed || (unresolved && !observations.verifying(run.id))) {
+          this.unresolvedCommentProofs.set(run.id, fingerprint);
+          observations.clearRetry(run.id);
+          void this.requestLiveCheck(target, changed);
+        }
+        continue;
+      }
+      if (observations.verifying(run.id)) {
+        const previous = this.agentNotes.get(`${connectionId}:${agent.id}`);
+        const turn = agent.activeTurn?.turnId ?? null;
+        if (!first && turn && turn !== previous?.turnId && this.noteAgent(connectionId, agent, run.candidate_index)) {
+          void this.requestLiveCheck(target, true);
+        }
+        continue;
+      }
+      if (run.paseo_unreachable_at) {
+        // Directory rows can only ask for a live check. They must not clear the outage themselves.
+        if (!observations.retryPending(run.id)) void this.requestLiveCheck(target);
+        continue;
+      }
+      const ticket = observations.ticket(target);
+      this.backfillWorkspace(run, agent, connection.endpoint_generation);
+      if (run.auto_reject_parked === 1) continue;
+      if (!this.noteAgent(connectionId, agent, run.candidate_index)) continue;
+      if (run.reuse_baseline_json && (agent.status === "error" || agent.status === "idle" || agent.pendingPermissions.length > 0)) {
+        void this.requestLiveCheck(target);
+        continue;
+      }
+      const note = this.agentNotes.get(`${connectionId}:${agent.id}`);
+      this.observeLiveTurn(run, agent);
+      const task = store.tasks.getTask(run.task_id);
+      if (this.trackParkedAgent(run, agent, ticket, note)) continue;
+      if (agent.pendingPermissions.length > 0) {
+        if (run.status !== "running" && run.status !== "waiting_human") continue;
+        const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
+        void this.terminal.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note);
+        continue;
+      }
+      if (task?.workflow_state === "blocked" && run.status === "running" && agent.status !== "error") {
+        this.terminal.resumeRun(run);
+        continue;
+      }
+      if (agent.status === "error") {
+        if (this.deps.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) continue;
+        void this.terminal.onTerminal(
+          ticket,
+          { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
+          null,
+          true,
+          note,
+        );
+      }
+    }
+  }
+
+  private needsCommentTurnProof(run: StageRunRow, agent: NormalizedAgent): boolean {
+    return (run.status === "awaiting_delivery" || run.status === "waiting_human")
+      && !agent.archivedAt && agent.status !== "closed"
+      && (agent.status !== "idle" || agent.pendingPermissions.length > 0) && this.deps.store.collaboration.hasCommentTurnDispatch(run);
+  }
+
+  private trackParkedAgent(run: StageRunRow, agent: NormalizedAgent, ticket: ObservationTicket, note: AgentNote | undefined): boolean {
+    if (run.kind !== "agent") return false;
+    if (run.status !== "awaiting_delivery" && run.status !== "waiting_human") return false;
+    if (agent.pendingPermissions.length > 0) {
+      this.terminal.resumeRun(run);
+      const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
+      void this.terminal.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note);
+      return true;
+    }
+    if (agent.status === "running") {
+      this.terminal.resumeRun(run);
+      return true;
+    }
+    if (agent.status === "error") {
+      if (this.deps.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) return true;
+      void this.terminal.onTerminal(
+        ticket,
+        { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
+        null,
+        true,
+        note,
+      );
+      return true;
+    }
+    return true;
+  }
+
+  private observeLiveTurn(run: StageRunRow, agent: NormalizedAgent): void {
+    if (run.status !== "running") return;
+    const watch = this.watches.get(run.id);
+    if (!watch) return;
+    const turnId = agent.activeTurn?.turnId ?? null;
+    const live = agent.status === "running" || agent.pendingPermissions.length > 0;
+    if (!live || !turnId) return;
+    if (watch.turnId === null) {
+      watch.turnId = turnId;
+      return;
+    }
+    if (watch.turnId === turnId) return;
+    this.follow(run.id);
+  }
+
+  private backfillWorkspace(run: StageRunRow, agent: NormalizedAgent, endpointGeneration: number): void {
+    const { store, host } = this.deps;
+    if (run.paseo_workspace_id?.trim()) return;
+    const workspaceId = agent.workspaceId?.trim() ?? "";
+    if (!workspaceId) return;
+    store.runs.updateStageRun(run.id, { ...spawnWorkspaceBinding(run, workspaceId), paseo_endpoint_generation: endpointGeneration, updated_at: host.stamp() });
+  }
+
+  private noteAgent(connectionId: string, agent: NormalizedAgent, candidateIndex: number): boolean {
+    const key = `${connectionId}:${agent.id}`;
+    const lastError = agent.lastError ?? "";
+    const turnId = agent.activeTurn?.turnId ?? null;
+    const prev = this.agentNotes.get(key);
+    if (prev && agent.updatedAt < prev.updatedAt) return false;
+    if (prev?.consumedError && lastError === prev.consumedError && agent.updatedAt <= prev.updatedAt && candidateIndex !== prev.candidateIndex) {
+      return false;
+    }
+    if (
+      prev &&
+      agent.updatedAt === prev.updatedAt &&
+      lastError === prev.lastError &&
+      agent.status === prev.status &&
+      agent.pendingPermissions.length === prev.permissions
+      && turnId === prev.turnId
+    ) {
+      return false;
+    }
+    this.agentNotes.set(key, {
+      turnId,
+      updatedAt: agent.updatedAt,
+      lastError,
+      status: agent.status,
+      permissions: agent.pendingPermissions.length,
+      candidateIndex,
+      consumedError: prev?.consumedError ?? null,
+    });
+    return true;
+  }
+
+  consumeAgentError(run: StageRunRow, error: string): void {
+    if (!run.connection_id || !run.paseo_agent_id) return;
+    const key = `${run.connection_id}:${run.paseo_agent_id}`;
+    const prev = this.agentNotes.get(key);
+    this.agentNotes.set(key, {
+      turnId: prev?.turnId ?? null,
+      updatedAt: prev?.updatedAt ?? this.deps.host.stamp(),
+      lastError: error,
+      status: prev?.status ?? "error",
+      permissions: prev?.permissions ?? 0,
+      candidateIndex: run.candidate_index,
+      consumedError: error,
+    });
+  }
+}

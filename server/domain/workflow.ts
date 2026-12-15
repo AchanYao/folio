@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { AgentUsageDto, BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate, NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
+import type { BlockedDependent, CloseRemoteNotice, CloseTaskResult, ModelCandidate } from "@shared/types.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import { hashToken, newId } from "../crypto.js";
@@ -14,83 +14,40 @@ import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { WorkflowObservations } from "./workflow-observations.js";
-import type { ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "./ports/paseo.js";
+import type { WorkflowPaseoPort } from "./ports/paseo.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 import { redactSensitiveText } from "../redact.js";
 import type { StartWorktree } from "../project-fields.js";
 import { classifyStart } from "./events.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
-import { assertSetupProposalSettled, computeStageWakeAt, isBlockSatisfied, observedPermissions, OPEN_RUN_STATUS, ownUnreachableRun, resolveWorkflowClose, RETARGETED_RUN, stageLimitOf, TERMINAL_RUN_STATUS, workflowAlreadyDone, workflowCloseBlocked, type StageMaterial, type WorkflowActor } from "./workflow/rules.js";
+import { assertSetupProposalSettled, computeStageWakeAt, isBlockSatisfied, observedPermissions, OPEN_RUN_STATUS, ownUnreachableRun, resolveWorkflowClose, RETARGETED_RUN, stageLimitOf, workflowAlreadyDone, type StageMaterial, type WorkflowActor } from "./workflow/rules.js";
 import { ModelSwitchFlow, type ModelSwitchHost } from "./workflow/model-switch-flow.js";
-import { AgentReuseFlow, reuseMessageId, type AgentReuseHost } from "./workflow/agent-reuse.js";
-import { parseHistory, parsePendingSwitch, type ReuseBaseline } from "./workflow/model-switch-state.js";
-import type { WorkspacePlacement } from "./workflow/workspace-placement.js";
+import { AgentReuseFlow, type AgentReuseHost } from "./workflow/agent-reuse.js";
+import { parsePendingSwitch } from "./workflow/model-switch-state.js";
 import { CreationFlow, type CreationHost } from "./workflow/creation.js";
+import { ObservationsCommit, type ObservationsCommitHost } from "./workflow/observations-commit.js";
+import { DeliveryCommit, type DeliveryCommitHost } from "./workflow/delivery-commit.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "./child-tasks.js";
 import { buildWaitRows, parseStageWaitBody } from "./stage-waits.js";
-import { updateUsageHistory } from "./task-cost.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "./attach-session.js";
-import { spawnWorkspaceBinding, WorkflowArchive } from "./workflow-archive.js";
+import { WorkflowArchive } from "./workflow-archive.js";
 import { applyWorkflowPatch, tryCompileWorkflowPatch } from "./workflow-patch.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "./task-workflow.js";
 import { stageEnvMissingText, type StageEnvGap } from "../stage-env.js";
 import { ensureSetupTaskEnvironment } from "./setup-task.js";
 
-const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
-  archived: "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
-  missing: "远端代理已不存在，原会话不可继续。请打回当前或更早阶段重做。",
-  not_resumable: "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
-  invalid_workspace: "原运行所在工作区无效。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
-};
-
-type RunResult = WaitReceipt;
 type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string };
-type AgentNote = {
-  turnId: string | null;
-  updatedAt: string;
-  lastError: string;
-  status: string;
-  permissions: number;
-  candidateIndex: number;
-  consumedError: string | null;
-};
-
-type TurnBaseline = {
-  turnId: string | null;
-  updatedAt: string;
-  lastError: string | null;
-  switchCount: number;
-};
-
-type DeliveryFollowUp = {
-  taskId: string;
-  projectId: string;
-  stageEvent: { stageRunId: string; summary: string; at: string } | null;
-  launch: { run: StageRunRow; token: string } | null;
-  dueDelayRunId: string | null;
-};
 
 export class WorkflowEngine {
   private stopped = false;
   private closed = false;
   private started = false;
-  private tracked = new Set<string>();
   private launching = new Set<string>();
   private turnGeneration = new Map<string, number>();
-  // One waitForFinish belongs to one Paseo turn. Ownership is only the turnId
-  // already visible when that wait started (boundAtStart). A later first sighting
-  // is remembered so a different turn can replace the wait; it does not make the
-  // in-flight receipt belong to that turn. The old completion must not clear the
-  // replacement's tracked bit or park the run.
-  private watches = new Map<string, { serial: number; turnId: string | null; boundAtStart: boolean }>();
   private missingStartProbes = new Map<string, number>();
   private chains = new Map<string, Promise<void>>();
-  private agentNotes = new Map<string, AgentNote>();
-  private baselines = new Map<string, TurnBaseline>();
-  private unresolvedCommentProofs = new Map<string, string>();
   private observations: WorkflowObservations;
   private deferredTokens = new Map<string, string>();
-  private directoryTerminal = new Map<string, string>();
   private readonly clock: () => Date;
   private readonly timerPollMs: number;
   private readonly directoryRetryMs: number;
@@ -104,6 +61,8 @@ export class WorkflowEngine {
   private readonly agentReuse: AgentReuseFlow;
   private readonly modelSwitch: ModelSwitchFlow;
   private readonly creation: CreationFlow;
+  private readonly observationsCommit: ObservationsCommit;
+  private readonly delivery: DeliveryCommit;
 
   constructor(
     private store: DeskStore,
@@ -116,7 +75,7 @@ export class WorkflowEngine {
     this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
     this.timerPollMs = options?.timerPollMs ?? 15_000;
     this.directoryRetryMs = options?.directoryRetryMs ?? 25;
-    this.observations = new WorkflowObservations(bridge, (event) => this.onObservation(event));
+    this.observations = new WorkflowObservations(bridge, (event) => this.observationsCommit.onObservation(event));
     this.agentReuse = new AgentReuseFlow({
       store,
       bridge,
@@ -142,6 +101,22 @@ export class WorkflowEngine {
       createConfirmDelaysMs: options?.createConfirmDelaysMs,
       host: this.creationHost(),
     });
+    this.observationsCommit = new ObservationsCommit({
+      store,
+      bridge,
+      observations: this.observations,
+      modelSwitch: this.modelSwitch,
+      creation: this.creation,
+      waitTimeoutMs: this.waitTimeoutMs,
+      directoryRetryMs: this.directoryRetryMs,
+      host: this.observationsCommitHost(),
+    });
+    this.delivery = new DeliveryCommit({
+      store,
+      archive: this.archive,
+      creation: this.creation,
+      host: this.deliveryCommitHost(),
+    });
     this.store.setKnownSecrets(() => this.bridge.knownSecrets());
     this.store.onCommit((batch) => {
       for (const taskId of batch.readyTaskIds) {
@@ -150,7 +125,7 @@ export class WorkflowEngine {
     });
   }
 
-  // The model-switch collaborator never sees tracked/launching/watches/agentNotes or
+  // The model-switch collaborator never sees launching or any run-tracking state or
   // any other mutable container. Everything it may do is one of these closures.
   private switchHost(): ModelSwitchHost {
     return {
@@ -161,11 +136,11 @@ export class WorkflowEngine {
       runIsCurrent: (runId, status, candidateIndex) => this.runIsCurrent(runId, status, candidateIndex),
       isLaunching: (runId) => this.launching.has(runId),
       runOnCurrentEndpoint: (run) => this.runOnCurrentEndpoint(run),
-      ownsObservation: (run, ticket) => this.ownsObservation(run, ticket),
+      ownsObservation: (run, ticket) => this.observationsCommit.ownsObservation(run, ticket),
       injectsFolioMcp: (connectionId) => this.creation.injectsFolioMcp(connectionId),
       stageAgentWasReused: (run) => this.agentReuse.stageAgentWasReused(run),
       humanBlockHeld: (task) => this.humanBlockHeld(task),
-      switchBaseline: (runId) => this.baselines.get(runId) ?? null,
+      switchBaseline: (runId) => this.observationsCommit.switchBaseline(runId),
       deferredToken: (runId) => this.deferredTokens.get(runId),
       clearDeferredToken: (runId) => {
         this.deferredTokens.delete(runId);
@@ -173,31 +148,29 @@ export class WorkflowEngine {
       clearMissingStartProbes: (runId) => {
         this.missingStartProbes.delete(runId);
       },
-      forgetAgentNote: (connectionId, agentId) => {
-        this.agentNotes.delete(`${connectionId}:${agentId}`);
-      },
+      forgetAgentNote: (connectionId, agentId) => this.observationsCommit.forgetAgentNote(connectionId, agentId),
       advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
-      consumeAgentError: (run, error) => this.consumeAgentError(run, error),
-      rememberBaseline: (run, error) => this.rememberBaseline(run, error),
-      resumeRun: (run, follow, keepParkedMessage) => this.resumeRun(run, follow, keepParkedMessage),
+      consumeAgentError: (run, error) => this.observationsCommit.consumeAgentError(run, error),
+      rememberBaseline: (run, error) => this.observationsCommit.rememberBaseline(run, error),
+      resumeRun: (run, follow, keepParkedMessage) => this.observationsCommit.resumeRun(run, follow, keepParkedMessage),
       issueToken: (run, stage, now) => this.issueToken(run, stage, now),
       agentOptions: (input) => this.creation.agentOptions(input.stage, input.run, input.token, input.model, input.respawn, input.nonce, input.connectionId, input.placement, input.cwd, input.prompt),
       finishCreate: (input) => this.creation.finishCreate(input.expected, input.connectionId, input.nonce, input.generation, input.placement, input.token, input.outcome),
-      captureCachedUsage: (run) => this.captureCachedUsage(run),
-      captureUsage: (run, usage, updatedAt, usageScopeKey) => this.captureUsage(run, usage, updatedAt, usageScopeKey),
+      captureCachedUsage: (run) => this.observationsCommit.captureCachedUsage(run),
+      captureUsage: (run, usage, updatedAt, usageScopeKey) => this.observationsCommit.captureUsage(run, usage, updatedAt, usageScopeKey),
       resolveSharedWorkspace: (task, stage, run) => this.creation.resolveSharedWorkspace(task, stage, run),
       attemptFallbackReuse: (input) => this.agentReuse.attemptFallbackReuse(
         input.run, input.task, input.stage, input.selected, input.targetIndex, input.placement,
         input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta,
       ),
-      failRun: (run, reason) => this.failRun(run, reason),
-      failWorkspacePlacement: (run, placement) => this.failWorkspacePlacement(run, placement),
-      holdForRecovery: (run, reason, unreachable) => this.holdForRecovery(run, reason, unreachable),
-      markUnreachable: (run, reason) => this.markUnreachable(run, reason),
-      clearUnreachable: (run, outcome) => this.clearUnreachable(run, outcome),
-      parkExecutionError: (run, error) => this.parkExecutionError(run, error),
-      parkPermission: (run, message) => this.parkPermission(run, message),
-      followCreated: (runId) => this.followCreated(runId),
+      failRun: (run, reason) => this.observationsCommit.failRun(run, reason),
+      failWorkspacePlacement: (run, placement) => this.observationsCommit.failWorkspacePlacement(run, placement),
+      holdForRecovery: (run, reason, unreachable) => this.observationsCommit.holdForRecovery(run, reason, unreachable),
+      markUnreachable: (run, reason) => this.observationsCommit.markUnreachable(run, reason),
+      clearUnreachable: (run, outcome) => this.observationsCommit.clearUnreachable(run, outcome),
+      parkExecutionError: (run, error) => this.observationsCommit.parkExecutionError(run, error),
+      parkPermission: (run, message) => this.observationsCommit.parkPermission(run, message),
+      followCreated: (runId) => this.observationsCommit.followCreated(runId),
       activity: (taskId, kind, body) => {
         this.activity(taskId, { kind: "system", name: "Folio" }, kind, body);
       },
@@ -227,7 +200,7 @@ export class WorkflowEngine {
       candidates: (stage) => this.candidates(stage),
       runIsCurrent: (runId, status, candidateIndex) => this.runIsCurrent(runId, status, candidateIndex),
       runOnCurrentEndpoint: (run) => this.runOnCurrentEndpoint(run),
-      observedRun: (runId) => this.observedRun(runId),
+      observedRun: (runId) => this.observationsCommit.observedRun(runId),
       hasPendingAgentArchive: (runId) => this.hasPendingAgentArchive(runId),
       setDeferredToken: (runId, token) => {
         this.deferredTokens.set(runId, token);
@@ -235,21 +208,17 @@ export class WorkflowEngine {
       clearDeferredToken: (runId) => {
         this.deferredTokens.delete(runId);
       },
-      forgetAgentNote: (connectionId, agentId) => {
-        this.agentNotes.delete(`${connectionId}:${agentId}`);
-      },
-      clearBaseline: (runId) => {
-        this.baselines.delete(runId);
-      },
+      forgetAgentNote: (connectionId, agentId) => this.observationsCommit.forgetAgentNote(connectionId, agentId),
+      clearBaseline: (runId) => this.observationsCommit.clearBaseline(runId),
       advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
-      captureCachedUsage: (run) => this.captureCachedUsage(run),
+      captureCachedUsage: (run) => this.observationsCommit.captureCachedUsage(run),
       issueToken: (run, stage, now) => this.issueToken(run, stage, now),
       settleLaunchingEvents: () => this.settleLaunchingEvents(),
-      followCreated: (runId) => this.followCreated(runId),
+      followCreated: (runId) => this.observationsCommit.followCreated(runId),
       noteUnreconciledSpawn: (run, body) => this.creation.noteUnreconciledSpawn(run, body),
-      holdForRecovery: (run, reason, unreachable) => this.holdForRecovery(run, reason, unreachable),
-      markUnreachable: (run, reason) => this.markUnreachable(run, reason),
-      clearUnreachable: (run, outcome) => this.clearUnreachable(run, outcome),
+      holdForRecovery: (run, reason, unreachable) => this.observationsCommit.holdForRecovery(run, reason, unreachable),
+      markUnreachable: (run, reason) => this.observationsCommit.markUnreachable(run, reason),
+      clearUnreachable: (run, outcome) => this.observationsCommit.clearUnreachable(run, outcome),
       activity: (taskId, kind, body) => {
         this.activity(taskId, { kind: "system", name: "Folio" }, kind, body);
       },
@@ -279,7 +248,7 @@ export class WorkflowEngine {
       stageEnvGaps: (stage, project) => this.stageEnvGaps(stage, project),
       runIsCurrent: (runId, status, candidateIndex) => this.runIsCurrent(runId, status, candidateIndex),
       runOnCurrentEndpoint: (run) => this.runOnCurrentEndpoint(run),
-      observedRun: (runId) => this.observedRun(runId),
+      observedRun: (runId) => this.observationsCommit.observedRun(runId),
       humanBlockHeld: (task) => this.humanBlockHeld(task),
       requireTask: (taskId) => this.requireTask(taskId),
       deferredToken: (runId) => this.deferredTokens.get(runId),
@@ -311,20 +280,68 @@ export class WorkflowEngine {
       deliverDueDelay: (taskId, runId) => this.deliverStage(taskId, runId, { kind: "system", name: "定时器" }, { summary: "定时等待已到期" }),
       drainIfYielded: (taskId) => this.drainIfYielded(taskId),
       drainWaitingSlots: (projectId) => this.drainWaitingSlots(projectId),
-      failRun: (run, error, workspaceRestoreSuggested) => this.failRun(run, error, workspaceRestoreSuggested),
-      failSession: (run, reason, error) => this.failSession(run, reason, error),
-      failWorkspacePlacement: (run, placement) => this.failWorkspacePlacement(run, placement),
-      holdForRecovery: (run, reason, unreachable) => this.holdForRecovery(run, reason, unreachable),
-      markUnreachable: (run, reason) => this.markUnreachable(run, reason),
-      clearUnreachable: (run, outcome, once) => this.clearUnreachable(run, outcome, once),
-      silenceUnreachable: (run) => this.silenceUnreachable(run),
+      failRun: (run, error, workspaceRestoreSuggested) => this.observationsCommit.failRun(run, error, workspaceRestoreSuggested),
+      failSession: (run, reason, error) => this.observationsCommit.failSession(run, reason, error),
+      failWorkspacePlacement: (run, placement) => this.observationsCommit.failWorkspacePlacement(run, placement),
+      holdForRecovery: (run, reason, unreachable) => this.observationsCommit.holdForRecovery(run, reason, unreachable),
+      markUnreachable: (run, reason) => this.observationsCommit.markUnreachable(run, reason),
+      clearUnreachable: (run, outcome, once) => this.observationsCommit.clearUnreachable(run, outcome, once),
+      silenceUnreachable: (run) => this.observationsCommit.silenceUnreachable(run),
       settleLaunchingEvents: () => this.settleLaunchingEvents(),
       settleLaunchingExternalEvents: (taskId, outcome) => this.settleLaunchingExternalEvents(taskId, outcome),
-      followCreated: (runId) => this.followCreated(runId),
+      followCreated: (runId) => this.observationsCommit.followCreated(runId),
       reportReconcile: (error) => this.reportReconcile(error),
       activity: (taskId, kind, body) => {
         this.activity(taskId, { kind: "system", name: "Folio" }, kind, body);
       },
+      stamp: () => this.stamp(),
+    };
+  }
+
+  // The observation-commit collaborator routes observations and tracking; the
+  // engine keeps the launch lock, the turn generation, the per-run chain and the
+  // startup reconcile it must coordinate across all collaborators.
+  private observationsCommitHost(): ObservationsCommitHost {
+    return {
+      stopped: () => this.stopped,
+      isLaunching: (runId) => this.launching.has(runId),
+      exclusive: (runId, fn) => this.exclusive(runId, fn),
+      reconcileRun: (runId) => this.reconcileRun(runId),
+      reportReconcile: (error) => this.reportReconcile(error),
+      runOnCurrentEndpoint: (run) => this.runOnCurrentEndpoint(run),
+      turnGenerationOf: (runId) => this.turnGenerationOf(runId),
+      runStillOpen: (runId, status, candidateIndex, generation) => this.runStillOpen(runId, status, candidateIndex, generation),
+      advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
+      forgetRun: (runId) => this.forgetRun(runId),
+      humanBlockHeld: (task) => this.humanBlockHeld(task),
+      settleLaunchingEvents: () => this.settleLaunchingEvents(),
+      drainWaitingSlots: (projectId) => this.drainWaitingSlots(projectId),
+      activity: (taskId, kind, body) => {
+        this.activity(taskId, { kind: "system", name: "Folio" }, kind, body);
+      },
+      stamp: () => this.stamp(),
+    };
+  }
+
+  private deliveryCommitHost(): DeliveryCommitHost {
+    return {
+      assertCanDeliver: (run, actor) => this.assertCanDeliver(run, actor),
+      unmetBlocks: (taskId) => this.unmetBlocks(taskId),
+      markWaiting: (task, links, stageId) => this.markWaiting(task, links, stageId),
+      humanBlockHeld: (task) => this.humanBlockHeld(task),
+      captureCachedUsage: (run) => this.observationsCommit.captureCachedUsage(run),
+      forgetRun: (runId) => this.forgetRun(runId),
+      advanceTurnGeneration: (runId) => this.advanceTurnGeneration(runId),
+      activity: (taskId, actor, kind, body) => {
+        this.activity(taskId, actor, kind, body);
+      },
+      materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
+        this.materializeStage(task, stage, project, actor, now, queueWithoutRun),
+      deliverDueDelay: (taskId, runId, responseFinished) =>
+        this.deliverStage(taskId, runId, { kind: "system", name: "定时器" }, { summary: "定时等待已到期", responseFinished }),
+      evaluateBlockedDependents: (taskId) => this.evaluateBlockedDependents(taskId),
+      flushReadyWaits: () => this.flushReadyWaits(),
+      drainWaitingSlots: (projectId) => this.drainWaitingSlots(projectId),
       stamp: () => this.stamp(),
     };
   }
@@ -513,8 +530,8 @@ export class WorkflowEngine {
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
-    const follow = this.commitDelivery(task, run, stage, next ?? null, advance, actor, input.summary.trim());
-    await this.settleDelivery(follow, true, input.responseFinished);
+    const follow = this.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim());
+    await this.delivery.settle(follow, true, input.responseFinished);
   }
 
   closePreview(task: TaskRow, runs = this.store.runs.listStageRuns(task.id)): Pick<CloseTaskResult, "remoteNotice" | "blockedDependents"> {
@@ -571,7 +588,7 @@ export class WorkflowEngine {
       const remoteNotice = this.closeRemoteNotice(task, runs);
       const blockedDependents = this.blockedDependents(taskId);
       for (const run of runs) {
-        this.captureCachedUsage(run);
+        this.observationsCommit.captureCachedUsage(run);
         this.store.runs.updateStageRun(run.id, {
           status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0,
           paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null,
@@ -659,7 +676,7 @@ export class WorkflowEngine {
         const humanSummary = actor.kind === "human" || last.kind === "human_only";
         const raw = (input.summary ?? "").trim();
         const summary = humanSummary ? (raw || "验收通过") : raw;
-        this.captureCachedUsage(candidate);
+        this.observationsCommit.captureCachedUsage(candidate);
         this.store.runs.updateStageRun(candidate.id, {
           status: "delivered",
           error: null,
@@ -833,7 +850,7 @@ export class WorkflowEngine {
       }
       this.store.workflow.cancelActiveStageWaits(taskId, now);
       if (run) {
-        this.captureCachedUsage(run);
+        this.observationsCommit.captureCachedUsage(run);
         this.store.auth.revokeRunTokens(run.id, now);
         this.store.runs.updateStageRun(run.id, {
           status: "rejected",
@@ -1240,7 +1257,7 @@ export class WorkflowEngine {
     await this.resumePendingExternalStarts();
     for (const run of this.store.runs.listStageRunsByStatus(["starting", "running"])) {
       if (this.stopped) return;
-      if (this.tracked.has(run.id)) continue;
+      if (this.observationsCommit.isTracked(run.id)) continue;
       await this.reconcileRun(run.id);
     }
     this.settleLaunchingEvents();
@@ -1482,7 +1499,7 @@ export class WorkflowEngine {
       const built = buildWaitRows(this.store, task, stage, run.id, parsed, now);
       if (built.already) return { waited: false, status: "already_satisfied", remoteStopped: false, triggers: built.triggers };
       this.store.workflow.insertStageWait(built.wait, built.conditions);
-      this.captureCachedUsage(run);
+      this.observationsCommit.captureCachedUsage(run);
       this.store.auth.revokeRunTokens(run.id, now);
       this.store.runs.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0 });
       this.store.tasks.updateTask(task.id, {
@@ -1651,10 +1668,10 @@ export class WorkflowEngine {
         });
         return null;
       }
-      return this.commitDelivery(task, current, stage, next, true, { kind: "system", name: "定时器" }, "定时等待已到期");
+      return this.delivery.commit(task, current, stage, next, true, { kind: "system", name: "定时器" }, "定时等待已到期");
     });
     if (!follow) return;
-    void this.settleDelivery(follow, false).catch((error: unknown) => {
+    void this.delivery.settle(follow, false).catch((error: unknown) => {
       console.error("[folio] timer", error instanceof Error ? error.name : "error");
     });
   }
@@ -1871,100 +1888,6 @@ export class WorkflowEngine {
     return !stageAdmission(fields, this.slotOccupants(projectId, exceptTaskId)).ok;
   }
 
-  private commitDelivery(
-    task: TaskRow,
-    run: StageRunRow,
-    stage: TaskStageRow,
-    next: TaskStageRow | null,
-    advance: boolean,
-    actor: WorkflowActor,
-    summary: string,
-  ): DeliveryFollowUp {
-    const now = this.stamp();
-    return this.store.transaction(() => {
-      const freshTask = this.store.tasks.getTask(task.id);
-      const freshRun = this.store.runs.getStageRun(run.id);
-      if (!freshTask || !freshRun || freshRun.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
-      if (freshTask.current_run_id && freshTask.current_run_id !== freshRun.id) {
-        throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
-      }
-      if (actor.tokenId) {
-        const token = this.store.auth.getRunToken(actor.tokenId);
-        if (!token || token.revoked_at !== null || token.task_id !== task.id || token.stage_run_id !== freshRun.id) {
-          throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
-        }
-      }
-      assertTaskNotClosed(freshTask);
-      this.assertCanDeliver(freshRun, actor);
-      // 末段停靠要在写入和 forgetRun 之前拒绝。事务回滚盖不住内存里的跟踪。
-      const ownOutageDelivery = ownUnreachableRun(freshRun, actor) && !this.store.collaboration.humanBlockMarked(task.id);
-      if (!next && !ownOutageDelivery && workflowCloseBlocked(this.store, freshTask, freshRun)) {
-        throw new HttpError(409, "workflow_blocked", "任务受阻或已失败，不能结单。");
-      }
-      this.captureCachedUsage(freshRun);
-      this.store.runs.updateStageRun(freshRun.id, {
-        status: "delivered",
-        error: null,
-        delivery_summary: summary,
-        delivered_by: actor.name,
-        finished_at: now,
-        updated_at: now,
-        auto_reject_parked: 0,
-        reuse_baseline_json: null,
-      });
-      this.store.auth.revokeRunTokens(freshRun.id, now);
-      this.store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
-      this.activity(task.id, actor, "stage_delivered", `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
-      this.store.workflow.appendTaskEvent({
-        type: "stage.delivered",
-        taskId: freshTask.id,
-        projectId: freshTask.project_id,
-        stageId: stage.id,
-        stageRunId: freshRun.id,
-        at: now,
-        payload: { stageName: stage.name, summary },
-      });
-      this.forgetRun(freshRun.id);
-      this.store.events.markLaunchingEventsStarted(task.id, "started");
-      let launch: DeliveryFollowUp["launch"] = null;
-      let dueDelayRunId: string | null = null;
-      if (next && advance) {
-        const unmet = this.unmetBlocks(freshTask.id);
-        if (unmet.length > 0) {
-          this.markWaiting(freshTask, unmet, next.id);
-        } else {
-        const project = this.store.tasks.getProject(freshTask.project_id);
-        if (!project) throw new HttpError(404, "not_found", "项目不存在。");
-        const materialized = this.materializeStage(freshTask, next, project, actor, now, false);
-        if (materialized?.kind === "agent") launch = { run: materialized.run, token: materialized.token };
-        if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) dueDelayRunId = materialized.run.id;
-        }
-      } else if (next) {
-        const humanHeld = this.humanBlockHeld(freshTask);
-        this.store.tasks.updateTask(task.id, {
-          workflow_state: "waiting_human",
-          ...(humanHeld ? {} : { status: "awaiting_review" as const }),
-          current_stage_id: stage.id,
-          updated_at: now,
-        });
-      } else {
-        // 末段 delay 和 auto_advance=1 已由 completeWorkflowTask 直接结单。
-        // 留在这里的只有显式 auto_advance=0 的末段，停下等人工验收。
-        this.store.tasks.updateTask(task.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: now });
-        const note = actor.kind === "system" ? "定时等待已到期，等人类确认完成。" : "最后阶段已由代理交付，等人类确认完成。";
-        this.activity(task.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
-      }
-      this.advanceTurnGeneration(freshRun.id);
-      return {
-        taskId: task.id,
-        projectId: task.project_id,
-        stageEvent: { stageRunId: freshRun.id, summary, at: now },
-        launch,
-        dueDelayRunId,
-      };
-    });
-  }
-
   resetRejectCount(taskId: string, actor: WorkflowActor, inputReason?: unknown): TaskRow {
     if (inputReason !== undefined && (typeof inputReason !== "string" || inputReason.length > 4000)) {
       throw new HttpError(400, "bad_field", "重置原因须为不超过 4000 字符的文字。");
@@ -1978,45 +1901,6 @@ export class WorkflowEngine {
         this.activity(task.id, actor, "reject_count_reset", `已重置打回次数（${task.auto_reject_count} → 0）。${reason ? `原因：${reason}` : ""}`);
       }
       return this.requireTask(taskId);
-    });
-  }
-
-  private async settleDelivery(follow: DeliveryFollowUp, awaitRemote: boolean, responseFinished?: Promise<boolean>): Promise<void> {
-    if (follow.stageEvent) {
-      emitFolioEvent({
-        type: "stage_delivered",
-        taskId: follow.taskId,
-        stageRunId: follow.stageEvent.stageRunId,
-        at: follow.stageEvent.at,
-        payload: { summary: follow.stageEvent.summary },
-      });
-    }
-    const launch = follow.launch ? this.creation.spawnAgent(follow.launch.run, follow.launch.token) : undefined;
-    this.archive.enqueue(follow.taskId, follow.stageEvent?.stageRunId ?? null, null, responseFinished, launch);
-    const remote = (async () => {
-      if (launch) await launch;
-      if (follow.dueDelayRunId) {
-        const delayRun = this.store.runs.getStageRun(follow.dueDelayRunId);
-        if (delayRun?.status === "waiting_timer") {
-          try {
-            await this.deliverStage(delayRun.task_id, delayRun.id, { kind: "system", name: "定时器" }, { summary: "定时等待已到期", responseFinished });
-          } catch (error: unknown) {
-            // 前一阶段已经提交。人工受阻时到期 delay 不能结单，但这次 409 不能把已交付的阶段报成失败。
-            if (!(error instanceof HttpError) || error.status !== 409 || error.code !== "workflow_blocked") throw error;
-            console.error("[folio] timer", `${error.status} ${error.code}`);
-          }
-        }
-      }
-      await this.evaluateBlockedDependents(follow.taskId);
-      await this.flushReadyWaits();
-      await this.drainWaitingSlots(follow.projectId);
-    })();
-    if (awaitRemote) {
-      await remote;
-      return;
-    }
-    void remote.catch((error: unknown) => {
-      console.error("[folio] delivery", error instanceof Error ? error.name : "error");
     });
   }
 
@@ -2036,655 +1920,8 @@ export class WorkflowEngine {
     if (!run || run.task_stage_id !== stageId) throw new HttpError(409, "not_current", "当前阶段和开放运行不一致。");
   }
 
-  private rememberBaseline(run: StageRunRow, error: string): void {
-    const note = run.connection_id && run.paseo_agent_id ? this.agentNotes.get(`${run.connection_id}:${run.paseo_agent_id}`) : undefined;
-    this.baselines.set(run.id, {
-      turnId: note?.turnId ?? null,
-      updatedAt: note?.updatedAt ?? this.stamp(),
-      lastError: error,
-      switchCount: parseHistory(run.fallback_history_json).length,
-    });
-  }
-
-  private quotaFailureIsCurrent(run: StageRunRow, agent: NormalizedAgent): boolean {
-    const baseline = this.baselines.get(run.id);
-    if (!baseline) return true;
-    const turnId = agent.activeTurn?.turnId ?? null;
-    const error = agent.lastError ?? "";
-    const switches = parseHistory(run.fallback_history_json).length;
-    if (turnId && turnId !== baseline.turnId) return true;
-    if (switches > baseline.switchCount && error !== (baseline.lastError ?? "")) return true;
-    if (turnId && baseline.turnId && turnId === baseline.turnId) return false;
-    if (agent.updatedAt > baseline.updatedAt && error !== (baseline.lastError ?? "")) return true;
-    return false;
-  }
-
-  private onObservation(event: WorkflowObservation): void | Promise<void> {
-    if (this.stopped) return;
-    switch (event.kind) {
-      case "connection": {
-        const { connectionId, generation, state } = event;
-        if (state.ready && !this.observations.currentConnection(connectionId, generation)) return;
-        for (const run of this.store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
-          if (run.connection_id !== connectionId) continue;
-          if (state.ready) {
-            this.directoryTerminal.delete(run.id);
-            if (!this.launching.has(run.id)) this.observations.clearRetry(run.id);
-            void this.reconcileRun(run.id).catch((error: unknown) => this.reportReconcile(error));
-          } else {
-            this.markUnreachable(run, state.reason ?? "连接尚未就绪。");
-          }
-        }
-        return;
-      }
-      case "directory":
-        if (this.observations.currentConnection(event.connectionId, event.generation)) this.onAgents(event.connectionId, event.generation, event.agents, event.first);
-        return;
-      case "retry": return this.reconcileRun(event.runId);
-      case "wait": return this.commitWait(event);
-      case "check": return this.commitCheck(event);
-    }
-  }
-
   private reportReconcile(error: unknown): void {
     console.error("[folio] workflow reconcile", error instanceof Error ? error.name : "error");
-  }
-
-  private markUnreachable(run: StageRunRow, reason: string): void {
-    const task = this.store.tasks.getTask(run.task_id);
-    const fresh = this.store.runs.getStageRun(run.id) ?? run;
-    if (!task || task.current_run_id !== run.id || task.workflow_state === "waiting_slot"
-      || (fresh.status !== "starting" && fresh.status !== "running")) return;
-    const now = this.stamp();
-    const safe = redactSensitiveText(reason.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, "[url redacted]"), this.bridge.knownSecrets());
-    const prefixed = `与 Paseo 通信中断：${safe}`;
-    // A lost create is already unreachable. Retarget still has to replace that
-    // reason, or a later reconnect can treat the new endpoint's empty ledger as proof.
-    if (fresh.paseo_unreachable_at) {
-      if (reason !== RETARGETED_RUN || fresh.paseo_unreachable_reason === prefixed) return;
-      this.store.runs.updateStageRun(fresh.id, { paseo_unreachable_reason: prefixed, updated_at: now });
-      return;
-    }
-    this.store.transaction(() => {
-      if (this.humanBlockHeld(task)) this.store.collaboration.noteHumanBlock(run.task_id, now);
-      this.store.runs.updateStageRun(fresh.id, { paseo_unreachable_at: now, paseo_unreachable_reason: prefixed, updated_at: now });
-      this.store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
-      this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_unreachable", "与 Paseo 通信中断，运行保持，恢复后自动查证。");
-    });
-    this.logRecovery(run, "unreachable", safe);
-  }
-
-  private clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
-    const fresh = this.store.runs.getStageRun(run.id);
-    const task = this.store.tasks.getTask(run.task_id);
-    if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
-    const now = this.stamp();
-    const body = `Paseo 通信已恢复。${outcome}`;
-    const repeat = once && this.store.collaboration.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
-    this.store.transaction(() => {
-      this.store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
-      this.store.tasks.updateTask(task.id, { workflow_state: "running", status: this.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
-      if (!repeat) this.activity(task.id, { kind: "system", name: "Folio" }, "paseo_recovered", body);
-    });
-    if (!repeat) this.logRecovery(run, "recovered", outcome);
-  }
-
-  private silenceUnreachable(run: StageRunRow): void {
-    const fresh = this.store.runs.getStageRun(run.id);
-    const task = this.store.tasks.getTask(run.task_id);
-    if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
-    const now = this.stamp();
-    this.store.transaction(() => {
-      this.store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
-      this.store.tasks.updateTask(task.id, { workflow_state: "running", status: this.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
-    });
-  }
-
-  private logRecovery(run: StageRunRow, outcome: string, reason: string): void {
-    console.info(JSON.stringify({ event: "paseo_run_connection", runId: run.id, connectionId: run.connection_id, outcome, reason, at: this.stamp() }));
-  }
-
-  private observationTarget(run: StageRunRow): ObservationTarget | null {
-    if (!run.connection_id || !run.paseo_agent_id) return null;
-    return { runId: run.id, connectionId: run.connection_id, agentId: run.paseo_agent_id,
-      candidateIndex: run.candidate_index, turnGeneration: this.turnGenerationOf(run.id) };
-  }
-
-  private requestLiveCheck(target: ObservationTarget, supersede = false, finish?: WaitReceipt): Promise<void> {
-    return this.observations.verify(target, supersede, finish).then((outcome) => {
-      if (outcome === "not_ready" && !this.stopped) this.observations.retry(target.runId, this.directoryRetryMs);
-    });
-  }
-
-  private observedRun(runId: string): StageRunRow | null {
-    const run = this.store.runs.getStageRun(runId);
-    if (!run || run.kind !== "agent" || run.auto_reject_parked === 1 || !OPEN_RUN_STATUS[run.status]) return null;
-    const task = this.store.tasks.getTask(run.task_id);
-    return task?.current_run_id === runId && task.workflow_state !== "waiting_slot" && !isTaskClosed(task) ? run : null;
-  }
-
-  private ownsObservation(run: StageRunRow, ticket: ObservationTicket): boolean {
-    return this.observations.current(ticket) && this.matchesSessionBinding(run, ticket)
-      && run.candidate_index === ticket.candidateIndex && this.turnGenerationOf(run.id) === ticket.turnGeneration;
-  }
-
-  private matchesSessionBinding(run: StageRunRow, ticket: ObservationTarget): boolean {
-    return this.runOnCurrentEndpoint(run)
-      && run.connection_id === ticket.connectionId && run.paseo_agent_id === ticket.agentId;
-  }
-
-  private captureUsage(run: StageRunRow, usage: AgentUsageDto, updatedAt?: string, usageScopeKey?: string | null): void {
-    const current = this.store.runs.getStageRun(run.id);
-    if (!current || current.paseo_agent_id !== run.paseo_agent_id || current.connection_id !== run.connection_id
-      || current.paseo_endpoint_generation !== run.paseo_endpoint_generation || !this.runOnCurrentEndpoint(current)
-      || !OPEN_RUN_STATUS[current.status] || this.store.tasks.getTask(run.task_id)?.current_run_id !== current.id) return;
-    const history = updateUsageHistory(current, { usage, updatedAt, observedAt: this.stamp(), usageScopeKey: usageScopeKey ?? null });
-    if (history) this.store.runs.updateStageRun(current.id, { usage_json: history, updated_at: current.updated_at });
-  }
-
-  private captureCachedUsage(run: StageRunRow): void {
-    if (!run.connection_id || !run.paseo_agent_id) return;
-    const snapshot = this.bridge.cachedAgent(run.connection_id, run.paseo_agent_id);
-    if (snapshot?.lastUsage) this.captureUsage(run, snapshot.lastUsage, snapshot.updatedAt, snapshot.usageScopeKey ?? null);
-  }
-
-  private async commitWait({ ticket, serial, answer }: Extract<WorkflowObservation, { kind: "wait" }>): Promise<void> {
-    const run = this.observedRun(ticket.runId);
-    if (!run) return;
-    // Cumulative counters belong to the session binding, not to the check
-    // sequence or to the prompt that happened to end. Execution still needs both.
-    if (answer.ok && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
-      && this.observations.currentConnection(ticket.connectionId, ticket.generation)) {
-      this.captureUsage(run, answer.value.lastUsage, answer.value.usageUpdatedAt, answer.value.usageScopeKey ?? null);
-    }
-    if (!this.ownsObservation(run, ticket) || this.watches.get(run.id)?.serial !== serial) {
-      // The wait already ended. A generation change used to return here without arming another
-      // check, and the run stayed in `tracked`, so a later startup scan skipped it too.
-      if (this.watches.get(run.id)?.serial === serial) {
-        this.tracked.delete(run.id);
-        if (!answer.ok) {
-          const fresh = this.observedRun(run.id);
-          if (fresh && this.runOnCurrentEndpoint(fresh) && (fresh.status === "starting" || fresh.status === "running")
-            && !this.observations.verifying(fresh.id) && !this.observations.retryPending(fresh.id)) {
-            this.holdForRecovery(fresh, answer.reason, answer.unreachable);
-          }
-        }
-      }
-      return;
-    }
-    if (!answer.ok) {
-      await this.exclusive(run.id, async () => {
-        if (this.stopped) return;
-        const fresh = this.observedRun(run.id);
-        if (!fresh || !this.ownsObservation(fresh, ticket) || this.watches.get(run.id)?.serial !== serial) return;
-        this.holdForRecovery(fresh, answer.reason, answer.unreachable);
-      });
-    } else if (run.reuse_baseline_json && answer.value.status !== "timeout") {
-      await this.requestLiveCheck(ticket, false, answer.value);
-    } else {
-      await this.onTerminal(ticket, answer.value, serial);
-    }
-    if (!this.stopped && this.watches.get(run.id)?.serial === serial && this.ownsObservation(run, ticket)) this.tracked.delete(run.id);
-  }
-
-  private async commitCheck({ ticket, answer, finish }: Extract<WorkflowObservation, { kind: "check" }>): Promise<void> {
-    let receipt: WaitReceipt | null = null;
-    let settlesStart = false;
-    await this.exclusive(ticket.runId, async () => {
-      if (this.stopped) return;
-      const run = this.observedRun(ticket.runId);
-      if (!run) return;
-      if (answer.ok && answer.value?.id === ticket.agentId && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
-        && this.observations.currentConnection(ticket.connectionId, ticket.generation)) {
-        this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt, answer.value.usageScopeKey ?? null);
-      }
-      if (!this.ownsObservation(run, ticket)) {
-        // A newer check suppresses another read only while that check or its retry is still
-        // outstanding. A finished check whose retry was lost has to be replaced, or the outage sticks.
-        const abandoned = Boolean(run.paseo_unreachable_at)
-          && !this.observations.verifying(run.id) && !this.observations.retryPending(run.id);
-        if (abandoned || !this.observations.newerCheck(ticket)) {
-          const target = this.observationTarget(run);
-          if (target && this.runOnCurrentEndpoint(run)) {
-            void this.requestLiveCheck(target);
-          }
-        }
-        return;
-      }
-      if (!answer.ok) {
-        this.holdForRecovery(run, answer.reason, answer.unreachable);
-        return;
-      }
-      const agent = answer.value;
-      const stale = () => {
-        const directory = this.bridge.cachedAgent(ticket.connectionId, ticket.agentId);
-        return agent && directory && agent.updatedAt < directory.updatedAt;
-      };
-      if (stale()) {
-        // A current request can still return a snapshot older than one already received.
-        this.observations.retry(run.id, this.directoryRetryMs);
-        return;
-      }
-      const pendingContinue = parsePendingSwitch(run.pending_switch_json);
-      if (agent && pendingContinue?.transport === "continue" && pendingContinue.phase !== "intent") {
-        await this.modelSwitch.settleObservedProviderContinue(run, agent, pendingContinue);
-        return;
-      }
-      if (agent && this.needsCommentTurnProof(run, agent)) {
-        const proof = await this.observations.openingPrompt(ticket.connectionId, agent, run.paseo_endpoint_generation ?? 0);
-        const fresh = this.observedRun(run.id);
-        if (this.stopped || !fresh || !this.ownsObservation(fresh, ticket)) return;
-        if (stale()) {
-          if (!this.observations.newerCheck(ticket)) this.observations.retry(run.id, this.directoryRetryMs);
-          return;
-        }
-        // A directory status alone does not distinguish a comment turn from a human resume.
-        const messageId = proof.ok ? proof.value?.messageId : null;
-        if (!messageId) {
-          if (!this.observations.newerCheck(ticket)) this.observations.retry(run.id, this.directoryRetryMs);
-          return;
-        }
-        if (this.observations.newerCheck(ticket)) return;
-        this.unresolvedCommentProofs.delete(run.id);
-        this.observations.clearRetry(run.id);
-        if (this.store.collaboration.hasCommentTurnDispatch(fresh, messageId)) {
-          this.observations.accept(ticket, agent);
-          this.noteAgent(ticket.connectionId, agent, run.candidate_index);
-          return;
-        }
-      }
-      const baseline = run.reuse_baseline_json ? JSON.parse(run.reuse_baseline_json) as ReuseBaseline : null;
-      let turnId = agent?.activeTurn?.turnId ?? null;
-      if (baseline && agent && !agent.archivedAt && agent.pendingPermissions.length === 0
-        && (agent.status === "unknown" || (turnId && turnId === baseline.turnId))) {
-        this.observations.retry(run.id, this.directoryRetryMs);
-        return;
-      }
-      if (baseline && agent && !agent.archivedAt && !(agent.status === "closed" && agent.resumable === false)
-        && (agent.status === "error" || agent.status === "idle" || agent.status === "closed" || agent.pendingPermissions.length > 0)) {
-        // Authority over session status is not authority over which prompt
-        // ended. Only the exact admitted dispatch may change this run's state.
-        const messageId = baseline.messageId ?? (run.spawn_nonce && reuseMessageId(run.id, run.spawn_nonce));
-        const proof = messageId && run.paseo_endpoint_generation != null
-          ? await this.observations.matchPromptTurn(ticket.connectionId, ticket.agentId, messageId,
-            { kind: "observed", previousTurnId: baseline.turnId, snapshot: agent }, run.paseo_endpoint_generation)
-          : null;
-        const fresh = this.observedRun(run.id);
-        if (this.stopped || !fresh || !this.ownsObservation(fresh, ticket)) return;
-        if (!proof?.ok || !proof.value || stale()) {
-          this.observations.retry(run.id, this.directoryRetryMs);
-          return;
-        }
-        turnId = proof.value;
-        this.store.runs.updateStageRun(run.id, { reuse_baseline_json: null, updated_at: this.stamp() });
-      }
-      this.observations.clearRetry(run.id);
-      if (!agent) return this.failSession(run, "missing");
-      if (agent.archivedAt) return this.failSession(run, "archived");
-      if (agent.status === "closed" && agent.resumable === false) return this.failSession(run, "not_resumable");
-      settlesStart = run.status === "starting";
-      this.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
-        : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
-        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
-      this.observations.accept(ticket, agent);
-      if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
-      const pending = agent.pendingPermissions[0];
-      const lastMessage = finish && !finish.finalActivity && finish.status === agent.status
-        && (finish.turnId === turnId || (!baseline && finish.turnId == null)) && (finish.status !== "error" || finish.error === agent.lastError)
-        ? finish.lastMessage : null;
-      if (pending) {
-        this.resumeRun(run, false);
-        this.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
-        this.follow(run.id);
-      } else if (agent.status === "closed") {
-        this.parkIdle(run, true);
-      } else if (agent.status === "idle") {
-        if (lastMessage) this.store.runs.updateStageRun(run.id, { last_message: redactSensitiveText(lastMessage, this.bridge.knownSecrets()), updated_at: this.stamp() });
-        if (run.status !== "awaiting_delivery" || run.paseo_unreachable_at) this.parkIdle(run);
-      } else if (agent.status === "error") {
-        receipt = { status: "error", error: agent.lastError, lastMessage, turnId };
-      } else {
-        if (run.paseo_unreachable_at || run.status !== "running" || this.store.tasks.getTask(run.task_id)?.workflow_state === "blocked") {
-          this.resumeRun(run, false);
-        }
-        this.follow(run.id);
-      }
-    });
-    if (receipt) await this.onTerminal(ticket, receipt, null, true);
-    if (settlesStart && !this.stopped) this.settleLaunchingEvents();
-  }
-
-  private holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {
-    if (unreachable) this.markUnreachable(run, reason);
-    this.observations.retry(run.id, this.directoryRetryMs);
-  }
-
-  private followCreated(runId: string): void {
-    const run = this.observedRun(runId);
-    if (run?.paseo_unreachable_at) {
-      const target = this.observationTarget(run);
-      if (target) void this.requestLiveCheck(target);
-    } else {
-      this.follow(runId);
-    }
-  }
-
-  private follow(runId: string): void {
-    if (this.stopped) return;
-    const run = this.store.runs.getStageRun(runId);
-    if (!run?.paseo_agent_id || !run.connection_id || run.status !== "running" || !this.runOnCurrentEndpoint(run)
-      || !this.observations.ready(run.connection_id)) return;
-    this.followTurn(runId, run.connection_id, run.paseo_agent_id, run.candidate_index, this.turnGenerationOf(runId));
-  }
-
-  private followTurn(
-    runId: string,
-    connectionId: string,
-    agentId: string,
-    expectedCandidateIndex: number,
-    expectedGeneration: number,
-  ): void {
-    const serial = (this.watches.get(runId)?.serial ?? 0) + 1;
-    const turnId = this.agentNotes.get(`${connectionId}:${agentId}`)?.turnId ?? null;
-    this.watches.set(runId, { serial, turnId, boundAtStart: turnId != null });
-    this.tracked.add(runId);
-    this.observations.wait({ runId, connectionId, agentId, candidateIndex: expectedCandidateIndex, turnGeneration: expectedGeneration }, serial, this.waitTimeoutMs);
-  }
-
-  private onAgents(connectionId: string, generation: number, agents: NormalizedAgent[], first: boolean): void {
-    this.creation.claimDirectoryStarts(connectionId, agents);
-    const connection = this.store.connections.getConnection(connectionId);
-    const byId = new Map(agents.map((agent) => [agent.id, agent]));
-    for (const candidate of this.store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
-      if (candidate.connection_id !== connectionId || !candidate.paseo_agent_id) continue;
-      const run = this.observedRun(candidate.id);
-      if (!run || !this.runOnCurrentEndpoint(run)) continue;
-      const target = this.observationTarget(run);
-      if (!target) continue;
-      const agent = byId.get(target.agentId);
-      const needsCheck = !agent ? "missing" : agent.archivedAt ? `archived:${agent.archivedAt}`
-        : agent.status === "closed" ? (agent.resumable === false ? "not_resumable" : "closed") : null;
-      const key = needsCheck ? `${generation}:${needsCheck}` : null;
-      const abandoned = Boolean(run.paseo_unreachable_at)
-        && !this.observations.verifying(run.id) && !this.observations.retryPending(run.id);
-      if (key && (this.directoryTerminal.get(run.id) !== key || abandoned)) {
-        this.directoryTerminal.set(run.id, key);
-        void this.requestLiveCheck(target, !first);
-      } else if (!key && this.directoryTerminal.delete(run.id) && this.observations.verifying(run.id)) {
-        void this.requestLiveCheck(target, true);
-      }
-    }
-    for (const agent of agents) {
-      const run = this.store.runs.currentRunForAgent(connectionId, agent.id);
-      if (!run || !sameEndpoint(run, connection)) continue;
-      if (agent.lastUsage && this.observedRun(run.id)) this.captureUsage(run, agent.lastUsage, agent.updatedAt, agent.usageScopeKey ?? null);
-      if (agent.archivedAt || agent.status === "closed") continue;
-      const target = this.observationTarget(run);
-      if (!target) continue;
-      if (this.needsCommentTurnProof(run, agent)) {
-        const fingerprint = `${agent.status}\0${agent.updatedAt}\0${agent.activeTurn?.turnId ?? ""}\0${agent.pendingPermissions.map((permission) => permission.id).join(",")}`;
-        const changed = this.noteAgent(connectionId, agent, run.candidate_index);
-        const unresolved = this.unresolvedCommentProofs.get(run.id) === fingerprint;
-        if (changed || (unresolved && !this.observations.verifying(run.id))) {
-          this.unresolvedCommentProofs.set(run.id, fingerprint);
-          this.observations.clearRetry(run.id);
-          void this.requestLiveCheck(target, changed);
-        }
-        continue;
-      }
-      if (this.observations.verifying(run.id)) {
-        const previous = this.agentNotes.get(`${connectionId}:${agent.id}`);
-        const turn = agent.activeTurn?.turnId ?? null;
-        if (!first && turn && turn !== previous?.turnId && this.noteAgent(connectionId, agent, run.candidate_index)) {
-          void this.requestLiveCheck(target, true);
-        }
-        continue;
-      }
-      if (run.paseo_unreachable_at) {
-        // Directory rows can only ask for a live check. They must not clear the outage themselves.
-        if (!this.observations.retryPending(run.id)) void this.requestLiveCheck(target);
-        continue;
-      }
-      const ticket = this.observations.ticket(target);
-      this.backfillWorkspace(run, agent, connection.endpoint_generation);
-      if (run.auto_reject_parked === 1) continue;
-      if (!this.noteAgent(connectionId, agent, run.candidate_index)) continue;
-      if (run.reuse_baseline_json && (agent.status === "error" || agent.status === "idle" || agent.pendingPermissions.length > 0)) {
-        void this.requestLiveCheck(target);
-        continue;
-      }
-      const note = this.agentNotes.get(`${connectionId}:${agent.id}`);
-      this.observeLiveTurn(run, agent);
-      const task = this.store.tasks.getTask(run.task_id);
-      if (this.trackParkedAgent(run, agent, ticket, note)) continue;
-      if (agent.pendingPermissions.length > 0) {
-        if (run.status !== "running" && run.status !== "waiting_human") continue;
-        const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
-        void this.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note);
-        continue;
-      }
-      if (task?.workflow_state === "blocked" && run.status === "running" && agent.status !== "error") {
-        this.resumeRun(run);
-        continue;
-      }
-      if (agent.status === "error") {
-        if (this.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) continue;
-        void this.onTerminal(
-          ticket,
-          { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
-          null,
-          true,
-          note,
-        );
-      }
-    }
-  }
-
-  private needsCommentTurnProof(run: StageRunRow, agent: NormalizedAgent): boolean {
-    return (run.status === "awaiting_delivery" || run.status === "waiting_human")
-      && !agent.archivedAt && agent.status !== "closed"
-      && (agent.status !== "idle" || agent.pendingPermissions.length > 0) && this.store.collaboration.hasCommentTurnDispatch(run);
-  }
-
-  private trackParkedAgent(run: StageRunRow, agent: NormalizedAgent, ticket: ObservationTicket, note: AgentNote | undefined): boolean {
-    if (run.kind !== "agent") return false;
-    if (run.status !== "awaiting_delivery" && run.status !== "waiting_human") return false;
-    if (agent.pendingPermissions.length > 0) {
-      this.resumeRun(run);
-      const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
-      void this.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note);
-      return true;
-    }
-    if (agent.status === "running") {
-      this.resumeRun(run);
-      return true;
-    }
-    if (agent.status === "error") {
-      if (this.modelSwitch.faultMatches(agent.lastError, run.provider) && !this.quotaFailureIsCurrent(run, agent)) return true;
-      void this.onTerminal(
-        ticket,
-        { status: "error", error: agent.lastError, lastMessage: null, turnId: agent.activeTurn?.turnId ?? null },
-        null,
-        true,
-        note,
-      );
-      return true;
-    }
-    return true;
-  }
-
-  private async onTerminal(
-    ticket: ObservationTicket,
-    result: RunResult,
-    watchSerial: number | null = null,
-    confirmedSnapshot = false,
-    note?: AgentNote,
-  ): Promise<void> {
-    const { runId, candidateIndex, turnGeneration } = ticket;
-    await this.exclusive(runId, async () => {
-      if (this.stopped) return;
-      if (watchSerial != null && this.watches.get(runId)?.serial !== watchSerial) return;
-      const run = this.observedRun(runId);
-      if (!run || !this.ownsObservation(run, ticket)) return;
-      if (note && this.agentNotes.get(`${ticket.connectionId}:${ticket.agentId}`) !== note) return;
-      if (run.status !== "running" && !(confirmedSnapshot && result.status === "error")) return;
-      if (this.receiptRejected(run, result, watchSerial)) {
-        this.rewatchLiveTurn(run, watchSerial);
-        return;
-      }
-      const safeLast = result.lastMessage ? redactSensitiveText(result.lastMessage, this.bridge.knownSecrets()) : null;
-      if (result.status !== "error" && safeLast) {
-        this.store.runs.updateStageRun(run.id, { last_message: safeLast, updated_at: this.stamp() });
-      }
-      if (result.status === "idle") {
-        const pending = observedPermissions(this.store, run);
-        if (pending.length > 0) {
-          this.parkPermission(run, pending[0] || "需要人在 Paseo 里处理权限。");
-          return;
-        }
-        this.parkIdle(run);
-        return;
-      }
-      if (result.status === "permission") {
-        this.parkPermission(run, result.error ?? "需要人在 Paseo 里处理权限。");
-        return;
-      }
-      if (result.status === "timeout") {
-        this.activity(run.task_id, { kind: "system", name: "Folio" }, "stage_timeout", "等待回合超时，阶段仍在运行。");
-        return;
-      }
-      if (result.status === "error") {
-        const stage = this.store.workflow.getTaskStage(run.task_stage_id);
-        const maySwitch = this.modelSwitch.maySwitch(stage, candidateIndex);
-        const needsSnapshot = !confirmedSnapshot && (result.turnId || maySwitch);
-        const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
-        if (!this.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !this.ownsObservation(run, ticket)) return;
-        if (this.receiptRejected(run, result, watchSerial)) {
-          this.rewatchLiveTurn(run, watchSerial);
-          return;
-        }
-        const errorText = needsSnapshot && observedError !== null
-          ? redactSensitiveText(observedError, this.bridge.knownSecrets()) : observedError;
-        await this.modelSwitch.handleFailure({
-          run,
-          ticket,
-          stage,
-          errorText,
-          observedError,
-          lastMessage: result.lastMessage || null,
-          safeLastMessage: safeLast,
-          turnId: result.turnId ?? null,
-        });
-      }
-    });
-  }
-
-  private parkIdle(run: StageRunRow, collected = false): void {
-    const alreadyParked = run.status === "awaiting_delivery" && !run.paseo_unreachable_at;
-    if (alreadyParked && (!collected || run.paseo_runtime_collected)) return;
-    const now = this.stamp();
-    const task = this.store.tasks.getTask(run.task_id);
-    this.tracked.delete(run.id);
-    this.store.transaction(() => {
-      this.store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: run.status === "awaiting_delivery" ? run.error : null,
-        ...(collected ? { paseo_runtime_collected: 1 } : {}), updated_at: now });
-      this.store.tasks.updateTask(run.task_id, { workflow_state: "awaiting_delivery", ...(task && !this.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
-      if (collected && !run.paseo_runtime_collected) {
-        this.activity(run.task_id, { kind: "system", name: "Folio" }, "paseo_runtime_collected", "远端代理进程已闲置回收，原会话保留。可在 Paseo 继续对话，或在 Folio 里通过或打回。");
-      } else if (!collected) {
-        this.activity(run.task_id, { kind: "system", name: "Folio" }, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
-      }
-    });
-    if (task && !alreadyParked) void this.drainWaitingSlots(task.project_id);
-  }
-
-  private parkExecutionError(run: StageRunRow, error: string): void {
-    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
-    if (run.status === "awaiting_delivery" && run.error === safe) return;
-    const now = this.stamp();
-    const task = this.store.tasks.getTask(run.task_id);
-    if (!task || task.current_run_id !== run.id) return;
-    this.tracked.delete(run.id);
-    this.store.transaction(() => {
-      this.store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
-      this.store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(this.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
-      this.activity(task.id, { kind: "system", name: "Folio" }, "execution_error", safe);
-    });
-    void this.drainWaitingSlots(task.project_id);
-  }
-
-  private observeLiveTurn(run: StageRunRow, agent: NormalizedAgent): void {
-    if (run.status !== "running") return;
-    const watch = this.watches.get(run.id);
-    if (!watch) return;
-    const turnId = agent.activeTurn?.turnId ?? null;
-    const live = agent.status === "running" || agent.pendingPermissions.length > 0;
-    if (!live || !turnId) return;
-    if (watch.turnId === null) {
-      watch.turnId = turnId;
-      return;
-    }
-    if (watch.turnId === turnId) return;
-    this.follow(run.id);
-  }
-
-  private receiptRejected(run: StageRunRow, result: RunResult, watchSerial: number | null): boolean {
-    if (watchSerial != null && this.watches.get(run.id)?.serial !== watchSerial) return true;
-    const note = run.connection_id && run.paseo_agent_id
-      ? this.agentNotes.get(`${run.connection_id}:${run.paseo_agent_id}`)
-      : undefined;
-    const liveTurn = note && (note.status === "running" || note.permissions > 0) && note.turnId ? note.turnId : null;
-    if (result.status === "idle") {
-      if ((note?.permissions ?? 0) > 0 || (result.finalActivity?.permissions ?? 0) > 0) return true;
-      const finalRunning = result.finalActivity?.status === "running" || result.finalActivity?.status === "initializing";
-      if (finalRunning) return true;
-      if (result.turnId && liveTurn && result.turnId !== liveTurn) return true;
-      const watch = this.watches.get(run.id);
-      if (!result.turnId && liveTurn && watch && (!watch.boundAtStart || watch.turnId !== liveTurn)) return true;
-      return false;
-    }
-    // finishFromWait drops turnId when the beside-snapshot is still live and leaves that fact on
-    // finalActivity. A wait receipt (watchSerial set) must not treat that as this turn's permission
-    // or failure. Directory observations pass watchSerial null and keep their own turnId check.
-    if (watchSerial != null && this.staleWaitReceipt(run, result, liveTurn)) return true;
-    return result.turnId != null && liveTurn != null && result.turnId !== liveTurn;
-  }
-
-  private staleWaitReceipt(run: StageRunRow, result: RunResult, liveTurn: string | null): boolean {
-    if (result.status === "error" && result.finalActivity) return true;
-    if (result.status !== "permission") return false;
-    const watch = this.watches.get(run.id);
-    if (!result.turnId && liveTurn && watch && (!watch.boundAtStart || watch.turnId !== liveTurn)) return true;
-    const finalTurn = result.finalActivity?.turnId ?? null;
-    return Boolean(finalTurn && liveTurn && finalTurn !== liveTurn);
-  }
-
-  private rewatchLiveTurn(run: StageRunRow, completingSerial: number | null): void {
-    const fresh = this.store.runs.getStageRun(run.id) ?? run;
-    if (fresh.auto_reject_parked === 1 || fresh.status !== "running") return;
-    const watch = this.watches.get(fresh.id);
-    if (completingSerial != null && watch && watch.serial !== completingSerial) return;
-    if (completingSerial == null && watch?.boundAtStart && this.tracked.has(fresh.id)) return;
-    this.follow(fresh.id);
-  }
-
-  private parkPermission(run: StageRunRow, message: string): void {
-    const safe = redactSensitiveText(message, this.bridge.knownSecrets());
-    const now = this.stamp();
-    this.store.transaction(() => {
-      const task = this.store.tasks.getTask(run.task_id);
-      // 记在改 workflow_state 之前。之后 resumeRun 只能靠这条记录分辨人工受阻和纯权限阻塞。
-      if (
-        task
-        && task.status === "blocked"
-        && task.workflow_state !== "blocked"
-        && task.workflow_state !== "failed"
-      ) {
-        this.store.collaboration.noteHumanBlock(run.task_id, now);
-      }
-      this.store.tasks.updateTask(run.task_id, { status: "blocked", workflow_state: "blocked", updated_at: now });
-      this.activity(run.task_id, { kind: "system", name: "Folio" }, "permission", safe);
-    });
   }
 
   private humanBlockHeld(task: TaskRow): boolean {
@@ -2692,43 +1929,6 @@ export class WorkflowEngine {
     // failed 本身只是运行失败。只有写成 failed 之前记下的人工受阻才会延续到打回重做或 start。
     if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
     return this.store.collaboration.humanBlockMarked(task.id);
-  }
-
-  private failSession(run: StageRunRow, reason: PaseoSessionFailure, error = SESSION_FAILURE[reason]): void {
-    this.clearUnreachable(run, "查证确认原运行不可继续。");
-    this.failRun(run, error, reason === "invalid_workspace", reason);
-  }
-
-  private failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void {
-    if (placement.workspaceInvalid) this.failSession(run, "invalid_workspace", placement.error);
-    else this.failRun(run, placement.error);
-  }
-
-  private failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false, sessionFailure?: PaseoSessionFailure): void {
-    const safe = redactSensitiveText(error, this.bridge.knownSecrets());
-    const now = this.stamp();
-    const current = this.store.runs.getStageRun(run.id);
-    if (!current || current.auto_reject_parked === 1 || TERMINAL_RUN_STATUS[current.status] === true) return;
-    const task = this.store.tasks.getTask(current.task_id);
-    // 看板上的人工受阻只改 status。写成 failed 之前要记下，避免打回重做或 start 覆盖后直接结单。
-    if (
-      task
-      && task.status === "blocked"
-      && task.workflow_state !== "blocked"
-      && task.workflow_state !== "failed"
-    ) {
-      this.store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
-    }
-    this.captureCachedUsage(current);
-    this.store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
-      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, finished_at: now, updated_at: now });
-    this.advanceTurnGeneration(current.id);
-    this.store.auth.revokeRunTokens(current.id, now);
-    this.store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
-    this.forgetRun(current.id);
-    this.activity(current.task_id, { kind: "system", name: "Folio" }, "stage_failed", safe);
-    this.settleLaunchingEvents();
-    if (task) void this.drainWaitingSlots(task.project_id);
   }
 
   private runOnCurrentEndpoint(run: StageRunRow): boolean {
@@ -2913,16 +2113,16 @@ export class WorkflowEngine {
   private async reconcileRun(runId: string): Promise<void> {
     if (this.stopped || this.launching.has(runId)) return;
     // Startup scans await other runs; a retry may have dispatched this run meanwhile.
-    const run = this.observedRun(runId);
+    const run = this.observationsCommit.observedRun(runId);
     if (!run) return;
     const connectionId = run.connection_id;
     if (!connectionId || !this.observations.ready(connectionId)) {
-      this.markUnreachable(run, "连接尚未就绪。");
+      this.observationsCommit.markUnreachable(run, "连接尚未就绪。");
       if (run.status === "starting" || run.status === "running") this.observations.retry(run.id, this.directoryRetryMs);
       return;
     }
     if ((run.paseo_agent_id || run.paseo_workspace_id || run.spawn_nonce) && !this.runOnCurrentEndpoint(run)) {
-      this.markUnreachable(run, RETARGETED_RUN);
+      this.observationsCommit.markUnreachable(run, RETARGETED_RUN);
       return;
     }
     const pendingContinue = parsePendingSwitch(run.pending_switch_json);
@@ -2937,7 +2137,7 @@ export class WorkflowEngine {
         await this.modelSwitch.resumeProviderContinue(fresh, pending, () => {
           const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
           if (current.status !== "running" || !this.runOnCurrentEndpoint(current)) {
-            if (current.status === "running") this.markUnreachable(current, RETARGETED_RUN);
+            if (current.status === "running") this.observationsCommit.markUnreachable(current, RETARGETED_RUN);
             return false;
           }
           return Boolean(current.connection_id && this.observations.ready(current.connection_id));
@@ -2945,10 +2145,10 @@ export class WorkflowEngine {
       });
       return;
     }
-    const target = this.observationTarget(run);
-    if (target) await this.requestLiveCheck(target);
+    const target = this.observationsCommit.observationTarget(run);
+    if (target) await this.observationsCommit.requestLiveCheck(target);
     else if (run.status === "starting") await this.creation.recoverStarting(run, connectionId);
-    else this.markUnreachable(run, "当前运行缺少可用于查证的代理标识。");
+    else this.observationsCommit.markUnreachable(run, "当前运行缺少可用于查证的代理标识。");
   }
 
   private enforceCapacity(taskId: string): void {
@@ -3033,115 +2233,11 @@ export class WorkflowEngine {
   }
 
   private forgetRun(runId: string): void {
-    this.tracked.delete(runId);
-    this.watches.delete(runId);
-    this.baselines.delete(runId);
-    this.unresolvedCommentProofs.delete(runId);
+    this.observationsCommit.forgetRun(runId);
     this.observations.forget(runId);
     this.deferredTokens.delete(runId);
-    this.directoryTerminal.delete(runId);
     this.missingStartProbes.delete(runId);
     this.creation.clearConfirm(runId);
-    const run = this.store.runs.getStageRun(runId);
-    if (run?.connection_id && run.paseo_agent_id) this.agentNotes.delete(`${run.connection_id}:${run.paseo_agent_id}`);
-  }
-
-  private backfillWorkspace(run: StageRunRow, agent: NormalizedAgent, endpointGeneration: number): void {
-    if (run.paseo_workspace_id?.trim()) return;
-    const workspaceId = agent.workspaceId?.trim() ?? "";
-    if (!workspaceId) return;
-    this.store.runs.updateStageRun(run.id, { ...spawnWorkspaceBinding(run, workspaceId), paseo_endpoint_generation: endpointGeneration, updated_at: this.stamp() });
-  }
-
-  private noteAgent(connectionId: string, agent: NormalizedAgent, candidateIndex: number): boolean {
-    const key = `${connectionId}:${agent.id}`;
-    const lastError = agent.lastError ?? "";
-    const turnId = agent.activeTurn?.turnId ?? null;
-    const prev = this.agentNotes.get(key);
-    if (prev && agent.updatedAt < prev.updatedAt) return false;
-    if (prev?.consumedError && lastError === prev.consumedError && agent.updatedAt <= prev.updatedAt && candidateIndex !== prev.candidateIndex) {
-      return false;
-    }
-    if (
-      prev &&
-      agent.updatedAt === prev.updatedAt &&
-      lastError === prev.lastError &&
-      agent.status === prev.status &&
-      agent.pendingPermissions.length === prev.permissions
-      && turnId === prev.turnId
-    ) {
-      return false;
-    }
-    this.agentNotes.set(key, {
-      turnId,
-      updatedAt: agent.updatedAt,
-      lastError,
-      status: agent.status,
-      permissions: agent.pendingPermissions.length,
-      candidateIndex,
-      consumedError: prev?.consumedError ?? null,
-    });
-    return true;
-  }
-
-  private consumeAgentError(run: StageRunRow, error: string): void {
-    if (!run.connection_id || !run.paseo_agent_id) return;
-    const key = `${run.connection_id}:${run.paseo_agent_id}`;
-    const prev = this.agentNotes.get(key);
-    this.agentNotes.set(key, {
-      turnId: prev?.turnId ?? null,
-      updatedAt: prev?.updatedAt ?? this.stamp(),
-      lastError: error,
-      status: prev?.status ?? "error",
-      permissions: prev?.permissions ?? 0,
-      candidateIndex: run.candidate_index,
-      consumedError: error,
-    });
-  }
-
-  private async mergedRunError(run: StageRunRow, reported: string | null): Promise<string | null> {
-    const generation = this.turnGenerationOf(run.id);
-    let agent: NormalizedAgent | null = null;
-    if (run.connection_id && run.paseo_agent_id) {
-      const answer = await this.observations.inspect(run.connection_id, run.paseo_agent_id);
-      if (answer.ok) agent = answer.value;
-    }
-    if (!this.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
-    const snapshot = agent?.lastError ?? null;
-    const current = agent ? this.quotaFailureIsCurrent(run, agent) : false;
-    return current && this.modelSwitch.faultMatches(snapshot, run.provider)
-      ? snapshot
-      : this.modelSwitch.faultMatches(reported, run.provider)
-        ? reported
-        : reported ?? (current ? snapshot : null);
-  }
-
-  private resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false): void {
-    if (run.auto_reject_parked === 1) return;
-    const now = this.stamp();
-    const task = this.store.tasks.getTask(run.task_id);
-    if (!task || task.current_run_id !== run.id) return;
-    this.store.transaction(() => {
-      const freshRun = this.store.runs.getStageRun(run.id);
-      const freshTask = this.store.tasks.getTask(run.task_id);
-      if (!freshRun || !freshTask || freshTask.current_run_id !== freshRun.id || freshRun.auto_reject_parked === 1) return;
-      // 人工在看板上标的受阻只写 status。目录重新 running，以及权限把 workflow_state 写成 blocked 后再恢复，都不能把这次受阻清掉。
-      const humanHeld = this.humanBlockHeld(freshTask);
-      // A late first binding can still be in `starting` until a live check.
-      // A replacement already has a running origin, recorded before its respawn.
-      const firstActivation = freshRun.status === "starting" && !parseHistory(freshRun.fallback_history_json).some(({ mode }) => mode === "respawn");
-      const clearLastMessage = !keepParkedMessage && (freshRun.status === "awaiting_delivery" || freshRun.status === "waiting_human");
-      this.store.runs.updateStageRun(freshRun.id, { status: "running", error: null, paseo_runtime_collected: 0,
-        ...(clearLastMessage ? { last_message: null } : {}),
-        ...(firstActivation ? { started_at: now } : {}), updated_at: now });
-      this.store.tasks.updateTask(freshTask.id, {
-        workflow_state: "running",
-        ...(humanHeld ? {} : { status: "in_progress" as const }),
-        updated_at: now,
-      });
-    });
-    this.activity(run.task_id, { kind: "system", name: "Folio" }, "stage_resumed", "Paseo 里的代理继续运行，阶段恢复跟踪。");
-    if (follow && !this.tracked.has(run.id)) this.follow(run.id);
   }
 }
 

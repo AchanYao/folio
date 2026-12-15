@@ -1,0 +1,378 @@
+import type { NormalizedAgent, PaseoSessionFailure } from "@shared/types.js";
+import { redactSensitiveText } from "../../redact.js";
+import type { DeskStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import type { ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
+import type { WorkflowObservations } from "../workflow-observations.js";
+import type { ModelSwitchFlow } from "./model-switch-flow.js";
+import { parseHistory } from "./model-switch-state.js";
+import type { WorkspacePlacement } from "./workspace-placement.js";
+import { observedPermissions, RETARGETED_RUN, TERMINAL_RUN_STATUS } from "./rules.js";
+
+// Terminal receipts and the run-state transitions that answer them. A wait
+// receipt or a confirmed directory snapshot is judged here, and only here does a
+// run get parked, failed, paused for permission, or put back to running. Every
+// transition that touches more than one table stays inside one store.transaction.
+//
+// Judging a receipt needs the tracker's view of the live turn: the watch serial,
+// whether that wait was bound to a turn at start, and the last agent note. Those
+// arrive as narrow queries on TerminalCommitHost instead of the containers.
+
+const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
+  archived: "远端代理已归档，原会话不可继续。请打回当前或更早阶段重做。",
+  missing: "远端代理已不存在，原会话不可继续。请打回当前或更早阶段重做。",
+  not_resumable: "远端代理已关闭：无可用持久化会话或提供方不可用。请打回当前或更早阶段重做。",
+  invalid_workspace: "原运行所在工作区无效。请先在 Paseo 恢复工作区，或检查配置后打回重做。",
+};
+
+export type RunResult = WaitReceipt;
+
+type AgentNoteView = { turnId: string | null; status: string; permissions: number };
+type WatchView = { serial: number; turnId: string | null; boundAtStart: boolean };
+
+export type TerminalCommitHost = {
+  stopped(): boolean;
+  exclusive<T>(runId: string, fn: () => Promise<T>): Promise<T>;
+  turnGenerationOf(runId: string): number;
+  runStillOpen(runId: string, status: StageRunRow["status"], candidateIndex: number, generation: number): boolean;
+  advanceTurnGeneration(runId: string): void;
+  forgetRun(runId: string): void;
+  humanBlockHeld(task: TaskRow): boolean;
+  settleLaunchingEvents(): void;
+  drainWaitingSlots(projectId: string): Promise<void>;
+  activity(taskId: string, kind: string, body: string): void;
+  stamp(): string;
+  observedRun(runId: string): StageRunRow | null;
+  ownsObservation(run: StageRunRow, ticket: ObservationTicket): boolean;
+  captureCachedUsage(run: StageRunRow): void;
+  quotaFailureIsCurrent(run: StageRunRow, agent: NormalizedAgent): boolean;
+  follow(runId: string): void;
+  isTracked(runId: string): boolean;
+  untrack(runId: string): void;
+  watch(runId: string): WatchView | undefined;
+  agentNote(connectionId: string, agentId: string): AgentNoteView | undefined;
+};
+
+export type TerminalCommitDeps = {
+  store: DeskStore;
+  bridge: WorkflowPaseoPort;
+  observations: WorkflowObservations;
+  modelSwitch: ModelSwitchFlow;
+  directoryRetryMs: number;
+  host: TerminalCommitHost;
+};
+
+export class TerminalCommit {
+  constructor(private readonly deps: TerminalCommitDeps) {}
+
+  markUnreachable(run: StageRunRow, reason: string): void {
+    const { store, bridge, host } = this.deps;
+    const task = store.tasks.getTask(run.task_id);
+    const fresh = store.runs.getStageRun(run.id) ?? run;
+    if (!task || task.current_run_id !== run.id || task.workflow_state === "waiting_slot"
+      || (fresh.status !== "starting" && fresh.status !== "running")) return;
+    const now = host.stamp();
+    const safe = redactSensitiveText(reason.replace(/\b(?:wss?|https?):\/\/[^\s"'<>]+/gi, "[url redacted]"), bridge.knownSecrets());
+    const prefixed = `与 Paseo 通信中断：${safe}`;
+    // A lost create is already unreachable. Retarget still has to replace that
+    // reason, or a later reconnect can treat the new endpoint's empty ledger as proof.
+    if (fresh.paseo_unreachable_at) {
+      if (reason !== RETARGETED_RUN || fresh.paseo_unreachable_reason === prefixed) return;
+      store.runs.updateStageRun(fresh.id, { paseo_unreachable_reason: prefixed, updated_at: now });
+      return;
+    }
+    store.transaction(() => {
+      if (host.humanBlockHeld(task)) store.collaboration.noteHumanBlock(run.task_id, now);
+      store.runs.updateStageRun(fresh.id, { paseo_unreachable_at: now, paseo_unreachable_reason: prefixed, updated_at: now });
+      store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
+      host.activity(task.id, "paseo_unreachable", "与 Paseo 通信中断，运行保持，恢复后自动查证。");
+    });
+    this.logRecovery(run, "unreachable", safe);
+  }
+
+  clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
+    const { store, host } = this.deps;
+    const fresh = store.runs.getStageRun(run.id);
+    const task = store.tasks.getTask(run.task_id);
+    if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
+    const now = host.stamp();
+    const body = `Paseo 通信已恢复。${outcome}`;
+    const repeat = once && store.collaboration.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
+    store.transaction(() => {
+      store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
+      store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
+      if (!repeat) host.activity(task.id, "paseo_recovered", body);
+    });
+    if (!repeat) this.logRecovery(run, "recovered", outcome);
+  }
+
+  silenceUnreachable(run: StageRunRow): void {
+    const { store, host } = this.deps;
+    const fresh = store.runs.getStageRun(run.id);
+    const task = store.tasks.getTask(run.task_id);
+    if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
+    const now = host.stamp();
+    store.transaction(() => {
+      store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
+      store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
+    });
+  }
+
+  holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {
+    if (unreachable) this.markUnreachable(run, reason);
+    this.deps.observations.retry(run.id, this.deps.directoryRetryMs);
+  }
+
+  private logRecovery(run: StageRunRow, outcome: string, reason: string): void {
+    console.info(JSON.stringify({ event: "paseo_run_connection", runId: run.id, connectionId: run.connection_id, outcome, reason, at: this.deps.host.stamp() }));
+  }
+
+  async onTerminal(
+    ticket: ObservationTicket,
+    result: RunResult,
+    watchSerial: number | null = null,
+    confirmedSnapshot = false,
+    note?: AgentNoteView,
+  ): Promise<void> {
+    const { store, bridge, modelSwitch, host } = this.deps;
+    const { runId, candidateIndex, turnGeneration } = ticket;
+    await host.exclusive(runId, async () => {
+      if (host.stopped()) return;
+      if (watchSerial != null && host.watch(runId)?.serial !== watchSerial) return;
+      const run = host.observedRun(runId);
+      if (!run || !host.ownsObservation(run, ticket)) return;
+      if (note && host.agentNote(ticket.connectionId, ticket.agentId) !== note) return;
+      if (run.status !== "running" && !(confirmedSnapshot && result.status === "error")) return;
+      if (this.receiptRejected(run, result, watchSerial)) {
+        this.rewatchLiveTurn(run, watchSerial);
+        return;
+      }
+      const safeLast = result.lastMessage ? redactSensitiveText(result.lastMessage, bridge.knownSecrets()) : null;
+      if (result.status !== "error" && safeLast) {
+        store.runs.updateStageRun(run.id, { last_message: safeLast, updated_at: host.stamp() });
+      }
+      if (result.status === "idle") {
+        const pending = observedPermissions(store, run);
+        if (pending.length > 0) {
+          this.parkPermission(run, pending[0] || "需要人在 Paseo 里处理权限。");
+          return;
+        }
+        this.parkIdle(run);
+        return;
+      }
+      if (result.status === "permission") {
+        this.parkPermission(run, result.error ?? "需要人在 Paseo 里处理权限。");
+        return;
+      }
+      if (result.status === "timeout") {
+        host.activity(run.task_id, "stage_timeout", "等待回合超时，阶段仍在运行。");
+        return;
+      }
+      if (result.status === "error") {
+        const stage = store.workflow.getTaskStage(run.task_stage_id);
+        const maySwitch = modelSwitch.maySwitch(stage, candidateIndex);
+        const needsSnapshot = !confirmedSnapshot && (result.turnId || maySwitch);
+        const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
+        if (!host.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !host.ownsObservation(run, ticket)) return;
+        if (this.receiptRejected(run, result, watchSerial)) {
+          this.rewatchLiveTurn(run, watchSerial);
+          return;
+        }
+        const errorText = needsSnapshot && observedError !== null
+          ? redactSensitiveText(observedError, bridge.knownSecrets()) : observedError;
+        await modelSwitch.handleFailure({
+          run,
+          ticket,
+          stage,
+          errorText,
+          observedError,
+          lastMessage: result.lastMessage || null,
+          safeLastMessage: safeLast,
+          turnId: result.turnId ?? null,
+        });
+      }
+    });
+  }
+
+  parkIdle(run: StageRunRow, collected = false): void {
+    const { store, host } = this.deps;
+    const alreadyParked = run.status === "awaiting_delivery" && !run.paseo_unreachable_at;
+    if (alreadyParked && (!collected || run.paseo_runtime_collected)) return;
+    const now = host.stamp();
+    const task = store.tasks.getTask(run.task_id);
+    host.untrack(run.id);
+    store.transaction(() => {
+      store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: run.status === "awaiting_delivery" ? run.error : null,
+        ...(collected ? { paseo_runtime_collected: 1 } : {}), updated_at: now });
+      store.tasks.updateTask(run.task_id, { workflow_state: "awaiting_delivery", ...(task && !host.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
+      if (collected && !run.paseo_runtime_collected) {
+        host.activity(run.task_id, "paseo_runtime_collected", "远端代理进程已闲置回收，原会话保留。可在 Paseo 继续对话，或在 Folio 里通过或打回。");
+      } else if (!collected) {
+        host.activity(run.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
+      }
+    });
+    if (task && !alreadyParked) void host.drainWaitingSlots(task.project_id);
+  }
+
+  parkExecutionError(run: StageRunRow, error: string): void {
+    const { store, bridge, host } = this.deps;
+    const safe = redactSensitiveText(error, bridge.knownSecrets());
+    if (run.status === "awaiting_delivery" && run.error === safe) return;
+    const now = host.stamp();
+    const task = store.tasks.getTask(run.task_id);
+    if (!task || task.current_run_id !== run.id) return;
+    host.untrack(run.id);
+    store.transaction(() => {
+      store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
+      store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
+      host.activity(task.id, "execution_error", safe);
+    });
+    void host.drainWaitingSlots(task.project_id);
+  }
+
+  parkPermission(run: StageRunRow, message: string): void {
+    const { store, bridge, host } = this.deps;
+    const safe = redactSensitiveText(message, bridge.knownSecrets());
+    const now = host.stamp();
+    store.transaction(() => {
+      const task = store.tasks.getTask(run.task_id);
+      // 记在改 workflow_state 之前。之后 resumeRun 只能靠这条记录分辨人工受阻和纯权限阻塞。
+      if (
+        task
+        && task.status === "blocked"
+        && task.workflow_state !== "blocked"
+        && task.workflow_state !== "failed"
+      ) {
+        store.collaboration.noteHumanBlock(run.task_id, now);
+      }
+      store.tasks.updateTask(run.task_id, { status: "blocked", workflow_state: "blocked", updated_at: now });
+      host.activity(run.task_id, "permission", safe);
+    });
+  }
+
+  receiptRejected(run: StageRunRow, result: RunResult, watchSerial: number | null): boolean {
+    const { host } = this.deps;
+    if (watchSerial != null && host.watch(run.id)?.serial !== watchSerial) return true;
+    const note = run.connection_id && run.paseo_agent_id ? host.agentNote(run.connection_id, run.paseo_agent_id) : undefined;
+    const liveTurn = note && (note.status === "running" || note.permissions > 0) && note.turnId ? note.turnId : null;
+    if (result.status === "idle") {
+      if ((note?.permissions ?? 0) > 0 || (result.finalActivity?.permissions ?? 0) > 0) return true;
+      const finalRunning = result.finalActivity?.status === "running" || result.finalActivity?.status === "initializing";
+      if (finalRunning) return true;
+      if (result.turnId && liveTurn && result.turnId !== liveTurn) return true;
+      const watch = host.watch(run.id);
+      if (!result.turnId && liveTurn && watch && (!watch.boundAtStart || watch.turnId !== liveTurn)) return true;
+      return false;
+    }
+    // finishFromWait drops turnId when the beside-snapshot is still live and leaves that fact on
+    // finalActivity. A wait receipt (watchSerial set) must not treat that as this turn's permission
+    // or failure. Directory observations pass watchSerial null and keep their own turnId check.
+    if (watchSerial != null && this.staleWaitReceipt(run, result, liveTurn)) return true;
+    return result.turnId != null && liveTurn != null && result.turnId !== liveTurn;
+  }
+
+  staleWaitReceipt(run: StageRunRow, result: RunResult, liveTurn: string | null): boolean {
+    if (result.status === "error" && result.finalActivity) return true;
+    if (result.status !== "permission") return false;
+    const watch = this.deps.host.watch(run.id);
+    if (!result.turnId && liveTurn && watch && (!watch.boundAtStart || watch.turnId !== liveTurn)) return true;
+    const finalTurn = result.finalActivity?.turnId ?? null;
+    return Boolean(finalTurn && liveTurn && finalTurn !== liveTurn);
+  }
+
+  rewatchLiveTurn(run: StageRunRow, completingSerial: number | null): void {
+    const { store, host } = this.deps;
+    const fresh = store.runs.getStageRun(run.id) ?? run;
+    if (fresh.auto_reject_parked === 1 || fresh.status !== "running") return;
+    const watch = host.watch(fresh.id);
+    if (completingSerial != null && watch && watch.serial !== completingSerial) return;
+    if (completingSerial == null && watch?.boundAtStart && host.isTracked(fresh.id)) return;
+    host.follow(fresh.id);
+  }
+
+  async mergedRunError(run: StageRunRow, reported: string | null): Promise<string | null> {
+    const { observations, modelSwitch, host } = this.deps;
+    const generation = host.turnGenerationOf(run.id);
+    let agent: NormalizedAgent | null = null;
+    if (run.connection_id && run.paseo_agent_id) {
+      const answer = await observations.inspect(run.connection_id, run.paseo_agent_id);
+      if (answer.ok) agent = answer.value;
+    }
+    if (!host.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
+    const snapshot = agent?.lastError ?? null;
+    const current = agent ? host.quotaFailureIsCurrent(run, agent) : false;
+    return current && modelSwitch.faultMatches(snapshot, run.provider)
+      ? snapshot
+      : modelSwitch.faultMatches(reported, run.provider)
+        ? reported
+        : reported ?? (current ? snapshot : null);
+  }
+
+  failSession(run: StageRunRow, reason: PaseoSessionFailure, error = SESSION_FAILURE[reason]): void {
+    this.clearUnreachable(run, "查证确认原运行不可继续。");
+    this.failRun(run, error, reason === "invalid_workspace", reason);
+  }
+
+  failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void {
+    if (placement.workspaceInvalid) this.failSession(run, "invalid_workspace", placement.error);
+    else this.failRun(run, placement.error);
+  }
+
+  failRun(run: StageRunRow, error: string, workspaceRestoreSuggested = false, sessionFailure?: PaseoSessionFailure): void {
+    const { store, bridge, host } = this.deps;
+    const safe = redactSensitiveText(error, bridge.knownSecrets());
+    const now = host.stamp();
+    const current = store.runs.getStageRun(run.id);
+    if (!current || current.auto_reject_parked === 1 || TERMINAL_RUN_STATUS[current.status] === true) return;
+    const task = store.tasks.getTask(current.task_id);
+    // 看板上的人工受阻只改 status。写成 failed 之前要记下，避免打回重做或 start 覆盖后直接结单。
+    if (
+      task
+      && task.status === "blocked"
+      && task.workflow_state !== "blocked"
+      && task.workflow_state !== "failed"
+    ) {
+      store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
+    }
+    host.captureCachedUsage(current);
+    store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
+      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, finished_at: now, updated_at: now });
+    host.advanceTurnGeneration(current.id);
+    store.auth.revokeRunTokens(current.id, now);
+    store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
+    host.forgetRun(current.id);
+    host.activity(current.task_id, "stage_failed", safe);
+    host.settleLaunchingEvents();
+    if (task) void host.drainWaitingSlots(task.project_id);
+  }
+
+  resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false): void {
+    const { store, host } = this.deps;
+    if (run.auto_reject_parked === 1) return;
+    const now = host.stamp();
+    const task = store.tasks.getTask(run.task_id);
+    if (!task || task.current_run_id !== run.id) return;
+    store.transaction(() => {
+      const freshRun = store.runs.getStageRun(run.id);
+      const freshTask = store.tasks.getTask(run.task_id);
+      if (!freshRun || !freshTask || freshTask.current_run_id !== freshRun.id || freshRun.auto_reject_parked === 1) return;
+      // 人工在看板上标的受阻只写 status。目录重新 running，以及权限把 workflow_state 写成 blocked 后再恢复，都不能把这次受阻清掉。
+      const humanHeld = host.humanBlockHeld(freshTask);
+      // A late first binding can still be in `starting` until a live check.
+      // A replacement already has a running origin, recorded before its respawn.
+      const firstActivation = freshRun.status === "starting" && !parseHistory(freshRun.fallback_history_json).some(({ mode }) => mode === "respawn");
+      const clearLastMessage = !keepParkedMessage && (freshRun.status === "awaiting_delivery" || freshRun.status === "waiting_human");
+      store.runs.updateStageRun(freshRun.id, { status: "running", error: null, paseo_runtime_collected: 0,
+        ...(clearLastMessage ? { last_message: null } : {}),
+        ...(firstActivation ? { started_at: now } : {}), updated_at: now });
+      store.tasks.updateTask(freshTask.id, {
+        workflow_state: "running",
+        ...(humanHeld ? {} : { status: "in_progress" as const }),
+        updated_at: now,
+      });
+    });
+    host.activity(run.task_id, "stage_resumed", "Paseo 里的代理继续运行，阶段恢复跟踪。");
+    if (follow && !host.isTracked(run.id)) host.follow(run.id);
+  }
+}
