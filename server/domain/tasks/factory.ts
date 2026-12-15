@@ -1,4 +1,4 @@
-import type { TaskRow } from "../../db.js";
+import type { TaskRow } from "../../store/tasks.js";
 
 type TaskRowDefaultKey =
   | "description"

@@ -6,7 +6,8 @@ import { displayNameIssue } from "@shared/human-identity.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { FOLIO_LANGUAGE_HEADER, isTaskStatus, isWorkflowState, SUGGESTED_DAEMON_URL, type AgentViewDto, type TaskCurrentAgentDto } from "@shared/types.js";
 import { hashToken, newId, newToken, verifySecret } from "./crypto.js";
-import { isUnreconciledRun, type DeskStore, type TaskRow } from "./db.js";
+import { isUnreconciledRun, type DeskStore } from "./db.js";
+import type { TaskRow } from "./store/tasks.js";
 import { buildInbox } from "./domain/inbox.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "./domain/acceptance.js";
 import { summarizeTaskCost } from "./domain/task-cost.js";
@@ -195,7 +196,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.get("/api/projects", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ projects: opts.store.listProjects().map((row) => presentProject(opts.store, row)) });
+    return c.json({ projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) });
   });
 
   app.post("/api/projects", async (c) => {
@@ -217,7 +218,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       const cwd = text(body.defaultCwd, "默认目录", 1, 2000);
       const row = opts.store.transaction(() => {
         const key = catalogRootKey(cwd);
-        const taken = opts.store.listProjects().some((item) => item.default_connection_id === connectionId && catalogRootKey(item.default_cwd) === key);
+        const taken = opts.store.tasks.listProjects().some((item) => item.default_connection_id === connectionId && catalogRootKey(item.default_cwd) === key);
         if (taken) {
           throw new HttpError(
             409,
@@ -240,7 +241,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
           created_at: now,
           updated_at: now,
         };
-        opts.store.insertProject(created);
+        opts.store.tasks.insertProject(created);
         return created;
       });
       return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
@@ -258,7 +259,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       created_at: now,
       updated_at: now,
     };
-    opts.store.insertProject(row);
+    opts.store.tasks.insertProject(row);
     return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
   });
 
@@ -271,11 +272,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
 
   app.delete("/api/projects/:id", async (c) => {
     requireHuman(c, opts.store);
-    const current = opts.store.getProject(c.req.param("id"));
+    const current = opts.store.tasks.getProject(c.req.param("id"));
     if (!current) throw new HttpError(404, "not_found", "项目不存在。");
     assertProjectDeletable(current.id);
-    const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
-    opts.store.deleteProject(current.id);
+    const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
+    opts.store.tasks.deleteProject(current.id);
     schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
     await opts.engine.wakeTasks([...new Set(dependents)]);
     return c.json({ ok: true });
@@ -289,7 +290,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     }
     const status = empty(c.req.query("status"));
     if (status && !isTaskStatus(status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-    const tasks = opts.store.listTasks({
+    const tasks = opts.store.tasks.listTasks({
       projectId: empty(c.req.query("projectId")),
       status,
       workflowState,
@@ -384,7 +385,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       const body = await readBody(c);
       const expectedRunId = requiredRunId(body.expectedRunId);
       await opts.engine.acceptTask(task.id, { kind: "human", name: actor.name }, expectedRunId);
-      return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+      return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
     }
     const now = new Date().toISOString();
     opts.store.transaction(() => {
@@ -396,12 +397,12 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       if (!canAcceptUnstagedTask(fresh)) {
         throw new HttpError(409, "not_awaiting", "只有待验收的任务可以验收通过。运行时结束不会自动变成完成。");
       }
-      opts.store.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
+      opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
     });
     await opts.engine.evaluateBlockedDependents(task.id);
     await opts.engine.drainWaitingSlots(task.project_id);
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 
   app.post("/api/tasks/:id/reject", async (c) => {
@@ -415,11 +416,11 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       assertTaskNotClosed(task);
       if (task.status !== "awaiting_review") throw new HttpError(409, "not_awaiting", "只有待验收的任务可以退回。");
       if (opts.store.taskHasStages(task.id)) throw new HttpError(409, "workflow_managed", "有流程的任务请打回具体阶段。");
-      opts.store.updateTask(task.id, { status: "in_progress", updated_at: now });
-      opts.store.resetAcceptanceChecks(task.id);
+      opts.store.tasks.updateTask(task.id, { status: "in_progress", updated_at: now });
+      opts.store.tasks.resetAcceptanceChecks(task.id);
       record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
     });
-    return c.json({ task: presentTask(opts.store.getTask(id)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(id)!) });
   });
 
   app.post("/api/tasks/:id/artifacts", async (c) => {
@@ -446,7 +447,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
     const agentId = text(body.agentId, "会话", 1, 200);
     const connection = opts.store.connections.getConnection(connectionId);
     if (!connection) throw new HttpError(404, "not_found", "连接不存在。");
-    const existing = opts.store.getAssociation(task.id, connectionId, agentId);
+    const existing = opts.store.tasks.getAssociation(task.id, connectionId, agentId);
     if (existing) return c.json({ association: presentAssociation(existing) });
     const view = opts.bridge.viewOne(connectionId);
     const agent = view.agents.find((item) => item.id === agentId);
@@ -464,7 +465,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       agent_title: agent.title || agent.id,
       created_at: new Date().toISOString(),
     };
-    opts.store.insertAssociation(row);
+    opts.store.tasks.insertAssociation(row);
     record(opts.store, task.id, actor, "associated", `关联了会话「${row.agent_title}」。还没有派发。`);
     return c.json({ association: presentAssociation(row) }, 201);
   });
@@ -472,10 +473,10 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
   app.delete("/api/tasks/:id/associations/:associationId", (c) => {
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
-    const rows = opts.store.listAssociations(task.id);
+    const rows = opts.store.tasks.listAssociations(task.id);
     const row = rows.find((item) => item.id === c.req.param("associationId"));
     if (!row) throw new HttpError(404, "not_found", "关联不存在。");
-    opts.store.deleteAssociation(row.id);
+    opts.store.tasks.deleteAssociation(row.id);
     record(opts.store, task.id, actor, "dissociated", `取消了和「${row.agent_title}」的关联。`);
     return c.json({ ok: true });
   });
@@ -500,7 +501,7 @@ export function createApp(opts: DeskAppOptions): Hono<AppEnv> {
       actorName: actor.name,
       waitTimeoutMs,
     });
-    return c.json({ dispatch: presentDispatch(opts.store.getDispatch(row.id) ?? row) });
+    return c.json({ dispatch: presentDispatch(opts.store.tasks.getDispatch(row.id) ?? row) });
   });
 
   app.post("/api/tasks/:id/attach-session", async (c) => {
@@ -818,8 +819,8 @@ function taskDetail(opts: DeskAppOptions, id: string) {
       const activity = presentActivity(row);
       return { ...activity, body: redactSensitiveText(activity.body, secrets) };
     }),
-    associations: store.listAssociations(id).map(presentAssociation),
-    dispatches: store.listDispatches(id).map(presentDispatch),
+    associations: store.tasks.listAssociations(id).map(presentAssociation),
+    dispatches: store.tasks.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map(presentTaskStage),
@@ -829,7 +830,7 @@ function taskDetail(opts: DeskAppOptions, id: string) {
     }),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),
-    links: store.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
+    links: store.tasks.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
     stageWait: (() => {
       const wait = store.activeStageWait(id);
       return wait ? presentStageWait(store, wait) : null;
@@ -847,12 +848,12 @@ function presentListedTask(store: DeskStore, row: TaskRow, currentAgent: TaskCur
   const stages = store.listTaskStages(row.id);
   const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
   const currentRun = row.current_run_id ? store.getStageRun(row.current_run_id) : null;
-  const links = store.listTaskLinks(row.id);
+  const links = store.tasks.listTaskLinks(row.id);
   const waitingOn = row.workflow_state === "waiting_dependencies" ? links
     .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
     .map((link) => ({
       taskId: link.source_task_id,
-      title: store.getTask(link.source_task_id)?.title ?? link.source_task_id,
+      title: store.tasks.getTask(link.source_task_id)?.title ?? link.source_task_id,
       unlockStageName: link.unlock_stage_id ? store.getTaskStage(link.unlock_stage_id)?.name ?? null : null,
     })) : undefined;
   return {
@@ -929,7 +930,7 @@ function record(store: DeskStore, taskId: string, actor: Human, kind: string, bo
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
 }
@@ -1055,8 +1056,7 @@ function profileName(value: unknown): string {
   if (issue === "control") {
     throw new HttpError(400, "bad_field", "显示名不能包含换行或控制字符。", undefined, "Display name cannot contain line breaks or control characters.");
   }
-  const name = value.trim();
-  return name;
+  return value.trim();
 }
 
 function optionalTemplateId(value: unknown): string | null | undefined {

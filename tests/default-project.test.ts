@@ -26,9 +26,9 @@ afterEach(async () => {
 
 it("does not insert the default project until the desk opens", () => {
   const store = new DeskStore(":memory:");
-  expect(store.listProjects()).toEqual([]);
-  expect(store.getDefaultProject()).toBeNull();
-  const created = store.ensureDefaultProject();
+  expect(store.tasks.listProjects()).toEqual([]);
+  expect(store.tasks.getDefaultProject()).toBeNull();
+  const created = store.tasks.ensureDefaultProject();
   expect(created).toMatchObject({
     id: DEFAULT_PROJECT_ID,
     name: DEFAULT_PROJECT_NAME,
@@ -40,11 +40,11 @@ it("does not insert the default project until the desk opens", () => {
     worktree_base: null,
     worktree_enabled: 1,
   });
-  store.updateProject(created.id, { name: "收件箱", summary: created.summary, updated_at: "2020-01-01T00:00:00.000Z" });
-  const again = store.ensureDefaultProject();
+  store.tasks.updateProject(created.id, { name: "收件箱", summary: created.summary, updated_at: "2020-01-01T00:00:00.000Z" });
+  const again = store.tasks.ensureDefaultProject();
   expect(again.name).toBe("收件箱");
   expect(again.updated_at).toBe("2020-01-01T00:00:00.000Z");
-  expect(store.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
+  expect(store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
   store.close();
 });
 
@@ -53,7 +53,7 @@ it("keeps an existing same-named project and still adds one default", async () =
   roots.push(root);
   const now = "2024-01-01T00:00:00.000Z";
   const legacy = new DeskStore(path.join(root, "desk", "desk.sqlite"));
-  legacy.insertProject({
+  legacy.tasks.insertProject({
     id: "prj_hand",
     name: DEFAULT_PROJECT_NAME,
     summary: "原先就有",
@@ -69,7 +69,7 @@ it("keeps an existing same-named project and still adds one default", async () =
   legacy.close();
   const desk = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
   closers.push(() => desk.close());
-  expect(desk.store.getProject("prj_hand")).toMatchObject({
+  expect(desk.store.tasks.getProject("prj_hand")).toMatchObject({
     name: DEFAULT_PROJECT_NAME,
     summary: "原先就有",
     default_template_id: "tpl_kept",
@@ -80,13 +80,13 @@ it("keeps an existing same-named project and still adds one default", async () =
     worktree_enabled: 0,
     updated_at: now,
   });
-  expect(desk.store.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
+  expect(desk.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
   await desk.close();
   closers.pop();
   const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
   closers.push(() => again.close());
-  expect(again.store.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
-  expect(again.store.getProject("prj_hand")?.summary).toBe("原先就有");
+  expect(again.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
+  expect(again.store.tasks.getProject("prj_hand")?.summary).toBe("原先就有");
 });
 
 it("puts omitted projects on the default project and refuses a missing explicit id", async () => {
@@ -140,8 +140,8 @@ it("puts omitted projects on the default project and refuses a missing explicit 
   closers.pop();
   const again = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(desk.root, "desk") });
   closers.push(() => again.close());
-  expect(again.store.getProject(DEFAULT_PROJECT_ID)).toMatchObject({ name: "收件箱", summary: "改过的默认项目" });
-  expect(again.store.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
+  expect(again.store.tasks.getProject(DEFAULT_PROJECT_ID)).toMatchObject({ name: "收件箱", summary: "改过的默认项目" });
+  expect(again.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
 });
 
 it("names every missing launch setting and does not block a save, a human stage, or a dependency wait", async () => {
@@ -163,7 +163,7 @@ it("names every missing launch setting and does not block a save, a human stage,
   expect(failure.error.message).toContain("总览 → 编辑项目");
   expect(failure.error.message).toContain("流程模板");
   expect(failure.error.message).toContain("移到已配好环境的其他项目");
-  expect(desk.store.getTask(taskId)).toMatchObject({ workflow_state: "idle" });
+  expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "idle" });
   expect(desk.store.listStageRuns(taskId)).toEqual([]);
   expect(desk.store.taskHasStages(taskId)).toBe(false);
 
@@ -178,18 +178,18 @@ it("names every missing launch setting and does not block a save, a human stage,
   const humanOnly = await template(desk, auth, "人工", [{ name: "看", kind: "human_only", position: 0 }]);
   const humanTask = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "人工", templateId: humanOnly }))).task.id;
   expect((await json(desk, auth, "POST", `/api/tasks/${humanTask}/start`, {})).status).toBe(200);
-  expect(desk.store.getTask(humanTask)?.workflow_state).toBe("waiting_human");
+  expect(desk.store.tasks.getTask(humanTask)?.workflow_state).toBe("waiting_human");
 
   const delay = await template(desk, auth, "定时", [{ name: "等", kind: "delay", position: 0, delaySeconds: 60 }]);
   const delayTask = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "定时", templateId: delay }))).task.id;
   expect((await json(desk, auth, "POST", `/api/tasks/${delayTask}/start`, {})).status).toBe(200);
-  expect(desk.store.getTask(delayTask)?.workflow_state).toBe("waiting_timer");
+  expect(desk.store.tasks.getTask(delayTask)?.workflow_state).toBe("waiting_timer");
 
   const upstream = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "上游" }))).task.id;
   const blocked = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "下游", templateId: bare }))).task.id;
   expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, { targetTaskId: blocked, relation: "blocks" })).status).toBe(201);
   expect((await json(desk, auth, "POST", `/api/tasks/${blocked}/start`, {})).status).toBe(200);
-  expect(desk.store.getTask(blocked)?.workflow_state).toBe("waiting_dependencies");
+  expect(desk.store.tasks.getTask(blocked)?.workflow_state).toBe("waiting_dependencies");
   expect(desk.store.listStageRuns(blocked)).toEqual([]);
 
   const connectionId = (await readJson<{ connection: { id: string } }>(await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:9/ws" }))).connection.id;
@@ -210,7 +210,7 @@ it("names every missing launch setting and does not block a save, a human stage,
   expect(autoBody.started).toBe(false);
   expect(autoBody.startError).toContain("缺工作目录");
   expect(autoBody.task.workflowState).toBe("idle");
-  expect(desk.store.getTask(autoBody.task.id)).toBeTruthy();
+  expect(desk.store.tasks.getTask(autoBody.task.id)).toBeTruthy();
 
   const follow = await template(desk, auth, "后段缺模型", [
     { name: "看", kind: "human_only", position: 0 },
@@ -218,14 +218,14 @@ it("names every missing launch setting and does not block a save, a human stage,
   ], catalog);
   const followTask = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "后段", templateId: follow }))).task.id;
   expect((await json(desk, auth, "POST", `/api/tasks/${followTask}/start`, {})).status).toBe(200);
-  const active = desk.store.getTask(followTask)!;
+  const active = desk.store.tasks.getTask(followTask)!;
   expect((await json(desk, auth, "POST", `/api/tasks/${followTask}/stages/${active.current_stage_id}/approve`, {
     summary: "过", expectedRunId: active.current_run_id,
   })).status).toBe(200);
-  for (let attempt = 0; attempt < 20 && desk.store.getTask(followTask)?.workflow_state !== "failed"; attempt += 1) {
+  for (let attempt = 0; attempt < 20 && desk.store.tasks.getTask(followTask)?.workflow_state !== "failed"; attempt += 1) {
     await Promise.resolve();
   }
-  expect(desk.store.getTask(followTask)?.workflow_state).toBe("failed");
+  expect(desk.store.tasks.getTask(followTask)?.workflow_state).toBe("failed");
   const error = desk.store.listStageRuns(followTask).find((run) => run.error)?.error ?? "";
   expect(error).toContain("缺工作目录");
   expect(error).toContain("缺模型");

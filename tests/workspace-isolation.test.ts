@@ -205,12 +205,12 @@ describe("workspace isolation save and runtime", () => {
     const human = (await load(desk, auth, taskId)).stages.find((stage) => stage.name === "验收");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${human?.id}/approve`, {
       summary: "人过",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     })).status).toBe(200);
     const waiting = (await load(desk, auth, taskId)).stages.find((stage) => stage.name === "等待");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${waiting?.id}/approve`, {
       summary: "不等",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     })).status).toBe(200);
     await until(() => session.creates.length === 3);
     expect(session.creates[2]?.options.workspaceId).toBe("ws_dev");
@@ -224,7 +224,7 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[3]?.options.workspaceId).toBe("ws_dev");
     expect(session.creates[3]?.options.worktree).toBeUndefined();
 
-    const parkedRun = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const parkedRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
     expect(desk.store.getStageRun(parkedRun)).toMatchObject({ status: "awaiting_delivery", error: "disk full" });
@@ -241,7 +241,7 @@ describe("workspace isolation save and runtime", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${review?.id}/reject`, {
       targetStageId: clarify?.id,
       reason: "重来",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     })).status).toBe(200);
     await until(() => session.creates.length === 6);
     expect(session.creates[5]?.options.worktree).toBeUndefined();
@@ -266,7 +266,7 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[0]?.options.worktree?.mode).toBe("branch-off");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    const parked = desk.store.getTask(taskId)!;
+    const parked = desk.store.tasks.getTask(taskId)!;
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
       reason: "修复磁盘后重做", expectedRunId: parked.current_run_id,
     })).status).toBe(200);
@@ -295,7 +295,7 @@ describe("workspace isolation save and runtime", () => {
     await retarget(desk, auth, connectionId);
     // 待交付的运行不会因为换端点被终结；打回要复用的 worktree 钉在旧端点，
     // 这是确定的配置失败，不是可恢复的断线，所以必须失败且不落到新主机上。
-    const parked = desk.store.getTask(taskId)!;
+    const parked = desk.store.tasks.getTask(taskId)!;
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
       reason: "打回后应由原端点工作区继续", expectedRunId: parked.current_run_id,
     })).status).toBe(200);
@@ -392,14 +392,14 @@ describe("workspace isolation save and runtime", () => {
     ]);
     const taskId = await makeTask(desk, auth, project, "重建换端点", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     const originalTokens = desk.store.auth.activeRunTokens(runId).map((row) => row.id);
     expect(originalTokens).toHaveLength(1);
     await retarget(desk, auth, connectionId);
     // 端点变了不等于已经终结：已经在跑的运行保留原样，等恢复后查证。
     previous.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: null });
-    await until(() => desk.store.getTask(taskId)?.workflow_state === "blocked");
-    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
+    await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "blocked");
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "blocked", current_run_id: runId });
     expect(desk.store.getStageRun(runId)).toMatchObject({ status: "running", error: null, candidate_index: 0 });
     expect(desk.store.getStageRun(runId)?.paseo_unreachable_at).toBeTruthy();
     expect(desk.store.auth.activeRunTokens(runId).map((row) => row.id)).toEqual(originalTokens);
@@ -627,7 +627,7 @@ function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: 
 }
 
 async function deliverCurrent(desk: OpenedDesk, taskId: string): Promise<void> {
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   const runId = task?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });

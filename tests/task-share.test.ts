@@ -236,12 +236,12 @@ describe("task share links", () => {
   it("still shares tasks with no stages, a completed task, and a closed task", async () => {
     desk = await boot();
     const auth = await login(desk.app, desk.passphrase);
-    desk.store.insertProject({ id: "prj_share", name: "PROJECT_NAME_LEAK", summary: "", created_at: stamp, updated_at: stamp });
+    desk.store.tasks.insertProject({ id: "prj_share", name: "PROJECT_NAME_LEAK", summary: "", created_at: stamp, updated_at: stamp });
     insertTask(desk, "tsk_empty", "in_progress", "idle");
     insertTask(desk, "tsk_done", "done", "completed");
-    desk.store.updateTask("tsk_done", { completed_at: stamp, updated_at: stamp });
+    desk.store.tasks.updateTask("tsk_done", { completed_at: stamp, updated_at: stamp });
     insertTask(desk, "tsk_closed", "closed", "closed");
-    desk.store.updateTask("tsk_closed", { closed_at: stamp, closed_by: "Owner", close_reason: "CLOSE_REASON_LEAK", updated_at: stamp });
+    desk.store.tasks.updateTask("tsk_closed", { closed_at: stamp, closed_by: "Owner", close_reason: "CLOSE_REASON_LEAK", updated_at: stamp });
 
     const empty = await (await readShare(desk, await tokenOf(create(desk, auth, "tsk_empty", { preset: "1h" })))).json();
     expect(empty.stages).toEqual([]);
@@ -327,7 +327,7 @@ describe("task share links", () => {
     desk = await boot();
     desk.store.db.prepare("DELETE FROM settings WHERE key = 'owner_hash'").run();
     const anonymous = await anonymousSession(desk);
-    desk.store.insertProject({ id: "prj_share", name: "Open", summary: "", created_at: stamp, updated_at: stamp });
+    desk.store.tasks.insertProject({ id: "prj_share", name: "Open", summary: "", created_at: stamp, updated_at: stamp });
     insertTask(desk, "tsk_share", "in_progress", "idle");
     const response = await create(desk, anonymous, "tsk_share", { preset: "1h" });
     expect(response.status).toBe(403);
@@ -344,11 +344,11 @@ const leaks = [
 ];
 
 function seed(desk: OpenedDesk) {
-  if (!desk.store.getProject("prj_share")) {
-    desk.store.insertProject({ id: "prj_share", name: "PROJECT_NAME_LEAK", summary: "", created_at: stamp, updated_at: stamp });
+  if (!desk.store.tasks.getProject("prj_share")) {
+    desk.store.tasks.insertProject({ id: "prj_share", name: "PROJECT_NAME_LEAK", summary: "", created_at: stamp, updated_at: stamp });
   }
-  if (!desk.store.getTask("tsk_share")) insertTask(desk, "tsk_share", "in_progress", "running");
-  desk.store.updateTask("tsk_share", {
+  if (!desk.store.tasks.getTask("tsk_share")) insertTask(desk, "tsk_share", "in_progress", "running");
+  desk.store.tasks.updateTask("tsk_share", {
     description: "DESCRIPTION_LEAK", acceptance_criteria: "ACCEPTANCE_LEAK", next_action: "NEXT_ACTION_LEAK",
     external_ref: "EXTERNAL_LEAK", external_url: "https://example.invalid/EXTERNAL_LEAK", current_stage_id: "stg_share", updated_at: stamp,
   });
@@ -374,11 +374,11 @@ function seed(desk: OpenedDesk) {
     body: "COMMENT_RAW", created_at: "2026-12-07T01:00:00.000Z", notification_json: "NOTIFICATION_LEAK", mentions_json: "MENTION_LEAK",
   });
   insertTask(desk, "tsk_other", "in_progress", "idle");
-  desk.store.updateTask("tsk_other", { title: "TITLE_OTHER", updated_at: stamp });
+  desk.store.tasks.updateTask("tsk_other", { title: "TITLE_OTHER", updated_at: stamp });
 }
 
 function insertTask(desk: OpenedDesk, id: string, status: "in_progress" | "done" | "closed", workflow: "idle" | "running" | "completed" | "closed") {
-  desk.store.insertTask({
+  desk.store.tasks.insertTask({
     id, project_id: "prj_share", title: id === "tsk_share" ? "Visible title" : id, description: "", status,
     owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "", next_action: "", acceptance_criteria: "",
     created_at: stamp, updated_at: stamp, workflow_state: workflow, completed_at: status === "done" ? stamp : null,

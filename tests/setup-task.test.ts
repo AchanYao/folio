@@ -33,7 +33,7 @@ describe("setup task", () => {
     expect(stages[0]).toMatchObject({ kind: "agent", auto_advance: 1, allow_agent_submit_setup_proposal: 1, allow_agent_edit_task: 0, isolate_workspace: 0 });
     expect(stages[1]).toMatchObject({ kind: "human_only", auto_advance: 0, default_reject_position: 0 });
     expect(stages[0]?.prompt_template).toContain("不要调用 submit_setup_proposal 或 deliver_stage");
-    expect(desk.store.getTask(first.task.id)).toMatchObject({ worktree_enabled: 0, template_id: null, reuse_stage_agent: 1 });
+    expect(desk.store.tasks.getTask(first.task.id)).toMatchObject({ worktree_enabled: 0, template_id: null, reuse_stage_agent: 1 });
     expect(desk.store.listWorkflowTemplates()).toHaveLength(before);
 
     const english = await send(desk, auth, "POST", "/api/setup-task", {}, { "x-folio-language": "en" });
@@ -49,9 +49,9 @@ describe("setup task", () => {
     ]);
     const ids = await Promise.all(parallel.map(async (response) => ((await response.json()) as SetupBody).task.id));
     expect(new Set(ids)).toEqual(new Set([first.task.id]));
-    expect(desk.store.listTasks({ projectId: DEFAULT_PROJECT_ID }).filter((task) => task.status !== "done" && task.status !== "closed")).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({ projectId: DEFAULT_PROJECT_ID }).filter((task) => task.status !== "done" && task.status !== "closed")).toHaveLength(1);
 
-    desk.store.updateTask(first.task.id, { status: "closed", workflow_state: "closed", updated_at: new Date().toISOString() });
+    desk.store.tasks.updateTask(first.task.id, { status: "closed", workflow_state: "closed", updated_at: new Date().toISOString() });
     const again = await send(desk, auth, "POST", "/api/setup-task", {}, { "x-folio-language": "en" });
     expect(again.status).toBe(201);
     const second = await again.json() as SetupBody;
@@ -81,8 +81,8 @@ describe("setup task", () => {
     expect(stage?.connection_id).toBe(host);
     expect(stage?.cwd).toBe("/work/app");
     expect(stage?.model_candidates_json).toContain("omp/test-model");
-    await expect.poll(() => desk.store.getTask(body.task.id)?.workflow_state).toBe("awaiting_delivery");
-    expect(desk.store.getTask(body.task.id)?.status).not.toBe("done");
+    await expect.poll(() => desk.store.tasks.getTask(body.task.id)?.workflow_state).toBe("awaiting_delivery");
+    expect(desk.store.tasks.getTask(body.task.id)?.status).not.toBe("done");
     const inbox = await send(desk, auth, "GET", "/api/inbox");
     expect(await inbox.json()).toMatchObject({ items: [expect.objectContaining({ taskId: body.task.id, reason: "awaiting_delivery" })] });
   });
@@ -95,7 +95,7 @@ describe("setup task", () => {
     const auth = await login(desk.app, desk.passphrase);
     const host = await watchHost(desk, auth);
     const admin = await adminToken(desk, auth);
-    const beforeProjects = desk.store.listProjects().length;
+    const beforeProjects = desk.store.tasks.listProjects().length;
     const beforeTemplates = desk.store.listWorkflowTemplates().length;
     const created = await agent(desk, admin, "POST", "/api/agent/v1/setup-task", {
       language: "zh-CN",
@@ -118,20 +118,20 @@ describe("setup task", () => {
       projects: [{ key: "app", connectionId: host, name: "新项目", defaultCwd: "/work/app", summary: "", templateKey: "flow" }],
     });
     expect(submitted.status).toBe(201);
-    expect(desk.store.listProjects()).toHaveLength(beforeProjects);
+    expect(desk.store.tasks.listProjects()).toHaveLength(beforeProjects);
     expect(desk.store.listWorkflowTemplates()).toHaveLength(beforeTemplates);
     const draft = (await submitted.json() as { setupProposal: { id: string; revision: number } }).setupProposal;
-    const task = desk.store.getTask(taskId)!;
+    const task = desk.store.tasks.getTask(taskId)!;
     expect((await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, {
       stageRunId: task.current_run_id, summary: "方案好了",
     })).status).toBe(200);
-    const waiting = desk.store.getTask(taskId)!;
+    const waiting = desk.store.tasks.getTask(taskId)!;
     expect(waiting.workflow_state).toBe("waiting_human");
     const rejected = await send(desk, auth, "POST", `/api/tasks/${taskId}/stages/${waiting.current_stage_id}/reject`, {
       reason: "流程太泛", expectedRunId: waiting.current_run_id, targetStageId: desk.store.listTaskStages(taskId)[0]?.id,
     });
     expect(rejected.status).toBe(200);
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("running");
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("running");
     const revised = await agent(desk, session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
       summary: "收窄到这个目录",
       templates: [{
@@ -144,17 +144,17 @@ describe("setup task", () => {
     expect(revised.status).toBe(201);
     const revision = (await revised.json() as { setupProposal: { id: string; revision: number } }).setupProposal;
     expect(revision.revision).toBeGreaterThan(draft.revision);
-    const running = desk.store.getTask(taskId)!;
+    const running = desk.store.tasks.getTask(taskId)!;
     expect((await agent(desk, session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, {
       stageRunId: running.current_run_id, summary: "改好了",
     })).status).toBe(200);
-    const human = desk.store.getTask(taskId)!;
+    const human = desk.store.tasks.getTask(taskId)!;
     const applied = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
       proposalId: revision.id, revision: revision.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: human.current_run_id,
     });
     expect(applied.status).toBe(200);
-    expect(desk.store.listProjects().some((project) => project.name === "新项目")).toBe(true);
-    expect(desk.store.getTask(taskId)?.status).toBe("done");
+    expect(desk.store.tasks.listProjects().some((project) => project.name === "新项目")).toBe(true);
+    expect(desk.store.tasks.getTask(taskId)?.status).toBe("done");
   });
 });
 

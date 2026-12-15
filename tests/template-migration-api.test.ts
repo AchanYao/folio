@@ -126,7 +126,7 @@ describe("task template migration API", () => {
     ]);
     const task = await createTask(desk, project, "Migrate this task", template.id);
     const other = await createTask(desk, project, "Do not migrate this task", template.id);
-    desk.store.updateTask(task.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
+    desk.store.tasks.updateTask(task.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
     const path = `/api/tasks/${task.id}/template-migration`;
     const guidance = "请先复核验收标准。\nKeep this line unchanged.";
 
@@ -144,8 +144,8 @@ describe("task template migration API", () => {
     const migrated = await humanJson(desk, "POST", path, { planToken: preview.planToken });
     expect(migrated.status).toBe(200);
     expect(await migrated.json()).toMatchObject({ task: { id: task.id, rejectLimitPrompt: guidance, autoRejectCount: 2 } });
-    expect(desk.store.getTask(task.id)).toMatchObject({ reject_limit_prompt: guidance, auto_reject_count: 2, workflow_state: "idle", current_run_id: null });
-    expect(desk.store.getTask(other.id)).toMatchObject({ reject_limit_prompt: "" });
+    expect(desk.store.tasks.getTask(task.id)).toMatchObject({ reject_limit_prompt: guidance, auto_reject_count: 2, workflow_state: "idle", current_run_id: null });
+    expect(desk.store.tasks.getTask(other.id)).toMatchObject({ reject_limit_prompt: "" });
 
     expect((await humanJson(desk, "PATCH", `/api/templates/${template.id}`, { rejectLimitPrompt: null })).status).toBe(200);
     const clear = await responseJson<PreviewBody>(await humanJson(desk, "POST", `${path}/preview`));
@@ -313,7 +313,7 @@ describe("task template migration API", () => {
     expect(body.task.currentStageId).toBeNull();
     expect(body.stages.map((stage) => stage.name)).toEqual(["需求（新版）", "上线通知"]);
     expect(body.stages.every((stage) => stage.status === "pending")).toBe(true);
-    expect(desk.store.getTask(task.id)?.id).toBe(task.id);
+    expect(desk.store.tasks.getTask(task.id)?.id).toBe(task.id);
     expect(desk.store.listTaskStages(task.id)).toHaveLength(2);
 
     const again = await previewTask(desk, task.id);
@@ -362,7 +362,7 @@ describe("task template migration API", () => {
       { name: "需求", kind: "human_only", position: 0, promptTemplate: "需求", autoAdvance: true },
     ]);
     const task = await createTask(desk, project, "已完成任务", template.id);
-    desk.store.updateTask(task.id, { status: "done", workflow_state: "completed", updated_at: new Date().toISOString() });
+    desk.store.tasks.updateTask(task.id, { status: "done", workflow_state: "completed", updated_at: new Date().toISOString() });
 
     const preview = await previewTask(desk, task.id);
     expect(preview.canMigrate).toBe(false);
@@ -409,7 +409,7 @@ describe("task template migration API", () => {
     ]);
     const stageTask = await createTask(desk, project, "单阶段权限夹具", template.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${stageTask.id}/start`, {})).status).toBe(200);
-    const stageToken = bindRunToken(desk.store, desk.store.getTask(stageTask.id)!.current_run_id!);
+    const stageToken = bindRunToken(desk.store, desk.store.tasks.getTask(stageTask.id)!.current_run_id!);
     const admin = await issueToken(desk, "管家");
 
     expect((await agentJson(desk, stageToken, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`)).status).toBe(403);
@@ -496,7 +496,7 @@ describe("task template migration API", () => {
     ]);
     const task = await createTask(desk, projectId, "运行中的任务", template.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/start`, {})).status).toBe(200);
-    const runToken = bindRunToken(desk.store, desk.store.getTask(task.id)!.current_run_id!);
+    const runToken = bindRunToken(desk.store, desk.store.tasks.getTask(task.id)!.current_run_id!);
     expect(runToken).toMatch(/^folio_run_/);
 
     expect((await agentJson(desk, runToken, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`)).status).toBe(403);
@@ -680,7 +680,7 @@ function toolErrorCode(body: RpcBody): string | undefined {
 
 function snapshot(desk: Desk, taskId: string) {
   return JSON.stringify({
-    task: desk.store.getTask(taskId),
+    task: desk.store.tasks.getTask(taskId),
     stages: desk.store.listTaskStages(taskId),
     runs: desk.store.listStageRuns(taskId),
     activity: desk.store.collaboration.listActivity(taskId),

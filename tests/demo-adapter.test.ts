@@ -25,12 +25,12 @@ describe("demo isolation", () => {
     roots.push(root);
     const live = openDesk({ DESK_DEMO: "0", DESK_DATA_DIR: path.join(root, "desk") });
     const demo = openDesk({ DESK_DEMO: "1", DESK_DATA_DIR: path.join(root, "demo") });
-    expect(live.store.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
-    expect(live.store.listTasks({})).toEqual([]);
-    expect(demo.store.listProjects().map((project) => project.name)).toContain("示例 · 对外账号");
-    expect(demo.store.getProject(DEFAULT_PROJECT_ID)?.name).toBe(DEFAULT_PROJECT_NAME);
-    expect(demo.store.listTasks({ q: "给受信任的客户端签发管理令牌" })).toMatchObject([{ status: "backlog" }]);
-    expect(live.store.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
+    expect(live.store.tasks.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
+    expect(live.store.tasks.listTasks({})).toEqual([]);
+    expect(demo.store.tasks.listProjects().map((project) => project.name)).toContain("示例 · 对外账号");
+    expect(demo.store.tasks.getProject(DEFAULT_PROJECT_ID)?.name).toBe(DEFAULT_PROJECT_NAME);
+    expect(demo.store.tasks.listTasks({ q: "给受信任的客户端签发管理令牌" })).toMatchObject([{ status: "backlog" }]);
+    expect(live.store.tasks.listProjects().map((project) => project.id)).toEqual([DEFAULT_PROJECT_ID]);
     expect(demo.demo).toBe(true);
     const auth = await login(demo.app, "demo-owner");
     const runtime = await demo.app.request("http://localhost/api/connections", authed(auth));
@@ -56,8 +56,8 @@ describe("demo isolation", () => {
         body: JSON.stringify({ webhookSecret: secret }),
       }));
       expect(patched.status).toBe(200);
-      const beforeTasks = desk.store.listTasks({}).length;
-      const flow = desk.store.listTasks({}).find((task) => task.external_ref === "github:github:example/folio#128");
+      const beforeTasks = desk.store.tasks.listTasks({}).length;
+      const flow = desk.store.tasks.listTasks({}).find((task) => task.external_ref === "github:github:example/folio#128");
       if (!flow) throw new Error("missing seeded demo task");
       const beforeComments = desk.store.collaboration.listComments(flow.id).length;
       const raw = JSON.stringify({
@@ -86,7 +86,7 @@ describe("demo isolation", () => {
       const body = (await response.json()) as { status: string; task: { id: string } | null };
       expect(body.status).toBe("processed");
       expect(body.task?.id).toBe(flow.id);
-      expect(desk.store.listTasks({})).toHaveLength(beforeTasks);
+      expect(desk.store.tasks.listTasks({})).toHaveLength(beforeTasks);
       expect(desk.store.collaboration.listComments(flow.id)).toHaveLength(beforeComments + 1);
     } finally {
       await desk.close();

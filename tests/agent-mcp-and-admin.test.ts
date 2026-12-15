@@ -129,7 +129,7 @@ describe("agent mcp and admin", () => {
 
     const reopened = new DeskStore(desk.store.db.name);
     try {
-      expect(reopened.getTask(id)).toMatchObject({ owner_name: legacy.ownerName, reviewer_name: legacy.reviewerName, title: "Search title anchor" });
+      expect(reopened.tasks.getTask(id)).toMatchObject({ owner_name: legacy.ownerName, reviewer_name: legacy.reviewerName, title: "Search title anchor" });
     } finally { reopened.close(); }
   });
 
@@ -159,13 +159,13 @@ describe("agent mcp and admin", () => {
     const created = await send("create", "backlog");
     expect(created.data).toMatchObject({ task: { status: "backlog", workflowState: "idle" } });
     const taskId = created.data.task!.id as string;
-    const before = desk.store.listTasks({ projectId });
+    const before = desk.store.tasks.listTasks({ projectId });
     const activity = desk.store.collaboration.listActivity(taskId);
     for (const op of ["list", "create", "update"] as const) {
       expect.soft(await send(op, "ready", op === "update" ? taskId : undefined), op)
         .toMatchObject({ status: 400, error: { code: "bad_status" } });
     }
-    expect(desk.store.listTasks({ projectId })).toEqual(before);
+    expect(desk.store.tasks.listTasks({ projectId })).toEqual(before);
     expect(desk.store.collaboration.listActivity(taskId)).toEqual(activity);
     expect((await send("update", "in_progress", taskId)).data).toMatchObject({ task: { status: "in_progress" } });
     expect((await send("update", "backlog", taskId)).data).toMatchObject({ task: { status: "backlog" } });
@@ -195,7 +195,7 @@ describe("agent mcp and admin", () => {
       expect((await cli("list")).stdout).toContain(`backlog\t${task}\tCLI fixture\t`);
       await cli("progress", "--id", task, "--note", "Working on it", "--next", "Verify");
       expect((await cli("list")).stdout).toBe(`in_progress\t${task}\tCLI fixture\tVerify\n`);
-      expect(desk.store.getTask(task)).toMatchObject({ status: "in_progress", workflow_state: "idle" });
+      expect(desk.store.tasks.getTask(task)).toMatchObject({ status: "in_progress", workflow_state: "idle" });
     } finally {
       const closed = once(service, "close");
       service.close();
@@ -215,7 +215,7 @@ describe("agent mcp and admin", () => {
       expect((await humanJson(desk, auth, "POST", `/api/tasks/${from}/links`, { targetTaskId: to, relation: "relates_to" })).status).toBe(201);
     }
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${own}/start`, {})).status).toBe(200);
-    const run = desk.store.getTask(own)!.current_run_id!;
+    const run = desk.store.tasks.getTask(own)!.current_run_id!;
     const token = bindRunToken(desk.store, run);
     const admin = await issueToken(desk, auth, "HTTP fixture admin");
     const home = path.join(desk.root, "consumer #1");
@@ -370,9 +370,9 @@ describe("agent mcp and admin", () => {
     const plainId = await makeTask(desk, auth, project, "Unstaged work", null);
     const admin = await issueToken(desk, auth, "Closure admin");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/start`, {})).status).toBe(200);
-    expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/accept`, { expectedRunId: desk.store.getTask(doneId)!.current_run_id })).status).toBe(200);
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${doneId}/accept`, { expectedRunId: desk.store.tasks.getTask(doneId)!.current_run_id })).status).toBe(200);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const expectedRunId = desk.store.getTask(taskId)!.current_run_id!;
+    const expectedRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const run = bindRunToken(desk.store, expectedRunId);
     const close = `/api/agent/v1/tasks/${taskId}/close`;
     const args = { taskId, expectedRunId, reason: "Vendor shipped it" };
@@ -410,7 +410,7 @@ describe("agent mcp and admin", () => {
     expect(toolStatus(response.body)).toBe(200);
     expect(JSON.parse(response.body.result!.content![0]!.text!)).toMatchObject({ task: { status: "closed", closeReason: args.reason }, canceledRunIds: [expectedRunId] });
     expect((await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${plainId}/close`, { reason: "Not needed" })).status).toBe(200);
-    const before = desk.store.getTask(taskId);
+    const before = desk.store.tasks.getTask(taskId);
     const repeated = await agentJson(desk, admin, "POST", close, { ...args, reason: "Replace original" });
     expect(repeated.status).toBe(409);
     expect(await repeated.json()).toMatchObject({ error: { code: "already_closed" } });
@@ -419,7 +419,7 @@ describe("agent mcp and admin", () => {
     expect(await reopened.json()).toMatchObject({ error: { code: "task_closed" } });
     const reopenTool = await rpc(desk, admin, 7, "tools/call", { name: "update_task", arguments: { taskId, status: "backlog" } });
     expect(JSON.parse(reopenTool.body.result!.content![0]!.text!)).toMatchObject({ status: 409, code: "task_closed" });
-    expect(desk.store.getTask(taskId)).toEqual(before);
+    expect(desk.store.tasks.getTask(taskId)).toEqual(before);
   });
 
   it.each(["REST", "MCP"] as const)("archives an eligible closed Workspace through Admin %s", async (transport) => {
@@ -437,7 +437,7 @@ describe("agent mcp and admin", () => {
     const taskId = await makeTask(desk, auth, project, "No longer needed", template);
     const admin = await issueToken(desk, auth, "Archive on close");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const run = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
+    const run = desk.store.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     expect(run.paseo_workspace_id).toBeTruthy();
     const args = { taskId, expectedRunId: run.id, reason: "Vendor shipped it" };
     let result: unknown;
@@ -501,11 +501,11 @@ describe("agent mcp and admin", () => {
     const taskId = await makeTask(desk, auth, project, "后续阶段启动失败", template);
     const admin = await issueToken(desk, auth, "调用方");
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const firstId = desk.store.getTask(taskId)!.current_run_id!;
+    const firstId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     session.failCreate = new Error("第二阶段被 Paseo 拒绝");
     await desk.engine.deliverStage(taskId, firstId, { kind: "agent", name: "Agent", stageRunId: firstId }, { summary: "规划完成" });
     session.failCreate = null;
-    const failed = desk.store.getTask(taskId)!;
+    const failed = desk.store.tasks.getTask(taskId)!;
     expect(failed.workflow_state).toBe("failed");
     const before = desk.store.listStageRuns(taskId);
     expect(before.map(({ status, attempt }) => [status, attempt])).toEqual([["delivered", 1], ["error", 1]]);
@@ -523,7 +523,7 @@ describe("agent mcp and admin", () => {
         message: entry === "human REST" ? "Send the failed stage back to redo it." : "阶段运行已失败，请打回重做。",
       } });
     }
-    expect(desk.store.getTask(taskId)).toEqual(failed);
+    expect(desk.store.tasks.getTask(taskId)).toEqual(failed);
     expect(desk.store.listStageRuns(taskId)).toEqual(before);
     expect(desk.store.collaboration.listComments(taskId)).toEqual([]);
     expect(session.creates).toHaveLength(1);
@@ -532,7 +532,7 @@ describe("agent mcp and admin", () => {
       reason: "已修复启动条件", expectedRunId: failed.current_run_id,
     });
     expect(redo.status).toBe(200);
-    expect(desk.store.getTask(taskId)).toMatchObject({ workflow_state: "running", auto_reject_count: 1 });
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", auto_reject_count: 1 });
     expect(desk.store.listStageRuns(taskId).at(-1)).toMatchObject({ status: "running", attempt: 2, task_stage_id: failed.current_stage_id });
     expect(session.creates).toHaveLength(2);
   });
@@ -548,12 +548,12 @@ describe("agent mcp and admin", () => {
     const route = `/api/tasks/${taskId}/start`;
 
     expect((await humanJson(desk, { ...auth, csrf: "expired" }, "POST", route, {})).status).toBe(403);
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
     expect(desk.store.listStageRuns(taskId)).toEqual([]);
     session.failCreate = new Error("首次运行被 Paseo 拒绝");
     expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(200);
     session.failCreate = null;
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("failed");
     expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
     expect((await humanJson(desk, auth, "POST", route, {})).status).toBe(409);
     expect(desk.store.listStageRuns(taskId)).toMatchObject([{ status: "error", attempt: 1 }]);
@@ -569,7 +569,7 @@ describe("agent mcp and admin", () => {
     const template = await makeTemplate(desk, auth, [stage("开发", "agent", 0)]);
     const taskId = await makeTask(desk, auth, project, "不能阶段重试", template);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const run = desk.store.getTask(taskId)!.current_run_id!;
+    const run = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const stageToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
     const admin = await issueToken(desk, auth, "admin");
 
@@ -582,7 +582,7 @@ describe("agent mcp and admin", () => {
       const result = await rpc(desk, token, 2, "tools/call", { name: "retry_stage", arguments: { taskId } });
       expect(result).toMatchObject({ status: 200, body: { error: { code: -32602, message: "没有这个工具：retry_stage" } } });
     }
-    expect(desk.store.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ current_run_id: run, workflow_state: "running", auto_reject_count: 0 });
     expect(desk.store.getStageRun(run)?.status).toBe("running");
     expect(desk.store.auth.activeRunTokens(run)).toHaveLength(1);
     expect(session.creates).toHaveLength(1);
@@ -728,7 +728,7 @@ describe("agent mcp and admin", () => {
       arguments: { name: "不该建成" },
     });
     expect(toolFailed(managed.body)).toBe(true);
-    expect(desk.store.listProjects().some((projectRow) => projectRow.name === "不该建成")).toBe(false);
+    expect(desk.store.tasks.listProjects().some((projectRow) => projectRow.name === "不该建成")).toBe(false);
 
     const delivered = await rpc(desk, token, 13, "tools/call", {
       name: "deliver_stage",
@@ -776,7 +776,7 @@ describe("agent mcp and admin", () => {
     expect(still.status).toBe(200);
     const create = await rpc(desk, secret, 1, "tools/call", { name: "create_project", arguments: { name: "越权" } });
     expect(toolFailed(create.body)).toBe(true);
-    expect(desk.store.listProjects().some((projectRow) => projectRow.name === "越权")).toBe(false);
+    expect(desk.store.tasks.listProjects().some((projectRow) => projectRow.name === "越权")).toBe(false);
   });
 
   it("gives admin tokens the management surface without secrets, and authorizes human stages", async () => {
@@ -848,7 +848,7 @@ describe("agent mcp and admin", () => {
       { summary: "开发完成" },
     );
     const humanStage = (await load(desk, auth, taskId)).stages[1]!.id;
-    const humanRun = desk.store.getTask(taskId)?.current_run_id;
+    const humanRun = desk.store.tasks.getTask(taskId)?.current_run_id;
     const blocked = await agentJson(desk, bindRunToken(desk.store, humanRun!), "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点", expectedRunId: humanRun });
     expect(blocked.status).toBe(403);
     const approved = await agentJson(desk, client, "POST", `/api/agent/v1/tasks/${taskId}/stages/${humanStage}/approve`, { summary: "代点通过", expectedRunId: humanRun });
@@ -894,7 +894,7 @@ describe("agent mcp and admin", () => {
     const templateId = await makeTemplate(desk, auth, [stage("人工", "human_only", 0)]);
     const taskId = await makeTask(desk, auth, projectId, "自己的任务", templateId);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const token = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect((await agentJson(desk, token, "GET", `/api/agent/v1/tasks/${otherId}/context`)).status).toBe(403);
     const progress = await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/progress`, { note: "还在写" });
     expect(progress.status).toBe(200);
@@ -1093,7 +1093,7 @@ describe("agent mcp and admin", () => {
     expect(desk.store.listTaskStages(taskId)[0]?.name).toBe("新模板");
     expect(toolStatus((await call("update_task", { taskId, templateId: first })).body)).toBe(409);
 
-    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const token = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect((await agentJson(desk, token, "PATCH", `/api/agent/v1/tasks/${taskId}`, { templateId: first })).status).toBe(403);
     expect((await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/start`, { templateId: first })).status).toBe(403);
     expect(toolStatus((await call("update_task", { taskId, templateId: first }, token)).body)).toBe(403);
@@ -1227,7 +1227,7 @@ describe("agent mcp and admin", () => {
     expect(offlineBody.task.workflowState).toBe("blocked");
     expect(offlineBody.startError ?? "").toBe("");
     expect(session.creates).toHaveLength(offlineCreates);
-    const offlineRun = desk.store.getStageRun(desk.store.getTask(offlineBody.task.id)?.current_run_id ?? "");
+    const offlineRun = desk.store.getStageRun(desk.store.tasks.getTask(offlineBody.task.id)?.current_run_id ?? "");
     expect(offlineRun?.status).toBe("starting");
     expect(offlineRun?.paseo_unreachable_at ?? null).toBeTruthy();
     expect(desk.store.auth.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);
@@ -1247,7 +1247,7 @@ describe("agent mcp and admin", () => {
     expect(failedBody.started).toBe(false);
     expect(failedBody.task.workflowState).toBe("failed");
     expect(failedBody.startError ?? "").toContain("远端拒绝创建代理");
-    expect(desk.store.getTask(failedBody.task.id)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(failedBody.task.id)?.workflow_state).toBe("failed");
   });
 
   it("counts a full slot as an accepted autoStart", async () => {

@@ -1,6 +1,7 @@
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { SlotWaitDto } from "@shared/types.js";
-import type { DeskStore, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, TaskStageRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { readSchedulingPolicy } from "../scheduling-settings.js";
 
 function fieldsOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_stage_id" | "max_concurrency" | "concurrency_key">): StageConcurrencyFields {
@@ -16,7 +17,7 @@ function fieldsOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_stage_id" | 
 /** Live reason a task is sitting in `waiting_slot`. Null when it is not. */
 export function presentSlotWait(store: DeskStore, task: TaskRow): SlotWaitDto | null {
   if (task.workflow_state !== "waiting_slot") return null;
-  const project = store.getProject(task.project_id);
+  const project = store.tasks.getProject(task.project_id);
   if (!project) return null;
   const stage = task.current_stage_id ? store.getActiveTaskStage(task.current_stage_id) ?? store.getTaskStage(task.current_stage_id) : null;
   const running = store.countRunningTasks(project.id, task.id);
@@ -62,7 +63,7 @@ export async function drainTaskProjects(
 ): Promise<void> {
   const projects = new Set<string>();
   for (const id of taskIds) {
-    const task = store.getTask(id);
+    const task = store.tasks.getTask(id);
     if (task) projects.add(task.project_id);
   }
   for (const projectId of projects) await engine.drainWaitingSlots(projectId);

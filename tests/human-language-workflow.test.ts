@@ -36,8 +36,8 @@ describe("human language workflow", () => {
     const taskId = await task(opened, auth, projectId, "Parked review", templateId);
     expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
     const now = new Date().toISOString();
-    opened.store.updateTask(taskId, { auto_reject_count: count, updated_at: now });
-    opened.store.updateStageRun(opened.store.getTask(taskId)!.current_run_id!, { auto_reject_parked: 1, updated_at: now });
+    opened.store.tasks.updateTask(taskId, { auto_reject_count: count, updated_at: now });
+    opened.store.updateStageRun(opened.store.tasks.getTask(taskId)!.current_run_id!, { auto_reject_parked: 1, updated_at: now });
 
     const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
     expect(inboxItem(await en.json(), taskId)).toMatchObject({ detail: english, detailByLanguage: { "zh-CN": chinese, en: english } });
@@ -52,7 +52,7 @@ describe("human language workflow", () => {
     const templateId = await template(opened, auth, [stage("人工", "human_only")]);
     const taskId = await task(opened, auth, projectId, "版本错误", templateId);
     expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
-    const current = opened.store.getTask(taskId);
+    const current = opened.store.tasks.getTask(taskId);
     const stageId = current?.current_stage_id ?? "";
     expect(stageId).not.toBe("");
 
@@ -161,13 +161,13 @@ describe("human language workflow", () => {
     const templateId = await template(opened, auth, [stage("人工", "human_only")]);
     const taskId = await task(opened, auth, projectId, "执行失败", templateId);
     expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
-    const started = opened.store.getTask(taskId);
+    const started = opened.store.tasks.getTask(taskId);
     const runId = started?.current_run_id ?? "";
     expect(runId).not.toBe("");
     const rawError = "Paseo 原始错误 raw-500";
     const now = new Date().toISOString();
     opened.store.updateStageRun(runId, { status: "awaiting_delivery", error: rawError, updated_at: now });
-    opened.store.updateTask(taskId, { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
+    opened.store.tasks.updateTask(taskId, { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
 
     const en = await call(opened, auth, "GET", "/api/inbox", { language: "en" });
     expect(en.status).toBe(200);

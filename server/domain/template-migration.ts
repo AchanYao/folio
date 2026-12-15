@@ -3,7 +3,8 @@ import type {
   FolioLanguage, MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary,
 } from "@shared/types.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
-import { STAGE_CONFIG_COLUMNS, type DeskStore, type StageRunRow, type TaskRow, type TaskStageRow, type WorkflowStageRow } from "../db.js";
+import { STAGE_CONFIG_COLUMNS, type DeskStore, type StageRunRow, type TaskStageRow, type WorkflowStageRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { isTaskClosed } from "./task-closure.js";
 import {
@@ -32,7 +33,7 @@ export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken:
     throw new HttpError(400, "bad_field", "缺少或无效的迁移预览令牌（planToken）。", undefined, "The migration preview token (planToken) is missing or invalid.");
   }
   return store.transaction(() => {
-    const task = store.getTask(taskId);
+    const task = store.tasks.getTask(taskId);
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     const plan = planMigration(store, taskId);
     const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable");
@@ -61,7 +62,7 @@ function stalePlan(): HttpError {
 }
 
 function planMigration(store: DeskStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   const previous = store.listTaskStages(taskId);
   const runs = store.listStageRuns(taskId);
@@ -163,7 +164,7 @@ function buildDraft(
     const mapped = mapping.get(stage.id);
     if (mapped) represented.set(mapped.id, stage.id);
   }
-  const links = store.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks" && link.unlock_stage_id);
+  const links = store.tasks.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks" && link.unlock_stage_id);
   const locked = new Set(links.map((link) => link.unlock_stage_id!));
   const withRuns = new Set(runs.map((run) => run.task_stage_id));
   const removes: TaskStageRow[] = [];
@@ -316,7 +317,7 @@ function buildDraft(
   }).find((stage) => stage) ?? null;
   const affected = links.map((link) => {
     const old = previous.find((stage) => stage.id === link.unlock_stage_id);
-    const target = store.getTask(link.target_task_id);
+    const target = store.tasks.getTask(link.target_task_id);
     const keptStage = !removedIds.has(link.unlock_stage_id!);
     const renamed = futureOrder.find((slot) => slot.id === link.unlock_stage_id)?.template?.name;
     return {
@@ -496,8 +497,8 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
 }
 
 function fingerprint(store: DeskStore, task: TaskRow, previous: TaskStageRow[], runs: StageRunRow[], templateId: string, templateUpdatedAt: string, next: WorkflowStageRow[]) {
-  const project = store.getProject(task.project_id);
-  const links = store.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks");
+  const project = store.tasks.getProject(task.project_id);
+  const links = store.tasks.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks");
   return {
     task: [task.status, task.workflow_state, task.current_stage_id, task.current_run_id, task.closed_at, task.auto_reject_count, task.max_rejects, task.reject_limit_prompt,
       task.archive_agent_on_stage_deliver, task.archive_workspace_on_workflow_complete, task.reuse_stage_agent, task.template_id, task.worktree_enabled],

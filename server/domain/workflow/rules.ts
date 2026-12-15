@@ -1,6 +1,7 @@
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskLinkRow, TaskRow, TaskStageRow } from "../../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../../db.js";
+import type { TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import { HttpError } from "../../errors.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import { isTaskClosed } from "../task-closure.js";
@@ -178,7 +179,7 @@ export function computeStageWakeAt(stage: StageWakeInput, nowDate: Date): string
 
 export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
   if (link.relation !== "blocks") return true;
-  const source = store.getTask(link.source_task_id);
+  const source = store.tasks.getTask(link.source_task_id);
   if (!source) return true;
   if (source.status === "done") return true;
   if (!link.unlock_stage_id) return false;
@@ -188,9 +189,9 @@ export function isBlockSatisfied(store: DeskStore, link: TaskLinkRow): boolean {
 
 export function closedUpstreamTasks(store: DeskStore, taskId: string): TaskRow[] {
   const sources = new Map<string, TaskRow>();
-  for (const link of store.listTaskLinks(taskId)) {
+  for (const link of store.tasks.listTaskLinks(taskId)) {
     if (link.target_task_id !== taskId || isBlockSatisfied(store, link)) continue;
-    const source = store.getTask(link.source_task_id);
+    const source = store.tasks.getTask(link.source_task_id);
     if (source && isTaskClosed(source)) sources.set(source.id, source);
   }
   return [...sources.values()];
@@ -203,7 +204,7 @@ export function blocksWouldCycle(store: DeskStore, sourceId: string, targetId: s
     list.push(to);
     next.set(from, list);
   };
-  for (const link of store.listBlockLinks()) {
+  for (const link of store.tasks.listBlockLinks()) {
     if (link.id === ignoreLinkId) continue;
     add(link.source_task_id, link.target_task_id);
   }

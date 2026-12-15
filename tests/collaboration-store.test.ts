@@ -251,7 +251,7 @@ it("dedupes pending attachment deletes per backend and truncates failure text", 
   mounted.deletePendingAttachmentDelete(local.id);
   expect(direct.listPendingAttachmentDeletes("local", 10).some((row) => row.id === local.id)).toBe(false);
 
-  desk.deleteTask("tsk_1");
+  desk.tasks.deleteTask("tsk_1");
   expect(mounted.listPendingAttachmentDeletes("local", 10).some((row) => row.storage_key === "blob")).toBe(true);
 });
 
@@ -299,9 +299,9 @@ it("stores evidence rows, criteria links, and acceptance checks from either entr
   ]));
   mounted.deleteAcceptanceCheck("tsk_1", "other");
   expect(direct.listAcceptanceChecks("tsk_1")).toHaveLength(1);
-  const before = desk.getTask("tsk_1")?.acceptance_checklist_revision;
-  desk.resetAcceptanceChecks("tsk_1");
+  const before = desk.tasks.getTask("tsk_1")?.acceptance_checklist_revision;
+  desk.tasks.resetAcceptanceChecks("tsk_1");
   expect(mounted.listAcceptanceChecks("tsk_1")).toEqual([]);
-  expect(desk.getTask("tsk_1")?.acceptance_checklist_revision).toBe((before ?? 0) + 1);
+  expect(desk.tasks.getTask("tsk_1")?.acceptance_checklist_revision).toBe((before ?? 0) + 1);
   direct.clearAcceptanceChecks("tsk_1");
 });

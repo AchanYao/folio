@@ -69,7 +69,7 @@ describe("paseo project import", () => {
     expect(task.status).toBe(201);
     const taskBody = await readTask(task);
     expect(taskBody.task).toMatchObject({ projectId: created.project.id, title: "记一笔", status: "backlog", workflowState: "idle" });
-    expect(desk.store.listTasks({ projectId: created.project.id })).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({ projectId: created.project.id })).toHaveLength(1);
 
     const listed = await readProjectList(await get(desk, auth, "/api/projects"));
     expect(listed.projects.map((item) => item.id)).toEqual([created.project.id, DEFAULT_PROJECT_ID]);
@@ -132,7 +132,7 @@ describe("paseo project import", () => {
     expect(await readProjectList(await get(desk, auth, "/api/projects"))).toMatchObject({
       projects: expect.any(Array),
     });
-    expect(desk.store.listProjects()).toHaveLength(8);
+    expect(desk.store.tasks.listProjects()).toHaveLength(8);
   });
 
   it("lets only one of two simultaneous imports create the project", async () => {
@@ -144,8 +144,8 @@ describe("paseo project import", () => {
       postProject(desk, auth, importBody(host, "同时", "/work/once/")),
     ]);
     expect([left.status, right.status].sort()).toEqual([201, 409]);
-    expect(desk.store.listProjects()).toHaveLength(2);
-    expect(desk.store.listTasks({})).toHaveLength(0);
+    expect(desk.store.tasks.listProjects()).toHaveLength(2);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(0);
   });
 
   it("refuses an import that is missing a host, too long, or not a boolean, and does not create a project", async () => {
@@ -168,7 +168,7 @@ describe("paseo project import", () => {
     }
     const exact = await postProject(desk, auth, importBody(host, "名".repeat(80), `/${"p".repeat(1999)}`));
     expect(exact.status).toBe(201);
-    expect(desk.store.listProjects()).toHaveLength(2);
+    expect(desk.store.tasks.listProjects()).toHaveLength(2);
   });
 });
 

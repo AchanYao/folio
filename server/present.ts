@@ -24,20 +24,8 @@ import type {
 import { TASK_STATUSES } from "@shared/types.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import type {
-  AssociationRow,
-  DeskStore,
-  DispatchRow,
-  ProjectRow,
-  StageRunRow,
-  TaskLinkRow,
-  TaskRow,
-  TaskStageRow,
-  EventSourceRow,
-  ExternalEventRow,
-  WorkflowStageRow,
-  WorkflowTemplateRow,
-} from "./db.js";
+import type { DeskStore, StageRunRow, TaskStageRow, EventSourceRow, ExternalEventRow, WorkflowStageRow, WorkflowTemplateRow } from "./db.js";
+import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "./store/collaboration.js";
 import type { TokenRow } from "./store/auth.js";
 import { isUnreconciledRun } from "./db.js";
@@ -137,7 +125,7 @@ export function presentDispatch(row: DispatchRow): DispatchDto {
 
 export function presentProject(store: DeskStore, row: ProjectRow): ProjectDto {
   const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>;
-  for (const task of store.listTasks({ projectId: row.id })) counts[task.status] += 1;
+  for (const task of store.tasks.listTasks({ projectId: row.id })) counts[task.status] += 1;
   return {
     id: row.id,
     name: row.name,
@@ -312,7 +300,7 @@ export function presentAttachment(row: AttachmentRow): AttachmentDto {
 
 export function presentTaskLink(store: DeskStore, row: TaskLinkRow, taskId: string): TaskLinkDto {
   const peerId = row.source_task_id === taskId ? row.target_task_id : row.source_task_id;
-  const peer = store.getTask(peerId);
+  const peer = store.tasks.getTask(peerId);
   const stage = peer?.current_stage_id ? store.getTaskStage(peer.current_stage_id) : null;
   const unlock = row.unlock_stage_id ? store.getTaskStage(row.unlock_stage_id) : null;
   return {

@@ -149,7 +149,7 @@ export function presentSetupProposal(store: DeskStore, row: SetupProposalRow): S
 }
 
 export function setupContext(store: DeskStore, taskId: string, connectionStatus: ConnectionStatus) {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
   const proposal = store.latestSetupProposal(taskId);
   return {
@@ -169,7 +169,7 @@ export function setupContext(store: DeskStore, taskId: string, connectionStatus:
         } : null,
       };
     }),
-    existingProjects: store.listProjects().map((project) => ({
+    existingProjects: store.tasks.listProjects().map((project) => ({
       id: project.id,
       name: project.name,
       isDefault: project.id === DEFAULT_PROJECT_ID,
@@ -189,7 +189,7 @@ export function submitSetupProposal(
   actor: SubmitActor,
   knownSecrets: readonly string[],
 ): SetupProposalRow {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
   assertTaskNotClosed(task);
   if (task.status === "done" || task.workflow_state === "completed") {
@@ -199,7 +199,7 @@ export function submitSetupProposal(
   const summary = redact(text(body.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets);
   const now = new Date().toISOString();
   return store.transaction(() => {
-    const fresh = store.getTask(taskId);
+    const fresh = store.tasks.getTask(taskId);
     if (!fresh) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
     assertTaskNotClosed(fresh);
     if (fresh.status === "done" || fresh.workflow_state === "completed") {
@@ -441,10 +441,10 @@ function importProject(store: DeskStore, item: StoredSetupProject, now: string):
     throw fail(400, "connection_missing", "宿主机已不存在，没有导入项目。", "The host no longer exists, so the project was not imported.");
   }
   const root = catalogRootKey(item.defaultCwd);
-  const existing = store.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
+  const existing = store.tasks.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
   if (existing) return { status: "already_exists", projectId: existing.id, projectName: existing.name };
   const id = newId("prj");
-  store.insertProject({
+  store.tasks.insertProject({
     id,
     name: item.name,
     summary: item.summary,
@@ -461,7 +461,7 @@ function importProject(store: DeskStore, item: StoredSetupProject, now: string):
 }
 
 function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, projectId: string, results: StoredSetupResults, now: string): StoredBindingResult {
-  const project = store.getProject(projectId);
+  const project = store.tasks.getProject(projectId);
   if (!project) throw fail(400, "project_missing", "刚导入的项目已经不存在。", "The imported project no longer exists.");
   if (item.templateKey) {
     const template = results.templates.find((result) => result.key === item.templateKey);
@@ -483,9 +483,9 @@ function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, project
 }
 
 function writeDefaultTemplate(store: DeskStore, projectId: string, templateId: string, now: string) {
-  const project = store.getProject(projectId);
+  const project = store.tasks.getProject(projectId);
   if (!project) throw fail(400, "project_missing", "刚导入的项目已经不存在。", "The imported project no longer exists.");
-  store.updateProject(projectId, {
+  store.tasks.updateProject(projectId, {
     name: project.name,
     summary: project.summary,
     default_template_id: templateId,
@@ -501,7 +501,7 @@ async function completeConfirmation(
   expectedRunId: string | null,
 ): Promise<{ advanced: boolean; warning: { "zh-CN": string; en: string } | null }> {
   try {
-    const task = store.getTask(taskId);
+    const task = store.tasks.getTask(taskId);
     if (!task) return { advanced: false, warning: null };
     const stages = store.listTaskStages(taskId);
     const run = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
@@ -532,7 +532,7 @@ async function completeConfirmation(
 }
 
 function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unknown>, action: "apply" | "retry") {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
   assertTaskNotClosed(task);
   if (task.status === "done" || task.workflow_state === "completed") {
@@ -739,7 +739,7 @@ function presentProject(
 ): SetupProposalProjectView {
   const connection = store.connections.getConnection(item.connectionId);
   const root = catalogRootKey(item.defaultCwd);
-  const existing = store.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
+  const existing = store.tasks.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
   const existingTemplate = item.existingTemplateId ? store.getWorkflowTemplate(item.existingTemplateId) : null;
   return {
     key: item.key,

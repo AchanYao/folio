@@ -16,9 +16,9 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
   try {
     const initial = new DeskStore(filename);
     try {
-      initial.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: created });
+      initial.tasks.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: created });
       for (const id of ["flow", "plain", "fallback", "reopened", "closed"]) {
-        initial.insertTask({
+        initial.tasks.insertTask({
           id, project_id: "preview", title: id, description: "",
           status: id === "reopened" ? "in_progress" : id === "closed" ? "closed" : "done",
           owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "Owner",
@@ -42,11 +42,11 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
     for (let i = 0; i < 2; i++) {
       const store = new DeskStore(filename);
       try {
-        expect(Object.fromEntries(store.listTasks({}).map((row) => [row.id, presentTask(row).completedAt])))
+        expect(Object.fromEntries(store.tasks.listTasks({}).map((row) => [row.id, presentTask(row).completedAt])))
           .toEqual({ flow: last, plain: first, fallback: updated, reopened: null, closed: null });
         expect(store.db.pragma("foreign_key_check")).toEqual([]);
         // A later edit must not cause the fallback completion time to be recomputed at startup.
-        store.updateTask("fallback", { updated_at: "2026-01-05T00:00:00.000Z" });
+        store.tasks.updateTask("fallback", { updated_at: "2026-01-05T00:00:00.000Z" });
       } finally { store.close(); }
     }
   } finally { rmSync(root, { recursive: true, force: true }); }

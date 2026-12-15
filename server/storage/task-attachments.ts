@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, TaskRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { AttachmentRow } from "../store/collaboration.js";
 import { HttpError } from "../errors.js";
 import { assertStageRunCurrent } from "../domain/stage-run-guard.js";
@@ -16,7 +17,7 @@ import {
 import { MultipartReadError } from "./multipart.js";
 
 function requireTask(store: DeskStore, id: string): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
 }

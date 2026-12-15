@@ -156,11 +156,11 @@ it("confirms the human handoff once, keeps intervention secondary after reopenin
   expect(button("确认打回")).toBeUndefined();
   expect(fetch).not.toHaveBeenCalled();
   fetch.mockRestore();
-  expect(store.getTask(task.id)?.current_run_id).toBe(run.id);
+  expect(store.tasks.getTask(task.id)?.current_run_id).toBe(run.id);
   await engine.deliverStage(task.id, run.id, { kind: "agent", name: "归档代理", stageRunId: run.id }, { summary: "归档已交付" });
   await mount();
   await until(() => expect(panel()).toContain("流程已结束，无需处理"));
-  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+  expect(store.tasks.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
   expect(button("流程干预")).toBeUndefined();
   expect(button("验收通过")).toBeUndefined();
 });
@@ -185,7 +185,7 @@ it.each(["409", "500", "network", "refresh failed", "unchanged", "already delive
       if (scenario === "unchanged") return new Response("{}", { status: 200 });
       const response = await fetch(url, init);
       if (scenario === "already delivered") {
-        const runId = store.getTask(task.id)!.current_run_id!;
+        const runId = store.tasks.getTask(task.id)!.current_run_id!;
         await engine.deliverStage(task.id, runId, { kind: "agent", name: "Agent", stageRunId: runId }, { summary: "归档完成" });
       }
       return response;
@@ -242,7 +242,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
     if (scenario !== "no MCP") {
       const updated_at = new Date().toISOString();
       store.updateStageRun(runId, { status: "awaiting_delivery", error: scenario === "execution error" ? "disk full" : null, updated_at });
-      store.updateTask(task.id, { workflow_state: "awaiting_delivery", updated_at });
+      store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", updated_at });
       await mount();
     }
     await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain(
@@ -268,7 +268,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
   await until(() => expect(button("通过并推进")).toBeTruthy());
   expect(requests).toContainEqual({ method: "POST", pathname: `${path}/stages/${task.finalStageId}/reject`, status: 200,
     body: { expectedRunId: rejected, expectedUnreconciled: false, reason: "复核后重做", targetStageId: task.stageId } });
-  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: 1, current_stage_id: task.stageId });
+  expect(store.tasks.getTask(task.id)).toMatchObject({ auto_reject_count: 1, current_stage_id: task.stageId });
   expect(store.collaboration.listComments(task.id).some((comment) => comment.body === "复核后重做")).toBe(true);
 
   const finished = await enterFinalStage();
@@ -286,7 +286,7 @@ it.each(["no MCP", "awaiting delivery", "execution error"] as const)("supports m
   await until(() => expect(document.querySelector(".task-detail-heading [data-kind=done]")).not.toBeNull());
   expect(requests).toContainEqual({ method: "POST", pathname: finalApprove, status: 200,
     body: { expectedRunId: finished, summary: "人工交付归档" } });
-  expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+  expect(store.tasks.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
 });
 
 it.each([false, true] as const)("names both follow-ups when a non-final stage stops with Folio MCP injection %s", async (inject) => {
@@ -355,16 +355,16 @@ it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale r
   const updated_at = new Date().toISOString();
   if (scenario === "failed") {
     store.updateStageRun(runId, { status: "error", error: "disk full", finished_at: updated_at, updated_at });
-    store.updateTask(task.id, { status: "blocked", workflow_state: "failed", updated_at });
+    store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "failed", updated_at });
   }
-  if (scenario === "blocked" || scenario === "disconnected") store.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at });
+  if (scenario === "blocked" || scenario === "disconnected") store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at });
   if (scenario === "disconnected") store.updateStageRun(runId, { paseo_unreachable_at: updated_at, updated_at });
   if (scenario === "unreconciled") {
     store.updateStageRun(runId, { status: "starting", spawn_nonce: "preview_nonce", unreconciled_nonce: "preview_nonce", updated_at });
   }
   if (scenario === "parked") {
     store.updateStageRun(runId, { status: "waiting_human", auto_reject_parked: 1, updated_at });
-    store.updateTask(task.id, { workflow_state: "waiting_human", updated_at });
+    store.tasks.updateTask(task.id, { workflow_state: "waiting_human", updated_at });
   }
   await mount();
   await until(() => expect(button("流程干预")).toBeTruthy());
@@ -411,7 +411,7 @@ it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale r
   if (!approve) expect(panel.textContent).toContain("原打回草稿已清除");
   expect(button(approve ? "确认人工完成" : "确认打回")).toBeUndefined();
   expect(document.querySelector(".feedback")?.textContent).toBe("");
-  expect(store.getTask(task.id)).toMatchObject({ auto_reject_count: approve ? 1 : 0, current_stage_id: approve ? task.stageId : task.finalStageId });
+  expect(store.tasks.getTask(task.id)).toMatchObject({ auto_reject_count: approve ? 1 : 0, current_stage_id: approve ? task.stageId : task.finalStageId });
 });
 
 it("creates an incoming link, loads only the selected upstream stages, and edits the unlock point from both ends", async () => {
@@ -439,7 +439,7 @@ it("creates an incoming link, loads only the selected upstream stages, and edits
   expect(document.querySelector<HTMLSelectElement>(createUnlock)?.value).toBe(stageId);
   await click(() => button("添加关联"));
   await until(() => expect(button("关联 (1)")).toBeTruthy());
-  expect(store.getTask(tasks.idle.id)?.workflow_state).toBe("idle");
+  expect(store.tasks.getTask(tasks.idle.id)?.workflow_state).toBe("idle");
   expect(requests).toContainEqual(expect.objectContaining({ method: "POST", status: 201,
     body: { direction: "incoming", relation: "blocks", targetTaskId: tasks.middle.id, unlockStageId: stageId } }));
   const edit = ".links-panel article select[name='unlockStageId']";
@@ -460,7 +460,7 @@ it("finds waiting tasks in both views and explains only unmet dependencies witho
   const { store, tasks, requests } = await openDeskPage();
   const target = tasks.waitingDependencies.id;
   for (const [i, [source, stageId]] of ([[tasks.middle.id, tasks.middle.stageId], [tasks.auto.id, tasks.auto.stageId], [tasks.plainBacklog.id, null]] as const).entries()) {
-    store.insertTaskLink({ id: newId("lnk"), source_task_id: source, target_task_id: target, relation: "blocks", unlock_stage_id: stageId, created_by: "测试", created_at: new Date(i).toISOString() });
+    store.tasks.insertTaskLink({ id: newId("lnk"), source_task_id: source, target_task_id: target, relation: "blocks", unlock_stage_id: stageId, created_by: "测试", created_at: new Date(i).toISOString() });
   }
   await click(() => document.querySelector(".toolbar button[aria-pressed='false']"));
   const row = () => document.querySelector(`[data-task-id='${target}']`);
@@ -555,7 +555,7 @@ it("closes a live task with an honest Paseo notice and retains its history on re
 it("explains configured Workspace cleanup in both languages before and after closing", async () => {
   const { tasks, store } = await openDeskPage();
   const task = tasks.unreachable;
-  store.updateTask(task.id, { archive_workspace_on_workflow_complete: 1, updated_at: store.getTask(task.id)!.updated_at });
+  store.tasks.updateTask(task.id, { archive_workspace_on_workflow_complete: 1, updated_at: store.tasks.getTask(task.id)!.updated_at });
   await openBoardTask(task);
   await click(() => button("关闭任务"));
   expect(openDialog().textContent).toContain("Agent 与终端");
@@ -792,11 +792,11 @@ it("shows the original task body by default and omits blank fields", async () =>
     [auto, "\n\t", "", false],
   ] as const;
   for (const [task, description, acceptance_criteria, hasChecklist] of cases) {
-    store.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
+    store.tasks.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
     await openBoardTask(task);
     expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("活动与评论");
     detailBodySections(description.trim() ? description : "", hasChecklist);
-    expect(store.getTask(task.id)?.acceptance_criteria).toBe(acceptance_criteria);
+    expect(store.tasks.getTask(task.id)?.acceptance_criteria).toBe(acceptance_criteria);
     expect(document.querySelector(".detail form [name='description']")).toBeNull();
   }
   expect(requests.every(({ method }) => method === "GET")).toBe(true);
@@ -827,7 +827,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   const reset = () => button("重置打回次数");
   await openBoardTask(human);
   expect(reset()).toBeUndefined();
-  store.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
+  store.tasks.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
   await mount();
   await until(() => expect(reset()?.parentElement?.textContent).toMatch(/打回次数：已用 2 次（提示阈值 \d+ \/ 硬上限 \d+）/));
 
@@ -845,7 +845,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   await act(async () => gate.resolve());
   await until(() => expect(document.querySelector('.detail [role="alert"]')?.textContent).toBe("没有清零权限"));
   expect(reset()?.disabled).toBe(false);
-  expect(store.getTask(human.id)?.auto_reject_count).toBe(2);
+  expect(store.tasks.getTask(human.id)?.auto_reject_count).toBe(2);
 
   vi.stubGlobal("fetch", forward);
   await click(reset);
@@ -881,7 +881,7 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   const { project } = await post<{ project: { id: string } }>("/api/projects", { name });
   const { task: closed } = await post<{ task: { id: string } }>("/api/tasks", { projectId: project.id, title: "Kept as history" });
   await post(`/api/tasks/${closed.id}/close`, { reason: "No longer needed", expectedRunId: null }, 200);
-  expect(store.getTask(closed.id)?.status).toBe("closed");
+  expect(store.tasks.getTask(closed.id)?.status).toBe("closed");
   const otherIds: string[] = [];
   if (mixed) {
     for (const status of ["backlog", "in_progress"] as const) {
@@ -907,8 +907,8 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   expect(requests.some(({ method, pathname }) => method === "DELETE" && pathname === path)).toBe(false);
   await click(() => button("Confirm project deletion"));
   await until(() => expect(requests).toContainEqual({ method: "DELETE", pathname: path, body: null, status: 200 }));
-  expect(store.getProject(project.id)).toBeNull();
-  for (const id of [closed.id, ...otherIds]) expect(store.getTask(id)).toBeNull();
+  expect(store.tasks.getProject(project.id)).toBeNull();
+  for (const id of [closed.id, ...otherIds]) expect(store.tasks.getTask(id)).toBeNull();
 });
 
 it("accepts an unstaged task from the inbox and saves only its new title without reopening it", async () => {
@@ -917,7 +917,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   await openInboxTask(plain.title);
   await click(() => button("验收通过"));
   await until(() => expect(requests).toContainEqual({ method: "POST", pathname: `${path}/accept`, body: { expectedRunId: null }, status: 200 }));
-  expect(store.getTask(plain.id)?.status).toBe("done");
+  expect(store.tasks.getTask(plain.id)?.status).toBe("done");
   await until(() => expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成"));
 
   await click(() => button("属性"));
@@ -929,7 +929,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   await click(() => button("保存修改"));
   await until(() => expect(requests.find((request) => request.method === "PATCH" && request.pathname === path)).toMatchObject({ status: 200, body: { title } }));
   expect(requests.find((request) => request.method === "PATCH" && request.pathname === path)?.body).not.toHaveProperty("status");
-  expect(store.getTask(plain.id)).toMatchObject({ title, status: "done" });
+  expect(store.tasks.getTask(plain.id)).toMatchObject({ title, status: "done" });
   expect(statusBeforeSave).toBe("done");
 
   await mount(); // A fresh app at the same detail URL, not the form's local state.
@@ -948,7 +948,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   });
   await click(() => button("保存修改"));
   await until(() => expect(requests.filter((request) => request.method === "PATCH" && request.pathname === path).at(-1)).toMatchObject({ status: 200, body: { status: "backlog" } }));
-  expect(store.getTask(plain.id)).toMatchObject({ title, status: "backlog" });
+  expect(store.tasks.getTask(plain.id)).toMatchObject({ title, status: "backlog" });
   await until(() => expect(document.querySelector(".detail [data-kind='backlog']")).not.toBeNull());
   await click(() => button("编辑属性"));
   expect(state().querySelector("option[value='done']")).toBeNull();
@@ -962,7 +962,7 @@ it("closes final human and delivered final agent stages from the inbox using the
     [tasks.historical, "accept_task", "in_progress"],
   ] as const) {
     const path = `/api/tasks/${task.id}`;
-    expect(store.getTask(task.id)).toMatchObject({ status, workflow_state: "waiting_human" });
+    expect(store.tasks.getTask(task.id)).toMatchObject({ status, workflow_state: "waiting_human" });
     await openInboxTask(task.title);
     expect(details.get(path)?.acceptanceAction).toEqual({ kind, stageId: task.stageId, expectedRunId: task.runId });
     if (task === tasks.agent) {
@@ -974,7 +974,7 @@ it("closes final human and delivered final agent stages from the inbox using the
       await click(() => button("保存修改"));
       await until(() => expect(requests.find((request) => request.method === "PATCH" && request.pathname === path)).toMatchObject({ status: 200, body: { title } }));
       expect(requests.find((request) => request.method === "PATCH" && request.pathname === path)?.body).not.toHaveProperty("status");
-      expect(store.getTask(task.id)).toMatchObject({ title, status });
+      expect(store.tasks.getTask(task.id)).toMatchObject({ title, status });
       await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(title));
     }
     await click(() => button(kind === "approve_final_stage" ? "验收完成" : "验收通过"));
@@ -982,7 +982,7 @@ it("closes final human and delivered final agent stages from the inbox using the
     await until(() => expect(requests).toContainEqual(expect.objectContaining({
       method: "POST", pathname, status: 200, body: expect.objectContaining({ expectedRunId: task.runId }),
     })));
-    expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+    expect(store.tasks.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
     await until(() => expect(document.querySelector(".detail [data-kind='done']")).not.toBeNull());
     expect(details.get(path)?.acceptanceAction).toBeNull();
     expect(button("验收通过")).toBeUndefined();
@@ -990,7 +990,7 @@ it("closes final human and delivered final agent stages from the inbox using the
     await click(() => document.querySelector("nav[aria-label='主导航'] button[aria-label='总览']"));
     await until(() => {
       expect(document.getElementById("overview-inbox")).not.toBeNull();
-      expect(inboxTask(store.getTask(task.id)!.title)).toBeUndefined();
+      expect(inboxTask(store.tasks.getTask(task.id)!.title)).toBeUndefined();
     });
   }
   await openBoardTask(tasks.human);
@@ -1002,7 +1002,7 @@ it("closes final human and delivered final agent stages from the inbox using the
 it("does not offer acceptance when the server supplies no action, including automatic final completion", async () => {
   const { store, tasks, requests, details } = await openDeskPage();
   for (const task of [tasks.auto, tasks.delay]) {
-    expect(store.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+    expect(store.tasks.getTask(task.id)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
   }
   await until(() => expect(inboxTask(tasks.human.title)).toBeTruthy());
   expect(inboxTask(tasks.auto.title)).toBeUndefined();
@@ -1022,7 +1022,7 @@ it("does not offer acceptance when the server supplies no action, including auto
 it("switches the interface in place from the top bar without losing detail tabs or user text", async () => {
   const { store, tasks, requests } = await openDeskPage();
   const task = tasks.executionError;
-  store.updateTask(task.id, { acceptance_criteria: bodyCriteria, updated_at: new Date().toISOString() });
+  store.tasks.updateTask(task.id, { acceptance_criteria: bodyCriteria, updated_at: new Date().toISOString() });
   await openBoardTask(task);
   await until(() => expect(document.querySelector(".decision-panel")).not.toBeNull());
   const runError = store.getStageRun(task.runId)?.error ?? "";
@@ -1067,7 +1067,7 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.body.textContent).toContain(comment);
 
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
-  expect(store.getTask(task.id)?.title).toBe(task.title);
+  expect(store.tasks.getTask(task.id)?.title).toBe(task.title);
   expect(store.collaboration.listComments(task.id).map((item) => item.body)).toContain(comment);
 });
 

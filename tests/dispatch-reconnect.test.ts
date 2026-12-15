@@ -34,7 +34,7 @@ describe("dispatch and reconnect", () => {
     expect(sent).toMatch(/Description\n看幂等[\s\S]*Acceptance criteria[^\n]*\n人验收/);
     expect(sent).toMatch(/permission requests.*Paseo.*human/i);
     expect(sent).not.toMatch(/folio_run_|desk_/);
-    expect(desk.store.getDispatchByKey("idem_once_01")?.prompt).toBe(sent);
+    expect(desk.store.tasks.getDispatchByKey("idem_once_01")?.prompt).toBe(sent);
     expect(desk.session.permissionCalls).toBe(0);
     const task = await taskOf(desk, ready);
     expect(task.status).toBe("awaiting_review");

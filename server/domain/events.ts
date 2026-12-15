@@ -1,6 +1,7 @@
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ExternalEventRow, TaskRow } from "../db.js";
+import type { DeskStore, ExternalEventRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { parseRoutingRules } from "../events/rules.js";
@@ -94,7 +95,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowEngi
       }
     }
   }
-  const saved = store.getTask(claim.taskId);
+  const saved = store.tasks.getTask(claim.taskId);
   const event = requireEvent(store, claim.eventId);
   const result = { status: "processed" as const, event, task: saved ?? null };
   emitProcessed(result, input);
@@ -179,14 +180,14 @@ function finish(
   const result = {
     status,
     event: requireEvent(store, eventId),
-    task: task ? store.getTask(task.id) ?? task : null,
+    task: task ? store.tasks.getTask(task.id) ?? task : null,
   };
   emitProcessed(result, input);
   return result;
 }
 
 function duplicated(store: DeskStore, existing: ExternalEventRow): IngestResult {
-  const task = existing.task_id ? store.getTask(existing.task_id) : null;
+  const task = existing.task_id ? store.tasks.getTask(existing.task_id) : null;
   const result = {
     status: "deduplicated" as const,
     event: existing,
@@ -268,7 +269,7 @@ function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<
 }
 
 export function classifyStart(store: DeskStore, taskId: string): { status: ExternalStartStatus; error: string | null } {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) return { status: "failed", error: "任务没有写上。" };
   if (task.status === "closed" || task.workflow_state === "closed") return { status: "failed", error: "任务已关闭。" };
   if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") {
@@ -379,16 +380,16 @@ function claimInbound(
     const existing = store.findExternalEventByNamespace(plan.namespace, input.deliveryId);
     if (existing) return { mode: "dedup", existing };
   }
-  let task = store.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
+  let task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
   if (!task && plan.action === "comment_only") return { mode: "comment_only" };
   if (!task) {
     // 建单只保存经过校验的显式偏好，不固化项目默认模板，也不生成 task_stages 快照。
     const preference = taskTemplatePreference(store, plan.specifiedTemplate);
     try {
-      store.insertTask({ ...plan.row, template_id: preference });
+      store.tasks.insertTask({ ...plan.row, template_id: preference });
     } catch (error) {
       if (!isTaskMergeConflict(error)) throw error;
-      task = store.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
+      task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
       if (!task) throw error;
     }
     if (!task) {
@@ -406,7 +407,7 @@ function claimInbound(
       const activityId = newId("act");
       let startStatus: ExternalStartStatus = "not_requested";
       if (plan.autoStart) {
-        const project = store.getProject(plan.projectId);
+        const project = store.tasks.getProject(plan.projectId);
         startStatus = preference !== null || Boolean(project?.default_template_id) ? "pending" : "skipped_no_template";
       }
       const summary = buildEventRunSummary({

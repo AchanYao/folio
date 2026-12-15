@@ -227,7 +227,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const taskId = c.req.param("id");
     const linkedTaskId = c.req.param("linkedTaskId");
     requireTaskAccess(opts.store, taskId, actor);
-    const linked = opts.store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
+    const linked = opts.store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
     if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
     const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
     if (!row || row.task_id !== linkedTaskId) throw new HttpError(404, "not_found", "附件不存在。");
@@ -335,7 +335,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (actor.taskId !== c.req.param("id")) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
     const body = await readJson(c);
     await opts.engine.rejectByRunToken(actor, { reason: body.reason, targetStageId: body.targetStageId });
-    const task = opts.store.getTask(actor.taskId);
+    const task = opts.store.tasks.getTask(actor.taskId);
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     return c.json({ task: presentTask(task) });
   });
@@ -353,14 +353,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       assertTaskNotClosed(task);
       if (task.status === "done") throw new HttpError(409, "already_done", "任务已完成，代理不能再改。");
       const nextStatus: TaskStatus = task.status === "backlog" ? "in_progress" : task.status;
-      opts.store.updateTask(task.id, {
+      opts.store.tasks.updateTask(task.id, {
         status: nextStatus,
         ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
         updated_at: now,
       });
       record(opts.store, task.id, actor, "progress", note);
     });
-    return c.json({ task: presentTask(opts.store.getTask(taskId)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(taskId)!) });
   });
 
   app.post("/api/agent/v1/tasks/:id/artifacts", async (c) => {
@@ -401,16 +401,16 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       if (opts.store.taskHasStages(task.id)) {
         throw new HttpError(409, "workflow_managed", "有流程的任务不能用旧提交入口改成待验收。");
       }
-      opts.store.updateTask(task.id, { status: "awaiting_review", updated_at: now });
+      opts.store.tasks.updateTask(task.id, { status: "awaiting_review", updated_at: now });
       record(opts.store, task.id, actor, "submitted", note || "提交验收。等待人决定，不是完成。");
     });
-    return c.json({ task: presentTask(opts.store.getTask(taskId)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(taskId)!) });
   });
 
   app.post("/api/agent/v1/tasks/:id/accept", (c) => {
     const actor = actorOf(c);
     if (actor.kind === "agent") {
-      const runId = opts.store.getTask(c.req.param("id"))?.current_run_id;
+      const runId = opts.store.tasks.getTask(c.req.param("id"))?.current_run_id;
       if (runId && opts.store.getStageRun(runId)?.paseo_unreachable_at) {
         throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
       }
@@ -430,7 +430,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/projects", (c) => {
     requireAdmin(c);
-    return c.json({ projects: opts.store.listProjects().map((row) => presentProject(opts.store, row)) });
+    return c.json({ projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) });
   });
 
   app.post("/api/agent/v1/projects", async (c) => {
@@ -668,7 +668,7 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
 }
 
 function taskDetail(store: DeskStore, id: string) {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   const evidences = listEvidence(store, id);
   const stages = store.listTaskStages(id);
@@ -681,14 +681,14 @@ function taskDetail(store: DeskStore, id: string) {
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     artifacts: store.collaboration.listArtifacts(id).map(presentArtifact),
     activity: store.collaboration.listActivity(id).map(presentActivity),
-    associations: store.listAssociations(id).map(presentAssociation),
-    dispatches: store.listDispatches(id).map(presentDispatch),
+    associations: store.tasks.listAssociations(id).map(presentAssociation),
+    dispatches: store.tasks.listDispatches(id).map(presentDispatch),
     stages: stages.map(presentTaskStage),
     archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map(presentStageRun),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: store.collaboration.listAttachments(id).map(presentAttachment),
-    links: store.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
+    links: store.tasks.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
   };
 }
 

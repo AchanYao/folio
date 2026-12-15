@@ -215,7 +215,7 @@ async function beginLostCreate(desk: Desk): Promise<Fixture> {
   const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
   expect(started.status).toBe(200);
   await until(() => desk.session.creates.length >= 1);
-  const task = desk.store.getTask(prepared.taskId)!;
+  const task = desk.store.tasks.getTask(prepared.taskId)!;
   const runId = task.current_run_id!;
   return { ...prepared, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId };
 }
@@ -236,7 +236,7 @@ async function startAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"], ur
   const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
   expect(started.status).toBe(200);
   await until(() => desk.session.pendingWaitCount() > 0);
-  const task = desk.store.getTask(prepared.taskId)!;
+  const task = desk.store.tasks.getTask(prepared.taskId)!;
   const run = desk.store.getStageRun(task.current_run_id!)!;
   const token = desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
   expect(token).toMatch(/^folio_run_/);
@@ -244,7 +244,7 @@ async function startAgentTask(desk: Desk, providers = ["omp/viate/grok-4.7"], ur
 }
 
 function snapshot(fixture: Fixture) {
-  const task = fixture.desk.store.getTask(fixture.taskId)!;
+  const task = fixture.desk.store.tasks.getTask(fixture.taskId)!;
   // Keep the run under test even after the task releases current_run_id on completion.
   const run = fixture.desk.store.getStageRun(fixture.runId);
   const tokenRow = fixture.desk.store.auth.listRunTokens(fixture.runId)
@@ -299,7 +299,7 @@ it("keeps session usage from the current connection generation, not a delayed ol
   desk.session.resolveWait({ status: "idle", error: null, lastMessage: "old connection output",
     lastUsage: { ...lastUsage, inputTokens: 99 }, usageUpdatedAt: "2026-01-01T00:04:00Z" });
   desk.session.resolveCheck(desk.session.agents[0]!);
-  await until(() => desk.store.getTask(taskId)?.workflow_state === "running");
+  await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "running");
   const response = await desk.app.request(`http://localhost/api/tasks/${taskId}`, authed(auth));
   expect(await response.json()).toMatchObject({ costSummary: { inputTokens: 24 }, runs: [{ status: "running", lastMessage: null }] });
 });
@@ -358,11 +358,11 @@ it("direct close during create ACK releases the slot without waiting and survive
   desk.session.createAck = ack;
   const start = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
   await until(() => desk.session.creates.length === 1);
-  const runId = desk.store.getTask(taskId)!.current_run_id!;
-  const templateId = desk.store.getTask(taskId)!.template_id;
+  const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
+  const templateId = desk.store.tasks.getTask(taskId)!.template_id;
   const nextId = await makeTask(desk, auth, projectId, templateId, "Queued work");
   expect((await json(desk, auth, "POST", `/api/tasks/${nextId}/start`, {})).status).toBe(200);
-  expect(desk.store.getTask(nextId)?.workflow_state).toBe("waiting_slot");
+  expect(desk.store.tasks.getTask(nextId)?.workflow_state).toBe("waiting_slot");
   const closed = await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "Not needed", expectedRunId: runId });
   expect(closed.status).toBe(200);
   expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
@@ -373,7 +373,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   ack.resolve();
   expect((await start).status).toBe(200);
   await flush();
-  expect(desk.store.getTask(taskId)).toMatchObject({ status: "closed", current_run_id: null });
+  expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "closed", current_run_id: null });
   expect(desk.store.getStageRun(runId)).toMatchObject({ status: "canceled", paseo_agent_id: null });
   expect(desk.store.collaboration.listActivity(taskId).map((row) => row.kind)).toContain("orphan_agent");
   expect(desk.session.pendingWaitCount()).toBe(1); // only the queued task has a watcher
@@ -382,7 +382,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   await desk.close();
   const reopened = await bootControlled(new ControlledSession(), path.join(desk.root, "desk"));
   await reopened.engine.start();
-  expect(reopened.store.getTask(taskId)).toMatchObject({ status: "closed", workflow_state: "closed", close_reason: "Not needed" });
+  expect(reopened.store.tasks.getTask(taskId)).toMatchObject({ status: "closed", workflow_state: "closed", close_reason: "Not needed" });
   expect(reopened.store.listStageRuns(taskId)).toMatchObject([{ id: runId, status: "canceled" }]);
   expect(reopened.store.auth.activeRunTokens(runId)).toEqual([]);
   expect(reopened.session.creates).toEqual([]);
@@ -696,7 +696,7 @@ describe("Paseo workflow transport recovery", () => {
     await until(() => desk.session.createAck === null);
     const agent = desk.session.agents[0]!;
     const created = desk.session.creates[0]!;
-    const fixture = { ...prepared, runId: desk.store.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const fixture = { ...prepared, runId: desk.store.tasks.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
     const nonce = desk.store.getStageRun(fixture.runId)!.spawn_nonce;
     try {
       await disconnect(desk, prepared.connectionId);
@@ -734,7 +734,7 @@ describe("Paseo workflow transport recovery", () => {
     const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
     try {
       await until(() => desk.session.creates.length === 1);
-      const runId = desk.store.getTask(taskId)!.current_run_id!;
+      const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
       const token = desk.session.creates[0]!.options.env!.FOLIO_TOKEN!;
       const body = { reason: "再做一次", expectedRunId: runId, targetStageId: stageId };
       const route = `/tasks/${taskId}/stages/${stageId}/reject`;
@@ -751,7 +751,7 @@ describe("Paseo workflow transport recovery", () => {
       expect(snapshot({ ...prepared, desk, runId, token })).toMatchObject({
         currentRunId: runId, run: ["starting", null], slots: 1, tokens: 1, originalRevoked: null, creates: 1,
       });
-      expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+      expect(desk.store.tasks.getTask(taskId)?.auto_reject_count).toBe(0);
     } finally {
       ack.resolve();
       await starting;
@@ -979,7 +979,7 @@ describe("Paseo workflow transport recovery", () => {
       // Model a legacy agent run (not a human_only stage or an auto-reject park).
       const updated_at = new Date().toISOString();
       desk.store.updateStageRun(run.id, { status, updated_at });
-      desk.store.updateTask(fixture.taskId, { workflow_state: status, updated_at });
+      desk.store.tasks.updateTask(fixture.taskId, { workflow_state: status, updated_at });
     }
 
     desk.session.agents = [sampleAgent({ id: run.paseo_agent_id!, status: "running" })];
@@ -1171,7 +1171,7 @@ describe("Paseo workflow transport recovery", () => {
     const starting = json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
     await until(() => desk.session.creates.length === 1);
     const created = desk.session.creates[0]!;
-    const fixture = { ...prepared, runId: desk.store.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const fixture = { ...prepared, runId: desk.store.tasks.getTask(prepared.taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
     const held = {
       task: ["blocked", "blocked"], currentRunId: fixture.runId, run: ["starting", null],
       blocker: expect.any(String), blockerReason: expect.stringContaining("通信中断"),
@@ -1230,7 +1230,7 @@ describe("Paseo workflow transport recovery", () => {
     const starting = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
     await until(() => old.createAck === null);
     const created = old.creates[0]!;
-    const fixture = { ...prepared, runId: desk.store.getTask(taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
+    const fixture = { ...prepared, runId: desk.store.tasks.getTask(taskId)!.current_run_id!, token: created.options.env!.FOLIO_TOKEN! };
     const original = desk.store.getStageRun(fixture.runId)!;
     expect(original).toMatchObject({ connection_id: connectionId, paseo_endpoint_generation: 0, spawn_nonce: expect.any(String) });
 
@@ -1312,12 +1312,12 @@ describe("Paseo workflow transport recovery", () => {
     const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
     expect(started.status).toBe(200);
     await until(() => {
-      const task = desk.store.getTask(prepared.taskId)!;
+      const task = desk.store.tasks.getTask(prepared.taskId)!;
       const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
       return Boolean(run?.paseo_unreachable_at);
     });
 
-    const fixture = { ...prepared, desk, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId: desk.store.getTask(prepared.taskId)!.current_run_id! };
+    const fixture = { ...prepared, desk, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId: desk.store.tasks.getTask(prepared.taskId)!.current_run_id! };
     expect(snapshot(fixture)).toMatchObject({
       task: ["blocked", "blocked"],
       run: ["starting", null],
@@ -1364,11 +1364,11 @@ describe("Paseo workflow transport recovery", () => {
     const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
     expect(started.status).toBe(200);
     await until(() => {
-      const task = desk.store.getTask(prepared.taskId)!;
+      const task = desk.store.tasks.getTask(prepared.taskId)!;
       const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
       return Boolean(run?.paseo_unreachable_at);
     });
-    const task = desk.store.getTask(prepared.taskId)!;
+    const task = desk.store.tasks.getTask(prepared.taskId)!;
     const run = desk.store.getStageRun(task.current_run_id!)!;
     const fixture = { ...prepared, desk, token: "", runId: run.id };
 
@@ -1514,7 +1514,7 @@ describe("Paseo workflow transport recovery", () => {
     const { auth, taskId, stageId } = prepared;
     desk.session.createFailure = Object.assign(new Error("Transport closed (code 1006)"), { code: "transport_closed" });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runId = desk.store.getTask(taskId)!.current_run_id!;
+    const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     await until(() => Boolean(desk.store.getStageRun(runId)?.paseo_unreachable_at));
     const create = desk.session.creates[0]!;
     const fixture = { ...prepared, runId, token: create.options.env?.FOLIO_TOKEN ?? "" };
@@ -1536,7 +1536,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(snapshot(fixture)).toMatchObject({
       currentRunId: runId, run: ["running", null], tokens: 1, originalRevoked: null, creates: 1, slots: 1,
     });
-    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(0);
+    expect(desk.store.tasks.getTask(taskId)?.auto_reject_count).toBe(0);
     expect(desk.store.collaboration.listComments(taskId)).toEqual([]);
 
     const current = await json(desk, auth, "POST", route, {
@@ -1544,7 +1544,7 @@ describe("Paseo workflow transport recovery", () => {
     });
     expect(current.status).toBe(200);
     expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, creates: 2, slots: 1 });
-    expect(desk.store.getTask(taskId)?.auto_reject_count).toBe(1);
+    expect(desk.store.tasks.getTask(taskId)?.auto_reject_count).toBe(1);
   });
 
   it("a complete directory without the spawn nonce marks spawn_unreconciled and does not create again", async () => {
@@ -1555,11 +1555,11 @@ describe("Paseo workflow transport recovery", () => {
     const started = await json(desk, prepared.auth, "POST", `/api/tasks/${prepared.taskId}/start`, {});
     expect(started.status).toBe(200);
     await until(() => {
-      const task = desk.store.getTask(prepared.taskId)!;
+      const task = desk.store.tasks.getTask(prepared.taskId)!;
       const run = task.current_run_id ? desk.store.getStageRun(task.current_run_id) : null;
       return Boolean(run?.paseo_unreachable_at);
     });
-    const task = desk.store.getTask(prepared.taskId)!;
+    const task = desk.store.tasks.getTask(prepared.taskId)!;
     const run = desk.store.getStageRun(task.current_run_id!)!;
     const fixture = { ...prepared, desk, token: desk.session.creates[0]?.options.env?.FOLIO_TOKEN ?? "", runId: run.id };
 
@@ -1589,10 +1589,10 @@ describe("Paseo workflow transport recovery", () => {
     const input = { reason: "已在 Paseo 确认远端未启动", expectedRunId: run.id };
     expect((await json(desk, prepared.auth, "POST", route, input)).status).toBe(200);
     expect(snapshot(fixture)).toMatchObject({ run: ["rejected", null], tokens: 0, originalRevoked: expect.any(String), creates: 2, slots: 1 });
-    const replacement = desk.store.getTask(prepared.taskId)!.current_run_id!;
+    const replacement = desk.store.tasks.getTask(prepared.taskId)!.current_run_id!;
     expect(replacement).not.toBe(run.id);
     expect(desk.store.auth.activeRunTokens(replacement)).toHaveLength(1);
-    expect(desk.store.getTask(prepared.taskId)?.auto_reject_count).toBe(1);
+    expect(desk.store.tasks.getTask(prepared.taskId)?.auto_reject_count).toBe(1);
     expect(desk.store.getStageRun(replacement)).toMatchObject({ attempt: 2, status: "running" });
 
     const duplicate = await json(desk, prepared.auth, "POST", route, input);
@@ -1658,7 +1658,7 @@ describe("Paseo workflow transport recovery", () => {
     next.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
     const restarted = await bootControlled(next, dataDir, undefined, [0, 0]);
     await restarted.start();
-    await until(() => restarted.store.getTask(fixture.taskId)?.workflow_state === "failed");
+    await until(() => restarted.store.tasks.getTask(fixture.taskId)?.workflow_state === "failed");
     const run = restarted.store.getStageRun(fixture.runId)!;
     expect(run.create_retry_count).toBe(2);
     expect(run.status).toBe("error");
@@ -1681,7 +1681,7 @@ describe("Paseo workflow transport recovery", () => {
         detail: expect.stringContaining("请打回当前或更早阶段重做"),
       }),
     ]) });
-    expect(restarted.store.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
+    expect(restarted.store.tasks.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
     expect(restarted.store.countRunningTasks(fixture.projectId)).toBe(0);
   });
 
@@ -1728,7 +1728,7 @@ describe("Paseo workflow transport recovery", () => {
     session.resolveCheck(sampleAgent({ id: "agt_done", status: "idle", archivedAt: "2026-11-28T03:56:38.000Z" }));
     await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "archived");
     expect(session.creates).toHaveLength(1);
-    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(fixture.taskId)?.workflow_state).toBe("failed");
 
     const missing = ledgerSession();
     missing.createFailure = transportClosed();
@@ -1809,7 +1809,7 @@ describe("Paseo workflow transport recovery", () => {
     const fixture = await beginLostCreate(desk);
     await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "invalid_workspace");
     expect(session.creates).toHaveLength(1);
-    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(fixture.taskId)?.workflow_state).toBe("failed");
 
     const unknown = ledgerSession();
     unknown.createFailure = transportClosed();
@@ -1851,7 +1851,7 @@ describe("Paseo workflow transport recovery", () => {
     const fixture = await beginLostCreate(desk);
     await until(() => desk.store.getStageRun(fixture.runId)?.paseo_session_failure === "archived");
     expect(session.creates).toHaveLength(1);
-    expect(desk.store.getTask(fixture.taskId)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(fixture.taskId)?.workflow_state).toBe("failed");
   });
 
   it("does not repeat the unreconciled notice when a host without a ledger stays missing", async () => {
@@ -1881,7 +1881,7 @@ describe("Paseo workflow transport recovery", () => {
     failCreates(session, 99);
     const desk = await bootControlled(session, undefined, undefined, [0, 0]);
     const fixture = await beginLostCreate(desk);
-    await until(() => desk.store.getTask(fixture.taskId)?.workflow_state === "failed");
+    await until(() => desk.store.tasks.getTask(fixture.taskId)?.workflow_state === "failed");
     expect(session.creates).toHaveLength(3);
     expect(desk.store.getStageRun(fixture.runId)).toMatchObject({
       status: "error",
@@ -1889,7 +1889,7 @@ describe("Paseo workflow transport recovery", () => {
     });
     expect(desk.store.getStageRun(fixture.runId)?.error).toContain("已停止自动重试");
     expect(desk.store.auth.activeRunTokens(fixture.runId)).toHaveLength(0);
-    expect(desk.store.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
+    expect(desk.store.tasks.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
     expect(desk.store.countRunningTasks(fixture.projectId)).toBe(0);
     const inbox = await json(desk, fixture.auth, "GET", "/api/inbox");
     expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
@@ -2188,7 +2188,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(closed.status).toBe(200);
     desk.session.resolveCheck({ ...agent, status: "running" });
     await flush();
-    expect(desk.store.getTask(fixture.taskId)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
+    expect(desk.store.tasks.getTask(fixture.taskId)).toMatchObject({ status: "closed", workflow_state: "closed", current_run_id: null });
     expect(desk.store.getStageRun(fixture.runId)).toMatchObject({ status: "canceled", paseo_session_failure: null });
     expect(snapshot(fixture)).toMatchObject({ creates: 1, tokens: 0 });
   });

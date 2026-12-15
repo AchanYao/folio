@@ -64,8 +64,8 @@ describe("setup history", () => {
     expect(blocked.status).toBe(403);
     expect((await blocked.json() as { error: { code: string } }).error.code).toBe("setup_history_body_disabled");
 
-    desk.store.updateTask(taskId, {
-      description: `${desk.store.getTask(taskId)?.description}\n- 读取会话正文：是\n- 排除项目或目录：/work/secret`,
+    desk.store.tasks.updateTask(taskId, {
+      description: `${desk.store.tasks.getTask(taskId)?.description}\n- 读取会话正文：是\n- 排除项目或目录：/work/secret`,
       updated_at: new Date().toISOString(),
     });
     const openedBody = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal/history/session`, {
@@ -87,7 +87,7 @@ describe("setup history", () => {
     const again = await agent(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal/history/sessions`, {});
     expect((await again.json() as HistoryBody).excludedCount).toBe(1);
 
-    desk.store.updateTask(taskId, {
+    desk.store.tasks.updateTask(taskId, {
       description: "- 允许读取历史会话：否",
       updated_at: new Date().toISOString(),
     });
@@ -142,7 +142,7 @@ describe("setup history", () => {
     expect(JSON.stringify(commented)).toContain("[REDACTED]");
     const edited = await rpc(desk, setupToken, "tools/call", { name: "update_task", arguments: { description: "改范围", reason: "不行" } });
     expect(toolCode(edited)).toBe("agent_edit_task_disabled");
-    expect(desk.store.getTask(setupTask)?.project_id).toBe(DEFAULT_PROJECT_ID);
+    expect(desk.store.tasks.getTask(setupTask)?.project_id).toBe(DEFAULT_PROJECT_ID);
   });
 });
 

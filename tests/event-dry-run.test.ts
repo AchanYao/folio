@@ -93,7 +93,7 @@ it("dry-runs routing without writes, then a real ingest stores the run summary o
   const task = await desk.app.request("http://localhost/api/tasks", authed(auth, { method: "POST", body: JSON.stringify({ title: "令牌", projectId: project.project.id, templateId: template.template.id }) }));
   const taskBody = await task.json() as { task: { id: string } };
   await desk.app.request(`http://localhost/api/tasks/${taskBody.task.id}/start`, authed(auth, { method: "POST", body: "{}" }));
-  const token = bindRunToken(desk.store, desk.store.getTask(taskBody.task.id)!.current_run_id!);
+  const token = bindRunToken(desk.store, desk.store.tasks.getTask(taskBody.task.id)!.current_run_id!);
   const denied = await desk.app.request("http://localhost/api/events/dry-run", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
   expect(denied.status).toBe(403);
   const agentDenied = await desk.app.request("http://localhost/api/agent/v1/events/dry-run", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });

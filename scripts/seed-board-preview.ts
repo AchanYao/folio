@@ -19,7 +19,7 @@ const ref = `PREVIEW-${"1234567890".repeat(10)}`;
 
 function addTask(id: string, status: TaskStatus, title: string, nextAction: string, order: number, externalRef?: string) {
   const timestamp = new Date(Date.UTC(2026, 0, 1, 0, 0, -order)).toISOString();
-  desk.store.insertTask({
+  desk.store.tasks.insertTask({
     id: `tsk_board_${id}`, project_id: projectId, title, status,
     description: status === "done" ? "Board history fixture" : "看板布局回归夹具",
     owner_type: "human", owner_name: "负责看板布局回归的验收人员 Preview Owner", owner_agent_key: null,
@@ -31,7 +31,7 @@ function addTask(id: string, status: TaskStatus, title: string, nextAction: stri
 
 try {
   const timestamp = new Date().toISOString();
-  desk.store.insertProject({
+  desk.store.tasks.insertProject({
     id: projectId, name: "看板布局回归 Board Layout Preview", summary: "", created_at: timestamp, updated_at: timestamp,
   });
   addTask("backlog", "backlog", "待办样例", "梳理下一步。", 0);
@@ -46,10 +46,10 @@ try {
     addTask(`done_${i}`, "done", `已完成 ${i} · Board preview`, "回读结果并核对交付记录。", i);
   }
   addTask("last", "done", "旧任务 · HistoryNeedle", "验证预览外历史可回查。", 44);
-  desk.store.updateTask("tsk_board_last", { next_action: "近期改过属性", updated_at: "2026-02-01T00:00:00.000Z" });
+  desk.store.tasks.updateTask("tsk_board_last", { next_action: "近期改过属性", updated_at: "2026-02-01T00:00:00.000Z" });
   const stampClosed = (id: string, order: number, updatedAt?: string) => {
     const timestamp = new Date(Date.UTC(2026, 0, 1, 0, 0, -order)).toISOString();
-    desk.store.updateTask(`tsk_board_${id}`, {
+    desk.store.tasks.updateTask(`tsk_board_${id}`, {
       closed_at: timestamp,
       closed_by: "Preview Owner",
       close_reason: "布局回归：决定不做",

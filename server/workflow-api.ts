@@ -19,7 +19,8 @@ import { previewTemplateImport } from "./template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, TaskLinkRow, TaskRow, WorkflowTemplateRow } from "./db.js";
+import type { DeskStore, WorkflowTemplateRow } from "./db.js";
+import type { TaskLinkRow, TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
 import { seedStandardWorkflowTemplate } from "./db.js";
 import { HttpError } from "./errors.js";
@@ -317,7 +318,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const body = await readJson(c);
     const peerId = text(body.targetTaskId, "关联任务", 1, 80);
     if (peerId === task.id) throw new HttpError(400, "self_link", "任务不能关联自己。");
-    if (!opts.store.getTask(peerId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
+    if (!opts.store.tasks.getTask(peerId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
     const relation = relationOf(text(body.relation, "关联类型", 1, 40));
     const { direction = "outgoing" } = body;
     if (direction !== "outgoing" && (direction !== "incoming" || relation !== "blocks")) {
@@ -338,7 +339,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       created_at: new Date().toISOString(),
     };
     try {
-      opts.store.insertTaskLink(row);
+      opts.store.tasks.insertTaskLink(row);
     } catch (error) {
       if (isTaskLinkDuplicate(error)) throw new HttpError(409, "duplicate_link", "这条关联已经存在。");
       throw error;
@@ -349,12 +350,12 @@ export function mountWorkflowApi<E extends { Variables: object }>(
   app.delete("/api/tasks/:id/links/:linkId", async (c) => {
     human(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    const link = opts.store.getTaskLink(c.req.param("linkId"));
+    const link = opts.store.tasks.getTaskLink(c.req.param("linkId"));
     if (!link || (link.source_task_id !== task.id && link.target_task_id !== task.id)) {
       throw new HttpError(404, "not_found", "关联不存在。");
     }
     const downstream = link.relation === "blocks" ? link.target_task_id : null;
-    opts.store.deleteTaskLink(link.id);
+    opts.store.tasks.deleteTaskLink(link.id);
     if (downstream) await opts.engine.wakeTasks([downstream]);
     return c.json({ ok: true });
   });
@@ -363,7 +364,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     human(c);
     const body = await readJson(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    const current = opts.store.getTaskLink(c.req.param("linkId"));
+    const current = opts.store.tasks.getTaskLink(c.req.param("linkId"));
     if (!current || (current.source_task_id !== task.id && current.target_task_id !== task.id)) {
       throw new HttpError(404, "not_found", "关联不存在。");
     }
@@ -382,7 +383,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
       throw new HttpError(400, "link_cycle", "阻塞关联不能成环。");
     }
     try {
-      const updated = opts.store.updateOwnedTaskLink(task.id, c.req.param("linkId"), relation, unlockStageId);
+      const updated = opts.store.tasks.updateOwnedTaskLink(task.id, c.req.param("linkId"), relation, unlockStageId);
       if (!updated) throw new HttpError(404, "not_found", "关联不存在。");
       if (current.relation === "blocks" || updated.relation === "blocks") await opts.engine.wakeTasks([updated.target_task_id]);
       return c.json({ link: presentHumanTaskLink(opts.store, updated, task.id) });
@@ -434,7 +435,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
     const expectedRunId = requiredRunId(body.expectedRunId);
     await opts.engine.approveStage(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, { summary, expectedRunId });
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 
   app.post("/api/tasks/:id/stages/:stageId/reject", async (c) => {
@@ -464,7 +465,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, {
       reason, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
     });
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 
   app.post("/api/tasks/:id/stages/:stageId/timeout/snooze", async (c) => {
@@ -477,7 +478,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
     await opts.engine.snoozeTimeout(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, {
       expectedRunId, ...(extendSeconds === undefined ? {} : { extendSeconds }),
     });
-    return c.json({ task: presentTask(opts.store.getTask(task.id)!) });
+    return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 
   app.post("/api/tasks/:id/reject-count/reset", async (c) => {
@@ -567,7 +568,7 @@ export function mountWorkflowApi<E extends { Variables: object }>(
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
 }

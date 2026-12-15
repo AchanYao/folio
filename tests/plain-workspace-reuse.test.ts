@@ -141,7 +141,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
 }
 
 async function deliver(desk: OpenedDesk, taskId: string): Promise<void> {
-  const runId = desk.store.getTask(taskId)?.current_run_id;
+  const runId = desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });
 }
@@ -209,12 +209,12 @@ it("returns to the same ordinary workspace after a human stage, a delay, a rejec
   const human = desk.store.listTaskStages(taskId).find((stage) => stage.name === "验收");
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${human?.id}/approve`, {
     summary: "人过",
-    expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+    expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
   })).status).toBe(200);
   const waiting = desk.store.listTaskStages(taskId).find((stage) => stage.name === "等待");
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${waiting?.id}/approve`, {
     summary: "不等",
-    expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+    expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
   })).status).toBe(200);
   await until(() => session.creates.length === 2);
   expect(session.creates[1]?.options.workspaceId).toBe("ws_mint_1");
@@ -228,9 +228,9 @@ it("returns to the same ordinary workspace after a human stage, a delay, a rejec
   expect(session.creates[2]?.options.worktree).toBeUndefined();
   expect(session.creates[2]?.agentId).not.toBe(session.creates[1]?.agentId);
 
-  const parked = desk.store.getTask(taskId)?.current_run_id ?? "";
+  const parked = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
   session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
-  await until(() => desk.store.getTask(taskId)?.workflow_state === "awaiting_delivery");
+  await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "awaiting_delivery");
   const review = desk.store.listTaskStages(taskId).find((stage) => stage.name === "审查");
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${review?.id}/reject`, {
     reason: "重做审查",
@@ -282,7 +282,7 @@ it("does not reuse across tasks, directories, connections, or a retargeted endpo
   const paused = desk.store.listTaskStages(otherTask).find((stage) => stage.name === "开发");
   expect((await json(desk, auth, "POST", `/api/tasks/${otherTask}/stages/${paused?.id}/approve`, {
     summary: "继续",
-    expectedRunId: desk.store.getTask(otherTask)?.current_run_id,
+    expectedRunId: desk.store.tasks.getTask(otherTask)?.current_run_id,
   })).status).toBe(200);
   await until(() => session.creates.length === beforeHost + 4);
   expect(session.creates.at(-1)?.options.workspaceId).toBeUndefined();
@@ -334,7 +334,7 @@ it("does not retarget an older dispatch when the project directory changes", asy
   const paused = desk.store.listTaskStages(taskId).find((stage) => stage.name === "开发");
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${paused?.id}/approve`, {
     summary: "继续",
-    expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+    expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
   })).status).toBe(200);
   await until(() => session.creates.length === 2);
   expect(session.creates[1]?.options.workspaceId).toBeUndefined();
@@ -371,7 +371,7 @@ it("starts in the directory when the ordinary workspace is gone, and does not do
   await until(() => session.creates.length === 3);
   tracked.reject.id = desk.store.listStageRuns(generic)[0]?.paseo_workspace_id ?? null;
   await deliver(desk, generic);
-  await until(() => desk.store.getTask(generic)?.workflow_state === "failed");
+  await until(() => desk.store.tasks.getTask(generic)?.workflow_state === "failed");
   expect(tracked.attempts.slice(beforeGeneric)).toEqual([undefined, tracked.reject.id]);
   expect(desk.store.listStageRuns(generic).at(-1)?.paseo_agent_id).toBeNull();
 
@@ -388,7 +388,7 @@ it("starts in the directory when the ordinary workspace is gone, and does not do
   const unknownAttempts = tracked.attempts.slice(beforeUnknown);
   expect(unknownAttempts[0]).toBeUndefined();
   expect(unknownAttempts.slice(1).every((id) => id === unknownWorkspace)).toBe(true);
-  expect(desk.store.getTask(unknown)?.workflow_state).not.toBe("failed");
+  expect(desk.store.tasks.getTask(unknown)?.workflow_state).not.toBe("failed");
 });
 
 it("keeps a worktree group isolated from the earlier ordinary workspace, and does not replace a lost worktree", async () => {
@@ -425,7 +425,7 @@ it("keeps a worktree group isolated from the earlier ordinary workspace, and doe
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${review?.id}/reject`, {
     targetStageId: clarify?.id,
     reason: "退回需求",
-    expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+    expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
   })).status).toBe(200);
   await until(() => session.creates.length === 4);
   expect(session.creates[3]?.options.workspaceId).toBe("ws_mint_1");
@@ -440,7 +440,7 @@ it("keeps a worktree group isolated from the earlier ordinary workspace, and doe
   tracked.reject.mode = "gone";
   const before = tracked.attempts.length;
   await deliver(desk, lost);
-  await until(() => desk.store.getTask(lost)?.workflow_state === "failed");
+  await until(() => desk.store.tasks.getTask(lost)?.workflow_state === "failed");
   expect(tracked.attempts.slice(before)).toEqual([tracked.reject.id]);
   expect(desk.store.listStageRuns(lost).at(-1)?.error ?? "").toMatch(/Workspace not found|工作区/);
   expect(session.creates.filter((create) => create.options.labels?.["folio.task_id"] === lost && !create.options.workspaceId && !create.options.worktree)).toHaveLength(1);

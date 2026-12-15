@@ -71,7 +71,7 @@ async function setup(options: {
   const { task } = await (await request("/tasks", "POST", { title: "原任务", projectId: project.id, templateId: template.id })).json();
   const id = task.id as string;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.getTask(id)!.current_run_id!)!;
+  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const mcp = async (name: string, args: object = {}, bearer?: string) => {
     const response = await app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${bearer ?? ""}`, "content-type": "application/json" },
@@ -492,7 +492,7 @@ it("rechecks reuse after an unconfirmed model switch and after a process restart
   const engine = new WorkflowEngine(restarted.store, restarted.bridge, "http://folio.test", 30, { timerPollMs: 0 });
   try {
     await engine.start();
-    await expect.poll(() => restarted.store.getStageRun(restarted.store.getTask(restarted.id)!.current_run_id!)?.paseo_agent_id).toBe(kept);
+    await expect.poll(() => restarted.store.getStageRun(restarted.store.tasks.getTask(restarted.id)!.current_run_id!)?.paseo_agent_id).toBe(kept);
     expect(restarted.session.creates).toHaveLength(3);
   } finally {
     await engine.close();
@@ -676,7 +676,7 @@ it("does not reuse a migrated agent whose explicit mode can no longer be restore
   expect(preview.status, JSON.stringify(previewBody)).toBe(200);
   const migrated = await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: previewBody.planToken });
   expect(migrated.status, JSON.stringify(await migrated.json())).toBe(200);
-  const task = f.store.getTask(f.id)!;
+  const task = f.store.tasks.getTask(f.id)!;
   // The patch keeps the delivered run pointer. The old snapshot replace cleared it.
   await f.engine.rejectStage(f.id, task.current_stage_id!, human, { reason: "用新配置重做", expectedRunId: task.current_run_id });
   await expect.poll(() => f.session.creates.length).toBe(3);

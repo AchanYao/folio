@@ -210,7 +210,7 @@ describe("template batch migration", () => {
     expect(invalid.desk.store.getWorkflowTemplate(invalid.template.id)).toEqual(beforeInvalid);
     expect(view(invalid, "unstarted").prompt).toBe("OLD");
 
-    const stageToken = bindRunToken(migrated.desk.store, migrated.desk.store.getTask(migrated.tasks["running-prompt"]!)!.current_run_id!);
+    const stageToken = bindRunToken(migrated.desk.store, migrated.desk.store.tasks.getTask(migrated.tasks["running-prompt"]!)!.current_run_id!);
     const stageList = await rpc(migrated.desk, stageToken, "tools/list", {});
     expect(stageList.body.result?.tools?.map((tool) => tool.name)).not.toContain("update_template");
     const denied = await callUpdate(migrated.desk, stageToken, { id: migrated.template.id, name: "阶段不能改" });
@@ -276,7 +276,7 @@ describe("template batch migration", () => {
   it("rejects the old token when the unlock link changes outside the batch", async () => {
     const fixture = await blockedPair();
     const plan = await preview(fixture.desk, fixture.template.id);
-    const link = fixture.desk.store.listTaskLinks(fixture.upstream).find((item) => item.relation === "blocks");
+    const link = fixture.desk.store.tasks.listTaskLinks(fixture.upstream).find((item) => item.relation === "blocks");
     fixture.desk.store.db.prepare("UPDATE task_links SET unlock_stage_id = NULL WHERE id = ?").run(link!.id);
     const report = await apply(fixture.desk, fixture.template.id, entriesOf(plan));
     expect(summarize(report)).toEqual([
@@ -292,7 +292,7 @@ describe("template batch migration", () => {
     const plan = await preview(fixture.desk, fixture.template.id);
     const downstream = plan.results.find((item) => item.title === "下游")!;
     const now = "2026-12-06T03:00:00.000Z";
-    fixture.desk.store.updateTask(fixture.downstream, {
+    fixture.desk.store.tasks.updateTask(fixture.downstream, {
       status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试", close_reason: "不再需要", updated_at: now,
     });
     const report = await apply(fixture.desk, fixture.template.id, entriesOf(plan));
@@ -327,7 +327,7 @@ describe("template batch migration", () => {
     bindTaskSnapshot(desk.store, task.task.id, templateId);
     const stages = desk.store.listTaskStages(task.task.id);
     desk.store.updateTaskStage(stages[0]!.id, { status: "active", updated_at: "run" });
-    desk.store.updateTask(task.task.id, { workflow_state: "running", current_stage_id: stages[0]!.id, updated_at: "run" });
+    desk.store.tasks.updateTask(task.task.id, { workflow_state: "running", current_stage_id: stages[0]!.id, updated_at: "run" });
     const kept = created.template.stages[1]!;
     expect((await humanJson(desk, "PATCH", `/api/templates/${templateId}`, { stages: [{ ...kept, position: 0 }] })).status).toBe(200);
     const removed = await preview(desk, templateId);
@@ -352,7 +352,7 @@ describe("template batch migration", () => {
     bindTaskSnapshot(desk.store, pausedTask.task.id, pausedTemplate.template.id);
     const pausedStages = desk.store.listTaskStages(pausedTask.task.id);
     desk.store.updateTaskStage(pausedStages[0]!.id, { status: "delivered", updated_at: "done" });
-    desk.store.updateTask(pausedTask.task.id, { workflow_state: "waiting_human", current_stage_id: pausedStages[0]!.id, updated_at: "pause" });
+    desk.store.tasks.updateTask(pausedTask.task.id, { workflow_state: "waiting_human", current_stage_id: pausedStages[0]!.id, updated_at: "pause" });
     expect((await humanJson(desk, "PATCH", `/api/templates/${pausedTemplate.template.id}`, {
       stages: [{ ...pausedTemplate.template.stages[0]!, position: 0 }],
     })).status).toBe(200);
@@ -417,7 +417,7 @@ type Capture = {
 
 function view(fixture: Fixture, title: TaskName): Capture {
   const id = fixture.tasks[title]!;
-  const task = fixture.desk.store.getTask(id)!;
+  const task = fixture.desk.store.tasks.getTask(id)!;
   const stages = fixture.desk.store.listTaskStages(id);
   return {
     prompt: stages.find((stage) => stage.kind === "agent")?.prompt_template ?? stages[0]?.prompt_template ?? null,
@@ -484,7 +484,7 @@ async function build(options?: { renameOnly?: boolean; stopBeforePublish?: boole
   const now = "2026-12-06T00:00:00.000Z";
   const pausedStage = desk.store.listTaskStages(tasks.paused!)[0]!;
   desk.store.updateTaskStage(pausedStage.id, { status: "delivered", updated_at: now });
-  desk.store.updateTask(tasks.paused!, { workflow_state: "waiting_human", current_stage_id: pausedStage.id, updated_at: now });
+  desk.store.tasks.updateTask(tasks.paused!, { workflow_state: "waiting_human", current_stage_id: pausedStage.id, updated_at: now });
   const policyStage = desk.store.listTaskStages(tasks["running-policy"]!).find((stage) => stage.kind === "agent")!;
   desk.store.db.prepare("UPDATE task_stages SET prompt_template = ? WHERE id = ?").run("NEW", policyStage.id);
   for (const stage of desk.store.listTaskStages(tasks.ambiguous!)) {
@@ -492,10 +492,10 @@ async function build(options?: { renameOnly?: boolean; stopBeforePublish?: boole
   }
   const ambiguousStage = desk.store.listTaskStages(tasks.ambiguous!)[0]!;
   desk.store.updateTaskStage(ambiguousStage.id, { status: "delivered", updated_at: now });
-  desk.store.updateTask(tasks.ambiguous!, { workflow_state: "waiting_human", current_stage_id: ambiguousStage.id, updated_at: now });
-  desk.store.updateTask(tasks.closed!, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试", close_reason: "不再需要", updated_at: now });
-  desk.store.updateTask(tasks.completed!, { status: "done", workflow_state: "completed", completed_at: now, updated_at: now });
-  desk.store.updateTask(tasks.queued!, { workflow_state: "waiting_dependencies", updated_at: now });
+  desk.store.tasks.updateTask(tasks.ambiguous!, { workflow_state: "waiting_human", current_stage_id: ambiguousStage.id, updated_at: now });
+  desk.store.tasks.updateTask(tasks.closed!, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试", close_reason: "不再需要", updated_at: now });
+  desk.store.tasks.updateTask(tasks.completed!, { status: "done", workflow_state: "completed", completed_at: now, updated_at: now });
+  desk.store.tasks.updateTask(tasks.queued!, { workflow_state: "waiting_dependencies", updated_at: now });
   for (const title of ["running-prompt", "running-policy"] as const) {
     expect((await humanJson(desk, "POST", `/api/tasks/${tasks[title]}/start`, {})).status).toBe(200);
   }
@@ -564,7 +564,7 @@ async function blockedPair() {
 }
 
 function activeUnlock(desk: Desk, upstreamId: string) {
-  const link = desk.store.listTaskLinks(upstreamId).find((item) => item.relation === "blocks" && item.unlock_stage_id);
+  const link = desk.store.tasks.listTaskLinks(upstreamId).find((item) => item.relation === "blocks" && item.unlock_stage_id);
   return link?.unlock_stage_id ? desk.store.getActiveTaskStage(link.unlock_stage_id) : null;
 }
 

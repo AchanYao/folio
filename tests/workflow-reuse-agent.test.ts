@@ -30,7 +30,7 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   const id = task.id as string;
   const human = { kind: "human", name: "Owner" } as const;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.getTask(id)!.current_run_id!)!;
+  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const first = current();
   const agentId = first.paseo_agent_id!;
   const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
@@ -171,7 +171,7 @@ it.each([false, true])("uses the dispatch-time count for a reused Agent (reset d
   const resumed = f.current();
   expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, true, ""));
   expect(f.session.sends[0]!.text).not.toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
-  expect(f.store.getTask(f.id)?.auto_reject_count).toBe(reset ? 0 : 1);
+  expect(f.store.tasks.getTask(f.id)?.auto_reject_count).toBe(reset ? 0 : 1);
 });
 
 it.each([false, true])("keeps costs from the same Agent without charging its baseline twice (refresh omits usage: %s)", async (missingRefreshUsage) => {
@@ -471,7 +471,7 @@ it.each(["can still receive messages", "waiting for permission"])("reconciles an
   const human = { kind: "human", name: "Owner" } as const;
   const { task } = await (await f.request("/tasks", "POST", { projectId: f.project.id, templateId: f.template.id, title: "另一张任务" })).json();
   await f.engine.startWorkflow(task.id, human);
-  const currentB = () => f.store.getStageRun(f.store.getTask(task.id)!.current_run_id!)!;
+  const currentB = () => f.store.getStageRun(f.store.tasks.getTask(task.id)!.current_run_id!)!;
   const initialB = currentB();
   const agentB = initialB.paseo_agent_id!;
   const tokenB = f.session.creates[1]!.options.env!.FOLIO_TOKEN!;
@@ -590,7 +590,7 @@ it("updates a paused stage when the template removes its explicit mode and does 
   expect(preview.planToken).toEqual(expect.any(String));
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken: preview.planToken })).status).toBe(200);
   expect(f.store.listTaskStages(f.id)[0]?.mode_id).toBeNull();
-  const task = f.store.getTask(f.id)!;
+  const task = f.store.tasks.getTask(f.id)!;
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: task.current_run_id });
   expect(f.current().paseo_agent_id).not.toBe(f.agentId);
   expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("无法确认原代理已恢复模型默认设置"))).toBe(true);
@@ -602,7 +602,7 @@ it("links only a migrated stage with a one-to-one prior identity", async () => {
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { reuseStageAgent: true })).status).toBe(200);
   const { planToken } = await (await f.request(`/tasks/${f.id}/template-migration/preview`, "POST")).json();
   expect((await f.request(`/tasks/${f.id}/template-migration`, "POST", { planToken })).status).toBe(200);
-  const task = f.store.getTask(f.id)!;
+  const task = f.store.tasks.getTask(f.id)!;
   expect(task.current_stage_id).toBe(f.first.task_stage_id);
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "迁移后重做", expectedRunId: task.current_run_id });
   expect(f.current().paseo_agent_id).toBe(f.agentId);
@@ -796,7 +796,7 @@ it("recovers a leftover reuse baseline after a later human turn and then allows 
   f.store.updateStageRun(resumed.id, {
     paseo_unreachable_at: now, paseo_unreachable_reason: "与 Paseo 通信中断：Transport closed (code 1006)", updated_at: now,
   });
-  f.store.updateTask(f.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
+  f.store.tasks.updateTask(f.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
   await expect(f.reject("打回被中断拦住")).rejects.toMatchObject({ status: 409, code: "paseo_unreachable" });
   f.remote({ status: "closed", activeTurn: null, updatedAt: "2026-12-08T10:00:00.000Z" });
   f.session.emitAgents();
@@ -804,7 +804,7 @@ it("recovers a leftover reuse baseline after a later human turn and then allows 
   expect(f.current()).toMatchObject({
     id: resumed.id, status: "awaiting_delivery", paseo_agent_id: f.agentId, reuse_baseline_json: null, paseo_runtime_collected: 1,
   });
-  expect(f.store.getTask(f.id)).toMatchObject({ status: "in_progress", workflow_state: "awaiting_delivery" });
+  expect(f.store.tasks.getTask(f.id)).toMatchObject({ status: "in_progress", workflow_state: "awaiting_delivery" });
   expect(f.store.collaboration.listActivity(f.id).some((row) => row.kind === "paseo_recovered")).toBe(true);
   expect(f.session.creates).toHaveLength(1);
   await f.engine.rejectStage(f.id, resumed.task_stage_id, { kind: "human", name: "Owner" }, {

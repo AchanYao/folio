@@ -39,11 +39,11 @@ describe("delay stages count as awaiting acceptance", () => {
 
     expect((await json(desk, auth, "POST", `/api/tasks/${started}/start`, {})).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/tasks/${delivered}/start`, {})).status).toBe(200);
-    const runId = desk.store.getTask(delivered)?.current_run_id ?? "";
+    const runId = desk.store.tasks.getTask(delivered)?.current_run_id ?? "";
     await desk.engine.deliverStage(delivered, runId, { kind: "agent", name: "开发", stageRunId: runId }, { summary: "开发完" });
 
     for (const taskId of [started, delivered]) {
-      expect(desk.store.getTask(taskId)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+      expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
     }
     expect(desk.store.countRunningTasks(project)).toBe(0);
     const counts = await projectCounts(desk, auth, project);
@@ -79,11 +79,11 @@ describe("delay stages count as awaiting acceptance", () => {
 
     const skip = await makeTask(desk, auth, project, "提前跳过", skipId);
     expect((await json(desk, auth, "POST", `/api/tasks/${skip}/start`, {})).status).toBe(200);
-    const firstRun = desk.store.getTask(skip)?.current_run_id ?? "";
+    const firstRun = desk.store.tasks.getTask(skip)?.current_run_id ?? "";
     await desk.engine.deliverStage(skip, firstRun, { kind: "agent", name: "先做", stageRunId: firstRun }, { summary: "先做完" });
-    expect(desk.store.getTask(skip)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+    expect(desk.store.tasks.getTask(skip)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
     expect((await approve(desk, auth, skip)).status).toBe(200);
-    expect(desk.store.getTask(skip)).toMatchObject({
+    expect(desk.store.tasks.getTask(skip)).toMatchObject({
       status: "in_progress",
       workflow_state: "running",
       current_stage_id: stageId(desk, skip, "审查"),
@@ -91,14 +91,14 @@ describe("delay stages count as awaiting acceptance", () => {
 
     const queued = await makeTask(desk, auth, project, "满槽后续", queuedId);
     expect((await json(desk, auth, "POST", `/api/tasks/${queued}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(queued)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+    expect(desk.store.tasks.getTask(queued)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
 
     const waiting = await makeTask(desk, auth, project, "有前置", blockedId);
     expect((await json(desk, auth, "POST", `/api/tasks/${waiting}/start`, {})).status).toBe(200);
     const upstream = await makeTask(desk, auth, project, "上游", trailingId);
     expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, { targetTaskId: waiting, relation: "blocks" })).status).toBe(201);
     expect((await approve(desk, auth, waiting)).status).toBe(200);
-    expect(desk.store.getTask(waiting)).toMatchObject({
+    expect(desk.store.tasks.getTask(waiting)).toMatchObject({
       status: "in_progress",
       workflow_state: "waiting_dependencies",
       current_run_id: null,
@@ -107,17 +107,17 @@ describe("delay stages count as awaiting acceptance", () => {
 
     const trailing = await makeTask(desk, auth, project, "到点结单", trailingId);
     expect((await json(desk, auth, "POST", `/api/tasks/${trailing}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(trailing)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+    expect(desk.store.tasks.getTask(trailing)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
 
     clock = new Date("2026-06-01T00:01:00.000Z");
     await desk.engine.processDueTimers(clock);
-    expect(desk.store.getTask(queued)).toMatchObject({
+    expect(desk.store.tasks.getTask(queued)).toMatchObject({
       status: "in_progress",
       workflow_state: "waiting_slot",
       current_stage_id: stageId(desk, queued, "排队后"),
     });
-    expect(desk.store.getTask(trailing)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
-    expect(desk.store.getTask(skip)?.workflow_state).toBe("running");
+    expect(desk.store.tasks.getTask(trailing)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
+    expect(desk.store.tasks.getTask(skip)?.workflow_state).toBe("running");
     const inbox = await inboxItems(desk, auth);
     expect(inbox.filter((item) => [queued, waiting, trailing, skip].includes(item.taskId))).toEqual([]);
     expect(session.creates.some((create) => create.options.env?.FOLIO_TASK_ID === queued)).toBe(false);
@@ -135,22 +135,22 @@ describe("delay stages count as awaiting acceptance", () => {
     const fillerId = await makeTemplate(desk, auth, [stage("占槽", "agent", 0)]);
     const main = await makeTask(desk, auth, project, "观察中", mainId);
     expect((await json(desk, auth, "POST", `/api/tasks/${main}/start`, {})).status).toBe(200);
-    const runId = desk.store.getTask(main)?.current_run_id ?? "";
+    const runId = desk.store.tasks.getTask(main)?.current_run_id ?? "";
     await desk.engine.deliverStage(main, runId, { kind: "agent", name: "开发", stageRunId: runId }, { summary: "先观察" });
-    expect(desk.store.getTask(main)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+    expect(desk.store.tasks.getTask(main)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
 
     const filler = await makeTask(desk, auth, project, "占着槽", fillerId);
     expect((await json(desk, auth, "POST", `/api/tasks/${filler}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(filler)?.workflow_state).toBe("running");
+    expect(desk.store.tasks.getTask(filler)?.workflow_state).toBe("running");
 
-    const current = desk.store.getTask(main)!;
+    const current = desk.store.tasks.getTask(main)!;
     const rejected = await json(desk, auth, "POST", `/api/tasks/${main}/stages/${current.current_stage_id}/reject`, {
       reason: "观察期打回重做",
       targetStageId: stageId(desk, main, "开发"),
       expectedRunId: current.current_run_id,
     });
     expect(rejected.status).toBe(200);
-    expect(desk.store.getTask(main)).toMatchObject({
+    expect(desk.store.tasks.getTask(main)).toMatchObject({
       status: "in_progress",
       workflow_state: "waiting_slot",
       current_run_id: null,
@@ -172,9 +172,9 @@ describe("delay stages count as awaiting acceptance", () => {
     const taskId = await makeTask(desk, auth, project, "受阻后继续", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" })).status).toBe(200);
-    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "先做", stageRunId: runId }, { summary: "先做完" });
-    expect(desk.store.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "waiting_timer" });
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "waiting_timer" });
     const whileBlocked = await inboxItems(desk, auth);
     expect(whileBlocked.some((item) => item.taskId === taskId && item.reason === "blocked")).toBe(true);
     expect(whileBlocked.some((item) => item.taskId === taskId && item.reason === "awaiting_review")).toBe(false);
@@ -182,7 +182,7 @@ describe("delay stages count as awaiting acceptance", () => {
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "in_progress" })).status).toBe(200);
     clock = new Date("2026-06-01T00:01:00.000Z");
     await desk.engine.processDueTimers(clock);
-    expect(desk.store.getTask(taskId)).toMatchObject({
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "in_progress",
       workflow_state: "running",
       current_stage_id: stageId(desk, taskId, "再做"),
@@ -197,7 +197,7 @@ describe("legacy waiting timers", () => {
     const file = path.join(root, "desk.sqlite");
     try {
       const store = new DeskStore(file);
-      store.insertProject({ id: "prj_old", name: "旧", summary: "", created_at: "t0", updated_at: "t0" });
+      store.tasks.insertProject({ id: "prj_old", name: "旧", summary: "", created_at: "t0", updated_at: "t0" });
       legacyTask(store, "tsk_progress", "in_progress", "waiting_timer");
       legacyTask(store, "tsk_blocked", "blocked", "waiting_timer");
       legacyTask(store, "tsk_done", "done", "waiting_timer");
@@ -205,15 +205,15 @@ describe("legacy waiting timers", () => {
       store.close();
 
       const migrated = new DeskStore(file);
-      expect(migrated.getTask("tsk_progress")).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
-      expect(migrated.getTask("tsk_blocked")).toMatchObject({ status: "blocked", workflow_state: "waiting_timer" });
-      expect(migrated.getTask("tsk_done")).toMatchObject({ status: "done", workflow_state: "waiting_timer" });
-      expect(migrated.getTask("tsk_running")).toMatchObject({ status: "in_progress", workflow_state: "running" });
+      expect(migrated.tasks.getTask("tsk_progress")).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
+      expect(migrated.tasks.getTask("tsk_blocked")).toMatchObject({ status: "blocked", workflow_state: "waiting_timer" });
+      expect(migrated.tasks.getTask("tsk_done")).toMatchObject({ status: "done", workflow_state: "waiting_timer" });
+      expect(migrated.tasks.getTask("tsk_running")).toMatchObject({ status: "in_progress", workflow_state: "running" });
       migrated.close();
 
       const again = new DeskStore(file);
-      expect(again.getTask("tsk_progress")?.status).toBe("awaiting_review");
-      expect(again.getTask("tsk_blocked")?.status).toBe("blocked");
+      expect(again.tasks.getTask("tsk_progress")?.status).toBe("awaiting_review");
+      expect(again.tasks.getTask("tsk_blocked")?.status).toBe("blocked");
       again.close();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -222,7 +222,7 @@ describe("legacy waiting timers", () => {
 });
 
 function legacyTask(store: DeskStore, id: string, status: TaskStatus, workflow: WorkflowState) {
-  store.insertTask({
+  store.tasks.insertTask({
     id,
     project_id: "prj_old",
     title: id,
@@ -247,7 +247,7 @@ function stageId(desk: OpenedDesk, taskId: string, name: string): string {
 }
 
 async function approve(desk: OpenedDesk, auth: { cookie: string; csrf: string }, taskId: string): Promise<Response> {
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   if (!task?.current_stage_id || !task.current_run_id) throw new Error(`task ${taskId} has no current delay run`);
   return json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${task.current_stage_id}/approve`, {
     summary: "提前跳过",

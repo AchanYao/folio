@@ -30,7 +30,7 @@ async function setup(options: { maxConcurrency?: number; nextStage?: boolean; no
   const taskId: string = task.id;
   const human = { kind: "human", name: "Owner" } as const;
   await engine.startWorkflow(taskId, human);
-  const run = store.getStageRun(store.getTask(taskId)!.current_run_id!)!;
+  const run = store.getStageRun(store.tasks.getTask(taskId)!.current_run_id!)!;
   const deadline = new Date(Date.parse(run.started_at) + 60_000);
   const agentToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
   return { ...desk, request, taskId, run, deadline, agentToken, human, projectId: project.id as string, templateId: template.id as string };
@@ -45,7 +45,7 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
     expect(buildInbox(store)).toEqual([]);
     await engine.processDueTimers(deadline);
     expect(store.getStageRun(run.id)).toMatchObject({ status: "running", timeout_escalated_at: deadline.toISOString(), timeout_escalation_count: 1 });
-    expect(store.getTask(taskId)).toMatchObject({ workflow_state: "running", current_run_id: run.id });
+    expect(store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", current_run_id: run.id });
     expect(buildInbox(store)).toMatchObject([{ taskId, reason: "stage_timeout",
       waitingSince: deadline.toISOString(), waitingActor: { kind: "stage_agent", label: run.paseo_agent_title ?? "Execution" } }]);
     const restarted = new WorkflowEngine(store, bridge, "http://localhost");
@@ -68,7 +68,7 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
 it.each(["disconnect", "blocked", "permission"])("does not mislabel %s as running too long", async (blocker) => {
   const { engine, run, deadline, store, taskId, session } = await setup();
   if (blocker === "disconnect") store.updateStageRun(run.id, { paseo_unreachable_at: run.started_at, updated_at: run.updated_at });
-  else if (blocker === "blocked") store.updateTask(taskId, { workflow_state: "blocked", updated_at: run.updated_at });
+  else if (blocker === "blocked") store.tasks.updateTask(taskId, { workflow_state: "blocked", updated_at: run.updated_at });
   else {
     session.agents[0]!.pendingPermissions = [{ id: "approval", kind: "other", name: "approval", title: null, description: null }];
     session.emitAgents();
@@ -92,7 +92,7 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
     if (respawn) {
       session.releaseWait({ status: "error", error: "429 quota exceeded", lastMessage: null });
       await vi.waitFor(() => expect(store.getStageRun(run.id)).toMatchObject({ status: "running", candidate_index: 1 }));
-      expect(store.getTask(taskId)?.current_run_id).toBe(run.id);
+      expect(store.tasks.getTask(taskId)?.current_run_id).toBe(run.id);
       expect(store.getStageRun(run.id)?.timeout_snoozed_until).toBe(until.toISOString());
     }
     await clocked.processDueTimers(new Date(until.getTime() - 1));
@@ -115,13 +115,13 @@ it("defers to a later outage without removing the persisted reminder", async () 
 it("does not charge time spent queuing the next stage against its runtime limit", async () => {
   const { taskId, run, store, engine, session, human, request, projectId, templateId } = await setup({ maxConcurrency: 1, nextStage: true });
   session.releaseWait({ status: "idle", error: null, lastMessage: null });
-  await vi.waitFor(() => expect(store.getTask(taskId)?.workflow_state).toBe("awaiting_delivery"));
+  await vi.waitFor(() => expect(store.tasks.getTask(taskId)?.workflow_state).toBe("awaiting_delivery"));
   const { task: occupying } = await (await request("/tasks", "POST", { projectId, templateId, title: "Slot occupant" })).json();
   await engine.startWorkflow(occupying.id, human);
-  const occupyingRunId = store.getTask(occupying.id)!.current_run_id!;
+  const occupyingRunId = store.tasks.getTask(occupying.id)!.current_run_id!;
   await engine.deliverStage(taskId, run.id, { kind: "agent", name: "Execution", stageRunId: run.id }, { summary: "ready for review" });
-  expect(store.getTask(taskId)?.workflow_state).toBe("waiting_slot");
-  const nextId = store.getTask(taskId)!.current_run_id!;
+  expect(store.tasks.getTask(taskId)?.workflow_state).toBe("waiting_slot");
+  const nextId = store.tasks.getTask(taskId)!.current_run_id!;
   const queueEnteredAt = new Date(Date.now() - 120_000).toISOString();
   store.db.prepare("UPDATE stage_runs SET started_at = ? WHERE id = ?").run(queueEnteredAt, nextId);
   await engine.closeTask(occupying.id, human, { reason: "free the fixture slot", expectedRunId: occupyingRunId });
@@ -141,8 +141,8 @@ it("starts the timeout clock only when the first create is confirmed", async () 
   f.session.createGate = create.promise;
   const start = f.engine.startWorkflow(task.id, f.human);
   try {
-    await expect.poll(() => f.store.getTask(task.id)?.current_run_id).toBeTruthy();
-    const runId = f.store.getTask(task.id)!.current_run_id!;
+    await expect.poll(() => f.store.tasks.getTask(task.id)?.current_run_id).toBeTruthy();
+    const runId = f.store.tasks.getTask(task.id)!.current_run_id!;
     now = new Date("2026-12-01T08:01:01Z");
     await f.engine.processDueTimers();
     expect(f.store.getStageRun(runId)).toMatchObject({ status: "starting", timeout_escalated_at: null });

@@ -116,8 +116,8 @@ describe("workflow schema upgrade", () => {
         raw.close();
 
         const store = new DeskStore(file);
-        const project = store.getProject("prj_old");
-        const task = store.getTask("tsk_old");
+        const project = store.tasks.getProject("prj_old");
+        const task = store.tasks.getTask("tsk_old");
         expect(project?.name).toBe("旧项目");
         expect(project?.default_template_id).toBeNull();
         expect(project?.default_connection_id).toBeNull();
@@ -163,7 +163,7 @@ describe("workflow schema upgrade", () => {
 
         store.close();
         const again = new DeskStore(file);
-        expect(again.getTask("tsk_old")?.title).toBe("旧任务");
+        expect(again.tasks.getTask("tsk_old")?.title).toBe("旧任务");
         expect(again.listWorkflowTemplates().map((template) => template.name)).toEqual(["旧模板"]);
         again.close();
       } finally {
@@ -212,7 +212,7 @@ describe("workflow schema upgrade", () => {
         expect(JSON.parse(stages[4]?.model_candidates_json ?? "null")).toEqual([]);
 
         const now = "2026-11-25T00:00:00.000Z";
-        store.insertProject({
+        store.tasks.insertProject({
           id: "prj_a",
           name: "甲",
           summary: "",
@@ -222,7 +222,7 @@ describe("workflow schema upgrade", () => {
           created_at: now,
           updated_at: now,
         });
-        store.insertProject({
+        store.tasks.insertProject({
           id: "prj_b",
           name: "乙",
           summary: "",
@@ -245,7 +245,7 @@ describe("workflow schema upgrade", () => {
           actor_name: "负责人",
           created_at: now,
         });
-        store.insertTaskLink({
+        store.tasks.insertTaskLink({
           id: "lnk_1",
           source_task_id: "tsk_a",
           target_task_id: "tsk_b",
@@ -254,14 +254,14 @@ describe("workflow schema upgrade", () => {
           created_at: now,
           created_by: "负责人",
         });
-        store.deleteTask("tsk_a");
+        store.tasks.deleteTask("tsk_a");
         expect(store.listTaskStages("tsk_a")).toEqual([]);
         expect(store.collaboration.listComments("tsk_a")).toEqual([]);
-        expect(store.listTaskLinks("tsk_b")).toEqual([]);
-        expect(store.getTask("tsk_b")?.title).toBe("任务");
+        expect(store.tasks.listTaskLinks("tsk_b")).toEqual([]);
+        expect(store.tasks.getTask("tsk_b")?.title).toBe("任务");
         store.deleteWorkflowTemplate(first.id, { actorType: "human", actorName: "负责人", actorTokenId: null, entry: "human_rest" });
         expect(store.listWorkflowStages(first.id)).toEqual([]);
-        expect(store.getProject("prj_a")?.default_template_id).toBeNull();
+        expect(store.tasks.getProject("prj_a")?.default_template_id).toBeNull();
         expect(store.listTaskStages("tsk_b")).toEqual([]);
         store.close();
       } finally {
@@ -424,7 +424,7 @@ describe("workflow schema upgrade", () => {
         expect(desk.store.collaboration.getComment("cmt_up")?.stage_run_id).toBeNull();
         expect(desk.store.collaboration.getAttachment("att_up")?.stage_run_id).toBeNull();
         expect(desk.store.auth.listRunTokens("run_up")).toEqual([]);
-        desk.store.deleteTask(taskId);
+        desk.store.tasks.deleteTask(taskId);
         expect(desk.store.collaboration.getComment("cmt_up")).toBeNull();
         expect(desk.store.collaboration.getAttachment("att_up")).toBeNull();
         expect(desk.store.listTaskStages(taskId)).toEqual([]);
@@ -433,7 +433,7 @@ describe("workflow schema upgrade", () => {
         await desk.close();
         opened.pop();
         const again = new DeskStore(file);
-        expect(again.getTask("tsk_old")?.title).toBe("旧任务");
+        expect(again.tasks.getTask("tsk_old")?.title).toBe("旧任务");
         expect(again.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         again.close();
       } finally {

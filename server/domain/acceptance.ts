@@ -1,7 +1,8 @@
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist.js";
 import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, type AcceptanceChecklistItemDto, type EvidenceCriteriaRefDto, type EvidencePackDto, type TaskEvidenceDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, TaskRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
@@ -73,7 +74,7 @@ export function buildEvidencePack(store: DeskStore, taskId: string, counts: Pick
 
 export function setAcceptanceCheck(store: DeskStore, taskId: string, itemKey: string, input: { checked?: unknown; expectedRevision?: unknown }, actorName: string) {
   return store.transaction(() => {
-    const task = store.getTask(taskId);
+    const task = store.tasks.getTask(taskId);
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     assertTaskNotClosed(task);
     const { checked, expectedRevision } = input;

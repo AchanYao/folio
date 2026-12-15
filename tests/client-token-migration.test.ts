@@ -195,7 +195,7 @@ function seedLegacyAccount(root: string): void {
 
 function legacyState(desk: OpenedDesk) {
   const task = (id: string) => {
-    const row = desk.store.getTask(id);
+    const row = desk.store.tasks.getTask(id);
     if (!row) throw new Error(`missing task ${id}`);
     return {
       id: row.id,
@@ -222,7 +222,7 @@ function legacyState(desk: OpenedDesk) {
     attachments: desk.store.collaboration.listAttachments("tsk_legacy_owner")
       .filter((row) => row.id === "att_legacy")
       .map((row) => ({ id: row.id, uploaded_by_name: row.uploaded_by_name })),
-    links: desk.store.listTaskLinks("tsk_legacy_owner")
+    links: desk.store.tasks.listTaskLinks("tsk_legacy_owner")
       .filter((row) => row.id === "lnk_legacy")
       .map((row) => ({ id: row.id, created_by: row.created_by })),
     runs: desk.store.listStageRuns("tsk_legacy_closed")

@@ -1,5 +1,6 @@
 import type { StageStopReasonDto } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { ActivityRow } from "../store/collaboration.js";
 import { isUnreconciledRun } from "../db.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";

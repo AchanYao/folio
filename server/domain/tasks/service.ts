@@ -1,5 +1,6 @@
 import { newId } from "../../crypto.js";
-import type { DeskStore, TaskRow } from "../../db.js";
+import type { DeskStore } from "../../db.js";
+import type { TaskRow } from "../../store/tasks.js";
 import { resolveTaskProject } from "../../default-project.js";
 import { HttpError } from "../../errors.js";
 import { parseStatus, text } from "../../http/validate.js";
@@ -65,7 +66,7 @@ export function createTask(store: DeskStore, actor: TaskWriteActor, body: Record
     updated_at: now,
   });
   store.transaction(() => {
-    store.insertTask({
+    store.tasks.insertTask({
       ...row,
       template_id: taskTemplatePreference(store, body.templateId),
       ...taskWorktreeColumns(body),
@@ -80,14 +81,14 @@ export function createTask(store: DeskStore, actor: TaskWriteActor, body: Record
       created_at: now,
     });
     // Touch only updated_at. Rewriting name and summary would clobber a concurrent project edit.
-    store.touchProject(project.id, now);
+    store.tasks.touchProject(project.id, now);
   });
-  return store.getTask(row.id) ?? row;
+  return store.tasks.getTask(row.id) ?? row;
 }
 
 export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id: string, body: Record<string, unknown>): Promise<TaskRow> {
   const { store, engine } = deps;
-  if (body.projectId !== undefined && !store.getProject(text(body.projectId, "项目", 1, 80))) {
+  if (body.projectId !== undefined && !store.tasks.getProject(text(body.projectId, "项目", 1, 80))) {
     throw new HttpError(400, "bad_project", "项目不存在。");
   }
   const now = new Date().toISOString();
@@ -111,7 +112,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     ) {
       throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
     }
-    store.updateTask(current.id, {
+    store.tasks.updateTask(current.id, {
       ...templatePatch,
       ...taskWorktreeColumns(body),
       ...(priority === undefined ? {} : { priority }),
@@ -126,17 +127,17 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
       updated_at: now,
     });
     record(store, current.id, actor, "updated", "更新了任务。");
-    return store.getTask(current.id) ?? current;
+    return store.tasks.getTask(current.id) ?? current;
   });
   if (saved.project_id !== previousProjectId) await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);
-  return store.getTask(saved.id) ?? saved;
+  return store.tasks.getTask(saved.id) ?? saved;
 }
 
 export async function deleteTask(deps: TaskWriteDeps, id: string): Promise<void> {
   const current = requireTask(deps.store, id);
   const dependents = deps.engine.dependentTaskIds(current.id);
   const projectId = current.project_id;
-  deps.store.deleteTask(current.id);
+  deps.store.tasks.deleteTask(current.id);
   schedulePendingAttachmentDeleteDrain(deps.store.collaboration, deps.storage);
   await deps.engine.wakeTasks(dependents);
   await deps.engine.drainWaitingSlots(projectId);
@@ -155,11 +156,11 @@ export async function startTask(
     worktree: startWorktreeFromBody(body),
     ...(options?.allowCustom ? { custom: parseStartCustomization(body) } : {}),
   });
-  return deps.store.getTask(task.id) ?? task;
+  return deps.store.tasks.getTask(task.id) ?? task;
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
 }

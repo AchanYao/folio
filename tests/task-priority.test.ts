@@ -29,8 +29,8 @@ describe("task priority", () => {
     try {
       const initial = new DeskStore(filename);
       try {
-        initial.insertProject({ id: "prj", name: "Project", summary: "", created_at: at, updated_at: at });
-        initial.insertTask({
+        initial.tasks.insertProject({ id: "prj", name: "Project", summary: "", created_at: at, updated_at: at });
+        initial.tasks.insertTask({
           id: "legacy", project_id: "prj", title: "旧任务", description: "", status: "backlog",
           owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "Owner",
           next_action: "", acceptance_criteria: "", created_at: at, updated_at: at,
@@ -40,13 +40,13 @@ describe("task priority", () => {
       try { legacy.exec("ALTER TABLE tasks DROP COLUMN priority"); } finally { legacy.close(); }
       const store = new DeskStore(filename);
       try {
-        expect(presentTask(store.getTask("legacy")!).priority).toBe("none");
-        store.insertTask({
+        expect(presentTask(store.tasks.getTask("legacy")!).priority).toBe("none");
+        store.tasks.insertTask({
           id: "fresh", project_id: "prj", title: "新任务", description: "", status: "backlog",
           owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "Owner",
           next_action: "", acceptance_criteria: "", created_at: at, updated_at: at,
         });
-        expect(store.getTask("fresh")?.priority).toBe("none");
+        expect(store.tasks.getTask("fresh")?.priority).toBe("none");
       } finally { store.close(); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -82,7 +82,7 @@ describe("task priority", () => {
       expect((await load(desk, auth, omittedTask.id)).priority).toBe(priority);
     }
 
-    const before = desk.store.getTask(omittedTask.id);
+    const before = desk.store.tasks.getTask(omittedTask.id);
     const bad = await human(desk, auth, "POST", "/api/tasks", { projectId, title: "坏", priority: "URGENT" });
     expect(bad.status).toBe(400);
     expect(errorOf(await json(bad)).code).toBe("bad_priority");
@@ -99,8 +99,8 @@ describe("task priority", () => {
     const toolBad = await rpc(desk, token, "tools/call", { name: "update_task", arguments: { taskId: omittedTask.id, priority: "critical" } });
     expect(toolStatus(toolBad)).toBe(400);
     expect(toolJson(toolBad).code).toBe("bad_priority");
-    expect(desk.store.getTask(omittedTask.id)?.priority).toBe(before?.priority);
-    expect(desk.store.listTasks({ projectId }).some((row) => row.title === "坏")).toBe(false);
+    expect(desk.store.tasks.getTask(omittedTask.id)?.priority).toBe(before?.priority);
+    expect(desk.store.tasks.listTasks({ projectId }).some((row) => row.title === "坏")).toBe(false);
   });
 
   it("changes only priority, keeps it after done or close, and does not reorder slots", async () => {
@@ -123,19 +123,19 @@ describe("task priority", () => {
 
     const now = "2026-02-01T00:00:00.000Z";
     const later = "2026-02-02T00:00:00.000Z";
-    desk.store.updateTask(first.id, { workflow_state: "waiting_slot", priority: "low", updated_at: now });
-    desk.store.updateTask(second.id, { workflow_state: "waiting_slot", priority: "urgent", updated_at: later });
+    desk.store.tasks.updateTask(first.id, { workflow_state: "waiting_slot", priority: "low", updated_at: now });
+    desk.store.tasks.updateTask(second.id, { workflow_state: "waiting_slot", priority: "urgent", updated_at: later });
     desk.store.db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run(now, first.id);
     desk.store.db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run(later, second.id);
-    expect(desk.store.listTasksByWorkflow(projectId, "waiting_slot").map((row) => row.id)).toEqual([first.id, second.id]);
+    expect(desk.store.tasks.listTasksByWorkflow(projectId, "waiting_slot").map((row) => row.id)).toEqual([first.id, second.id]);
 
     const progress = await agent(desk, token, "POST", `/api/agent/v1/tasks/${second.id}/progress`, { note: "推进", priority: "low" });
     expect(progress.status).toBe(200);
-    expect(desk.store.getTask(second.id)?.priority).toBe("urgent");
+    expect(desk.store.tasks.getTask(second.id)?.priority).toBe("urgent");
     const submitted = await agent(desk, token, "POST", `/api/agent/v1/tasks/${second.id}/submit`, { note: "提交", priority: "none" });
     expect(submitted.status).toBe(200);
-    expect(desk.store.getTask(second.id)?.priority).toBe("urgent");
-    expect(desk.store.getTask(second.id)?.status).toBe("awaiting_review");
+    expect(desk.store.tasks.getTask(second.id)?.priority).toBe("urgent");
+    expect(desk.store.tasks.getTask(second.id)?.status).toBe("awaiting_review");
     const accepted = await human(desk, auth, "POST", `/api/tasks/${second.id}/accept`, {});
     expect(accepted.status).toBe(200);
     expect(taskOf(await json(accepted)).priority).toBe("urgent");
@@ -145,11 +145,11 @@ describe("task priority", () => {
 
     const closed = await human(desk, auth, "POST", `/api/tasks/${first.id}/close`, { reason: "不做了" });
     expect(closed.status).toBe(200);
-    expect(desk.store.getTask(first.id)?.priority).toBe("low");
+    expect(desk.store.tasks.getTask(first.id)?.priority).toBe("low");
     const refused = await agent(desk, token, "PATCH", `/api/agent/v1/tasks/${first.id}`, { priority: "urgent" });
     expect(refused.status).toBe(409);
     expect(errorOf(await json(refused)).code).toBe("task_closed");
-    expect(desk.store.getTask(first.id)?.priority).toBe("low");
+    expect(desk.store.tasks.getTask(first.id)?.priority).toBe("low");
   });
 
   it("filters by priority without changing inbox order", async () => {
@@ -161,8 +161,8 @@ describe("task priority", () => {
     const late = "2026-03-02T00:00:00.000Z";
     const low = taskOf(await json(await human(desk, auth, "POST", "/api/tasks", { projectId, title: "低", priority: "low" })));
     const urgent = taskOf(await json(await human(desk, auth, "POST", "/api/tasks", { projectId, title: "急", priority: "urgent" })));
-    desk.store.updateTask(low.id, { status: "awaiting_review", priority: "low", updated_at: early });
-    desk.store.updateTask(urgent.id, { status: "awaiting_review", priority: "urgent", updated_at: late });
+    desk.store.tasks.updateTask(low.id, { status: "awaiting_review", priority: "low", updated_at: early });
+    desk.store.tasks.updateTask(urgent.id, { status: "awaiting_review", priority: "urgent", updated_at: late });
     expect(buildInbox(desk.store).map((item) => item.taskId)).toEqual([low.id, urgent.id]);
     desk.store.db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").run("urgent", low.id);
     desk.store.db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").run("none", urgent.id);
@@ -260,7 +260,7 @@ describe("task priority", () => {
       payload: {},
     });
     expect(merged.status).toBe("processed");
-    expect(desk.store.getTask(taskId)?.priority).toBe("high");
+    expect(desk.store.tasks.getTask(taskId)?.priority).toBe("high");
   });
 });
 

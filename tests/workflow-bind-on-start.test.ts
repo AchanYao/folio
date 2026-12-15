@@ -41,13 +41,13 @@ it("keeps creation unbound and snapshots the current project default at start, e
   const b = await f.template("新默认", 8);
   const projectId = await f.project("项目", a);
   const id = await f.task(projectId);
-  expect(f.store.getTask(id)).toMatchObject({ template_id: null, max_rejects: 3 });
+  expect(f.store.tasks.getTask(id)).toMatchObject({ template_id: null, max_rejects: 3 });
   expect(f.store.listTaskStages(id)).toEqual([]);
   expect((await f.request(`/projects/${projectId}`, "PATCH", { defaultTemplateId: b })).ok).toBe(true);
   const results = await Promise.all([f.request(`/tasks/${id}/start`, "POST"), f.request(`/tasks/${id}/start`, "POST", {})]);
   expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
   expect(await results.find((response) => response.status === 409)!.json()).toMatchObject({ error: { code: "workflow_busy" } });
-  expect(f.store.getTask(id)).toMatchObject({ template_id: b, max_rejects: 8, workflow_state: "waiting_human" });
+  expect(f.store.tasks.getTask(id)).toMatchObject({ template_id: b, max_rejects: 8, workflow_state: "waiting_human" });
   expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["新默认"]);
   expect(f.store.listStageRuns(id)).toHaveLength(1);
 });
@@ -68,15 +68,15 @@ it("rejects deleted, missing and empty templates without writes, then accepts an
     [id, { templateId: empty }, "empty_template"],
     [noDefault, {}, "no_template"],
   ] as const) {
-    const before = f.store.getTask(taskId);
+    const before = f.store.tasks.getTask(taskId);
     const response = await f.request(`/tasks/${taskId}/start`, "POST", body);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code } });
-    expect(f.store.getTask(taskId)).toEqual(before);
+    expect(f.store.tasks.getTask(taskId)).toEqual(before);
     expect(f.store.listTaskStages(taskId)).toEqual([]);
     expect(f.store.listStageRuns(taskId)).toEqual([]);
   }
-  expect(f.store.getTask(id)?.template_id).toBe(removed);
+  expect(f.store.tasks.getTask(id)?.template_id).toBe(removed);
   expect((await f.request(`/tasks/${id}/start`, "POST", { templateId: replacement })).status).toBe(200);
   for (const [suffix, method] of [["", "PATCH"], ["/start", "POST"]] as const) {
     const response = await f.request(`/tasks/${id}${suffix}`, method, { templateId: removed });
@@ -97,7 +97,7 @@ it("keeps a template preference across project moves and copies its latest stage
     expect((await f.request(`/tasks/${id}`, "PATCH", { projectId: target })).ok).toBe(true);
     expect(f.store.listTaskStages(id)).toEqual([]);
   }
-  expect(f.store.getTask(selected)).toMatchObject({ template_id: preferred, max_rejects: 3 });
+  expect(f.store.tasks.getTask(selected)).toMatchObject({ template_id: preferred, max_rejects: 3 });
   const stageId = f.store.listWorkflowStages(preferred)[0]!.id;
   expect((await f.request(`/templates/${preferred}`, "PATCH", {
     stages: [{ id: stageId, kind: "human_only", name: "新阶段", promptTemplate: "新版提示" }],
@@ -105,11 +105,11 @@ it("keeps a template preference across project moves and copies its latest stage
     archiveWorkspaceOnWorkflowComplete: true, reuseStageAgent: true,
   })).ok).toBe(true);
   expect((await f.request(`/tasks/${selected}/start`, "POST")).ok).toBe(true);
-  expect(f.store.getTask(selected)).toMatchObject({ template_id: preferred, max_rejects: 9, reject_limit_prompt: "新版指导",
+  expect(f.store.tasks.getTask(selected)).toMatchObject({ template_id: preferred, max_rejects: 9, reject_limit_prompt: "新版指导",
     archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 });
   expect(f.store.listTaskStages(selected)[0]).toMatchObject({ source_stage_id: stageId, name: "新阶段", prompt_template: "新版提示" });
   expect((await f.request(`/tasks/${inherited}/start`, "POST")).ok).toBe(true);
-  expect(f.store.getTask(inherited)?.template_id).toBe(fallback);
+  expect(f.store.tasks.getTask(inherited)?.template_id).toBe(fallback);
 });
 
 it("binds before waiting on a whole-task dependency and wakes from the snapshot after template deletion", async () => {
@@ -124,14 +124,14 @@ it("binds before waiting on a whole-task dependency and wakes from the snapshot 
   expect(await invalid.json()).toMatchObject({ error: { code: "bad_unlock_stage" } });
   expect((await f.request(linkPath, "POST", { targetTaskId: downstream, relation: "blocks", unlockStageId: null })).status).toBe(201);
   expect((await f.request(`/tasks/${downstream}/start`, "POST")).status).toBe(200);
-  expect(f.store.getTask(downstream)?.workflow_state).toBe("waiting_dependencies");
+  expect(f.store.tasks.getTask(downstream)?.workflow_state).toBe("waiting_dependencies");
   const snapshot = f.store.listTaskStages(downstream)[0]!;
   expect(snapshot.name).toBe("下游快照");
   expect(f.store.listStageRuns(downstream)).toEqual([]);
   expect((await f.request(`/templates/${template}`, "DELETE")).ok).toBe(true);
   expect((await f.request(`/tasks/${upstream}`, "PATCH", { status: "awaiting_review" })).ok).toBe(true);
   expect((await f.request(`/tasks/${upstream}/accept`, "POST")).ok).toBe(true);
-  expect(f.store.getTask(downstream)).toMatchObject({ workflow_state: "waiting_human", current_stage_id: snapshot.id });
+  expect(f.store.tasks.getTask(downstream)).toMatchObject({ workflow_state: "waiting_human", current_stage_id: snapshot.id });
   expect(f.store.listStageRuns(downstream)).toHaveLength(1);
 });
 
@@ -143,7 +143,7 @@ it("treats a preference as unbound for migration, manual review and closing", as
   const preview = await f.request(`/tasks/${id}/template-migration/preview`, "POST");
   expect(await preview.json()).toMatchObject({ blockingReasons: [expect.objectContaining({ code: "migration_not_bound" })] });
   expect((await f.request(`/tasks/${id}`, "PATCH", { status: "awaiting_review", templateId: null })).ok).toBe(true);
-  expect(f.store.getTask(id)?.template_id).toBeNull();
+  expect(f.store.tasks.getTask(id)?.template_id).toBeNull();
   expect((await f.request(`/tasks/${id}/reject`, "POST", { note: "重做" })).ok).toBe(true);
   expect((await f.request(`/tasks/${id}`, "PATCH", { status: "awaiting_review", templateId: template })).ok).toBe(true);
   expect((await f.request(`/tasks/${id}/accept`, "POST")).ok).toBe(true);

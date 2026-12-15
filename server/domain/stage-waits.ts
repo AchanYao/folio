@@ -1,6 +1,7 @@
 import type { StageWaitDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageWaitConditionRow, StageWaitRow, TaskLinkRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageWaitConditionRow, StageWaitRow, TaskStageRow } from "../db.js";
+import type { TaskLinkRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -40,7 +41,7 @@ function dependencyWouldCycle(
     list.push(to);
     next.set(from, list);
   };
-  for (const link of store.listBlockLinks()) {
+  for (const link of store.tasks.listBlockLinks()) {
     if (blockStillOpen(store, link)) add(link.source_task_id, link.target_task_id);
   }
   for (const edge of store.listActiveWaitEdges()) add(edge.upstreamId, edge.downstreamId);
@@ -71,7 +72,7 @@ type RegisteredCondition = {
 };
 
 function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
-  const target = store.getTask(condition.targetTaskId);
+  const target = store.tasks.getTask(condition.targetTaskId);
   if (!target) throw new HttpError(404, "not_found", "要等待的任务不存在。", undefined, "The task to wait for does not exist.");
   const stage = condition.targetStageId ? store.getActiveTaskStage(condition.targetStageId) : null;
   if (condition.targetStageId && (!stage || stage.task_id !== target.id)) {
@@ -184,7 +185,7 @@ export function waitResumeText(store: DeskStore, runId: string): string | null {
 
 function conditionBlocked(store: DeskStore, row: StageWaitConditionRow): boolean {
   if (row.satisfied_at) return false;
-  const target = store.getTask(row.target_task_id);
+  const target = store.tasks.getTask(row.target_task_id);
   if (!target) return true;
   if (row.event_type === "task.closed") return false;
   if (isTaskClosed(target)) return true;
@@ -194,7 +195,7 @@ function conditionBlocked(store: DeskStore, row: StageWaitConditionRow): boolean
 }
 
 function toConditionDto(store: DeskStore, row: StageWaitConditionRow, blocked: boolean): StageWaitDto["conditions"][number] {
-  const target = store.getTask(row.target_task_id);
+  const target = store.tasks.getTask(row.target_task_id);
   const stage = row.target_stage_id ? store.getTaskStage(row.target_stage_id) : null;
   const summary = parseSummary(row.summary_json);
   const storedTitle = row.target_title.trim();
@@ -267,7 +268,7 @@ function textReason(value: unknown): string {
 
 function blockStillOpen(store: DeskStore, link: TaskLinkRow): boolean {
   if (link.relation !== "blocks") return false;
-  const source = store.getTask(link.source_task_id);
+  const source = store.tasks.getTask(link.source_task_id);
   if (!source || source.status === "done") return false;
   if (!link.unlock_stage_id) return true;
   const stage = store.getActiveTaskStage(link.unlock_stage_id);

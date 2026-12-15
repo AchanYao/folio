@@ -1,6 +1,7 @@
 import type { WorkflowPatchSummary } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, StageRunRow, TaskRow, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import {
   applyWorkflowPatch,
@@ -71,7 +72,7 @@ export function patchTaskWorkflow(
 ): { task: TaskRow; stages: TaskStageRow[] } {
   const actor: PatchActor = { kind: "agent", name: caller.name };
   return store.transaction(() => {
-    const task = store.getTask(taskId);
+    const task = store.tasks.getTask(taskId);
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     if ((task.current_stage_id ?? null) !== request.expectedStageId || (task.current_run_id ?? null) !== request.expectedRunId) {
       throw new HttpError(409, "not_current", "流程已经变化，请重读后再修改。", undefined,
@@ -89,7 +90,7 @@ export function patchTaskWorkflow(
     const body = patchActivityBody(compiled.summary, request.reason, request.ops, beforeStages, detached);
     const applied = applyWorkflowPatch(store, taskId, request.ops, actor, { activityBody: body, activityKind: "workflow_customized" });
     if (detached) {
-      store.updateTask(taskId, { template_id: null, updated_at: new Date().toISOString() });
+      store.tasks.updateTask(taskId, { template_id: null, updated_at: new Date().toISOString() });
     }
     if (!applied.changed) {
       store.collaboration.insertActivity({
@@ -108,7 +109,7 @@ export function patchTaskWorkflow(
         created_at: new Date().toISOString(),
       });
     }
-    return { task: store.getTask(taskId)!, stages: store.listTaskStages(taskId) };
+    return { task: store.tasks.getTask(taskId)!, stages: store.listTaskStages(taskId) };
   });
 }
 
@@ -181,7 +182,7 @@ function protectedStage(runs: StageRunRow[], stageId: string): boolean {
 
 function assertOpenRun(store: DeskStore, taskId: string, stageRunId: string, tokenId: string): void {
   const token = store.auth.getRunToken(tokenId);
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   const run = store.getStageRun(stageRunId);
   const open = run != null && OPEN_RUNS[run.status] === true;
   if (

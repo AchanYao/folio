@@ -161,7 +161,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
     await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
-    const task = opts.store.getTask(actor.taskId);
+    const task = opts.store.tasks.getTask(actor.taskId);
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     return { task: presentTask(task) };
   }
@@ -233,7 +233,7 @@ async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, act
     throw new HttpError(403, "forbidden", "当前令牌不能调用这个工具。");
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store) };
-  if (name === "list_projects") return { projects: opts.store.listProjects().map((row) => presentProject(opts.store, row)) };
+  if (name === "list_projects") return { projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) };
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
@@ -409,7 +409,7 @@ function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {
 
 function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
-  const task = store.getTask(actor.taskId);
+  const task = store.tasks.getTask(actor.taskId);
   const run = store.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
@@ -421,7 +421,7 @@ function runRejectListed(store: DeskStore, actor: FolioActor): boolean {
 
 function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
-  const task = store.getTask(actor.taskId);
+  const task = store.tasks.getTask(actor.taskId);
   const run = store.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
@@ -433,7 +433,7 @@ function runEditTaskAllowed(store: DeskStore, actor: FolioActor): boolean {
 
 function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
-  const task = store.getTask(actor.taskId);
+  const task = store.tasks.getTask(actor.taskId);
   const run = store.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";
@@ -444,7 +444,7 @@ function runFutureStagesAllowed(store: DeskStore, actor: FolioActor): boolean {
 
 function runSetupProposalAllowed(store: DeskStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
-  const task = store.getTask(actor.taskId);
+  const task = store.tasks.getTask(actor.taskId);
   const run = store.getStageRun(actor.stageRunId);
   if (!task || !run || run.task_id !== task.id || task.current_run_id !== run.id) return false;
   const open = run.status === "starting" || run.status === "running" || run.status === "waiting_human" || run.status === "waiting_timer" || run.status === "awaiting_delivery";

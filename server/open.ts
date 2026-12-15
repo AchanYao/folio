@@ -64,7 +64,7 @@ export function openDesk(
     createConfirmDelaysMs: extras?.createConfirmDelaysMs,
   });
   if (demo) seedDemoIfEmpty(store);
-  store.ensureDefaultProject();
+  store.tasks.ensureDefaultProject();
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {

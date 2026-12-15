@@ -202,7 +202,7 @@ describe("agent edit task content", () => {
     expect(payload.task).toMatchObject({ title: "新标题", description: "", acceptanceCriteria: "新验收" });
     const comment = desk.store.collaboration.getComment(payload.revisionCommentId);
     expect(comment?.actor_type).toBe("agent");
-    expect(comment?.stage_run_id).toBe(desk.store.getTask(taskId)?.current_run_id);
+    expect(comment?.stage_run_id).toBe(desk.store.tasks.getTask(taskId)?.current_run_id);
     expect(comment?.body).toContain("[需求正文变更] 原因：评审定稿");
     expect(comment?.body).toContain("改前：\n旧说明");
     expect(comment?.body).toContain("改后：\n（空）");
@@ -263,8 +263,8 @@ describe("agent edit task content", () => {
     const otherId = await makeTask(desk, auth, projectId, "另一张", templateId, "别的", "别的验收");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
-    const unchangedAt = desk.store.getTask(taskId)?.updated_at;
+    const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
+    const unchangedAt = desk.store.tasks.getTask(taskId)?.updated_at;
 
     const cases: Array<Record<string, unknown>> = [
       { title: "新标题" },
@@ -293,12 +293,12 @@ describe("agent edit task content", () => {
     const priorityRest = await agent(desk, token, "PATCH", `/api/agent/v1/tasks/${taskId}`, { priority: "urgent", reason: "越权" });
     expect(priorityRest.status).toBe(403);
     expect(((await priorityRest.json()) as { error: { code: string } }).error.code).toBe("forbidden_field");
-    expect(desk.store.getTask(taskId)?.priority).toBe("none");
+    expect(desk.store.tasks.getTask(taskId)?.priority).toBe("none");
     expect(toolError(await mcp(desk, token, "tools/call", { name: "update_task", arguments: { taskId: otherId, title: "跨任务", reason: "不行" } })).code).toBe("forbidden");
     const cross = await agent(desk, token, "PATCH", `/api/agent/v1/tasks/${otherId}`, { title: "跨任务", reason: "不行", status: "done" });
     expect(cross.status).toBe(403);
     expect(((await cross.json()) as { error: { code: string } }).error.code).toBe("forbidden");
-    expect(desk.store.getTask(taskId)?.updated_at).toBe(unchangedAt);
+    expect(desk.store.tasks.getTask(taskId)?.updated_at).toBe(unchangedAt);
     expect(desk.store.collaboration.listComments(taskId)).toHaveLength(0);
 
     desk.store.auth.revokeRunTokens(runId, new Date().toISOString());
@@ -322,7 +322,7 @@ describe("agent edit task content", () => {
     const taskId = await makeTask(desk, auth, projectId, "原稿标题", templateId, before, "验收");
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+    const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     const first = toolPayload(await mcp(desk, token, "tools/call", {
       name: "update_task",
       arguments: { description: after, reason: "换成定稿" },
@@ -372,7 +372,7 @@ function columnDefault(store: DeskStore, table: "workflow_stages" | "task_stages
 }
 
 function snapshot(desk: OpenedDesk, taskId: string) {
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   return {
     title: task?.title,
     description: task?.description,

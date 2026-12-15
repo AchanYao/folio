@@ -24,12 +24,12 @@ describe("schedule run import", () => {
     const live = await connect(desk, auth, "早报机", true);
     const run = succeededRun();
     session.schedules.push(scheduleWith(run));
-    const before = desk.store.countTasks();
+    const before = desk.store.tasks.countTasks();
 
     const logs = await human(desk, auth, "GET", runPath(live, run.id).replace(/\/runs\/.*$/, "/logs"));
     expect(logs.status).toBe(200);
     expect((await logs.json() as { runs: ScheduleRunDto[] }).runs[0]?.importedTask).toBeUndefined();
-    expect(desk.store.countTasks()).toBe(before);
+    expect(desk.store.tasks.countTasks()).toBe(before);
 
     const preview = await readPreview(desk, auth, live, run.id);
     expect(preview.existingTask).toBeNull();
@@ -39,7 +39,7 @@ describe("schedule run import", () => {
     expect(preview.draft.description).toContain(run.id);
     expect(preview.draft.description).toContain(run.output);
     expect(preview.truncation.truncated).toBe(false);
-    expect(desk.store.countTasks()).toBe(before);
+    expect(desk.store.tasks.countTasks()).toBe(before);
     expect(writes.n).toBe(0);
 
     const projectId = await createProject(desk, auth, "跟进项目");
@@ -58,8 +58,8 @@ describe("schedule run import", () => {
     expect(created.body.task.description).not.toContain("客户端伪造");
     expect(created.body.task.description).not.toContain("伪造输出");
     expect(desk.store.taskHasStages(created.body.task.id)).toBe(false);
-    expect(desk.store.getTask(created.body.task.id)?.external_ref).toContain("paseo-schedule:");
-    expect(desk.store.getTask(created.body.task.id)?.external_namespace).toBeNull();
+    expect(desk.store.tasks.getTask(created.body.task.id)?.external_ref).toContain("paseo-schedule:");
+    expect(desk.store.tasks.getTask(created.body.task.id)?.external_namespace).toBeNull();
     expect(session.creates).toHaveLength(0);
     expect(writes.n).toBe(0);
 
@@ -73,7 +73,7 @@ describe("schedule run import", () => {
 
     session.schedules[0]?.runs?.push(succeededRun({ id: "run_later", output: "后来的新运行" }));
     expect((await human(desk, auth, "GET", `/api/connections/${live}/schedules/sch_morning/logs`)).status).toBe(200);
-    expect(desk.store.countTasks()).toBe(before + 1);
+    expect(desk.store.tasks.countTasks()).toBe(before + 1);
 
     await session.archiveAgent(run.agentId!);
     await session.archiveWorkspace(run.workspaceId!);
@@ -121,9 +121,9 @@ describe("schedule run import", () => {
     ]);
     expect([left.response.status, right.response.status].sort()).toEqual([200, 201]);
     expect(left.body.task.id).toBe(right.body.task.id);
-    expect(desk.store.countTasks()).toBe(1);
+    expect(desk.store.tasks.countTasks()).toBe(1);
     const winner = left.body.task.id;
-    const stored = desk.store.getTask(winner)!;
+    const stored = desk.store.tasks.getTask(winner)!;
     expect([projectA, projectB]).toContain(stored.project_id);
     expect(["并发甲", "并发乙"]).toContain(stored.title);
 
@@ -131,24 +131,24 @@ describe("schedule run import", () => {
     expect(repeat.response.status).toBe(200);
     expect(repeat.body).toMatchObject({ created: false, deduplicated: true });
     expect(repeat.body.task.id).toBe(winner);
-    expect(desk.store.getTask(winner)?.title).toBe(stored.title);
-    expect(desk.store.getTask(winner)?.project_id).toBe(stored.project_id);
+    expect(desk.store.tasks.getTask(winner)?.title).toBe(stored.title);
+    expect(desk.store.tasks.getTask(winner)?.project_id).toBe(stored.project_id);
 
     const moved = await human(desk, auth, "PATCH", `/api/tasks/${winner}`, { title: "人改过的标题", projectId: stored.project_id === projectA ? projectB : projectA });
     expect(moved.status).toBe(200);
-    const edited = desk.store.getTask(winner)!;
+    const edited = desk.store.tasks.getTask(winner)!;
     const replay = await confirm(desk, auth, firstHost, "run_shared", { projectId: projectA, title: "再试一次" });
     expect(replay.body.task.id).toBe(winner);
-    expect(desk.store.getTask(winner)?.title).toBe("人改过的标题");
-    expect(desk.store.getTask(winner)?.project_id).toBe(edited.project_id);
-    expect(desk.store.getTask(winner)?.description).toBe(edited.description);
+    expect(desk.store.tasks.getTask(winner)?.title).toBe("人改过的标题");
+    expect(desk.store.tasks.getTask(winner)?.project_id).toBe(edited.project_id);
+    expect(desk.store.tasks.getTask(winner)?.description).toBe(edited.description);
 
     const closed = await human(desk, auth, "POST", `/api/tasks/${winner}/close`, { reason: "先关掉" });
     expect(closed.status).toBe(200);
     const afterClose = await confirm(desk, auth, firstHost, "run_shared", { projectId: projectA });
     expect(afterClose.body.task.id).toBe(winner);
-    expect(desk.store.getTask(winner)?.status).toBe("closed");
-    expect(desk.store.countTasks()).toBe(1);
+    expect(desk.store.tasks.getTask(winner)?.status).toBe("closed");
+    expect(desk.store.tasks.countTasks()).toBe(1);
 
     expect((await human(desk, auth, "DELETE", `/api/tasks/${winner}`)).status).toBe(200);
     expect(desk.store.getScheduleRunImport(firstHost, "sch_morning", "run_shared")).toBeNull();
@@ -162,7 +162,7 @@ describe("schedule run import", () => {
     expect(otherHost.body.task.description).toContain("乙机");
     expect(otherHost.body.task.description).toContain(secondHost);
     expect(recreated.body.task.description).toContain(firstHost);
-    expect(desk.store.countTasks()).toBe(2);
+    expect(desk.store.tasks.countTasks()).toBe(2);
   });
 
   it("rejects failed, running, blank, missing, offline, and forged runs without inserting a task", async () => {
@@ -178,7 +178,7 @@ describe("schedule run import", () => {
       succeededRun({ id: "run_empty", output: "" }),
     );
     const projectId = await createProject(desk, auth, "拒绝项目");
-    const before = desk.store.countTasks();
+    const before = desk.store.tasks.countTasks();
 
     for (const runId of ["run_fail", "run_busy", "run_blank", "run_empty"]) {
       const preview = await human(desk, auth, "GET", runPath(live, runId, "sch_bad"), undefined, true);
@@ -207,7 +207,7 @@ describe("schedule run import", () => {
     const unsupported = await human(desk, auth, "GET", runPath(live, "run_fail", "sch_bad"), undefined, true);
     expect(unsupported.status).toBe(502);
     expect((await unsupported.json() as { error: { message: string } }).error.message).toMatch(/不支持|不兼容/);
-    expect(desk.store.countTasks()).toBe(before);
+    expect(desk.store.tasks.countTasks()).toBe(before);
   });
 
   it("redacts secrets, ignores log instructions, and keeps bearer tokens off the human routes", async () => {
@@ -230,7 +230,7 @@ describe("schedule run import", () => {
     const projectId = await createProject(desk, auth, "脱敏项目");
     const preview = await readPreview(desk, auth, live, "run_ok");
     const created = await confirm(desk, auth, live, "run_ok", { projectId });
-    const packed = `${JSON.stringify(preview)}\n${JSON.stringify(created.body)}\n${desk.store.getTask(created.body.task.id)?.description}`;
+    const packed = `${JSON.stringify(preview)}\n${JSON.stringify(created.body)}\n${desk.store.tasks.getTask(created.body.task.id)?.description}`;
     for (const secret of [password, "abcdefghijklmnop", "folio_run_supersecretvalue", "desk_tokensecretvalue", "sk_live_1234567890abcdef", "user:pass@", "abc-token-991"]) {
       expect(packed).not.toContain(secret);
     }
@@ -262,7 +262,7 @@ describe("schedule run import", () => {
     const task = await human(desk, auth, "POST", "/api/tasks", { projectId, title: "令牌任务", templateId });
     const taskId = (await task.json() as { task: { id: string } }).task.id;
     expect((await human(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const runToken = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect((await agent(desk, runToken, "POST", taskPath(live, "run_ok"), { projectId })).status).toBe(401);
     expect((await agent(desk, admin, "POST", `/api/agent/v1/connections/${live}/schedules/sch_morning/runs/run_ok/task`, { projectId })).status).toBe(404);
     const listed = await rpc(desk, admin, "tools/list", {});
@@ -288,7 +288,7 @@ describe("schedule run import", () => {
     expect(preview.draft.description).toContain("con_");
     expect(created.body.task.title).toBe("超长运行");
     expect(created.body.task.description).toBe(preview.draft.description);
-    expect(desk.store.getTask(created.body.task.id)?.description).toBe(preview.draft.description);
+    expect(desk.store.tasks.getTask(created.body.task.id)?.description).toBe(preview.draft.description);
     expect(hasLoneSurrogate(created.body.task.description)).toBe(false);
   });
 
@@ -306,7 +306,7 @@ describe("schedule run import", () => {
       const projectId = await createProject(desk, auth, "代理项");
       const preview = await readPreview(desk, auth, live, "run_ok");
       const created = await confirm(desk, auth, live, "run_ok", { projectId, previewToken: preview.previewToken });
-      const stored = desk.store.getTask(created.body.task.id)?.description ?? "";
+      const stored = desk.store.tasks.getTask(created.body.task.id)?.description ?? "";
       expect(created.response.status).toBe(201);
       expect(hasLoneSurrogate(preview.draft.description)).toBe(false);
       expect(created.body.task.description).toBe(preview.draft.description);
@@ -330,11 +330,11 @@ describe("schedule run import", () => {
     schedule.runs![0]!.output = "预览以后来源端更新过的不同巡检结果。";
     schedule.name = "改过的早报";
     schedule.prompt = "改过的摘要";
-    const before = desk.store.countTasks();
+    const before = desk.store.tasks.countTasks();
     const stale = await confirm(desk, auth, live, "run_ok", { projectId, previewToken: seen.previewToken });
     expect(stale.response.status).toBe(409);
     expect(errorMessage(stale.body)).toContain("重新预览");
-    expect(desk.store.countTasks()).toBe(before);
+    expect(desk.store.tasks.countTasks()).toBe(before);
     const fresh = await readPreview(desk, auth, live, "run_ok");
     expect(fresh.draft.description).not.toBe(seen.draft.description);
     expect(fresh.draft.description).toContain("预览以后来源端更新过的不同巡检结果。");
@@ -358,7 +358,7 @@ describe("schedule run import", () => {
     const projectId = await createProject(desk, auth, "来源项目");
     const original = session.inspectSchedule.bind(session);
     session.inspectSchedule = async (id) => ({ ...(await original(id)), id: "sch_swapped" });
-    const before = desk.store.countTasks();
+    const before = desk.store.tasks.countTasks();
     const preview = await human(desk, auth, "GET", runPath(live, "run_ok"), undefined, true);
     const created = await human(desk, auth, "POST", taskPath(live, "run_ok"), { projectId, previewToken: "anything" });
     expect(preview.status).toBe(409);
@@ -366,7 +366,7 @@ describe("schedule run import", () => {
     for (const response of [preview, created]) {
       expect((await response.json() as { error: { message: string } }).error.message).toContain("来源不一致");
     }
-    expect(desk.store.countTasks()).toBe(before);
+    expect(desk.store.tasks.countTasks()).toBe(before);
     expect(desk.store.getScheduleRunImport(live, "sch_morning", "run_ok")).toBeNull();
   });
 
@@ -392,7 +392,7 @@ describe("schedule run import", () => {
     expect(created.body.task.externalRef).toContain(encodeURIComponent(live));
     expect(created.body.task.externalRef).toContain("sch_morning");
     expect(created.body.task.description).toContain(live);
-    expect(desk.store.getTask(created.body.task.id)?.description).toBe(preview.draft.description);
+    expect(desk.store.tasks.getTask(created.body.task.id)?.description).toBe(preview.draft.description);
 
     desk.store.connections.updateConnection(live, { name: "改名 Bearer fresh-secret-991", updated_at: new Date().toISOString() });
     const existing = await readPreview(desk, auth, live, "run_ok");
@@ -430,7 +430,7 @@ describe("schedule run import", () => {
     gate.resolve();
     const created = await pending;
     expect(created.response.status).toBe(201);
-    const project = desk.store.getProject(projectId);
+    const project = desk.store.tasks.getProject(projectId);
     expect(project?.name).toBe("新项目名");
     expect(project?.summary).toBe("并发写入的简介");
 
@@ -452,7 +452,7 @@ describe("schedule run import", () => {
     expect(refused.response.status).toBe(400);
     expect(errorMessage(refused.body)).toContain("已删除");
     expect(desk.store.getScheduleRunImport(live, "sch_morning", "run_deleted_project")).toBeNull();
-    expect(desk.store.countTasks()).toBe(1);
+    expect(desk.store.tasks.countTasks()).toBe(1);
   });
 });
 

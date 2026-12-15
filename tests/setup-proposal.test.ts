@@ -32,7 +32,7 @@ describe("setup proposal", () => {
     }]), "2026-12-14T00:00:00.000Z");
     const templateId = await createTemplate(desk, auth, hostA);
     const taskId = await createTask(desk, auth, hostA, templateId);
-    const before = desk.store.listProjects().length;
+    const before = desk.store.tasks.listProjects().length;
     expect((await send(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const created = session.creates[0]?.options;
     const runToken = created?.env?.FOLIO_TOKEN ?? "";
@@ -61,22 +61,22 @@ describe("setup proposal", () => {
     expect(submitted.status).toBe(201);
     const draft = (await submitted.json() as { setupProposal: Proposal }).setupProposal;
     expect(JSON.stringify(draft)).not.toContain(secret);
-    expect(desk.store.listProjects()).toHaveLength(before);
+    expect(desk.store.tasks.listProjects()).toHaveLength(before);
     expect(desk.store.listWorkflowTemplates().some((item) => item.name === "建议流程")).toBe(false);
 
     const running = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
-      proposalId: draft.id, revision: draft.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      proposalId: draft.id, revision: draft.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(running.status).toBe(409);
     expect((await running.json() as { error: { code: string } }).error.code).toBe("stage_running");
 
-    const task = desk.store.getTask(taskId)!;
+    const task = desk.store.tasks.getTask(taskId)!;
     await desk.engine.deliverStage(taskId, task.current_run_id!, { kind: "agent", name: "整理方案 #1", stageRunId: task.current_run_id! }, { summary: "方案好了" });
     const waiting = await detail(desk, auth, taskId);
     expect(waiting.acceptanceAction).toBeNull();
     expect(waiting.setupProposal?.status).toBe("pending_confirmation");
     expect(waiting.setupProposal?.projects.find((item) => item.key === "taken")?.existingProject?.name).toBe("原项目");
-    const humanRunBefore = desk.store.getTask(taskId)?.current_run_id;
+    const humanRunBefore = desk.store.tasks.getTask(taskId)?.current_run_id;
     const approve = await send(desk, auth, "POST", `/api/tasks/${taskId}/stages/${waiting.task.currentStageId}/approve`, {
       summary: "跳过创建", expectedRunId: humanRunBefore,
     });
@@ -92,7 +92,7 @@ describe("setup proposal", () => {
       revision: draft.revision,
       selectedTemplateKeys: ["flow", "other"],
       selectedProjectKeys: ["app", "remote", "taken"],
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(applied.status).toBe(200);
     const partial = (await applied.json() as { proposal: Proposal; advanced: boolean }).proposal;
@@ -103,12 +103,12 @@ describe("setup proposal", () => {
     expect(partial.projects.find((item) => item.key === "app")?.result?.binding?.status).toBe("skipped_unselected_template");
     expect(partial.projects.find((item) => item.key === "remote")?.result?.status).toBe("failed");
     expect(partial.projects.find((item) => item.key === "taken")?.result?.status).toBe("already_exists");
-    expect(desk.store.getProject(partial.projects.find((item) => item.key === "taken")?.result?.projectId ?? "")?.name).toBe("原项目");
-    expect(desk.store.getProject(partial.projects.find((item) => item.key === "app")?.result?.projectId ?? "")?.default_template_id).toBeNull();
+    expect(desk.store.tasks.getProject(partial.projects.find((item) => item.key === "taken")?.result?.projectId ?? "")?.name).toBe("原项目");
+    expect(desk.store.tasks.getProject(partial.projects.find((item) => item.key === "app")?.result?.projectId ?? "")?.default_template_id).toBeNull();
     expect((await detail(desk, auth, taskId)).task.workflowState).not.toBe("completed");
 
     const again = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/retry`, {
-      proposalId: draft.id, revision: draft.revision, expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      proposalId: draft.id, revision: draft.revision, expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(again.status).toBe(200);
     const still = (await again.json() as { proposal: Proposal }).proposal;
@@ -117,7 +117,7 @@ describe("setup proposal", () => {
 
     insertHost(desk.store, "第二台", hostB);
     const retried = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/retry`, {
-      proposalId: draft.id, revision: draft.revision, expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      proposalId: draft.id, revision: draft.revision, expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(retried.status).toBe(200);
     const done = await retried.json() as { proposal: Proposal; advanced: boolean };
@@ -173,7 +173,7 @@ describe("setup proposal", () => {
     })).status).toBe(401);
 
     const runToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    const task = desk.store.getTask(taskId)!;
+    const task = desk.store.tasks.getTask(taskId)!;
     const stageId = task.current_stage_id!;
     const patched = await rpc(desk, runToken, "tools/call", {
       name: "patch_task_workflow",
@@ -192,10 +192,10 @@ describe("setup proposal", () => {
     expect(next.revision).toBe(draft.revision + 1);
     await desk.engine.deliverStage(taskId, task.current_run_id!, { kind: "agent", name: "整理方案 #1", stageRunId: task.current_run_id! }, { summary: "第二版" });
     const stale = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
-      proposalId: draft.id, revision: draft.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      proposalId: draft.id, revision: draft.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(stale.status).toBe(409);
-    const humanRun = desk.store.getTask(taskId)?.current_run_id;
+    const humanRun = desk.store.tasks.getTask(taskId)?.current_run_id;
     const raced = await Promise.all([
       send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
         proposalId: (await detail(desk, auth, taskId)).setupProposal?.id,
@@ -215,7 +215,7 @@ describe("setup proposal", () => {
     const statuses = raced.map((response) => response.status).sort();
     expect(statuses).toEqual([200, 409]);
     expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
-    expect(desk.store.listProjects().filter((item) => item.name === "新项目")).toHaveLength(1);
+    expect(desk.store.tasks.listProjects().filter((item) => item.name === "新项目")).toHaveLength(1);
   });
 
   it("turns an interrupted apply into a retryable partial result", async () => {
@@ -226,7 +226,7 @@ describe("setup proposal", () => {
     const templateId = await createTemplate(desk, auth, host, false);
     const taskId = await createTask(desk, auth, host, templateId);
     expect((await send(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const token = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const token = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect((await agentJson(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, proposalBody(host, host, "folio_run_restarttoken"))).status).toBe(403);
     const admin = await adminToken(desk, auth);
     const submitted = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, proposalBody(host, host, "folio_run_restarttoken"));
@@ -248,14 +248,14 @@ describe("setup proposal", () => {
     const results = JSON.parse(recovered.results_json ?? "{}") as { templates: Array<{ key: string; status: string; errorMessage?: string }>; projects: Array<{ key: string; binding?: { status: string; errorMessage?: string } }> };
     expect(results.templates.find((item) => item.key === "flow")).toMatchObject({ status: "failed", errorMessage: "服务重启中断了创建过程，可点击重试继续" });
     expect(results.projects.find((item) => item.key === "app")?.binding?.status).toBe("failed");
-    const beforeRetry = desk.store.listProjects().filter((item) => item.name === "新项目");
+    const beforeRetry = desk.store.tasks.listProjects().filter((item) => item.name === "新项目");
     const retried = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/retry`, {
-      proposalId: row.id, revision: 1, expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      proposalId: row.id, revision: 1, expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(retried.status).toBe(200);
     const after = await retried.json() as { proposal: Proposal };
     expect(after.proposal.projects.find((item) => item.key === "app")?.result?.status).toBe("created");
-    expect(desk.store.listProjects().filter((item) => item.name === "新项目")).toHaveLength(beforeRetry.length);
+    expect(desk.store.tasks.listProjects().filter((item) => item.name === "新项目")).toHaveLength(beforeRetry.length);
     expect(desk.store.listWorkflowTemplates().filter((item) => item.name === "建议流程")).toHaveLength(1);
     const columns = desk.store.db.prepare("PRAGMA table_info(workflow_stages)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "allow_agent_submit_setup_proposal")).toBe(true);

@@ -193,7 +193,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/viate/grok-4.7"])]);
       const taskId = await makeTask(desk, auth, project, "多开", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const older = desk.store.getStageRun(desk.store.getTask(taskId)?.current_run_id ?? "");
+      const older = desk.store.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
       if (!older) throw new Error("missing run");
       const newerId = newId("run");
       const newer: StageRunRow = { ...older, id: newerId, attempt: older.attempt + 1, started_at: "2099-01-01T00:00:00.000Z", paseo_agent_id: null };
@@ -212,7 +212,7 @@ describe("workflow recovery and failover", () => {
       await desk.close();
       const reopened = new DeskStore(path.join(dataDir, "desk.sqlite"));
       try {
-        expect(reopened.getTask(taskId)?.current_run_id).toBe(newerId);
+        expect(reopened.tasks.getTask(taskId)?.current_run_id).toBe(newerId);
         expect(reopened.getStageRun(older.id)?.status).toBe("canceled");
         expect(reopened.getStageRun(newerId)?.status).toBe("running");
         const oldRow = reopened.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(olderToken)) as { revoked_at: string | null };
@@ -349,14 +349,14 @@ describe("workflow recovery and failover", () => {
       const taskId = await makeTask(desk, auth, project, "同名两次", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
       const oldAgent = session.agents[0];
-      const first = desk.store.getTask(taskId);
+      const first = desk.store.tasks.getTask(taskId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${first?.current_stage_id}/reject`, {
         reason: "再来一次",
         expectedRunId: first?.current_run_id,
       })).status).toBe(200);
       const exact = session.agents.at(-1);
       const currentToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       expect(exact?.id).not.toBe(oldAgent?.id);
       expect(exact?.title).toBe(oldAgent?.title);
       expect(exact?.labels?.["folio.run_id"]).toBe(runId);
@@ -425,7 +425,7 @@ describe("workflow recovery and failover", () => {
       try {
         await engine.start();
         expect(desk.store.getStageRun(runId)?.status).toBe("running");
-        expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("failed");
+        expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       } finally {
         await engine.close();
         await bridge.shutdown();
@@ -514,7 +514,7 @@ describe("workflow recovery and failover", () => {
         await engine.start();
         expect(desk.store.getExternalEvent("evt_cold_a")?.start_status).not.toBe("pending");
         expect(desk.store.getExternalEvent("evt_cold_b")?.start_status).not.toBe("pending");
-        expect(desk.store.getTask(pendingB)?.workflow_state).not.toBe("idle");
+        expect(desk.store.tasks.getTask(pendingB)?.workflow_state).not.toBe("idle");
         expect(desk.store.listStageRuns(due)[0]?.status).toBe("delivered");
       } finally {
         releaseCreate();
@@ -867,7 +867,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/first", "codex/second"])]);
       const taskId = await makeTask(desk, auth, project, "换代", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const saved = desk.store.getTask(taskId);
+      const saved = desk.store.tasks.getTask(taskId);
       const oldAgent = session.agents[0];
       const oldToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
       const originalCreate = session.createAgent.bind(session);
@@ -942,7 +942,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/one", "omp/two"])]);
       const taskId = await makeTask(desk, auth, project, "最后候选", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const remote = session.agents[0];
       if (!remote) throw new Error("missing agent");
       remote.status = "error";
@@ -968,13 +968,13 @@ describe("workflow recovery and failover", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(desk.store.getStageRun(runId)?.status).toBe("running");
       expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
-      expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("failed");
+      expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       remote.activeTurn = { turnId: "turn-2", startedAt: "2026-11-23T00:00:02.000Z" };
       remote.updatedAt = "2026-11-23T00:00:03.000Z";
       remote.lastError = "429 rate limit";
       session.emitAgents();
       await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
-      expect(desk.store.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
+      expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
       expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
       expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
     });
@@ -1023,7 +1023,7 @@ describe("workflow recovery and failover", () => {
         expect(desk.store.listStageRuns(taskId)[0]?.status).toBe("starting");
         expect(desk.store.getExternalEvent("evt_launch")?.start_status).toBe("launching");
         releaseCreate();
-        await until(() => desk.store.getTask(taskId)?.workflow_state === "failed");
+        await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "failed");
         const after = desk.store.getExternalEvent("evt_launch");
         expect(after?.start_status).toBe("failed");
         expect(after?.error ?? "").toContain("remote rejected");
@@ -1043,7 +1043,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/first", "codex/second"])]);
       const taskId = await makeTask(desk, auth, project, "保留候选", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const originalCreate = session.createAgent.bind(session);
       let releaseHung = () => {};
       const hung = new Promise<void>((resolve) => {
@@ -1070,7 +1070,7 @@ describe("workflow recovery and failover", () => {
         await engine.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
         const saved = desk.store.getStageRun(runId);
-        expect(desk.store.getTask(taskId)?.current_run_id).toBe(runId);
+        expect(desk.store.tasks.getTask(taskId)?.current_run_id).toBe(runId);
         expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
         expect(saved?.status).toBe("starting");
         expect(saved?.paseo_agent_id).toBeNull();
@@ -1082,7 +1082,7 @@ describe("workflow recovery and failover", () => {
           reason: "核实候选代理未启动，打回重做",
           expectedRunId: runId,
         });
-        const replacement = desk.store.getTask(taskId)!.current_run_id!;
+        const replacement = desk.store.tasks.getTask(taskId)!.current_run_id!;
         expect(replacement).not.toBe(runId);
         expect(desk.store.getStageRun(runId)?.status).toBe("rejected");
         expect(session.creates.at(-1)?.options.provider).toBe("omp/first");
@@ -1103,7 +1103,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/one", "omp/two"])]);
       const taskId = await makeTask(desk, auth, project, "代次门禁", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const remote = session.agents[0];
       if (!remote) throw new Error("missing agent");
       remote.status = "error";
@@ -1130,10 +1130,10 @@ describe("workflow recovery and failover", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(desk.store.getStageRun(runId)?.status).toBe("running");
       expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
-      expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("failed");
+      expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("failed");
       session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: null });
       await until(() => desk.store.getStageRun(runId)?.status === "awaiting_delivery");
-      expect(desk.store.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
+      expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("awaiting_delivery");
       expect(desk.store.getStageRun(runId)?.candidate_index).toBe(1);
       expect(desk.store.getStageRun(runId)?.error ?? "").toContain("429");
     });
@@ -1425,7 +1425,7 @@ describe("workflow recovery and failover", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/first", "codex/second"], isolate)]);
       const taskId = await makeTask(desk, auth, project, "隐藏回放", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const create = session.createAgent.bind(session);
       const requests: CreateAgentOptions[] = [];
       const held = new Map<string, { agentId: string; token: string }>();

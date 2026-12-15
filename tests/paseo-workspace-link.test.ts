@@ -386,11 +386,11 @@ describe("current paseo workspace", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${live}/start`, {})).status).toBe(200);
     expect((await load(desk, auth, live)).currentWorkspace?.workspaceId).toBe("ws_1");
     const now = new Date().toISOString();
-    desk.store.updateTask(live, { workflow_state: "waiting_slot", updated_at: now });
+    desk.store.tasks.updateTask(live, { workflow_state: "waiting_slot", updated_at: now });
     expect((await load(desk, auth, live)).currentWorkspace).toBeNull();
-    desk.store.updateTask(live, { workflow_state: "waiting_dependencies", updated_at: now });
+    desk.store.tasks.updateTask(live, { workflow_state: "waiting_dependencies", updated_at: now });
     expect((await load(desk, auth, live)).currentWorkspace).toBeNull();
-    desk.store.updateTask(live, { workflow_state: "running", updated_at: now });
+    desk.store.tasks.updateTask(live, { workflow_state: "running", updated_at: now });
     expect((await load(desk, auth, live)).currentWorkspace?.workspaceId).toBe("ws_1");
 
     const blind = new FakeSession();
@@ -491,7 +491,7 @@ describe("current paseo workspace", () => {
     const taskId = await makeTask(desk, auth, project, "创建换端点", templateId);
     const pending = json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
     await until(() => {
-      const runId = desk.store.getTask(taskId)?.current_run_id;
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id;
       const run = runId ? desk.store.getStageRun(runId) : null;
       return Boolean(run && run.status === "starting" && run.spawn_nonce);
     });
@@ -856,7 +856,7 @@ describe("paseo server id", () => {
     const detail = await load(desk, auth, prepared.taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    expect(desk.store.getStageRun(desk.store.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_claimed");
+    expect(desk.store.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_claimed");
   });
 
   it("does not claim an agent listed after the endpoint moved", async () => {
@@ -887,7 +887,7 @@ describe("paseo server id", () => {
     const detail = await load(desk, auth, prepared.taskId);
     expect(detail.currentWorkspace).toBeNull();
     expect(detail.currentWorkspace?.url ?? "").not.toBe("https://app.paseo.sh/h/srv_B/workspace/ws_created_on_A");
-    expect(desk.store.getStageRun(desk.store.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_listed");
+    expect(desk.store.getStageRun(desk.store.tasks.getTask(prepared.taskId)?.current_run_id ?? "")?.paseo_agent_id ?? null).not.toBe("agt_listed");
   });
 });
 
@@ -949,11 +949,11 @@ async function abandonedStart(title: string): Promise<{
   const taskId = await makeTask(first, auth, project, title, templateId);
   const pending = json(first, auth, "POST", `/api/tasks/${taskId}/start`, {});
   await until(() => {
-    const runId = first.store.getTask(taskId)?.current_run_id;
+    const runId = first.store.tasks.getTask(taskId)?.current_run_id;
     const run = runId ? first.store.getStageRun(runId) : null;
     return Boolean(run?.status === "starting" && run.spawn_nonce);
   });
-  const runId = first.store.getTask(taskId)?.current_run_id ?? "";
+  const runId = first.store.tasks.getTask(taskId)?.current_run_id ?? "";
   const nonce = first.store.getStageRun(runId)?.spawn_nonce ?? "";
   const saved = { root: first.root, dataDir: first.dataDir, passphrase: first.passphrase, connectionId, taskId, runId, nonce };
   await first.close();

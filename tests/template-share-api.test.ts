@@ -107,14 +107,14 @@ it("exports only the committed portable definition and imports it into a second 
   expect(target.store.listTaskStages(task.id)).toEqual([]);
   await result(await target.post(`/tasks/${existing.id}/links`, { targetTaskId: task.id, relation: "blocks" }), 201);
   await result(await target.post(`/tasks/${task.id}/start`), 200);
-  expect(target.store.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
+  expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
   const detail = await result<{ stages: Array<Record<string, unknown>> }>(await target.get(`/tasks/${task.id}`), 200);
   expect(detail.stages).toHaveLength(stages.length);
   for (const [index, stage] of imported.stages.entries()) {
     const { id, templateId: _templateId, createdAt: _createdAt, updatedAt: _updatedAt, ...fields } = stage;
     expect(detail.stages[index]).toMatchObject({ ...fields, sourceStageId: id });
   }
-  expect(target.store.getTask(task.id)).toMatchObject({ max_rejects: 5, reject_limit_prompt: portable.rejectLimitPrompt, archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 });
+  expect(target.store.tasks.getTask(task.id)).toMatchObject({ max_rejects: 5, reject_limit_prompt: portable.rejectLimitPrompt, archive_agent_on_stage_deliver: 1, archive_workspace_on_workflow_complete: 1, reuse_stage_agent: 1 });
   expect(target.store.listStageRuns(task.id)).toEqual([]);
   expect(target.session.creates).toEqual([]);
 });
@@ -185,7 +185,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   expect(target.store.listTaskStages(task.id)).toEqual([]);
   await result(await target.post(`/tasks/${upstream.id}/links`, { targetTaskId: task.id, relation: "blocks" }), 201);
   await result(await target.post(`/tasks/${task.id}/start`), 200);
-  expect(target.store.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
+  expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
   expect(target.store.listTaskStages(task.id).map(({ source_stage_id, prompt_template }) => [source_stage_id, prompt_template]))
     .toEqual(imported.stages.map(({ id, promptTemplate }) => [id, promptTemplate]));
   expect(target.store.listStageRuns(task.id)).toEqual([]);

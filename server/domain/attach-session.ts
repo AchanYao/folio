@@ -2,7 +2,8 @@ import type { AgentUsageDto, NormalizedAgent } from "@shared/types.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ProjectRow, StageRunRow, TaskRow, TaskStageRow, WorkflowStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow, WorkflowStageRow } from "../db.js";
+import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
@@ -51,7 +52,7 @@ export async function performAttachExternalSession(
       "Linking an unmanaged session only observes it and cannot send the stage prompt.");
   }
   const task = requireOpenTask(ctx.store, taskId);
-  const project = ctx.store.getProject(task.project_id);
+  const project = ctx.store.tasks.getProject(task.project_id);
   if (!project) throw new HttpError(404, "not_found", "项目不存在。", undefined, "Project not found.");
   assertNoUnmetBlocks(ctx.store, task);
   assertEnterable(task, ctx.store.listStageRuns(task.id));
@@ -93,7 +94,7 @@ function reserve(
 ): { runId: string } {
   const store = ctx.store;
   const task = requireOpenTask(store, taskId);
-  const project = store.getProject(task.project_id);
+  const project = store.tasks.getProject(task.project_id);
   if (!project) throw new HttpError(404, "not_found", "项目不存在。", undefined, "Project not found.");
   const connection = store.connections.getConnection(input.connectionId);
   if (!connection || connection.endpoint_generation !== endpointGeneration) {
@@ -177,7 +178,7 @@ function reserve(
   });
   store.markExternalSession(runId);
   const held = humanHeld(store, task);
-  store.updateTask(taskId, {
+  store.tasks.updateTask(taskId, {
     current_stage_id: stage.id,
     current_run_id: runId,
     workflow_state: "awaiting_delivery",
@@ -205,7 +206,7 @@ function reserve(
 }
 
 function response(ctx: AttachContext, taskId: string, runId: string): AttachSessionResult {
-  const task = ctx.store.getTask(taskId);
+  const task = ctx.store.tasks.getTask(taskId);
   const run = ctx.store.getStageRun(runId);
   if (!task || !run) throw new HttpError(404, "not_found", "任务不存在。", undefined, "Task not found.");
   return { task, run };
@@ -272,7 +273,7 @@ function assertStageBindable(stage: TaskStageRow): void {
 }
 
 function requireOpenTask(store: DeskStore, taskId: string): TaskRow {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "Task not found.");
   if (isTaskClosed(task)) {
     throw new HttpError(409, "task_closed", "任务已关闭，不能关联会话。", undefined, "This task is closed and cannot be linked.");
@@ -284,7 +285,7 @@ function requireOpenTask(store: DeskStore, taskId: string): TaskRow {
 }
 
 function assertNoUnmetBlocks(store: DeskStore, task: TaskRow): void {
-  const unmet = store.listBlockLinks().filter((link) => link.target_task_id === task.id && !isBlockSatisfied(store, link));
+  const unmet = store.tasks.listBlockLinks().filter((link) => link.target_task_id === task.id && !isBlockSatisfied(store, link));
   if (unmet.length > 0) {
     throw new HttpError(409, "waiting_dependencies", "上游阻塞还没完成，不能关联会话。", undefined, "Upstream blockers are still open, so this session cannot be linked.");
   }
@@ -517,7 +518,7 @@ function freezeWorktree(store: DeskStore, task: TaskRow, project: ProjectRow, wo
     ? (task.worktree_enabled !== null ? task.worktree_enabled : (project.worktree_enabled ?? 1))
     : worktree.enabled == null ? (project.worktree_enabled ?? 1) : worktree.enabled;
   const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
-  store.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: now });
+  store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: now });
 }
 
 function normalizeDir(value: string): string {

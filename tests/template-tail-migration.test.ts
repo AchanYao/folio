@@ -79,7 +79,7 @@ async function confirm(f: { request: (path: string, method?: string, body?: unkn
 
 function capture(f: { store: OpenedDesk["store"] }, taskId: string) {
   return {
-    task: f.store.getTask(taskId),
+    task: f.store.tasks.getTask(taskId),
     stages: f.store.db.prepare("SELECT * FROM task_stages WHERE task_id = ? ORDER BY COALESCE(archived_at, ''), position, id").all(taskId),
     runs: f.store.listStageRuns(taskId),
     links: f.store.db.prepare("SELECT * FROM task_links WHERE source_task_id = ? OR target_task_id = ? ORDER BY id").all(taskId, taskId),
@@ -105,9 +105,9 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    const first = f.store.getTask(id)!;
+    const first = f.store.tasks.getTask(id)!;
     await approve(f, id, f.store.listTaskStages(id)[0]!.id, first.current_run_id);
-    const before = f.store.getTask(id)!;
+    const before = f.store.tasks.getTask(id)!;
     const runId = before.current_run_id!;
     const retainedA = f.store.listTaskStages(id)[0]!.id;
     expect(f.store.getStageRun(runId)).toMatchObject({ status: "waiting_human", task_stage_id: f.store.listTaskStages(id)[1]!.id });
@@ -122,7 +122,7 @@ describe("tail template migration", () => {
     const creates = f.session.creates.length;
     const sends = f.session.sends.length;
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    const after = f.store.getTask(id)!;
+    const after = f.store.tasks.getTask(id)!;
     expect(after.current_stage_id).toBe(before.current_stage_id);
     expect(after.current_run_id).toBe(runId);
     expect(f.store.getStageRun(runId)?.status).toBe("waiting_human");
@@ -133,7 +133,7 @@ describe("tail template migration", () => {
     expect(f.session.creates).toHaveLength(creates);
     expect(f.session.sends).toHaveLength(sends);
     await approve(f, id, after.current_stage_id!, runId);
-    expect(f.store.getTaskStage(f.store.getTask(id)!.current_stage_id!)?.name).toBe("X");
+    expect(f.store.getTaskStage(f.store.tasks.getTask(id)!.current_stage_id!)?.name).toBe("X");
     expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["A", "H", "X", "Y"]);
   });
 
@@ -143,16 +143,16 @@ describe("tail template migration", () => {
     const [h] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    const runId = f.store.getTask(id)!.current_run_id!;
+    const runId = f.store.tasks.getTask(id)!.current_run_id!;
     expect((await detail(f, id)).acceptanceAction).toMatchObject({ kind: "approve_final_stage", expectedRunId: runId });
     await edit(f, template.id, [h!, { ...human, name: "X" }]);
     const plan = await preview(f, id);
     expect(plan.body).toMatchObject({ canMigrate: true, nextStage: { name: "H" } });
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
     expect((await detail(f, id)).acceptanceAction?.kind).not.toBe("approve_final_stage");
-    await approve(f, id, f.store.getTask(id)!.current_stage_id!, runId);
-    expect(f.store.getTask(id)).toMatchObject({ status: expect.not.stringMatching(/^done$/), workflow_state: "waiting_human" });
-    expect(f.store.getTaskStage(f.store.getTask(id)!.current_stage_id!)?.name).toBe("X");
+    await approve(f, id, f.store.tasks.getTask(id)!.current_stage_id!, runId);
+    expect(f.store.tasks.getTask(id)).toMatchObject({ status: expect.not.stringMatching(/^done$/), workflow_state: "waiting_human" });
+    expect(f.store.getTaskStage(f.store.tasks.getTask(id)!.current_stage_id!)?.name).toBe("X");
   });
 
   it.each([
@@ -165,11 +165,11 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
     const stages = () => f.store.listTaskStages(id);
     if (change === "delivered current, empty tail") {
       f.store.updateTaskStage(stages()[1]!.id, { status: "delivered", updated_at: "delivered" });
-      f.store.updateTask(id, { current_run_id: null, workflow_state: "waiting_human", updated_at: "delivered" });
+      f.store.tasks.updateTask(id, { current_run_id: null, workflow_state: "waiting_human", updated_at: "delivered" });
     }
     const next: Record<string, object[]> = {
       "delete current": [a!, y!],
@@ -205,7 +205,7 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
     const next: Record<string, object[]> = {
       "delete delivered": [h!, y!],
       "swap delivered": [h!, a!, y!],
@@ -230,7 +230,7 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
     const tail = f.store.listTaskStages(id)[2]!;
     if (variant === "started") f.store.updateTaskStage(tail.id, { status: "active", updated_at: "started" });
     else {
@@ -238,12 +238,12 @@ describe("tail template migration", () => {
       f.store.insertStageRun({ ...sample, id: "run_tail_open", task_stage_id: tail.id, status: "running", started_at: "tail", updated_at: "tail" });
     }
     await edit(f, template.id, [a!, h!, { ...y!, promptTemplate: "changed" }]);
-    const current = f.store.getTask(id)!.current_stage_id;
+    const current = f.store.tasks.getTask(id)!.current_stage_id;
     const plan = await preview(f, id);
     expect(plan.body.canMigrate).toBe(true);
     expect(plan.body.stageDiff.find((row) => row.previous?.id === tail.id)?.promptDiff).toEqual({ before: "", after: "changed" });
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    expect(f.store.getTask(id)?.current_stage_id).toBe(current);
+    expect(f.store.tasks.getTask(id)?.current_stage_id).toBe(current);
     expect(f.store.getTaskStage(tail.id)?.prompt_template).toBe("changed");
   });
 
@@ -253,7 +253,7 @@ describe("tail template migration", () => {
     const [a, , y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
     f.store.db.prepare("UPDATE task_stages SET source_stage_id = NULL WHERE id = ?").run(f.store.listTaskStages(id)[1]!.id);
     await edit(f, template.id, [a!, { ...human, name: "H" }, { ...human, name: "H" }, y!]);
     const before = capture(f, id);
@@ -278,8 +278,8 @@ describe("tail template migration", () => {
     const creates = f.session.creates.length;
     const sends = f.session.sends.length;
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    expect(f.store.listTaskStages(id)[0]).toMatchObject({ id: f.store.getTask(id)!.current_stage_id, prompt_template: "NEW" });
-    expect(f.store.getTask(id)?.current_run_id).toBe(run.id);
+    expect(f.store.listTaskStages(id)[0]).toMatchObject({ id: f.store.tasks.getTask(id)!.current_stage_id, prompt_template: "NEW" });
+    expect(f.store.tasks.getTask(id)?.current_run_id).toBe(run.id);
     expect(f.store.getStageRun(run.id)?.status).toBe("running");
     const token = bindRunToken(f.store, run.id);
     const context = await f.app.request(`http://localhost/api/agent/v1/tasks/${id}/context?mode=stage`, { headers: { authorization: `Bearer ${token}` } });
@@ -295,13 +295,13 @@ describe("tail template migration", () => {
     const [h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    const runId = f.store.getTask(id)!.current_run_id!;
-    const stageId = f.store.getTask(id)!.current_stage_id!;
+    const runId = f.store.tasks.getTask(id)!.current_run_id!;
+    const stageId = f.store.tasks.getTask(id)!.current_stage_id!;
     await edit(f, template.id, [{ ...h!, promptTemplate: "再改" }, { ...human, name: "X" }, y!]);
     const plan = await preview(f, id);
     expect(plan.body.stageDiff.find((row) => row.previous?.id === stageId)?.promptDiff).toEqual({ before: "旧人工", after: "再改" });
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    expect(f.store.getTask(id)).toMatchObject({ current_stage_id: stageId, current_run_id: runId });
+    expect(f.store.tasks.getTask(id)).toMatchObject({ current_stage_id: stageId, current_run_id: runId });
     expect(f.store.getTaskStage(stageId)?.prompt_template).toBe("再改");
     expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["H", "X", "Y"]);
   });
@@ -313,7 +313,7 @@ describe("tail template migration", () => {
     const closed = await makeTask(f, template.id, "关闭");
     expect((await f.request(`/tasks/${closed}/close`, "POST", { expectedRunId: null, reason: "不再做" })).status).toBe(200);
     const done = await makeTask(f, template.id, "完成");
-    f.store.updateTask(done, { status: "done", workflow_state: "completed", updated_at: "done" });
+    f.store.tasks.updateTask(done, { status: "done", workflow_state: "completed", updated_at: "done" });
     const { task: unbound } = await (await f.request("/tasks", "POST", { projectId: f.projectId, title: "未绑定", templateId: template.id })).json() as { task: { id: string } };
     const live = await makeTask(f, template.id, "在途");
     expect((await f.request(`/tasks/${live}/start`, "POST")).status).toBe(200);
@@ -394,7 +394,7 @@ describe("tail template migration", () => {
     const worker = await f.request("/tokens", "POST", { name: "工作者", scope: "task_worker" });
     expect(worker.status).toBe(400);
     expect((await worker.json()).error.code).toBe("bad_scope");
-    const runToken = bindRunToken(f.store, f.store.getTask(id)!.current_run_id!);
+    const runToken = bindRunToken(f.store, f.store.tasks.getTask(id)!.current_run_id!);
     expect((await f.app.request(`http://localhost/api/agent/v1/tasks/${id}/template-migration/preview`, { headers: { authorization: `Bearer ${runToken}` } })).status).toBe(403);
     const stageList = await f.app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${runToken}`, "content-type": "application/json" },
@@ -417,16 +417,16 @@ describe("tail template migration", () => {
     await edit(f, template.id, [current!, { ...human, name: "X" }, y!]);
     const run = f.store.listStageRuns(id)[0]!;
     f.store.updateStageRun(run.id, { status: "awaiting_delivery", last_message: "heartbeat", usage_json: "{\"total\":1}", timeout_escalated_at: "later", updated_at: "heartbeat" });
-    f.store.updateTask(id, { updated_at: "heartbeat" });
+    f.store.tasks.updateTask(id, { updated_at: "heartbeat" });
     const plan = await preview(f, id);
     expect(plan.body.canMigrate).toBe(true);
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
     expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["Current", "X", "Y"]);
 
     const fresh = await preview(f, again);
-    const runId = f.store.getTask(again)!.current_run_id;
-    await approve(f, again, f.store.getTask(again)!.current_stage_id!, runId);
-    expect(f.store.getTaskStage(f.store.getTask(again)!.current_stage_id!)?.name).toBe("Y");
+    const runId = f.store.tasks.getTask(again)!.current_run_id;
+    await approve(f, again, f.store.tasks.getTask(again)!.current_stage_id!, runId);
+    expect(f.store.getTaskStage(f.store.tasks.getTask(again)!.current_stage_id!)?.name).toBe("Y");
     const moved = capture(f, again);
     const stale = await confirm(f, again, fresh.body.planToken);
     expect(stale.status).toBe(409);
@@ -449,9 +449,9 @@ describe("tail template migration", () => {
 
     const ready = await preview(f, linked);
     expect((await confirm(f, linked, ready.body.planToken)).status).toBe(200);
-    const entered = f.store.getTask(linked)!;
+    const entered = f.store.tasks.getTask(linked)!;
     await approve(f, linked, entered.current_stage_id!, entered.current_run_id);
-    expect(f.store.getTaskStage(f.store.getTask(linked)!.current_stage_id!)?.name).toBe("X");
+    expect(f.store.getTaskStage(f.store.tasks.getTask(linked)!.current_stage_id!)?.name).toBe("X");
   });
 
   it("remaps a tail unlock, leaves a retained unlock, and reuses a delivered worktree", async () => {
@@ -468,30 +468,30 @@ describe("tail template migration", () => {
     const keptPeer = await makeTask(f, template.id, "保留解锁");
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
     await f.engine.deliverStage(id, f.store.listStageRuns(id)[0]!.id, { kind: "agent", name: "开发", stageRunId: f.store.listStageRuns(id)[0]!.id }, { summary: "A 交付" });
-    expect(f.store.getTaskStage(f.store.getTask(id)!.current_stage_id!)?.name).toBe("H");
+    expect(f.store.getTaskStage(f.store.tasks.getTask(id)!.current_stage_id!)?.name).toBe("H");
     const tailStage = f.store.listTaskStages(id)[2]!;
     const retained = f.store.listTaskStages(id)[0]!;
     expect((await f.request(`/tasks/${id}/links`, "POST", { targetTaskId: peer, relation: "blocks", unlockStageId: tailStage.id })).status).toBe(201);
     expect((await f.request(`/tasks/${id}/links`, "POST", { targetTaskId: keptPeer, relation: "blocks", unlockStageId: retained.id })).status).toBe(201);
     expect((await f.request(`/tasks/${peer}/start`, "POST")).status).toBe(200);
-    expect(f.store.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
+    expect(f.store.tasks.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
     await edit(f, template.id, [a!, h!, { ...y!, promptTemplate: "新尾巴" }]);
-    const keptLink = f.store.listTaskLinks(id).find((link) => link.unlock_stage_id === retained.id)!;
+    const keptLink = f.store.tasks.listTaskLinks(id).find((link) => link.unlock_stage_id === retained.id)!;
     const plan = await preview(f, id);
     expect(plan.body.canMigrate).toBe(true);
     expect(plan.body.affectedUnlockLinks.map((link) => link.previousStageName)).toEqual(["Y", "A"]);
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
     const remapped = f.store.listTaskStages(id).find((stage) => stage.name === "Y")!;
-    expect(f.store.getTaskLink(f.store.listTaskLinks(id).find((link) => link.id !== keptLink.id)!.id)?.unlock_stage_id).toBe(remapped.id);
-    expect(f.store.getTaskLink(keptLink.id)?.unlock_stage_id).toBe(retained.id);
-    expect(f.store.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
-    const current = f.store.getTask(id)!;
+    expect(f.store.tasks.getTaskLink(f.store.tasks.listTaskLinks(id).find((link) => link.id !== keptLink.id)!.id)?.unlock_stage_id).toBe(remapped.id);
+    expect(f.store.tasks.getTaskLink(keptLink.id)?.unlock_stage_id).toBe(retained.id);
+    expect(f.store.tasks.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
+    const current = f.store.tasks.getTask(id)!;
     await approve(f, id, current.current_stage_id!, current.current_run_id);
-    expect(f.store.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
-    const onY = f.store.getTask(id)!;
+    expect(f.store.tasks.getTask(peer)?.workflow_state).toBe("waiting_dependencies");
+    const onY = f.store.tasks.getTask(id)!;
     await approve(f, id, onY.current_stage_id!, onY.current_run_id);
     expect(f.store.getTaskStage(remapped.id)?.status).toBe("delivered");
-    expect(f.store.getTask(peer)?.workflow_state).not.toBe("waiting_dependencies");
+    expect(f.store.tasks.getTask(peer)?.workflow_state).not.toBe("waiting_dependencies");
 
     const broken = await makeTask(f, template.id, "断解锁");
     expect((await f.request(`/tasks/${broken}/start`, "POST")).status).toBe(200);
@@ -524,7 +524,7 @@ describe("tail template migration", () => {
     expect(plan.body.canMigrate).toBe(true);
     const creates = f.session.creates.length;
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    const current = f.store.getTask(id)!;
+    const current = f.store.tasks.getTask(id)!;
     await approve(f, id, current.current_stage_id!, current.current_run_id);
     expect(f.session.creates).toHaveLength(creates + 1);
     expect(f.session.creates.at(-1)?.options.workspaceId).toBe("ws_original");
@@ -570,8 +570,8 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
-    f.store.updateTask(id, { auto_reject_count: 2, updated_at: "counted" });
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
+    f.store.tasks.updateTask(id, { auto_reject_count: 2, updated_at: "counted" });
     await edit(f, template.id, [a!, h!, y!], { maxRejects: 9, archiveAgentOnStageDeliver: true });
     const policyOnly = await preview(f, id);
     expect(policyOnly.body).toMatchObject({ canMigrate: true, policyDiff: {
@@ -579,14 +579,14 @@ describe("tail template migration", () => {
       autoRejectCount: { before: 2, after: 2 },
     } });
     expect((await confirm(f, id, policyOnly.body.planToken)).status).toBe(200);
-    expect(f.store.getTask(id)).toMatchObject({ max_rejects: 9, auto_reject_count: 2, archive_agent_on_stage_deliver: 1 });
+    expect(f.store.tasks.getTask(id)).toMatchObject({ max_rejects: 9, auto_reject_count: 2, archive_agent_on_stage_deliver: 1 });
     await edit(f, template.id, [{ ...a!, promptTemplate: "新交付" }, h!, { ...human, name: "X" }, y!], { maxRejects: 9 });
     const plan = await preview(f, id);
     expect(plan.body.canMigrate).toBe(true);
     expect(plan.body.policyDiff.maxRejects).toEqual({ before: 9, after: 9 });
     expect(plan.body.warnings.join("\n")).toMatch(/已交付阶段.*A/);
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
-    expect(f.store.getTask(id)).toMatchObject({ max_rejects: 9, auto_reject_count: 2, archive_agent_on_stage_deliver: 1 });
+    expect(f.store.tasks.getTask(id)).toMatchObject({ max_rejects: 9, auto_reject_count: 2, archive_agent_on_stage_deliver: 1 });
     expect(f.store.listTaskStages(id)[0]?.prompt_template).toBe("旧");
     expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["A", "H", "X", "Y"]);
   });
@@ -597,10 +597,10 @@ describe("tail template migration", () => {
     const [h, t] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.getTask(id)!.current_stage_id!, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.tasks.getTask(id)!.current_stage_id!, f.store.tasks.getTask(id)!.current_run_id);
     const agentRun = f.store.listStageRuns(id).at(-1)!;
     expect(f.store.getTaskStage(agentRun.task_stage_id)?.name).toBe("T");
-    const rejected = await f.request(`/tasks/${id}/stages/${f.store.getTask(id)!.current_stage_id}/reject`, "POST", {
+    const rejected = await f.request(`/tasks/${id}/stages/${f.store.tasks.getTask(id)!.current_stage_id}/reject`, "POST", {
       expectedRunId: agentRun.id, targetStageId: f.store.listTaskStages(id)[0]!.id, reason: "退回当前",
     });
     expect(rejected.status, await rejected.clone().text()).toBe(200);
@@ -631,9 +631,9 @@ describe("tail template migration", () => {
     expect(plan.body).toMatchObject({ canMigrate: true, nextStage: { name: "H" } });
     expect((await confirm(f, id, plan.body.planToken)).status).toBe(200);
     expect(f.store.listTaskStages(id).map((stage) => stage.name)).toEqual(["H"]);
-    const task = f.store.getTask(id)!;
+    const task = f.store.tasks.getTask(id)!;
     await approve(f, id, task.current_stage_id!, task.current_run_id);
-    expect(f.store.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
+    expect(f.store.tasks.getTask(id)).toMatchObject({ status: "done", workflow_state: "completed" });
   });
 
   it("invalidates a tail plan when the same stage is reopened before confirm", async () => {
@@ -645,13 +645,13 @@ describe("tail template migration", () => {
     await edit(f, template.id, [h!, { ...human, name: "X" }, y!]);
     const plan = await preview(f, id);
     expect(plan.body.canMigrate).toBe(true);
-    const stageId = f.store.getTask(id)!.current_stage_id!;
-    const runId = f.store.getTask(id)!.current_run_id!;
+    const stageId = f.store.tasks.getTask(id)!.current_stage_id!;
+    const runId = f.store.tasks.getTask(id)!.current_run_id!;
     const rejected = await f.request(`/tasks/${id}/stages/${stageId}/reject`, "POST", {
       expectedRunId: runId, targetStageId: stageId, reason: "同阶段重开",
     });
     expect(rejected.status, await rejected.clone().text()).toBe(200);
-    const reopened = f.store.getTask(id)!;
+    const reopened = f.store.tasks.getTask(id)!;
     expect(reopened.current_stage_id).toBe(stageId);
     expect(reopened.current_run_id).not.toBe(runId);
     expect(f.store.getStageRun(reopened.current_run_id!)).toMatchObject({ status: "waiting_human", task_stage_id: stageId });
@@ -672,7 +672,7 @@ describe("tail template migration", () => {
     const [a, h, y] = template.stages;
     const id = await makeTask(f, template.id);
     expect((await f.request(`/tasks/${id}/start`, "POST")).status).toBe(200);
-    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.getTask(id)!.current_run_id);
+    await approve(f, id, f.store.listTaskStages(id)[0]!.id, f.store.tasks.getTask(id)!.current_run_id);
     await edit(f, template.id, [
       { ...a!, name: "已交付新名", promptTemplate: "新前缀" },
       { ...h!, name: "新版验收名称", promptTemplate: "新人工" },
@@ -706,9 +706,9 @@ describe("tail template migration", () => {
     const holder = await makeTask(f, template.id, "占槽");
     const queued = await makeTask(f, template.id, "排队");
     expect((await f.request(`/tasks/${holder}/start`, "POST")).status).toBe(200);
-    expect(f.store.getTask(holder)?.workflow_state).toBe("running");
+    expect(f.store.tasks.getTask(holder)?.workflow_state).toBe("running");
     expect((await f.request(`/tasks/${queued}/start`, "POST")).status).toBe(200);
-    const queuedTask = f.store.getTask(queued)!;
+    const queuedTask = f.store.tasks.getTask(queued)!;
     const stageId = queuedTask.current_stage_id!;
     expect(queuedTask).toMatchObject({ workflow_state: "waiting_slot", current_run_id: null, current_stage_id: stageId });
     expect(f.store.getTaskStage(stageId)).toMatchObject({ name: "H", status: "pending" });
@@ -719,7 +719,7 @@ describe("tail template migration", () => {
       expectedRunId: null, targetStageId: stageId, reason: "排队重做",
     });
     expect(rejected.status, await rejected.clone().text()).toBe(200);
-    const afterReject = f.store.getTask(queued)!;
+    const afterReject = f.store.tasks.getTask(queued)!;
     expect(afterReject).toMatchObject({ workflow_state: "waiting_slot", current_run_id: null, current_stage_id: stageId });
     expect(f.store.getTaskStage(stageId)?.status).toBe("pending");
     const before = capture(f, queued);

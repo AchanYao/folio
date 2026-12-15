@@ -64,7 +64,7 @@ describe("single-task workflow customization", () => {
     expect(again.status).toBe(409);
     expect((await again.json()).error.code).toBe("already_bound");
     expect(desk.store.listTaskStages(bound).map((stage) => stage.name)).toEqual(["立项", "开发", "审查", "验收"]);
-    expect(desk.store.getTask(bound)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(bound)?.template_id).toBe(templateId);
 
     const plain = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { projectId, title: "常规", templateId, autoStart: true, stagePatches: [] });
     expect(plain.status).toBe(201);
@@ -91,7 +91,7 @@ describe("single-task workflow customization", () => {
       expectedRunId: task.currentRunId,
     });
     expect(patched.status).toBe(200);
-    expect(desk.store.getTask(task.id)?.template_id).toBeNull();
+    expect(desk.store.tasks.getTask(task.id)?.template_id).toBeNull();
     expect(desk.store.listTaskStages(task.id).map((stage) => stage.name)).toEqual(["立项", "开发", "验收"]);
     expect(desk.store.listTaskStages(task.id)[1]?.model_candidates_json).toContain("omp/cheap/model");
     expect(desk.store.listTaskStages(task.id)[1]?.model_candidates_json).toContain("fast");
@@ -122,7 +122,7 @@ describe("single-task workflow customization", () => {
     }});
     expect(toolJson(migrated)).toMatchObject({ template: { id: templateId } });
     expect(desk.store.listTaskStages(task.id)[1]?.model_candidates_json).toContain("omp/cheap/model");
-    expect(desk.store.getTask(task.id)?.template_id).toBeNull();
+    expect(desk.store.tasks.getTask(task.id)?.template_id).toBeNull();
     expect(desk.store.listTaskStages(other).some((stage) => stage.model_candidates_json.includes("omp/expensive/model"))).toBe(true);
   });
 

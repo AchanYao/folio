@@ -1,4 +1,5 @@
-import type { DeskStore, StageRunRow, TaskRow } from "../db.js";
+import type { DeskStore, StageRunRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/types.js";
 import { sameEndpoint } from "../domain/ports/paseo-helpers.js";

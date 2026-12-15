@@ -29,7 +29,7 @@ export async function seedFinalAgentHandoff(desk: OpenedDesk, auth: { cookie: st
     title: "人工试用后归档", projectId: project.id, templateId: template.id,
   });
   await post(`/api/tasks/${task.id}/start`, {});
-  const row = desk.store.getTask(task.id);
+  const row = desk.store.tasks.getTask(task.id);
   const finalStageId = desk.store.listTaskStages(task.id)[1]?.id;
   if (!row?.current_run_id || !row.current_stage_id || !finalStageId) throw new Error("Missing handoff stages");
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, finalStageId, connectionId };
@@ -60,11 +60,11 @@ export async function seedNonFinalAwaitingDelivery(desk: OpenedDesk, auth: { coo
   });
   await post(`/api/tasks/${task.id}/start`, {});
   await desk.bridge.unwatch(connectionId);
-  const row = desk.store.getTask(task.id);
+  const row = desk.store.tasks.getTask(task.id);
   if (!row?.current_run_id || !row.current_stage_id) throw new Error("Missing non-final stage");
   const stateAt = new Date().toISOString();
   desk.store.updateStageRun(row.current_run_id, { status: "awaiting_delivery", error: null, finished_at: null, updated_at: stateAt });
-  desk.store.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  desk.store.tasks.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, connectionId };
 }
 
@@ -92,15 +92,15 @@ export async function seedFinalManualAwaitingDelivery(desk: OpenedDesk, auth: { 
     title: injectFolioMcp ? "注入开着的手动末段" : "注入关着的手动末段", projectId: project.id, templateId: template.id,
   });
   await post(`/api/tasks/${task.id}/start`, {});
-  const opened = desk.store.getTask(task.id);
+  const opened = desk.store.tasks.getTask(task.id);
   if (!opened?.current_run_id || !opened.current_stage_id) throw new Error("Missing opening stage");
   await post(`/api/tasks/${task.id}/stages/${opened.current_stage_id}/approve`, { expectedRunId: opened.current_run_id, summary: "" });
   await desk.bridge.unwatch(connectionId);
-  const row = desk.store.getTask(task.id);
+  const row = desk.store.tasks.getTask(task.id);
   if (!row?.current_run_id || !row.current_stage_id || row.current_stage_id === opened.current_stage_id) throw new Error("Missing final manual stage");
   const stateAt = new Date().toISOString();
   desk.store.updateStageRun(row.current_run_id, { status: "awaiting_delivery", error: null, finished_at: null, updated_at: stateAt });
-  desk.store.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  desk.store.tasks.updateTask(task.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
   return { ...task, stageId: row.current_stage_id, runId: row.current_run_id, connectionId };
 }
 
@@ -155,7 +155,7 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
   async function start(title: string, templateId: string, extra?: Record<string, unknown>): Promise<StartedTaskDetailFixture> {
     const item = await task(title, templateId, undefined, extra);
     await create(`/api/tasks/${item.id}/start`, {});
-    const row = desk.store.getTask(item.id);
+    const row = desk.store.tasks.getTask(item.id);
     if (!row?.current_run_id || !row.current_stage_id) throw new Error(`Missing active stage: ${title}`);
     return { ...item, runId: row.current_run_id, stageId: row.current_stage_id };
   }
@@ -192,13 +192,13 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
   const human = await start("末段人工待完成", manual);
   const agent = await deliver("末段代理待验收", gated);
   const historical = await deliver("末段代理待验收（进行中）", gated);
-  desk.store.updateTask(historical.id, { status: "in_progress", updated_at: new Date().toISOString() });
+  desk.store.tasks.updateTask(historical.id, { status: "in_progress", updated_at: new Date().toISOString() });
   const blocked = await deliver("末段代理已受阻", gated);
-  desk.store.updateTask(blocked.id, { status: "blocked", updated_at: new Date().toISOString() });
+  desk.store.tasks.updateTask(blocked.id, { status: "blocked", updated_at: new Date().toISOString() });
   const failed = await start("末段代理已失败", gated);
   const failedAt = new Date().toISOString();
   desk.store.updateStageRun(failed.runId, { status: "error", error: "启动失败", finished_at: failedAt, updated_at: failedAt });
-  desk.store.updateTask(failed.id, { workflow_state: "failed", status: "blocked", updated_at: failedAt });
+  desk.store.tasks.updateTask(failed.id, { workflow_state: "failed", status: "blocked", updated_at: failedAt });
   const idle = await task("流程未启动", manual);
   const middle = await start("中间人工阶段", multi);
   const auto = await deliver("末段代理自动结单", automatic);
@@ -225,17 +225,17 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
   // would otherwise overwrite the awaiting-delivery and startup fixtures.
   await desk.bridge.unwatch(connectionId);
   const stateAt = new Date().toISOString();
-  desk.store.updateTask(waitingDependencies.id, { workflow_state: "waiting_dependencies", updated_at: stateAt });
-  desk.store.updateTask(waitingSlot.id, { workflow_state: "waiting_slot", updated_at: stateAt });
+  desk.store.tasks.updateTask(waitingDependencies.id, { workflow_state: "waiting_dependencies", updated_at: stateAt });
+  desk.store.tasks.updateTask(waitingSlot.id, { workflow_state: "waiting_slot", updated_at: stateAt });
   desk.store.updateStageRun(permission.runId, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: stateAt });
-  desk.store.updateTask(permission.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
+  desk.store.tasks.updateTask(permission.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
   desk.store.connections.replaceObservations(connectionId, [{
     connection_id: connectionId, agent_id: agentId, payload_json: JSON.stringify(observation), observed_at: stateAt,
   }]);
   desk.store.updateStageRun(unreachable.runId, {
     status: "running", paseo_unreachable_at: stateAt, paseo_unreachable_reason: "transport closed (code 1006)", updated_at: stateAt,
   });
-  desk.store.updateTask(unreachable.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
+  desk.store.tasks.updateTask(unreachable.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
 
   const unreconciledRun = desk.store.getStageRun(unreconciled.runId);
   if (!unreconciledRun) throw new Error("Missing run for the unreconciled fixture");
@@ -244,7 +244,7 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
     status: "starting", spawn_nonce: spawnNonce, unreconciled_nonce: spawnNonce, finished_at: null,
     paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: stateAt,
   });
-  desk.store.updateTask(unreconciled.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
+  desk.store.tasks.updateTask(unreconciled.id, { status: "in_progress", workflow_state: "running", updated_at: stateAt });
 
   desk.store.db.prepare("UPDATE stage_runs SET wake_at = ? WHERE id = ?")
     .run(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), timedWait.runId);
@@ -252,16 +252,16 @@ export async function seedTaskDetail(desk: OpenedDesk, auth: { cookie: string; c
   desk.store.updateStageRun(awaitingDelivery.runId, {
     status: "awaiting_delivery", error: null, finished_at: null, updated_at: stateAt,
   });
-  desk.store.updateTask(awaitingDelivery.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  desk.store.tasks.updateTask(awaitingDelivery.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
 
   desk.store.updateStageRun(executionError.runId, {
     status: "awaiting_delivery", error: "Paseo 返回 502：upstream exploded", updated_at: stateAt,
   });
-  desk.store.updateTask(executionError.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
+  desk.store.tasks.updateTask(executionError.id, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: stateAt });
 
   desk.store.updateStageRun(parked.runId, { status: "waiting_human", auto_reject_parked: 1, updated_at: stateAt });
   desk.store.db.prepare("UPDATE tasks SET auto_reject_count = max_rejects WHERE id = ?").run(parked.id);
-  desk.store.updateTask(parked.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: stateAt });
+  desk.store.tasks.updateTask(parked.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: stateAt });
 
   await comment(mixed.id, "**评论 Comment**：切换语言后逐字不变。コメント ✅");
   await comment(executionError.id, "打回原因 Reject reason：保留原文 100%");

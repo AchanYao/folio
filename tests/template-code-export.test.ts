@@ -90,7 +90,7 @@ it("previews an update without writing and rejects unusable YAML without touchin
   expect(preview.diff.policy).toContainEqual({ field: "name", before: "代码化模板", after: "改名模板" });
   expect(preview.impacts.projectDefaults.map((item) => item.id)).toEqual([project.project.id]);
   expect(desk.store.getWorkflowTemplate(created.template.id)).toEqual(before);
-  expect(desk.store.listTasks({ projectId: project.project.id })).toEqual([]);
+  expect(desk.store.tasks.listTasks({ projectId: project.project.id })).toEqual([]);
 
   const broken = await desk.post("/templates/import/preview", "format: [\n");
   expect(broken.status).toBe(400);
@@ -125,7 +125,7 @@ it("records create, import update, and keeps the audit readable", async () => {
   const run = await desk.post("/tasks", { title: "边界", projectId: (await (await desk.post("/projects", { name: "边界项目" })).json() as { project: { id: string } }).project.id, templateId: created.template.id });
   const task = await run.json() as { task: { id: string } };
   await desk.post(`/tasks/${task.task.id}/start`);
-  const token = bindRunToken(desk.store, desk.store.getTask(task.task.id)!.current_run_id!);
+  const token = bindRunToken(desk.store, desk.store.tasks.getTask(task.task.id)!.current_run_id!);
   const denied = await desk.send(`/templates/${created.template.id}/export`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
   expect(denied.status).toBe(403);
 });

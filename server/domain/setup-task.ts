@@ -2,7 +2,8 @@ import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioLanguage, ModelCandidate } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ProjectRow, TaskRow, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { DeskStore, TaskStageRow, WorkflowStageInput } from "../db.js";
+import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
 import { isTempWorktreePath } from "./ports/paseo-helpers.js";
@@ -37,7 +38,7 @@ export async function createOrReuseSetupTask(
   language: FolioLanguage,
 ): Promise<SetupTaskOutcome> {
   const request = parseRequest(body);
-  const project = store.ensureDefaultProject();
+  const project = store.tasks.ensureDefaultProject();
   const resolved = await resolveSetupEnv(store, bridge, project, request);
   const saved = store.transaction(() => {
     const existing = request.reuseExisting ? openSetupTask(store) : null;
@@ -45,7 +46,7 @@ export async function createOrReuseSetupTask(
     const now = new Date().toISOString();
     const id = newId("tsk");
     const copy = taskCopy(language);
-    store.insertTask(buildTaskRow({
+    store.tasks.insertTask(buildTaskRow({
       id,
       project_id: project.id,
       title: copy.title,
@@ -60,7 +61,7 @@ export async function createOrReuseSetupTask(
       updated_at: now,
     }));
     store.insertCustomTaskStages(id, stagesFor(language, resolved), now);
-    const task = store.getTask(id);
+    const task = store.tasks.getTask(id);
     if (!task) throw new HttpError(500, "internal", "初始化任务没有写上。");
     return { task, created: true };
   });
@@ -81,7 +82,7 @@ async function maybeStart(
   created: boolean,
   autoStart: boolean,
 ): Promise<SetupTaskOutcome> {
-  const task = store.getTask(taskId)!;
+  const task = store.tasks.getTask(taskId)!;
   const missingConfig = missingOf(store, task.id);
   if (!autoStart || task.workflow_state !== "idle") {
     return { task, created, started: false, missingConfig };
@@ -89,7 +90,7 @@ async function maybeStart(
   try {
     await engine.startWorkflow(task.id, actor);
   } catch (error) {
-    const fresh = store.getTask(task.id) ?? task;
+    const fresh = store.tasks.getTask(task.id) ?? task;
     return {
       task: fresh,
       created,
@@ -100,16 +101,16 @@ async function maybeStart(
         : { code: "start_failed", message: "流程没有启动。" },
     };
   }
-  const fresh = store.getTask(task.id) ?? task;
+  const fresh = store.tasks.getTask(task.id) ?? task;
   return { task: fresh, created, started: true, missingConfig: missingOf(store, fresh.id) };
 }
 
 async function fillBlankEnvironment(store: DeskStore, bridge: SetupTaskPaseoPort, taskId: string): Promise<void> {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task || task.project_id !== DEFAULT_PROJECT_ID || task.workflow_state !== "idle") return;
   const stage = setupStage(store, task.id);
   if (!stage || store.listStageRuns(task.id).length > 0) return;
-  const project = store.getProject(task.project_id);
+  const project = store.tasks.getProject(task.project_id);
   if (!project) return;
   const resolved = await resolveSetupEnv(store, bridge, project, {
     connectionId: stage.connection_id ?? undefined,
@@ -203,7 +204,7 @@ function catalogModel(catalog: { providers: Array<{ id: string; enabled: boolean
 }
 
 function openSetupTask(store: DeskStore): TaskRow | null {
-  for (const task of store.listTasks({ projectId: DEFAULT_PROJECT_ID })) {
+  for (const task of store.tasks.listTasks({ projectId: DEFAULT_PROJECT_ID })) {
     if (task.status === "done" || task.status === "closed") continue;
     if (setupStage(store, task.id)) return task;
   }
@@ -215,9 +216,9 @@ function setupStage(store: DeskStore, taskId: string): TaskStageRow | null {
 }
 
 function missingOf(store: DeskStore, taskId: string): StageEnvGap[] {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   const stage = task ? setupStage(store, task.id) : null;
-  const project = task ? store.getProject(task.project_id) : null;
+  const project = task ? store.tasks.getProject(task.project_id) : null;
   if (!task || !stage || !project) return ["connection", "cwd", "model"];
   const gaps: StageEnvGap[] = [];
   if (!(stage.connection_id ?? project.default_connection_id ?? "").trim()) gaps.push("connection");

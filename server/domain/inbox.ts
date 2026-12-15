@@ -1,6 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage, InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto, PaseoSessionFailure, TaskStatus } from "@shared/types.js";
-import type { DeskStore, DispatchRow, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../db.js";
+import type { DispatchRow, TaskRow } from "../store/tasks.js";
 import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow/rules.js";
 import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -92,16 +93,16 @@ type InboxCore = {
 
 export function buildInbox(store: DeskStore, language?: FolioLanguage): InboxItemDto[] {
   const items: InboxItemDto[] = [];
-  for (const task of store.listTasks({})) {
+  for (const task of store.tasks.listTasks({})) {
     if (task.status === "done" || isTaskClosed(task)) continue;
-    const dispatches = store.listDispatches(task.id);
+    const dispatches = store.tasks.listDispatches(task.id);
     const currentRun = task.current_run_id ? store.getStageRun(task.current_run_id) : null;
     const unreachable = currentRun != null
       && currentRun.paseo_unreachable_at != null
       && (currentRun.status === "starting" || currentRun.status === "running");
     const candidates: InboxCore[] = [];
     const upstreams = task.workflow_state === "waiting_dependencies"
-      && typeof store.listTaskLinks === "function" && typeof store.getTask === "function"
+      && typeof store.tasks?.listTaskLinks === "function" && typeof store.tasks?.getTask === "function"
       ? closedUpstreamTasks(store, task.id) : [];
     if (upstreams.length > 0) {
       candidates.push(item(task, "upstream_closed", {
@@ -385,10 +386,10 @@ function getRejectRisk(task: TaskRow, run: StageRunRow | null): InboxRejectRiskD
 
 function blockedImpact(store: DeskStore, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
   const targets = new Map<string, { task: TaskRow; unlockStageId: string | null }>();
-  if (typeof store.getTask === "function") {
-    for (const link of store.listTaskLinks?.(taskId) ?? []) {
+  if (typeof store.tasks?.getTask === "function") {
+    for (const link of store.tasks.listTaskLinks?.(taskId) ?? []) {
       if (link.source_task_id !== taskId || link.relation !== "blocks" || targets.has(link.target_task_id) || isBlockSatisfied(store, link)) continue;
-      const task = store.getTask(link.target_task_id);
+      const task = store.tasks.getTask(link.target_task_id);
       if (!task || task.status === "done" || isTaskClosed(task)) continue;
       targets.set(task.id, { task, unlockStageId: link.unlock_stage_id });
     }

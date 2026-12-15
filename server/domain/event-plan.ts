@@ -92,9 +92,9 @@ export function planInboundEvent(store: DeskStore, input: InboundEventInput, dra
     autoStart,
   };
   if (action === "ignore") return { ...matched, kind: "ignored" };
-  const project = projectId ? store.getProject(projectId) : null;
+  const project = projectId ? store.tasks.getProject(projectId) : null;
   if (!projectId || !project) return { ...matched, kind: "error", error: "目标项目不存在。", errorCode: "bad_project" };
-  const task = store.findTaskByExternalIdentity(projectId, namespace, externalRef);
+  const task = store.tasks.findTaskByExternalIdentity(projectId, namespace, externalRef);
   if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project.default_template_id };
   if (task) {
     return {

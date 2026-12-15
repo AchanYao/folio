@@ -105,7 +105,7 @@ describe("unified task creation", () => {
     expect(createdActivity(desk.store, toolTask.id)).toEqual(createdActivity(desk.store, adminTask.id));
 
     for (const projectId of [humanProject, adminProject, toolProject]) {
-      expect(desk.store.getProject(projectId)).toMatchObject({ summary: "保持简介", updated_at: STAMP });
+      expect(desk.store.tasks.getProject(projectId)).toMatchObject({ summary: "保持简介", updated_at: STAMP });
     }
   });
 
@@ -179,7 +179,7 @@ describe("unified task creation", () => {
       expect(failureOf(admin.status, admin.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
       expect(failureOf(tool.status, tool.body), item.name).toEqual({ status: item.status, code: item.code, message: item.message });
       expect(counts(desk.store), item.name).toEqual(before);
-      expect(desk.store.getProject(projectId)?.updated_at, item.name).toBe(EARLIER);
+      expect(desk.store.tasks.getProject(projectId)?.updated_at, item.name).toBe(EARLIER);
     }
 
     const english = await createHuman(desk, auth, { projectId, title: "英文完成", status: "done" }, "en");
@@ -190,7 +190,7 @@ describe("unified task creation", () => {
     });
     const agentEnglish = await createAdmin(desk, token, { projectId, title: "代理仍中文", status: "done" }, "en");
     expect(failureOf(agentEnglish.status, agentEnglish.body).message).toBe("完成只能由人在待验收时点验收通过。");
-    expect(desk.store.listTasks({ projectId })).toEqual([]);
+    expect(desk.store.tasks.listTasks({ projectId })).toEqual([]);
   });
 });
 
@@ -206,9 +206,9 @@ async function agedProject(desk: OpenedDesk, auth: { cookie: string; csrf: strin
   const response = await post(desk, auth, "/api/projects", { name });
   expect(response.status).toBe(201);
   const id = projectIdOf(await response.json());
-  const project = desk.store.getProject(id);
+  const project = desk.store.tasks.getProject(id);
   if (!project) throw new Error("missing project");
-  desk.store.updateProject(id, { name: project.name, summary: "保持简介", updated_at: EARLIER });
+  desk.store.tasks.updateProject(id, { name: project.name, summary: "保持简介", updated_at: EARLIER });
   return id;
 }
 

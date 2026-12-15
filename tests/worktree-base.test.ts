@@ -87,10 +87,10 @@ describe("project worktree base", () => {
     const store = new DeskStore(file);
     const columns = store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "worktree_base")).toBe(true);
-    expect(store.getProject("prj_old")?.worktree_base).toBeNull();
+    expect(store.tasks.getProject("prj_old")?.worktree_base).toBeNull();
     store.close();
     const again = new DeskStore(file);
-    expect(again.getProject("prj_old")?.worktree_base).toBeNull();
+    expect(again.tasks.getProject("prj_old")?.worktree_base).toBeNull();
     again.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -256,7 +256,7 @@ describe("project worktree base", () => {
     expect(session.creates[0]?.options.worktree?.base).toBe("origin/dev");
     session.releaseWait({ status: "error", error: "disk full", lastMessage: null });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "awaiting_delivery");
-    const parked = desk.store.getTask(taskId)!;
+    const parked = desk.store.tasks.getTask(taskId)!;
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${parked.current_stage_id}/reject`, {
       reason: "沿用工作区重新交付", expectedRunId: parked.current_run_id,
     })).status).toBe(200);
@@ -494,7 +494,7 @@ async function makeTask(desk: OpenedDesk, auth: { cookie: string; csrf: string }
 }
 
 async function deliverCurrent(desk: OpenedDesk, taskId: string): Promise<void> {
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   const runId = task?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });

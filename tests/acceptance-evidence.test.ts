@@ -238,7 +238,7 @@ describe("acceptance evidence and checklist", () => {
     const path = `/tasks/${taskId}`;
     expect((await human("POST", `${url}/start`, {})).status).toBe(200);
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
-    const started = desk.store.getTask(taskId)!;
+    const started = desk.store.tasks.getTask(taskId)!;
     const runId = started.current_run_id!;
     const foreign = (await task()).replace("/api", "");
     const { artifact } = await (await human("POST", `${url}/artifacts`, { label: "Artifact", href: "https://example.test/" })).json();
@@ -282,7 +282,7 @@ describe("acceptance evidence and checklist", () => {
     expect((await write(diff)).status).toBe(401);
     const reviewer = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     // Test the ended-but-not-yet-revoked status separately from a revoked/stale token.
-    const reviewing = desk.store.getTask(taskId)!;
+    const reviewing = desk.store.tasks.getTask(taskId)!;
     const reviewingRun = desk.store.getStageRun(reviewing.current_run_id!)!;
     desk.store.updateStageRun(reviewingRun.id, { status: "delivered", updated_at: reviewingRun.updated_at });
     expect((await write(diff, path, reviewer)).status).toBe(409);

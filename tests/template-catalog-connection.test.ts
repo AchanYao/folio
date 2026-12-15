@@ -476,7 +476,7 @@ describe("template catalog connection", () => {
     expect(task.status).toBe(201);
     const taskId = ((await task.json()) as { task: { id: string } }).task.id;
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const runToken = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     const denied = await agentJson(desk, runToken, "PATCH", `/api/agent/v1/templates/${id}`, { catalogConnectionId: mac });
     expect(denied.status).toBe(403);
     expect(((await denied.json()) as { error?: { code?: string } }).error?.code).toBe("admin_required");

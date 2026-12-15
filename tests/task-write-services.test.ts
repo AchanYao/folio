@@ -164,7 +164,7 @@ describe("task update, delete, and start write the same rows from every entry", 
 
     const finished = await makeTask(desk, auth, projectId, "已完成", templateId);
     expect((await start(desk, auth, token, "human", finished, {})).status).toBe(200);
-    desk.store.updateTask(finished, { status: "done", workflow_state: "completed", updated_at: new Date().toISOString() });
+    desk.store.tasks.updateTask(finished, { status: "done", workflow_state: "completed", updated_at: new Date().toISOString() });
     const beforeFinished = stored(desk.store, finished);
     const reopened = await update(desk, auth, token, "admin", finished, { status: "backlog" });
     const reopenedHuman = await update(desk, auth, token, "human", finished, { status: "backlog" });
@@ -179,7 +179,7 @@ describe("task update, delete, and start write the same rows from every entry", 
     expect(stored(desk.store, finished)).toEqual(beforeFinished);
 
     const closed = await makeTask(desk, auth, projectId, "已关闭");
-    desk.store.updateTask(closed, { status: "closed", workflow_state: "closed", updated_at: new Date().toISOString() });
+    desk.store.tasks.updateTask(closed, { status: "closed", workflow_state: "closed", updated_at: new Date().toISOString() });
     const beforeClosed = stored(desk.store, closed);
     const closedPatch = await update(desk, auth, token, "tool", closed, { title: "不该改" });
     expect(failureOf(closedPatch.status, closedPatch.body).code).toBe("task_closed");
@@ -217,18 +217,18 @@ describe("task update, delete, and start write the same rows from every entry", 
       expect((await start(desk, auth, token, "human", holder, {})).status).toBe(200);
       expect((await start(desk, auth, token, "human", mover, {})).status).toBe(200);
       expect((await start(desk, auth, token, "human", queued, {})).status).toBe(200);
-      expect(desk.store.getTask(holder)?.workflow_state).toBe("running");
-      expect(desk.store.getTask(queued)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
+      expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
       const moved = await update(desk, auth, token, entry, mover, { projectId: dest });
       expect(moved.status, entry).toBe(200);
       expect(stored(desk.store, mover).project_id, entry).toBe(dest);
-      expect(desk.store.getTask(mover)?.workflow_state, entry).toBe("waiting_slot");
-      expect(desk.store.getTask(queued)?.workflow_state, entry).toBe("running");
+      expect(desk.store.tasks.getTask(mover)?.workflow_state, entry).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(queued)?.workflow_state, entry).toBe("running");
       const slot = desk.store.collaboration.listActivity(mover).find((item) => item.kind === "waiting_slot");
       expect(slot, entry).toMatchObject({ actor_type: "system", actor_name: "Folio", body: "换到的项目已经满槽，任务重新排队。" });
       observed.push({
         mover: comparableTask(stored(desk.store, mover)),
-        queued: desk.store.getTask(queued)?.workflow_state,
+        queued: desk.store.tasks.getTask(queued)?.workflow_state,
         updated: updatedActivity(desk.store, mover),
       });
     }
@@ -258,11 +258,11 @@ describe("task update, delete, and start write the same rows from every entry", 
       const downstream = await makeTask(desk, auth, projectId, "下游", humanTemplate);
       expect((await start(desk, auth, token, "human", holder, {})).status).toBe(200);
       expect((await start(desk, auth, token, "human", queued, {})).status).toBe(200);
-      expect(desk.store.getTask(queued)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
       const link = await post(desk, auth, `/api/tasks/${upstream}/links`, { targetTaskId: downstream, relation: "blocks" });
       expect(link.status).toBe(201);
       expect((await start(desk, auth, token, "human", downstream, {})).status).toBe(200);
-      expect(desk.store.getTask(downstream)?.workflow_state).toBe("waiting_dependencies");
+      expect(desk.store.tasks.getTask(downstream)?.workflow_state).toBe("waiting_dependencies");
       const localKey = `local/${entry}`;
       const remoteKey = `remote/${entry}`;
       attach(desk.store, upstream, "local", localKey);
@@ -270,15 +270,15 @@ describe("task update, delete, and start write the same rows from every entry", 
       const removed = await remove(desk, auth, token, entry, upstream);
       expect(removed.status, entry).toBe(200);
       expect(removed.body).toEqual({ ok: true });
-      expect(desk.store.getTask(upstream), entry).toBeNull();
-      expect(desk.store.getTask(downstream)?.workflow_state, entry).toBe("waiting_human");
+      expect(desk.store.tasks.getTask(upstream), entry).toBeNull();
+      expect(desk.store.tasks.getTask(downstream)?.workflow_state, entry).toBe("waiting_human");
       await settledDeletes(desk.store, localKey, remoteKey);
       const released = await remove(desk, auth, token, entry, holder);
       expect(released.status, entry).toBe(200);
-      expect(desk.store.getTask(queued)?.workflow_state, entry).toBe("running");
+      expect(desk.store.tasks.getTask(queued)?.workflow_state, entry).toBe("running");
       effects.push({
-        downstream: desk.store.getTask(downstream)?.workflow_state,
-        queued: desk.store.getTask(queued)?.workflow_state,
+        downstream: desk.store.tasks.getTask(downstream)?.workflow_state,
+        queued: desk.store.tasks.getTask(queued)?.workflow_state,
         remote: { storage_backend: pending(desk.store, remoteKey)?.storage_backend, attempts: pending(desk.store, remoteKey)?.attempts },
       });
     }

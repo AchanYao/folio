@@ -53,7 +53,7 @@ async function runToken(desk: OpenedDesk, auth: { cookie: string; csrf: string }
   const taskId = ((await task.json()) as { task: { id: string } }).task.id;
   bindTaskSnapshot(desk.store, taskId, templateId);
   expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-  const runId = desk.store.getTask(taskId)?.current_run_id;
+  const runId = desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error("missing run");
   return bindRunToken(desk.store, runId);
 }

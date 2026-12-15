@@ -1,7 +1,8 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import type { DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow, TaskRow } from "./db.js";
+import type { DeskStore, ModelRespawnHandoff, StageRejection, StageRunRow } from "./db.js";
+import type { TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
 import { rejectLimitGuidance } from "./domain/reject-guidance.js";
 import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "./domain/acceptance.js";
@@ -38,7 +39,7 @@ const DEFAULT_CONTEXT_ATTACHMENTS = 50;
 const STAGE_CANDIDATES_BYTES = 1024;
 
 export function requireTaskAccess(store: DeskStore, id: string, actor: FolioActor): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   if (actor.kind === "run" && actor.taskId !== task.id) throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
   return task;
@@ -50,10 +51,10 @@ export function listVisibleTasks(
   query: { projectId?: string; status?: string; q?: string },
 ): TaskRow[] {
   if (actor.kind === "run") {
-    const task = store.getTask(actor.taskId);
+    const task = store.tasks.getTask(actor.taskId);
     return task ? [task] : [];
   }
-  return store.listTasks(query);
+  return store.tasks.listTasks(query);
 }
 
 export function readTaskContext(
@@ -183,7 +184,7 @@ function buildStageContext(store: DeskStore, task: TaskRow, run: StageRunRow | n
     },
     attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
     artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
-    links: store.listTaskLinks(task.id).map((row) => {
+    links: store.tasks.listTaskLinks(task.id).map((row) => {
       const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
       const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
       return {
@@ -212,7 +213,7 @@ function buildTaskContext(store: DeskStore, task: TaskRow, full: boolean, linked
     runsMeta: historyMeta(runRows.length, runs),
     attachments: store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
     artifacts: store.collaboration.listArtifacts(taskId).map(presentArtifact),
-    links: store.listTaskLinks(taskId)
+    links: store.tasks.listTaskLinks(taskId)
       .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
       .map((row) => {
         const link = presentTaskLink(store, row, taskId);
@@ -427,10 +428,10 @@ export function readStageRuns(
 
 export function linkedTaskContext(store: DeskStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
   requireTaskAccess(store, taskId, actor);
-  const linked = store.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
+  const linked = store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
   if (!linked) throw new HttpError(403, "not_linked", "任务没有关联。");
   if (mode !== undefined && mode !== "full") throw new HttpError(400, "bad_field", "mode 必须是 full。");
-  const task = store.getTask(linkedTaskId);
+  const task = store.tasks.getTask(linkedTaskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
 }
@@ -496,7 +497,7 @@ export async function deliverForActor(
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw new HttpError(403, "forbidden", "阶段令牌只能交付自己的阶段运行。");
     await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, responseFinished });
-    return store.getTask(task.id) ?? task;
+    return store.tasks.getTask(task.id) ?? task;
   }
   const run = requested ? store.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
@@ -507,7 +508,7 @@ export async function deliverForActor(
     allowWorkflowAdmin: true,
     allowHumanStage: actor.canApproveHumanStages,
   }, { summary, responseFinished });
-  return store.getTask(task.id) ?? task;
+  return store.tasks.getTask(task.id) ?? task;
 }
 
 function activeRun(store: DeskStore, taskId: string, stageId?: string) {

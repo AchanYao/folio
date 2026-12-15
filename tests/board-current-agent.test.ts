@@ -146,7 +146,7 @@ describe("board current agent projection", () => {
     fx.desk.session.emitAgents();
     const restored = new Date().toISOString();
     fx.desk.store.updateStageRun(run.id, { status: "running", paseo_unreachable_at: null, updated_at: restored });
-    fx.desk.store.updateTask(fx.idOf("Alpha"), { status: "in_progress", workflow_state: "running", updated_at: restored });
+    fx.desk.store.tasks.updateTask(fx.idOf("Alpha"), { status: "in_progress", workflow_state: "running", updated_at: restored });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("running");
 
@@ -163,7 +163,7 @@ describe("board current agent projection", () => {
     expect(listed.currentAgent?.url).toBeNull();
 
     await fx.reset("Alpha");
-    const row = fx.desk.store.getTask(fx.idOf("Alpha"))!;
+    const row = fx.desk.store.tasks.getTask(fx.idOf("Alpha"))!;
     const denied = resolveListedCurrentAgents(fx.desk.store, [row], {
       observe: () => ({ connection: "connected", subscription: "healthy", snapshotReady: true, endpointMatched: true, liveAgent: null }),
       webBaseUrl: "https://app.paseo.sh",
@@ -200,7 +200,7 @@ describe("board current agent projection", () => {
     fx.desk.session.emitAgents();
     const now = new Date().toISOString();
     fx.desk.store.updateStageRun(run.id, { status: "awaiting_delivery", updated_at: now });
-    fx.desk.store.updateTask(fx.idOf("Alpha"), { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
+    fx.desk.store.tasks.updateTask(fx.idOf("Alpha"), { workflow_state: "awaiting_delivery", status: "in_progress", updated_at: now });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("awaiting_delivery");
 
@@ -211,7 +211,7 @@ describe("board current agent projection", () => {
     fresh.status = "running";
     fx.desk.session.emitAgents();
     const blockedAt = new Date().toISOString();
-    fx.desk.store.updateTask(fx.idOf("Alpha"), { status: "blocked", workflow_state: "blocked", updated_at: blockedAt });
+    fx.desk.store.tasks.updateTask(fx.idOf("Alpha"), { status: "blocked", workflow_state: "blocked", updated_at: blockedAt });
     listed = fx.byTitle(await fx.listed(), "Alpha");
     expect(listed.currentAgent?.state).toBe("permission");
     expect(listed.currentAgent?.url).toContain("/agent/");
@@ -257,12 +257,12 @@ describe("board current agent projection", () => {
     await fx.reset("Alpha");
     const id = fx.idOf("Alpha");
     for (const workflow of ["waiting_slot", "waiting_dependencies", "waiting_timer", "failed", "idle"] as const) {
-      fx.desk.store.updateTask(id, { workflow_state: workflow, updated_at: now });
+      fx.desk.store.tasks.updateTask(id, { workflow_state: workflow, updated_at: now });
       expect(fx.byTitle(await fx.listed(), "Alpha").currentAgent).toBeNull();
     }
-    fx.desk.store.updateTask(id, { status: "done", workflow_state: "completed", completed_at: now, updated_at: now });
+    fx.desk.store.tasks.updateTask(id, { status: "done", workflow_state: "completed", completed_at: now, updated_at: now });
     expect(fx.byTitle(await fx.listed(), "Alpha").currentAgent).toBeNull();
-    fx.desk.store.updateTask(id, {
+    fx.desk.store.tasks.updateTask(id, {
       status: "closed", workflow_state: "closed", closed_at: now, closed_by: "Owner", close_reason: "不做", updated_at: now,
     });
     expect(fx.byTitle(await fx.listed(), "Alpha").currentAgent).toBeNull();
@@ -333,7 +333,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
 
   const originals = new Map<string, { agentId: string | null; serverId: string | null; generation: number }>();
   for (const title of ["Alpha", "Beta"]) {
-    const run = store.getStageRun(store.getTask(ids.get(title)!)!.current_run_id!)!;
+    const run = store.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!;
     const connection = store.connections.getConnection(run.connection_id!)!;
     originals.set(title, { agentId: run.paseo_agent_id, serverId: connection.server_id, generation: connection.endpoint_generation });
   }
@@ -350,7 +350,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
     connectionA,
     connectionB,
     idOf: (title: string) => ids.get(title) ?? "",
-    runOf: (title: string) => store.getStageRun(store.getTask(ids.get(title)!)!.current_run_id!)!,
+    runOf: (title: string) => store.getStageRun(store.tasks.getTask(ids.get(title)!)!.current_run_id!)!,
     byTitle: (tasks: ListedTask[], title: string) => {
       const task = tasks.find((item) => item.title === title);
       if (!task) throw new Error(`missing ${title}`);
@@ -361,7 +361,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
       const saved = originals.get(title);
       if (!saved) throw new Error(title);
       const id = ids.get(title)!;
-      const run = store.getStageRun(store.getTask(id)!.current_run_id!)!;
+      const run = store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
       session.state = { status: "connected" };
       const agent = session.agents.find((item) => item.id === saved.agentId);
       if (agent) {
@@ -389,7 +389,7 @@ async function setup(desks: Array<{ root: string; close: () => Promise<void> }>)
         endpoint_generation: saved.generation,
         updated_at: at,
       });
-      store.updateTask(id, { status: "in_progress", workflow_state: "running", updated_at: at });
+      store.tasks.updateTask(id, { status: "in_progress", workflow_state: "running", updated_at: at });
     },
   };
 }

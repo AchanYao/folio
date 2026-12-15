@@ -75,13 +75,13 @@ describe("workflow template deletion", () => {
     const waitingId = await makeTask(desk, auth, projectId, "等待依赖", templateId);
     expect((await human(desk, auth, "POST", `/api/tasks/${upstreamId}/links`, { targetTaskId: waitingId, relation: "blocks", unlockStageId: null })).status).toBe(201);
     expect((await human(desk, auth, "POST", `/api/tasks/${waitingId}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(waitingId)?.workflow_state).toBe("waiting_dependencies");
+    expect(desk.store.tasks.getTask(waitingId)?.workflow_state).toBe("waiting_dependencies");
     const doneId = await makeTask(desk, auth, projectId, "已完成", null);
     bindTaskSnapshot(desk.store, doneId, templateId);
-    desk.store.updateTask(doneId, { status: "done", completed_at: now, updated_at: now });
+    desk.store.tasks.updateTask(doneId, { status: "done", completed_at: now, updated_at: now });
     const closedId = await makeTask(desk, auth, projectId, "已关闭", null);
     bindTaskSnapshot(desk.store, closedId, templateId);
-    desk.store.updateTask(closedId, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试负责人", close_reason: "结束", updated_at: now });
+    desk.store.tasks.updateTask(closedId, { status: "closed", workflow_state: "closed", closed_at: now, closed_by: "测试负责人", close_reason: "结束", updated_at: now });
     const boundIds = [runningId, waitingId, doneId, closedId];
     const beforeStages = Object.fromEntries(boundIds.map((id) => [id, desk.store.listTaskStages(id)]));
 
@@ -116,8 +116,8 @@ describe("workflow template deletion", () => {
 
     expect(desk.store.getWorkflowTemplate(templateId)).toBeNull();
     expect(desk.store.db.prepare("SELECT COUNT(*) AS n FROM workflow_stages WHERE template_id = ?").get(templateId)).toEqual({ n: 0 });
-    expect(desk.store.getProject(projectId)?.default_template_id).toBeNull();
-    expect(desk.store.getProject(otherProjectId)?.default_template_id).toBe(otherId);
+    expect(desk.store.tasks.getProject(projectId)?.default_template_id).toBeNull();
+    expect(desk.store.tasks.getProject(otherProjectId)?.default_template_id).toBe(otherId);
     expect(desk.store.getEventSource(sourceId)?.default_template_id).toBeNull();
     expect(JSON.parse(rulesOf(desk, sourceId))).toEqual([
       { match: { titleContains: "命中" }, action: "create_or_update", projectId, autoStart: false },
@@ -130,17 +130,17 @@ describe("workflow template deletion", () => {
     ]);
     expect(rulesOf(desk, cleanId)).toBe(cleanJson);
     expect(rulesOf(desk, corruptId)).toBe(corruptJson);
-    expect(desk.store.getProject(projectId)?.updated_at).not.toBe(now);
-    expect(desk.store.getProject(otherProjectId)?.updated_at).toBe(now);
+    expect(desk.store.tasks.getProject(projectId)?.updated_at).not.toBe(now);
+    expect(desk.store.tasks.getProject(otherProjectId)?.updated_at).toBe(now);
     expect(desk.store.getEventSource(sourceId)?.updated_at).not.toBe(now);
     expect(desk.store.getEventSource(rulesOnlyId)?.updated_at).not.toBe(now);
     expect(desk.store.getEventSource(cleanId)?.updated_at).toBe(now);
     expect(desk.store.getEventSource(corruptId)?.updated_at).toBe(now);
     for (const id of boundIds) {
       expect(desk.store.listTaskStages(id)).toEqual(beforeStages[id]);
-      expect(desk.store.getTask(id)?.template_id).toBe(templateId);
+      expect(desk.store.tasks.getTask(id)?.template_id).toBe(templateId);
     }
-    expect(desk.store.getTask(unboundId)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
     expect((await human(desk, auth, "GET", "/api/templates")).status).toBe(200);
     const listed = await (await human(desk, auth, "GET", "/api/templates")).json() as { templates: Array<{ id: string }> };
     expect(listed.templates.map((item) => item.id)).not.toContain(templateId);
@@ -160,11 +160,11 @@ describe("workflow template deletion", () => {
     const blockedStart = await human(desk, auth, "POST", `/api/tasks/${unboundId}/start`, {});
     expect(blockedStart.status).toBe(400);
     expect(await blockedStart.json()).toMatchObject({ error: { code: "bad_template" } });
-    expect(desk.store.getTask(unboundId)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
     expect(desk.store.listTaskStages(unboundId)).toEqual([]);
     expect((await human(desk, auth, "POST", `/api/tasks/${unboundId}/start`, { templateId: replacementId })).status).toBe(200);
 
-    const running = desk.store.getTask(runningId)!;
+    const running = desk.store.tasks.getTask(runningId)!;
     const approved = await human(desk, auth, "POST", `/api/tasks/${runningId}/stages/${running.current_stage_id}/approve`, {
       summary: "模板已删，快照仍可验收",
       expectedRunId: running.current_run_id,
@@ -173,8 +173,8 @@ describe("workflow template deletion", () => {
     expect(desk.store.listTaskStages(runningId)[0]?.status).toBe("delivered");
     expect((await human(desk, auth, "PATCH", `/api/tasks/${upstreamId}`, { status: "awaiting_review" })).status).toBe(200);
     expect((await human(desk, auth, "POST", `/api/tasks/${upstreamId}/accept`, {})).status).toBe(200);
-    expect(desk.store.getTask(waitingId)?.workflow_state).toBe("waiting_human");
-    expect(desk.store.getTask(waitingId)?.current_stage_id).toBe(beforeStages[waitingId]?.[0]?.id);
+    expect(desk.store.tasks.getTask(waitingId)?.workflow_state).toBe("waiting_human");
+    expect(desk.store.tasks.getTask(waitingId)?.current_stage_id).toBe(beforeStages[waitingId]?.[0]?.id);
 
     const rows = auditRows(desk.store).filter((row) => row.action === "workflow_template.deleted");
     expect(rows).toHaveLength(1);
@@ -270,7 +270,7 @@ describe("workflow template deletion", () => {
     const templateId = await makeTemplate(desk, auth, "不能删");
     const taskId = await makeTask(desk, auth, projectId, "自己的任务", templateId);
     expect((await human(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const runToken = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     info.mockClear();
     const listed = await rpc(desk, runToken, "tools/list", {});
     const names = (listed.body.result?.tools ?? []).map((tool) => tool.name);
@@ -342,13 +342,13 @@ describe("workflow template deletion", () => {
     const file = path.join(root, "desk.sqlite");
     const store = new DeskStore(file);
     const now = "2026-12-05T00:00:00.000Z";
-    store.insertProject({ id: "prj_old", name: "旧项目", summary: "", created_at: now, updated_at: now });
+    store.tasks.insertProject({ id: "prj_old", name: "旧项目", summary: "", created_at: now, updated_at: now });
     store.close();
     const stale = new DeskStore(file);
     stale.db.exec("DROP TABLE admin_audit_logs");
     stale.close();
     const again = new DeskStore(file);
-    expect(again.getProject("prj_old")?.name).toBe("旧项目");
+    expect(again.tasks.getProject("prj_old")?.name).toBe("旧项目");
     expect(again.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'admin_audit_logs'").get()).toEqual({ name: "admin_audit_logs" });
     again.close();
     rmSync(root, { recursive: true, force: true });

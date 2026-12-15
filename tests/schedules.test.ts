@@ -190,7 +190,7 @@ describe("paseo schedules", () => {
     expect(task.status).toBe(201);
     const taskId = ((await task.json()) as { task: { id: string } }).task.id;
     expect((await human(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const runToken = bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+    const runToken = bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
     expect((await agent(desk, runToken, "GET", "/api/agent/v1/schedules")).status).toBe(403);
     expect((await agent(desk, "folio_run_not-a-real-token", "GET", "/api/agent/v1/schedules")).status).toBe(401);
     const runTool = await rpc(desk, runToken, "tools/call", { name: "list_schedules", arguments: {} });

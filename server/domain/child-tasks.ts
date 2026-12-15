@@ -1,5 +1,6 @@
 import { newId } from "../crypto.js";
-import type { DeskStore, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, TaskStageRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { buildTaskRow } from "./tasks/factory.js";
@@ -38,7 +39,7 @@ export function insertSpawnedChildren(
   secrets: readonly string[],
   at: string,
 ): { ids: string[]; commentId: string } {
-  const project = store.getProject(parent.project_id);
+  const project = store.tasks.getProject(parent.project_id);
   if (!project) throw new HttpError(404, "not_found", "项目不存在。");
   const ids: string[] = [];
   for (const spec of tasks) {
@@ -48,7 +49,7 @@ export function insertSpawnedChildren(
     }
     store.requireTaskTemplate(templateId);
     const id = newId("tsk");
-    store.insertTask(buildTaskRow({
+    store.tasks.insertTask(buildTaskRow({
       id,
       project_id: parent.project_id,
       title: spec.title,
@@ -62,7 +63,7 @@ export function insertSpawnedChildren(
       updated_at: at,
     }));
     store.bindTaskTemplate(id, templateId, at);
-    store.insertTaskLink({
+    store.tasks.insertTaskLink({
       id: newId("lnk"),
       source_task_id: parent.id,
       target_task_id: id,
@@ -72,7 +73,7 @@ export function insertSpawnedChildren(
       created_at: at,
     });
     if (spec.waitForCompletion) {
-      store.insertTaskLink({
+      store.tasks.insertTaskLink({
         id: newId("lnk"),
         source_task_id: id,
         target_task_id: parent.id,

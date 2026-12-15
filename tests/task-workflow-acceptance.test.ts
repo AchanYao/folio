@@ -52,7 +52,7 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
   const closed = await runningTask(desk, admin, projectId, templateId, "运行已结束");
   desk.store.db.prepare("UPDATE stage_runs SET status = 'error' WHERE id = ?").run(closed.runId);
   expect(desk.store.auth.findRunTokenByHash(hashToken(closed.token))?.revoked_at).toBeNull();
-  expect(desk.store.getTask(closed.id)?.current_run_id).toBe(closed.runId);
+  expect(desk.store.tasks.getTask(closed.id)?.current_run_id).toBe(closed.runId);
   const closedBefore = fingerprint(desk, closed.id);
   const closedRest = await agent(desk, closed.token, "POST", `/api/agent/v1/tasks/${closed.id}/workflow/patch`, patchBody(closed, "运行已结束"));
   expect(closedRest.status).toBe(409);
@@ -96,7 +96,7 @@ it("keeps 401, 403, and 409 apart for a stage token and rejects a worker scope",
   expect(mcpStart.status).toBe(200);
   expect(toolJson(mcpStart.body)).toMatchObject({ status: 403, code: "forbidden" });
   expect(desk.store.taskHasStages(unboundId)).toBe(false);
-  expect(desk.store.getTask(unboundId)?.template_id).toBe(templateId);
+  expect(desk.store.tasks.getTask(unboundId)?.template_id).toBe(templateId);
 
   const worker = await json(desk, auth, "POST", "/api/tokens", { name: "工作者", scope: "task_worker" });
   expect(worker.status).toBe(400);
@@ -136,7 +136,7 @@ it("leaves the running session alone when a patch detaches a task, then applies 
     reason: "只改下一阶段", expectedStageId: task.currentStageId, expectedRunId: task.currentRunId,
   });
   expect(patched.status).toBe(200);
-  expect(desk.store.getTask(task.id)?.template_id).toBeNull();
+  expect(desk.store.tasks.getTask(task.id)?.template_id).toBeNull();
   expect(session.creates).toHaveLength(1);
   expect(session.creates[0]?.options.provider).toBe("omp/a");
   expect(session.switches).toEqual([]);
@@ -161,7 +161,7 @@ it("leaves the running session alone when a patch detaches a task, then applies 
   expect(toolJson(delivered.body)).toMatchObject({ task: { id: task.id } });
   await until(() => session.creates.length === 2);
   expect(session.creates[1]?.options).toMatchObject({ provider: "omp/cheap/next", modeId: "fast", thinkingOptionId: "low" });
-  const next = desk.store.getTask(task.id)!;
+  const next = desk.store.tasks.getTask(task.id)!;
   expect(next.current_stage_id).toBe(review.id);
   expect(desk.store.getStageRun(next.current_run_id!)?.provider).toBe("omp/cheap/next");
 });
@@ -194,7 +194,7 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   const third = await customPair(disabled, "总开关关闭");
   await configure(third.desk, third.auth, (config) => { config.enabled = false; });
   disabled.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
-  await until(() => third.desk.store.getTask(third.taskId)?.workflow_state !== "running");
+  await until(() => third.desk.store.tasks.getTask(third.taskId)?.workflow_state !== "running");
   expect(disabled.switches).toEqual([]);
   expect(disabled.creates).toHaveLength(1);
   expect(third.desk.store.getStageRun(third.runId)?.error ?? "").toContain("自动切模型已关闭");
@@ -270,7 +270,7 @@ function patchBody(task: { stageId: string; runId: string; developId: string }, 
 
 function fingerprint(desk: OpenedDesk, taskId: string) {
   return {
-    templateId: desk.store.getTask(taskId)?.template_id ?? null,
+    templateId: desk.store.tasks.getTask(taskId)?.template_id ?? null,
     stages: desk.store.listTaskStages(taskId).map((stage) => ({
       name: stage.name,
       kind: stage.kind,

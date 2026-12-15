@@ -16,9 +16,9 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
   try {
     const initial = new DeskStore(filename);
     try {
-      initial.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: updated });
+      initial.tasks.insertProject({ id: "preview", name: "Project", summary: "", created_at: created, updated_at: updated });
       for (const id of [...states, "control"]) {
-        initial.insertTask({
+        initial.tasks.insertTask({
           id, project_id: "preview", title: id, description: "Migration needle · 正文",
           status: id === "control" ? "blocked" : "backlog",
           owner_type: "human", owner_name: "Owner", owner_agent_key: null, reviewer_name: "Reviewer",
@@ -66,7 +66,7 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
     for (const _ of [1, 2]) {
       const store = new DeskStore(filename);
       try {
-        expect(store.listTasks({ status: "backlog", q: "Migration needle" }).map(({ id }) => id).sort()).toEqual([...states].sort());
+        expect(store.tasks.listTasks({ status: "backlog", q: "Migration needle" }).map(({ id }) => id).sort()).toEqual([...states].sort());
         expect(snapshot(store.db)).toEqual(expected);
         expect(store.db.prepare("SELECT task_id FROM migration_probe ORDER BY task_id").pluck().all()).toEqual([...states].sort());
         expect(store.db.pragma("foreign_key_check")).toEqual([]);

@@ -1,5 +1,6 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
-import type { DeskStore, TaskRow } from "../db.js";
+import type { DeskStore } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
@@ -281,7 +282,7 @@ function historyDisabled(): HttpError {
 }
 
 function requireTask(store: DeskStore, taskId: string): TaskRow {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
   return task;
 }

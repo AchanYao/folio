@@ -26,8 +26,8 @@ describe("workflow engine", () => {
     const desk = await bootFlow(session);
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7"]);
-    await until(() => desk.store.getTask(taskId)?.status === "blocked");
-    const task = desk.store.getTask(taskId)!;
+    await until(() => desk.store.tasks.getTask(taskId)?.status === "blocked");
+    const task = desk.store.tasks.getTask(taskId)!;
     const run = desk.store.getStageRun(task.current_run_id!)!;
     const originalToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
     expect({
@@ -128,7 +128,7 @@ describe("workflow engine", () => {
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${detail.stages[2]!.id}/reject`, {
       targetStageId: detail.stages[0]!.id,
       reason: "口径不对",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(rejected.status).toBe(200);
     expect(session.creates).toHaveLength(3);
@@ -145,7 +145,7 @@ describe("workflow engine", () => {
     const human = detail.stages[2]!;
     const approved = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${human.id}/approve`, {
       summary: "验收通过",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(approved.status).toBe(200);
     detail = await load(desk, auth, taskId);
@@ -423,15 +423,15 @@ describe("workflow engine", () => {
     const result = await add(a, incoming);
     expect(result).toMatchObject({ status: 201, link: { sourceTaskId: b, targetTaskId: a, peer: { id: b }, satisfied: false,
       unlockStageName: "交付", sourceStages: [{ id: delivery!.id, position: 0, name: "交付" }, { id: review!.id, position: 1, name: "验收" }] } });
-    expect(desk.store.getTask(a)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(a)?.workflow_state).toBe("idle");
     expect(await add(a, incoming)).toMatchObject({ status: 409, error: { code: "duplicate_link" } });
     expect(await add(b, { ...incoming, targetTaskId: a, unlockStageId: ownStage })).toMatchObject({ status: 400, error: { code: "link_cycle" } });
     expect((await add(a, { targetTaskId: c, relation: "blocks", direction: "incoming" })).status).toBe(201);
     expect((await add(outside, { targetTaskId: c, relation: "blocks", direction: "incoming" })).status).toBe(201);
     for (const id of [a, b, outside]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
-    const upstream = desk.store.getTask(b)!;
+    const upstream = desk.store.tasks.getTask(b)!;
     await desk.engine.approveStage(b, delivery!.id, { kind: "human", name: "测试" }, { summary: "已交付", expectedRunId: upstream.current_run_id });
-    expect(desk.store.getTask(b)?.status).not.toBe("done");
+    expect(desk.store.tasks.getTask(b)?.status).not.toBe("done");
     const list = await desk.app.request(`/api/tasks?workflowState=waiting_dependencies&projectId=${project}&status=in_progress&ownerType=human&q=${encodeURIComponent("验收依赖")}`, authed(auth));
     expect(list.status).toBe(200);
     const { tasks } = await list.json();
@@ -440,7 +440,7 @@ describe("workflow engine", () => {
     expect((await detail.json()).links).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceTaskId: b, satisfied: true }), expect.objectContaining({ sourceTaskId: c, satisfied: false }),
     ]));
-    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_dependencies");
+    expect(desk.store.tasks.getTask(a)?.workflow_state).toBe("waiting_dependencies");
     expect((await desk.app.request(`/api/tasks/${b}/stages`)).status).toBe(401);
     const options = await desk.app.request(`/api/tasks/${b}/stages`, authed(auth));
     expect(await options.json()).toEqual({ stages: [{ id: delivery!.id, position: 0, name: "交付" }, { id: review!.id, position: 1, name: "验收" }] });
@@ -464,13 +464,13 @@ describe("workflow engine", () => {
     const response = await desk.app.request(`/api/tasks/${b}`, authed(auth));
     expect((await response.json()).links).toMatchObject([{ unlockStageName: "旧阶段", satisfied: false, sourceStages: [{ id: delivery!.id }, { id: review!.id }] }]);
     for (const id of [a, b]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
-    await desk.engine.approveStage(b, delivery!.id, { kind: "human", name: "测试" }, { summary: "已交付", expectedRunId: desk.store.getTask(b)!.current_run_id });
+    await desk.engine.approveStage(b, delivery!.id, { kind: "human", name: "测试" }, { summary: "已交付", expectedRunId: desk.store.tasks.getTask(b)!.current_run_id });
     const reset = await json(desk, auth, "PATCH", `/api/tasks/${b}/links/${link.id}`, { unlockStageId: null });
     expect((await reset.json()).link).toMatchObject({ unlockStageId: null, satisfied: false });
-    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_dependencies");
+    expect(desk.store.tasks.getTask(a)?.workflow_state).toBe("waiting_dependencies");
     const changed = await json(desk, auth, "PATCH", `/api/tasks/${a}/links/${link.id}`, { unlockStageId: delivery!.id });
     expect((await changed.json()).link).toMatchObject({ unlockStageId: delivery!.id, satisfied: true });
-    expect(desk.store.getTask(a)?.workflow_state).toBe("waiting_human");
+    expect(desk.store.tasks.getTask(a)?.workflow_state).toBe("waiting_human");
   });
 
   it("queues a second task until the running task leaves the concurrency slot", async () => {

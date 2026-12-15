@@ -522,7 +522,7 @@ describe("unified agent stage", () => {
     const failedTask = await startAgent(failedDesk, failedAuth, failedSession, ["omp/viate/grok-4.7"]);
     failedSession.releaseWait({ status: "idle", error: null, lastMessage: "停" });
     await until(async () => (await load(failedDesk, failedAuth, failedTask)).task.workflowState === "awaiting_delivery");
-    const failedRun = failedDesk.store.getTask(failedTask)?.current_run_id ?? "";
+    const failedRun = failedDesk.store.tasks.getTask(failedTask)?.current_run_id ?? "";
     const failedTokens = failedDesk.store.auth.activeRunTokens(failedRun).map((row) => row.id);
     expect(failedTokens).toHaveLength(1);
     const failedAgent = failedSession.agents[0];
@@ -633,7 +633,7 @@ describe("unified agent stage", () => {
 
     const approved = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${reviewStage.id}/approve`, {
       summary: "人通过挂起的审查",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(approved.status).toBe(200);
     const next = await load(desk, auth, taskId);
@@ -657,7 +657,7 @@ describe("unified agent stage", () => {
     expect(running.runs[0]?.status).toBe("running");
     const approvedRunning = await json(desk, auth, "POST", `/api/tasks/${runningId}/stages/${running.stages[0]!.id}/approve`, {
       summary: "人在运行中通过",
-      expectedRunId: desk.store.getTask(runningId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(runningId)?.current_run_id,
     });
     expect(approvedRunning.status).toBe(200);
     expect((await load(desk, auth, runningId)).stages.map((item) => item.status)).toEqual(["delivered", "active"]);
@@ -670,7 +670,7 @@ describe("unified agent stage", () => {
     const parked = await load(desk, auth, parkedId);
     const approvedParked = await json(desk, auth, "POST", `/api/tasks/${parkedId}/stages/${parked.stages[0]!.id}/approve`, {
       summary: "人在待补交付通过",
-      expectedRunId: desk.store.getTask(parkedId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(parkedId)?.current_run_id,
     });
     expect(approvedParked.status).toBe(200);
     expect((await load(desk, auth, parkedId)).stages.map((item) => item.status)).toEqual(["delivered", "active"]);
@@ -848,7 +848,7 @@ describe("unified agent stage", () => {
     const stageId = (await load(desk, auth, taskId)).stages[0]!.id;
     const approved = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stageId}/approve`, {
       summary: "人通过遗留等待",
-      expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(approved.status).toBe(200);
     expect((await load(desk, auth, taskId)).stages.map((item) => item.status)).toEqual(["delivered", "active"]);

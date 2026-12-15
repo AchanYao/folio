@@ -102,12 +102,12 @@ describe("human display name", () => {
       projectId: project.project.id, title: "有流程", templateId: flow.template.id,
     });
     expect((await send(desk, auth, "POST", `/api/tasks/${flowed.task.id}/start`, {})).status).toBe(200);
-    const running = desk.store.getTask(flowed.task.id)!;
+    const running = desk.store.tasks.getTask(flowed.task.id)!;
     const stageId = running.current_stage_id!;
     expect((await send(desk, auth, "POST", `/api/tasks/${flowed.task.id}/stages/${stageId}/reject`, {
       reason: "请重做", expectedRunId: running.current_run_id, targetStageId: stageId,
     })).status).toBe(200);
-    const rejectedRunId = desk.store.getTask(flowed.task.id)?.current_run_id;
+    const rejectedRunId = desk.store.tasks.getTask(flowed.task.id)?.current_run_id;
     const rejection = JSON.parse(desk.store.getStageRun(rejectedRunId ?? "")?.rejection_json ?? "null") as { actorType: string; actorName: string; reason: string };
     expect(rejection).toMatchObject({ actorType: "human", actorName: USER, reason: "请重做" });
 
@@ -115,7 +115,7 @@ describe("human display name", () => {
       projectId: project.project.id, title: "待通过", templateId: flow.template.id,
     });
     expect((await send(desk, auth, "POST", `/api/tasks/${approved.task.id}/start`, {})).status).toBe(200);
-    const active = desk.store.getTask(approved.task.id)!;
+    const active = desk.store.tasks.getTask(approved.task.id)!;
     expect((await send(desk, auth, "POST", `/api/tasks/${approved.task.id}/stages/${active.current_stage_id}/approve`, {
       summary: "通过", expectedRunId: active.current_run_id,
     })).status).toBe(200);
@@ -126,7 +126,7 @@ describe("human display name", () => {
     expect(upload.status).toBe(201);
     expect((await upload.json()).attachment.uploadedByName).toBe(USER);
     expect((await send(desk, auth, "POST", `/api/tasks/${closing.task.id}/close`, { reason: "不做了", expectedRunId: null })).status).toBe(200);
-    expect(desk.store.getTask(closing.task.id)?.closed_by).toBe(USER);
+    expect(desk.store.tasks.getTask(closing.task.id)?.closed_by).toBe(USER);
     const artifact = await json<{ artifact: { createdBy: string } }>(desk, auth, "POST", `/api/tasks/${named.task.id}/artifacts`, {
       label: "说明", href: "https://example.test/note",
     });
@@ -161,7 +161,7 @@ describe("human display name", () => {
       projectId: project.project.id, templateId: null, autoStart: false, payload: {},
     });
     expect(ingested.status).toBe("processed");
-    const external = desk.store.getTask(ingested.task?.id ?? "");
+    const external = desk.store.tasks.getTask(ingested.task?.id ?? "");
     expect(external).toMatchObject({ owner_name: USER, reviewer_name: USER });
     expect(desk.store.collaboration.listArtifacts(external!.id)[0]?.created_by).toBe("Folio");
     expect(desk.store.collaboration.listActivity(external!.id)[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
@@ -291,7 +291,7 @@ describe("human display name", () => {
       projectId: project.project.id, title: "改名后",
     });
     expect(later.task).toMatchObject({ ownerName: "阿婵", reviewerName: "阿婵" });
-    expect(desk.store.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
+    expect(desk.store.tasks.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
     const named = await json<{ task: { ownerName: string; reviewerName: string } }>(desk, auth, "POST", "/api/tasks", {
       projectId: project.project.id, title: "显式归属", ownerName: "历史负责人", reviewerName: "历史验收人",
     });
@@ -320,7 +320,7 @@ describe("human display name", () => {
       title: "外部单", body: "正文", externalUrl: "https://example.test/2", author: "octocat", labels: [], priority: null,
       projectId: project.project.id, templateId: null, autoStart: false, payload: {},
     });
-    expect(desk.store.getTask(ingested.task?.id ?? "")).toMatchObject({ owner_name: "阿婵", reviewer_name: "阿婵" });
+    expect(desk.store.tasks.getTask(ingested.task?.id ?? "")).toMatchObject({ owner_name: "阿婵", reviewer_name: "阿婵" });
     expect(desk.store.collaboration.listActivity(ingested.task?.id ?? "")[0]).toMatchObject({ actor_type: "system", actor_name: "Folio" });
 
     const issued = await json<{ secret: string }>(desk, auth, "POST", "/api/tokens", { name: "记录员" });
@@ -341,7 +341,7 @@ describe("human display name", () => {
       try {
         expect(again.getSetting("human_name")).toBe("阿婵");
         expect(again.collaboration.listComments(earlier.task.id).map((row) => [row.body, row.actor_name])).toEqual(comments);
-        expect(again.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
+        expect(again.tasks.getTask(earlier.task.id)).toMatchObject({ owner_name: USER, reviewer_name: USER });
         expect(again.db.prepare("SELECT checked_by FROM task_acceptance_checks").get()).toEqual({ checked_by: "阿婵" });
       } finally {
         again.close();
@@ -358,8 +358,8 @@ describe("human display name", () => {
     const legacy = "旧个人名";
     const store = new DeskStore(file);
     store.setSetting("human_name", legacy);
-    store.insertProject({ id: "prj", name: "旧项目", summary: "", created_at: now, updated_at: now });
-    store.insertTask({
+    store.tasks.insertProject({ id: "prj", name: "旧项目", summary: "", created_at: now, updated_at: now });
+    store.tasks.insertTask({
       id: "tsk", project_id: "prj", title: "历史", description: "", status: "backlog", owner_type: "human",
       owner_name: "历史负责人", owner_agent_key: null, reviewer_name: "历史验收人", next_action: "", acceptance_criteria: "",
       created_at: now, updated_at: now,
@@ -379,7 +379,7 @@ describe("human display name", () => {
       expect(again.collaboration.listActivity("tsk").map((row) => [row.actor_type, row.actor_name, row.body])).toEqual([
         ["human", legacy, `${legacy} 验收通过。`],
       ]);
-      expect(again.getTask("tsk")).toMatchObject({ owner_name: "历史负责人", reviewer_name: "历史验收人" });
+      expect(again.tasks.getTask("tsk")).toMatchObject({ owner_name: "历史负责人", reviewer_name: "历史验收人" });
       expect(again.db.prepare("SELECT checked_by FROM task_acceptance_checks").get()).toEqual({ checked_by: legacy });
       again.close();
     }
@@ -390,7 +390,7 @@ describe("human display name", () => {
     const desk = await boot({ demo: true });
     opened.push(desk);
     expect(desk.store.getSetting("human_name")).toBeNull();
-    const tasks = desk.store.listTasks({});
+    const tasks = desk.store.tasks.listTasks({});
     const byTitle = (title: string) => tasks.find((task) => task.title === title);
     expect(byTitle("核对空状态是否会假装有代理在线")).toMatchObject({ owner_name: "记录员", reviewer_name: USER });
     expect(byTitle("权限请求留在 Paseo 里处理")).toMatchObject({ owner_name: USER, reviewer_name: USER });

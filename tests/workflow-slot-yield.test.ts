@@ -188,14 +188,14 @@ describe("unreconciled starting slot release", () => {
     session.listGate = holdList.promise;
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
     await until(() => session.creates.length === 1);
-    const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     const tokenA = session.creates[0]!.options.env!.FOLIO_TOKEN!;
 
     // While create is still unreconciled (before directory settles), B and C must wait in waiting_slot.
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
 
     // Directory returns without A's nonce -> unsupported ledger -> spawn_unreconciled -> wakes B (not C).
@@ -204,14 +204,14 @@ describe("unreconciled starting slot release", () => {
     session.agents = [sampleAgent({ id: "agt_unrelated", status: "idle" })];
     session.emitAgents();
 
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running" && desk.store.getStageRun(desk.store.getTask(taskB)!.current_run_id!)?.status === "running");
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running" && desk.store.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)?.status === "running");
 
     const freshA = desk.store.getStageRun(runA.id)!;
     expect(freshA).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
     expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
     expect(desk.store.auth.listRunTokens(runA.id).every((r) => r.revoked_at === null)).toBe(true);
     expect(session.creates).toHaveLength(2); // A + B, no duplicate create for A
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
     // Excluding B proves A contributes 0 slots.
     expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
@@ -220,11 +220,11 @@ describe("unreconciled starting slot release", () => {
     session.state = { status: "disconnected", reason: "Transport closed" };
     await desk.bridge.pollOnce(ws.connectionId);
     await desk.engine.reconcileAfterConnect();
-    expect(desk.store.getTask(taskA)?.workflow_state).toBe("blocked");
+    expect(desk.store.tasks.getTask(taskA)?.workflow_state).toBe("blocked");
     expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
 
     // Verify tokenA stays valid and server restart preserves 0 slots for A.
-    const runB = desk.store.getStageRun(desk.store.getTask(taskB)!.current_run_id!)!;
+    const runB = desk.store.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)!;
     const dataDir = desk.dataDir;
     await desk.close();
     opened.pop();
@@ -240,7 +240,7 @@ describe("unreconciled starting slot release", () => {
     await restarted.start();
     await flush();
     expect(restarted.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
-    expect(restarted.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(restarted.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
     expect(restarted.store.getStageRun(runA.id)).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
     expect(tokenA).toMatch(/^folio_run_/);
   });
@@ -265,16 +265,16 @@ describe("unreconciled starting slot release", () => {
     session.listGate = gate.promise;
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
     await until(() => session.creates.length === 1);
-    const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
 
     session.listGate = null;
     gate.resolve();
 
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
     expect(desk.store.getStageRun(runA.id)).toMatchObject({ status: "starting", paseo_agent_id: null, unreconciled_nonce: runA.spawn_nonce });
     expect(desk.store.countRunningTasks(ws.projectId, taskB)).toBe(0);
     expect(session.creates).toHaveLength(2);
@@ -290,8 +290,8 @@ describe("unreconciled starting slot release", () => {
     const taskB = await ws.makeTask("排队任务 B");
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
-    await until(() => desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)?.status === "running");
-    const firstRun = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    await until(() => desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.status === "running");
+    const firstRun = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     const agentId = firstRun.paseo_agent_id!;
     const stageId = firstRun.task_stage_id;
 
@@ -301,12 +301,12 @@ describe("unreconciled starting slot release", () => {
       : a);
     vi.spyOn(session, "send").mockRejectedValueOnce(Object.assign(new Error("timeout"), { outcome: "unknown" }));
     await desk.engine.rejectStage(taskA, stageId, { kind: "human", name: "Owner" }, { reason: "返工", expectedRunId: firstRun.id });
-    const retryRun = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const retryRun = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     expect(retryRun.status).toBe("starting");
 
     // Enqueue task B while A is still in starting without unreconciled_nonce -> B stays in waiting_slot.
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
 
     // Reconcile reuse with an unrelated turn -> noteUnreconciledSpawn -> releases slot & wakes B.
@@ -316,7 +316,7 @@ describe("unreconciled starting slot release", () => {
       : a);
     await desk.engine.reconcileAfterConnect();
 
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
     expect(desk.store.getStageRun(retryRun.id)).toMatchObject({
       status: "starting",
       paseo_agent_id: null,
@@ -337,35 +337,35 @@ describe("unreconciled starting slot release", () => {
       const taskB = await ws.makeTask("排队 B");
 
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
-      await until(() => desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)?.status === "running");
+      await until(() => desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.status === "running");
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Permission waiting (blocked + running) still occupies slot.
-      const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+      const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
       session.agents = [sampleAgent({
         id: runA.paseo_agent_id!,
         status: "running",
         pendingPermissions: [{ id: "perm_1", name: "bash", kind: "tool", title: "Run shell", description: null }],
       })];
       session.emitAgents();
-      await until(() => desk.store.getTask(taskA)?.workflow_state === "blocked");
+      await until(() => desk.store.tasks.getTask(taskA)?.workflow_state === "blocked");
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Disconnected running (paseo_unreachable) still occupies slot.
       session.state = { status: "disconnected", reason: "Transport closed" };
       await desk.bridge.pollOnce(ws.connectionId);
       await desk.engine.reconcileAfterConnect();
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Retargeted (!sameEndpoint) still occupies slot.
       await json(desk, ws.auth, "PATCH", `/api/connections/${ws.connectionId}`, { url: "ws://127.0.0.1:4199/ws" });
       await flush();
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
     }
 
     // 2. In-flight create (starting without unreconciled) and bound starting (starting with paseo_agent_id)
@@ -382,10 +382,10 @@ describe("unreconciled starting slot release", () => {
       await until(() => session.creates.length === 1);
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Even if a starting run has unreconciled_nonce matching, once paseo_agent_id is bound it occupies a slot.
-      const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+      const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
       desk.store.updateStageRun(runA.id, {
         status: "starting",
         paseo_agent_id: "agt_bound",
@@ -410,10 +410,10 @@ describe("unreconciled starting slot release", () => {
       const taskB = await ws.makeTask("排队 B");
 
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
-      await until(() => Boolean(desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)?.paseo_unreachable_at));
+      await until(() => Boolean(desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.paseo_unreachable_at));
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-      expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
       // Ledger in_progress keeps slot.
       session.failCreate = null;
@@ -437,7 +437,7 @@ describe("unreconciled starting slot release", () => {
       await until(() => desk.store.collaboration.listActivity(taskC).some((r) => r.body.includes("远端创建仍在进行")));
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(proj2.project.id)).toBe(1);
-      expect(desk.store.getTask(taskD)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskD)?.workflow_state).toBe("waiting_slot");
 
       // Ledger absent 1st pass (before 2nd confirm / retry exhaustion) keeps slot.
       session.creationSticky = { supported: true, error: null, snapshot: null };
@@ -454,7 +454,7 @@ describe("unreconciled starting slot release", () => {
       await until(() => session.creationReads.length >= 1);
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskF}/start`, {})).status).toBe(200);
       expect(desk.store.countRunningTasks(proj3.project.id)).toBe(1);
-      expect(desk.store.getTask(taskF)?.workflow_state).toBe("waiting_slot");
+      expect(desk.store.tasks.getTask(taskF)?.workflow_state).toBe("waiting_slot");
     }
   });
 
@@ -475,22 +475,22 @@ describe("unreconciled starting slot release", () => {
     await until(() => session.creates.length === 1);
     const createA = session.creates[0]!;
     const tokenA = createA.options.env!.FOLIO_TOKEN!;
-    const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
     // A enters spawn_unreconciled -> B wakes.
     session.listGate = null;
     holdList.resolve();
     session.agents = [];
     session.emitAgents();
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
-    const runB = desk.store.getStageRun(desk.store.getTask(taskB)!.current_run_id!)!;
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
+    const runB = desk.store.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)!;
     const tokenB = session.creates[1]!.options.env!.FOLIO_TOKEN!;
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Late agent for A appears in directory -> bindStartedAgent adopts it -> count goes to 2 (> maxConcurrency=1)!
     session.agents.push(sampleAgent({
@@ -506,7 +506,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.auth.activeRunTokens(runA.id)).toHaveLength(1);
     expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // First active run (B) finishes -> count drops from 2 to 1 -> C must STILL stay in waiting_slot (1 >= 1).
     const deliverB = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskB}/deliver`, {
@@ -517,7 +517,7 @@ describe("unreconciled starting slot release", () => {
     expect(deliverB.status).toBe(200);
     await flush();
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Second active run (A) finishes -> count drops from 1 to 0 -> C automatically wakes and starts!
     const deliverA = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskA}/deliver`, {
@@ -526,7 +526,7 @@ describe("unreconciled starting slot release", () => {
       body: JSON.stringify({ summary: "A 完成" }),
     });
     expect(deliverA.status).toBe(200);
-    await until(() => desk.store.getTask(taskC)?.workflow_state === "running");
+    await until(() => desk.store.tasks.getTask(taskC)?.workflow_state === "running");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
   });
 
@@ -541,8 +541,8 @@ describe("unreconciled starting slot release", () => {
     const taskC = await ws.makeTask("排队 C");
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
-    await until(() => desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)?.status === "running");
-    const firstRun = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    await until(() => desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.status === "running");
+    const firstRun = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     const agentIdA = firstRun.paseo_agent_id!;
     const tokenA = session.creates[0]!.options.env!.FOLIO_TOKEN!;
 
@@ -551,7 +551,7 @@ describe("unreconciled starting slot release", () => {
       : a);
     const sendSpy = vi.spyOn(session, "send").mockRejectedValueOnce(Object.assign(new Error("timeout"), { outcome: "unknown" }));
     await desk.engine.rejectStage(taskA, firstRun.task_stage_id, { kind: "human", name: "Owner" }, { reason: "返工", expectedRunId: firstRun.id });
-    const retryRun = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const retryRun = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     const msgId = sendSpy.mock.calls[0]![2].messageId;
     expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(0);
 
@@ -564,8 +564,8 @@ describe("unreconciled starting slot release", () => {
       ? { ...a, status: "running", activeTurn: { turnId: "t_other", startedAt: "2026-01-02" } }
       : a);
     await desk.engine.reconcileAfterConnect();
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
-    const runB = desk.store.getStageRun(desk.store.getTask(taskB)!.current_run_id!)!;
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
+    const runB = desk.store.getStageRun(desk.store.tasks.getTask(taskB)!.current_run_id!)!;
     const tokenB = session.creates[1]!.options.env!.FOLIO_TOKEN!;
 
     // Later the host admits the reuse prompt turn -> confirmReuse re-occupies slot (count=2) without canceling B!
@@ -578,7 +578,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(1);
     expect(desk.store.auth.activeRunTokens(runB.id)).toHaveLength(1);
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(2);
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Deliver A with the rebound original token -> count drops to 1 -> C still waiting.
     const deliverA = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskA}/deliver`, {
@@ -589,7 +589,7 @@ describe("unreconciled starting slot release", () => {
     expect(deliverA.status).toBe(200);
     await flush();
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
-    expect(desk.store.getTask(taskC)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskC)?.workflow_state).toBe("waiting_slot");
 
     // Deliver B -> count drops to 0 -> C wakes!
     const deliverB = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskB}/deliver`, {
@@ -598,7 +598,7 @@ describe("unreconciled starting slot release", () => {
       body: JSON.stringify({ summary: "B 交付" }),
     });
     expect(deliverB.status).toBe(200);
-    await until(() => desk.store.getTask(taskC)?.workflow_state === "running");
+    await until(() => desk.store.tasks.getTask(taskC)?.workflow_state === "running");
     expect(desk.store.countRunningTasks(ws.projectId)).toBe(1);
   });
 
@@ -625,7 +625,7 @@ describe("unreconciled starting slot release", () => {
     session.listGate = listGate.promise;
     const startA = json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {});
     await until(() => session.creates.length === 1);
-    const runA = desk.store.getStageRun(desk.store.getTask(taskA)!.current_run_id!)!;
+    const runA = desk.store.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
 
     // Human manually marks A as blocked on board while A is running/starting, then create fails with transportClosed.
     expect((await json(desk, ws.auth, "PATCH", `/api/tasks/${taskA}`, { status: "blocked" })).status).toBe(200);
@@ -636,7 +636,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.collaboration.humanBlockMarked(taskA)).toBe(true);
 
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
 
     // Let A enter spawn_unreconciled -> B wakes, A keeps status=blocked and humanBlockMarked=true.
     session.listGate = null;
@@ -644,8 +644,8 @@ describe("unreconciled starting slot release", () => {
     session.agents = [];
     session.emitAgents();
 
-    await until(() => desk.store.getTask(taskB)?.workflow_state === "running");
-    expect(desk.store.getTask(taskA)?.status).toBe("blocked");
+    await until(() => desk.store.tasks.getTask(taskB)?.workflow_state === "running");
+    expect(desk.store.tasks.getTask(taskA)?.status).toBe("blocked");
     expect(desk.store.collaboration.humanBlockMarked(taskA)).toBe(true);
     expect(desk.store.collaboration.listActivity(taskA).some((r) => r.kind === "human_unblocked")).toBe(false);
     expect(desk.store.getStageRun(runA.id)).toMatchObject({ status: "starting", unreconciled_nonce: runA.spawn_nonce });
@@ -660,13 +660,13 @@ describe("unreconciled starting slot release", () => {
     const { project: proj2 } = await createdProj2.json() as { project: { id: string } };
     const taskD = await ws.makeTask("占槽 D", proj2.id);
     expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
-    await until(() => desk.store.getStageRun(desk.store.getTask(taskD)!.current_run_id!)?.status === "running");
+    await until(() => desk.store.getStageRun(desk.store.tasks.getTask(taskD)!.current_run_id!)?.status === "running");
     expect(desk.store.countRunningTasks(proj2.id)).toBe(1);
 
     // Move yielded task A into full proj2 -> enforceCapacity must NOT cancel A or move it to waiting_slot.
     const moved = await json(desk, ws.auth, "PATCH", `/api/tasks/${taskA}`, { projectId: proj2.id });
     expect(moved.status).toBe(200);
-    expect(desk.store.getTask(taskA)).toMatchObject({
+    expect(desk.store.tasks.getTask(taskA)).toMatchObject({
       project_id: proj2.id,
       status: "blocked",
       workflow_state: "running",

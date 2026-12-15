@@ -160,11 +160,11 @@ describe("task event stream", () => {
     expect(parent.stages[0]?.status).toBe("delivered");
     expect(parent.workflowState).toBe("waiting_dependencies");
     expect(parent.currentStageId).toBe(parent.stages[1]?.id);
-    const firstChild = taskIds.map((id) => desk.store.getTask(id)).find((task) => task?.workflow_state === "running");
+    const firstChild = taskIds.map((id) => desk.store.tasks.getTask(id)).find((task) => task?.workflow_state === "running");
     expect(firstChild).toBeTruthy();
     const firstToken = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === firstChild!.id)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, firstToken, "POST", `/api/agent/v1/tasks/${firstChild!.id}/deliver`, { summary: "子一完成" })).status).toBe(200);
-    const secondChild = taskIds.map((id) => desk.store.getTask(id)).find((task) => task && task.id !== firstChild!.id);
+    const secondChild = taskIds.map((id) => desk.store.tasks.getTask(id)).find((task) => task && task.id !== firstChild!.id);
     const secondToken = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === secondChild!.id)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, secondToken, "POST", `/api/agent/v1/tasks/${secondChild!.id}/deliver`, { summary: "子二完成" })).status).toBe(200);
     const resumed = await taskOf(desk, auth, taskId);
@@ -649,7 +649,7 @@ describe("task event stream", () => {
     );
     opened.push({ root, close: again.close });
     await again.start();
-    const resumed = again.store.getTask(waiterId);
+    const resumed = again.store.tasks.getTask(waiterId);
     expect(resumed?.workflow_state).toBe("running");
     expect(resumed?.current_stage_id).toBe(again.store.listTaskStages(waiterId)[0]?.id);
     expect(nextSession.creates.some((item) => item.options.env?.FOLIO_TASK_ID === waiterId)).toBe(true);

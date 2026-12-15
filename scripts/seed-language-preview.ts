@@ -54,7 +54,7 @@ try {
     };
     const criterion = "原文そのまま · Verify the production build";
     const acceptanceCriteria = `- ${criterion}\n2. Inspect the attached report`;
-    const projectId = desk.store.getTask(tasks.plain.id)!.project_id;
+    const projectId = desk.store.tasks.getTask(tasks.plain.id)!.project_id;
     const plainFixture = async (title: string, criteria: string) => {
       const response = await desk.app.request("http://localhost/api/tasks", authed(auth, { method: "POST", body: JSON.stringify({
         projectId, templateId: null, title, status: "awaiting_review", acceptanceCriteria: criteria,

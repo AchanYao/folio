@@ -1,5 +1,6 @@
 import type { CommentNotification, CommentNotificationResult } from "@shared/types.js";
-import type { DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
@@ -83,7 +84,7 @@ async function deliverCommentGroup(
   if (agent.id !== run.paseo_agent_id || (taskLabel && taskLabel !== task.id)) return skipped("agent_mismatch");
 
   // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
-  const currentTask = store.getTask(task.id);
+  const currentTask = store.tasks.getTask(task.id);
   if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
   if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
   if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");

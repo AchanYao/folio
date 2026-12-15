@@ -4,14 +4,8 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { newId } from "../crypto.js";
-import {
-  STAGE_CONFIG_COLUMNS,
-  type DeskStore,
-  type ProjectRow,
-  type StageRunRow,
-  type TaskRow,
-  type TaskStageRow,
-} from "../db.js";
+import { STAGE_CONFIG_COLUMNS, type DeskStore, type StageRunRow, type TaskStageRow } from "../db.js";
+import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError } from "../errors.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
@@ -116,7 +110,7 @@ export function plannedStageId(taskId: string, key: string): string {
 }
 
 export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: WorkflowPatchOp[]): Compiled | { ok: false; issue: PatchIssue } {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   if (isTaskClosed(task)) return { ok: false, issue: issue("migration_task_closed", "任务已关闭，不能修改流程。", "This task is closed and its workflow cannot be changed.") };
   if (task.status === "done" || task.workflow_state === "completed") {
@@ -125,7 +119,7 @@ export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: W
   const stages = store.listTaskStages(taskId);
   if (!stages.length) return { ok: false, issue: issue("migration_not_bound", "任务尚未绑定流程快照。", "This task has no workflow snapshot yet.") };
   const runs = store.listStageRuns(taskId);
-  const project = store.getProject(task.project_id);
+  const project = store.tasks.getProject(task.project_id);
   const built = applyOps(task, stages, runs, ops);
   if (!built.ok) return built;
   const remaining = remainingIssue(task, stages, built.stages, built.originalFuture);
@@ -181,7 +175,7 @@ export function applyWorkflowPatch(
       id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: options?.activityKind ?? "workflow_migrated", created_at: timestamp,
       body: options?.activityBody ?? activityText(compiled.summary),
     });
-    return { task: store.getTask(taskId)!, stages: store.listTaskStages(taskId), changed: true };
+    return { task: store.tasks.getTask(taskId)!, stages: store.listTaskStages(taskId), changed: true };
   };
   if (store.db.inTransaction) return run();
   return store.transaction(run);
@@ -293,10 +287,10 @@ function remainingIssue(task: TaskRow, original: TaskStageRow[], next: MutableSt
 function unlockIssue(store: DeskStore, taskId: string, removed: TaskStageRow[]): PatchIssue | null {
   if (!removed.length) return null;
   const removedIds = new Set(removed.map((stage) => stage.id));
-  for (const link of store.listTaskLinks(taskId)) {
+  for (const link of store.tasks.listTaskLinks(taskId)) {
     if (link.source_task_id !== taskId || link.relation !== "blocks" || !link.unlock_stage_id || !removedIds.has(link.unlock_stage_id)) continue;
     const stage = removed.find((item) => item.id === link.unlock_stage_id);
-    const target = store.getTask(link.target_task_id);
+    const target = store.tasks.getTask(link.target_task_id);
     const title = target?.title ?? link.target_task_id;
     return issue("migration_unlock_stage_broken", `不能删除阶段「${stage?.name ?? link.unlock_stage_id}」：下游任务「${title}」靠它解锁。`,
       `Stage “${stage?.name ?? link.unlock_stage_id}” cannot be removed. Downstream task “${title}” unlocks on it.`, link.unlock_stage_id);

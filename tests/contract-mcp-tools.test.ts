@@ -157,7 +157,7 @@ async function stageToken(
   const taskId = nestedId(await created.json(), "task");
   const started = await send(desk, auth, "POST", `/api/tasks/${taskId}/start`, {});
   expect(started.status, `${title} start`).toBe(200);
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   expect(task?.current_stage_id, title).toBeTruthy();
   expect(task?.current_run_id, title).toBeTruthy();
   if (later) {
@@ -169,7 +169,7 @@ async function stageToken(
     });
     expect(approved.status, `${title} approve`).toBe(200);
   }
-  const currentTask = desk.store.getTask(taskId)!;
+  const currentTask = desk.store.tasks.getTask(taskId)!;
   const stage = desk.store.getTaskStage(currentTask.current_stage_id!)!;
   expect(stage.kind).toBe("agent");
   expect(stage.position > 0).toBe(later);

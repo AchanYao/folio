@@ -434,7 +434,7 @@ describe("workflow human API", () => {
     const right = await (await jsonRequest(desk, auth, "/api/tasks", { projectId: project.project.id, title: "右" })).json();
     let checkError: unknown;
     try {
-      desk.store.insertTaskLink({
+      desk.store.tasks.insertTaskLink({
         id: "lnk_bad",
         source_task_id: left.task.id,
         target_task_id: right.task.id,
@@ -448,7 +448,7 @@ describe("workflow human API", () => {
     }
     expect(isTaskLinkDuplicate(checkError)).toBe(false);
     const now = new Date().toISOString();
-    desk.store.insertTaskLink({
+    desk.store.tasks.insertTaskLink({
       id: "lnk_ok",
       source_task_id: left.task.id,
       target_task_id: right.task.id,
@@ -459,7 +459,7 @@ describe("workflow human API", () => {
     });
     let uniqueError: unknown;
     try {
-      desk.store.insertTaskLink({
+      desk.store.tasks.insertTaskLink({
         id: "lnk_dup",
         source_task_id: left.task.id,
         target_task_id: right.task.id,

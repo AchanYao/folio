@@ -853,7 +853,7 @@ describe("attachment storage", () => {
         clearTimeout(deadline);
       }
       expect(removedFresh.status).toBe(200);
-      expect(desk.store.getTask(fresh.task.id)).toBeNull();
+      expect(desk.store.tasks.getTask(fresh.task.id)).toBeNull();
     } finally {
       releaseHang();
     }

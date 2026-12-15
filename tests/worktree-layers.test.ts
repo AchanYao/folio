@@ -81,17 +81,17 @@ describe("worktree three-layer settings", () => {
     raw.close();
 
     const store = new DeskStore(file);
-    expect(store.getProject("prj_old")?.worktree_enabled).toBe(1);
-    expect(store.getProject("prj_old")?.worktree_base).toBe("origin/dev");
-    expect(store.getTask("tsk_run")?.worktree_enabled).toBe(1);
-    expect(store.getTask("tsk_bound")?.worktree_enabled).toBe(1);
-    expect(store.getTask("tsk_idle")?.worktree_enabled).toBeNull();
-    expect(store.getTask("tsk_idle")?.worktree_base).toBeNull();
-    expect(store.getTask("tsk_run")?.worktree_base).toBeNull();
+    expect(store.tasks.getProject("prj_old")?.worktree_enabled).toBe(1);
+    expect(store.tasks.getProject("prj_old")?.worktree_base).toBe("origin/dev");
+    expect(store.tasks.getTask("tsk_run")?.worktree_enabled).toBe(1);
+    expect(store.tasks.getTask("tsk_bound")?.worktree_enabled).toBe(1);
+    expect(store.tasks.getTask("tsk_idle")?.worktree_enabled).toBeNull();
+    expect(store.tasks.getTask("tsk_idle")?.worktree_base).toBeNull();
+    expect(store.tasks.getTask("tsk_run")?.worktree_base).toBeNull();
     store.close();
     const again = new DeskStore(file);
-    expect(again.getTask("tsk_idle")?.worktree_enabled).toBeNull();
-    expect(again.getTask("tsk_run")?.worktree_enabled).toBe(1);
+    expect(again.tasks.getTask("tsk_idle")?.worktree_enabled).toBeNull();
+    expect(again.tasks.getTask("tsk_run")?.worktree_enabled).toBe(1);
     again.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -312,7 +312,7 @@ describe("worktree three-layer settings", () => {
 
     const doneId = await makeTask(desk, auth, projectId, "已完成", { templateId, worktreeEnabled: false, worktreeBase: "origin/done" });
     expect((await json(desk, auth, "POST", `/api/tasks/${doneId}/start`, {})).status).toBe(200);
-    const doneRun = desk.store.getTask(doneId)?.current_run_id;
+    const doneRun = desk.store.tasks.getTask(doneId)?.current_run_id;
     await desk.engine.deliverStage(doneId, doneRun!, { kind: "agent", name: "阶段", stageRunId: doneRun! }, { summary: "交付" });
     expect(snapshot(desk, doneId).status).toBe("done");
 
@@ -431,7 +431,7 @@ describe("worktree three-layer settings", () => {
     expect((await json(desk, auth, "PATCH", `/api/templates/${templateId}`, { archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true })).status).toBe(200);
     const taskId = await makeTask(desk, auth, projectId, "关闭归档", { templateId, worktreeEnabled: false });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const run = desk.store.getTask(taskId);
+    const run = desk.store.tasks.getTask(taskId);
     const stageRun = desk.store.getStageRun(run!.current_run_id!);
     expect(stageRun).toMatchObject({ paseo_workspace_id: "ws_local", workspace_created_by_folio: 0 });
     expect(session.creates[0]?.options.worktree).toBeUndefined();
@@ -555,7 +555,7 @@ async function errorOf(response: Response): Promise<{ code?: string }> {
 }
 
 function snapshot(desk: OpenedDesk, taskId: string): { title: string; enabled: number | null; base: string | null; workflow: string; status: string } {
-  const task = desk.store.getTask(taskId);
+  const task = desk.store.tasks.getTask(taskId);
   if (!task) throw new Error("missing task");
   return { title: task.title, enabled: task.worktree_enabled, base: task.worktree_base, workflow: task.workflow_state, status: task.status };
 }

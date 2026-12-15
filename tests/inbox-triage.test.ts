@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER, type InboxItemDto, type TaskStatus, type WorkflowState } from "../shared/types.js";
-import type { DeskStore, DispatchRow, StageRunRow, TaskStageRow } from "../server/db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../server/db.js";
+import type { DispatchRow } from "../server/store/tasks.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedDesk } from "../server/open.js";
 import { authed, boot, cleanup, login } from "./helpers.js";
@@ -18,7 +19,7 @@ describe("attention inbox triage", () => {
   beforeEach(async () => {
     desk = await boot();
     store = desk.store;
-    store.insertProject({ id: "prj_inbox", name: "Triage", summary: "", created_at: start, updated_at: start });
+    store.tasks.insertProject({ id: "prj_inbox", name: "Triage", summary: "", created_at: start, updated_at: start });
   });
 
   afterEach(async () => {
@@ -27,7 +28,7 @@ describe("attention inbox triage", () => {
   });
 
   function task(id: string, status: TaskStatus = "in_progress", workflow_state: WorkflowState = "idle", max_rejects = 3, created_at = start) {
-    store.insertTask({ id, project_id: "prj_inbox", title: id, description: "", status, owner_type: "human", owner_name: "Owner", owner_agent_key: null,
+    store.tasks.insertTask({ id, project_id: "prj_inbox", title: id, description: "", status, owner_type: "human", owner_name: "Owner", owner_agent_key: null,
       reviewer_name: "Reviewer", next_action: "", acceptance_criteria: "", created_at, updated_at: edited, workflow_state, max_rejects });
   }
 
@@ -39,7 +40,7 @@ describe("attention inbox triage", () => {
     store.db.prepare(`INSERT INTO stage_runs (id, task_id, task_stage_id, kind, status, attempt, started_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`).run(runId, id, stage, kind, status, start, recent);
     if (Object.keys(patch).length) store.updateStageRun(runId, { ...patch, updated_at: patch.updated_at ?? recent });
-    store.updateTask(id, { current_run_id: runId, current_stage_id: stage, updated_at: edited });
+    store.tasks.updateTask(id, { current_run_id: runId, current_stage_id: stage, updated_at: edited });
     return stage;
   }
 
@@ -48,13 +49,13 @@ describe("attention inbox triage", () => {
   }
 
   function dispatch(id: string, state: DispatchRow["state"], at: string, title: string) {
-    store.insertDispatch({ id: `${id}-${at}`, task_id: id, state, agent_title: title, agent_id: "agent", connection_id: "preview",
+    store.tasks.insertDispatch({ id: `${id}-${at}`, task_id: id, state, agent_title: title, agent_id: "agent", connection_id: "preview",
       idempotency_key: `${id}-${at}`, message_id: `${id}-${at}`, prompt: "", created_at: start, updated_at: at,
       paseo_status: null, last_message: null, error: null, allow_interrupt: 0 });
   }
 
   function link(from: string, to: string, unlock: string | null = null, relation: "blocks" | "relates_to" = "blocks") {
-    store.insertTaskLink({ id: `${from}-${to}`, source_task_id: from, target_task_id: to, unlock_stage_id: unlock, relation, created_by: "Owner", created_at: start });
+    store.tasks.insertTaskLink({ id: `${from}-${to}`, source_task_id: from, target_task_id: to, unlock_stage_id: unlock, relation, created_by: "Owner", created_at: start });
   }
 
   it("returns the same nine reasons and ordered items through human HTTP, Agent REST and MCP without changing language behavior", async () => {
@@ -64,7 +65,7 @@ describe("attention inbox triage", () => {
     task("outage", "blocked", "blocked");
     run("outage", "running", { paseo_unreachable_at: start, paseo_agent_title: "Offline session" });
     task("upstream", "closed", "closed");
-    store.updateTask("upstream", { closed_at: old, updated_at: edited });
+    store.tasks.updateTask("upstream", { closed_at: old, updated_at: edited });
     task("dependent", "backlog", "waiting_dependencies");
     link("upstream", "dependent");
     task("blocked", "blocked");
@@ -144,17 +145,17 @@ describe("attention inbox triage", () => {
         if (id === "impact") {
           run(id, "delivered", { finished_at: start, paseo_agent_title: "Delivery session" });
           event(id, "stage_delivered", recent);
-          store.updateTask(id, { auto_reject_count: 7, updated_at: edited });
+          store.tasks.updateTask(id, { auto_reject_count: 7, updated_at: edited });
         } else {
           dispatch(id, "turn_finished", stamp, "Legacy worker");
         }
       }
     }
-    for (const [id, count] of [["hard", 6], ["soft-more", 5], ["soft-less", 3]] as const) store.updateTask(id, { auto_reject_count: count, updated_at: edited });
+    for (const [id, count] of [["hard", 6], ["soft-more", 5], ["soft-less", 3]] as const) store.tasks.updateTask(id, { auto_reject_count: count, updated_at: edited });
     for (const id of ["d-z", "d-b", "d-a", "d-c", "unlocked", "done", "closed", "transitive", "related"]) {
       task(id, id === "done" ? "done" : id === "closed" ? "closed" : "backlog", "idle", 3, id === "d-z" ? old : start);
     }
-    store.updateTask("closed", { closed_at: old, updated_at: edited });
+    store.tasks.updateTask("closed", { closed_at: old, updated_at: edited });
     for (const id of ["d-b", "d-c", "d-a", "d-z", "closed", "done"]) link("impact", id);
     link("impact", "unlocked", "stage-impact");
     link("impact", "related", null, "relates_to");
@@ -184,7 +185,7 @@ describe("attention inbox triage", () => {
     for (const [id, at] of [["later-closed", recent], ["first-closed", long], ["closed-after-unlock", old]] as const) {
       task(id, "closed", "closed");
       const unlock = id === "closed-after-unlock" ? run(id, "delivered") : null;
-      store.updateTask(id, { closed_at: at, updated_at: edited });
+      store.tasks.updateTask(id, { closed_at: at, updated_at: edited });
       link(id, "follower", unlock);
     }
     expect(buildInbox(store)).toMatchObject([

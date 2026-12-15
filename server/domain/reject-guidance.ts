@@ -1,5 +1,5 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { TaskRow } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 
 export function rejectLimitGuidance(task: TaskRow, canUseFolio: boolean, canReject: boolean): string {
   const { auto_reject_count: count, max_rejects: softLimit } = task;

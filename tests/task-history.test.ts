@@ -53,7 +53,7 @@ describe("task history and stage context", () => {
     const now = "2025-01-01T00:00:00.000Z";
     const description = "完整长正文\n".repeat(1700);
     const acceptanceCriteria = "完整验收条件\n".repeat(400);
-    desk.store.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: now });
+    desk.store.tasks.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: now });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/links`, { targetTaskId: peerId, relation: "relates_to" })).status).toBe(201);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
@@ -174,7 +174,7 @@ describe("task history and stage context", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const runToken = session.creates[0]!.options.env!.FOLIO_TOKEN!;
     const admin = await issue(desk, auth, "管理员");
-    const row = desk.store.getTask(taskId)!;
+    const row = desk.store.tasks.getTask(taskId)!;
     const currentRun = desk.store.getStageRun(row.current_run_id!)!;
     const stageId = currentRun.task_stage_id;
     const base = `/api/agent/v1/tasks/${taskId}`;
@@ -257,7 +257,7 @@ describe("task history and stage context", () => {
 
     const description = "汉".repeat(20_000);
     const acceptanceCriteria = `${"验".repeat(199)}😀${"收".repeat(3799)}`;
-    desk.store.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: timestamp });
+    desk.store.tasks.updateTask(taskId, { description, acceptance_criteria: acceptanceCriteria, updated_at: timestamp });
     const extremeText = await read(admin, "/context");
     expect(Buffer.byteLength(extremeText)).toBeLessThanOrEqual(48 * 1024);
     expect(extremeText).not.toContain("\uFFFD");
@@ -978,8 +978,8 @@ describe("task history and stage context", () => {
     expect(await (await agentJson(desk, admin, "GET", `${path}?mode=stage`)).json()).toMatchObject({ currentRun: null, currentStage: null, rejection: null, handoff: null });
     for (const id of [taskId, peer]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
     const token = session.creates[0]!.options.env!.FOLIO_TOKEN!;
-    const ownRun = desk.store.getTask(taskId)!.current_run_id!;
-    const otherRun = desk.store.getTask(peer)!.current_run_id!;
+    const ownRun = desk.store.tasks.getTask(taskId)!.current_run_id!;
+    const otherRun = desk.store.tasks.getTask(peer)!.current_run_id!;
     const call = (bearer: string, args: object) => rpc(desk, bearer, "tools/call", { name: "get_task_context", arguments: { mode: "stage", ...args } });
     const restError = async (bearer: string, url: string, status: number, code: string) => {
       const response = await agentJson(desk, bearer, "GET", url);

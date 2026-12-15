@@ -171,7 +171,7 @@ describe("workflow reject and tokens", () => {
       const rejected = await load(desk, auth, rejectedId);
       expect(rejected.runs[0]?.status).toBe("rejected");
       expect(rejected.runs[1]?.status).toBe("running");
-      expect(desk.store.getTask(rejectedId)?.current_run_id).toBe(rejected.runs[1]?.id);
+      expect(desk.store.tasks.getTask(rejectedId)?.current_run_id).toBe(rejected.runs[1]?.id);
 
       const pair = await makeTemplate(desk, auth, [
         stage("开发", "agent", 0, ["omp/viate/grok-4.7"]),
@@ -197,7 +197,7 @@ describe("workflow reject and tokens", () => {
         await engine2.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
         expect(session2.creates).toHaveLength(0);
-        const pending = desk.store.getStageRun(desk.store.getTask(taskId)!.current_run_id!)!;
+        const pending = desk.store.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
         await engine2.rejectStage(taskId, pending.task_stage_id, { kind: "human", name: "人" }, {
           reason: "确认远端未启动，打回第二阶段",
           expectedRunId: pending.id,
@@ -272,14 +272,14 @@ describe("workflow reject and tokens", () => {
       expect((await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${versionDesk.store.getStageRun(firstRun)!.task_stage_id}/reject`, {
         reason: "原尝试失败，重新交付", expectedRunId: firstRun,
       })).status).toBe(200);
-      const current = versionDesk.store.getTask(runTask)?.current_run_id ?? "";
+      const current = versionDesk.store.tasks.getTask(runTask)?.current_run_id ?? "";
       expect(current).not.toBe(firstRun);
       const stale = await json(versionDesk, versionAuth, "POST", `/api/tasks/${runTask}/stages/${(await load(versionDesk, versionAuth, runTask)).stages[0]!.id}/reject`, {
         reason: "旧尝试",
         expectedRunId: firstRun,
       });
       expect(stale.status).toBe(409);
-      expect(versionDesk.store.getTask(runTask)?.current_run_id).toBe(current);
+      expect(versionDesk.store.tasks.getTask(runTask)?.current_run_id).toBe(current);
     });
 
     class GatedStorage implements AttachmentStorage {
@@ -443,9 +443,9 @@ describe("workflow reject and tokens", () => {
       const first = desk.store.listTaskStages(taskId)[0];
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${first?.id}/approve`, {
         summary: "过",
-        expectedRunId: desk.store.getTask(taskId)?.current_run_id,
+        expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
       })).status).toBe(200);
-      const current = desk.store.getTask(taskId);
+      const current = desk.store.tasks.getTask(taskId);
       let calls = 0;
       const original = desk.store.transaction.bind(desk.store);
       desk.store.transaction = (<T>(fn: () => T): T => {
@@ -461,7 +461,7 @@ describe("workflow reject and tokens", () => {
       } finally {
         desk.store.transaction = original;
       }
-      const saved = desk.store.getTask(taskId);
+      const saved = desk.store.tasks.getTask(taskId);
       const reopened = saved?.current_run_id ? desk.store.getStageRun(saved.current_run_id) : null;
       expect(reopened?.status).toBe("waiting_human");
       expect(reopened?.task_stage_id).toBe(first?.id);
@@ -576,7 +576,7 @@ describe("workflow reject and tokens", () => {
       expect(stale.status).toBe(401);
       expect(desk.store.collaboration.listComments(taskId).map((comment) => comment.body)).toEqual([reason]);
       const current = after.runs.find((run) => run.status === "running" || run.status === "starting");
-      expect(desk.store.getTask(taskId)?.current_run_id).toBe(current?.id);
+      expect(desk.store.tasks.getTask(taskId)?.current_run_id).toBe(current?.id);
       expect(detail.runs[0]!.id).not.toBe(current?.id);
     });
     it("rejects a stale stage id after a timer moves on, and does not block the next due timer on createAgent", async () => {
@@ -611,7 +611,7 @@ describe("workflow reject and tokens", () => {
       expect((await load(desk, auth, right)).runs.find((run) => run.kind === "delay")?.status).toBe("delivered");
       const stale = await json(desk, auth, "POST", `/api/tasks/${left}/stages/${delayId}/reject`, {
         reason: "太晚",
-        expectedRunId: desk.store.getTask(left)?.current_run_id,
+        expectedRunId: desk.store.tasks.getTask(left)?.current_run_id,
       });
       expect(stale.status).toBe(409);
       releaseCreate();
@@ -740,12 +740,12 @@ describe("workflow reject and tokens", () => {
       const taskId = await makeTask(desk, auth, project, "打回", templateId);
       const upstream = await makeTask(desk, auth, project, "上游", null);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const stage1 = desk.store.getTask(taskId);
+      const stage1 = desk.store.tasks.getTask(taskId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${stage1?.current_stage_id}/approve`, {
         summary: "第一段过了",
         expectedRunId: stage1?.current_run_id,
       })).status).toBe(200);
-      const stage2 = desk.store.getTask(taskId);
+      const stage2 = desk.store.tasks.getTask(taskId);
       expect(stage2?.current_stage_id).not.toBe(stage1?.current_stage_id);
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
         targetTaskId: taskId,
@@ -758,14 +758,14 @@ describe("workflow reject and tokens", () => {
         expectedRunId: stage2?.current_run_id,
       });
       expect(rejected.status).toBe(200);
-      const parked = desk.store.getTask(taskId);
+      const parked = desk.store.tasks.getTask(taskId);
       expect(parked?.workflow_state).toBe("waiting_dependencies");
       expect(parked?.current_stage_id).toBe(stage1?.current_stage_id);
       expect(parked?.current_run_id).toBeNull();
       expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
       expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
-      await until(() => desk.store.getTask(taskId)?.workflow_state === "waiting_human");
-      const resumed = desk.store.getTask(taskId);
+      await until(() => desk.store.tasks.getTask(taskId)?.workflow_state === "waiting_human");
+      const resumed = desk.store.tasks.getTask(taskId);
       expect(resumed?.current_stage_id).toBe(stage1?.current_stage_id);
       expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.task_stage_id).toBe(stage1?.current_stage_id);
       expect(desk.store.getStageRun(resumed?.current_run_id ?? "")?.status).toBe("waiting_human");
@@ -781,10 +781,10 @@ describe("workflow reject and tokens", () => {
       const templateId = await makeTemplate(desk, auth, [stage("人工", "human_only", 0, [])]);
       const taskId = await makeTask(desk, auth, project, "重开", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const old = desk.store.getTask(taskId);
+      const old = desk.store.tasks.getTask(taskId);
       const url = `/api/tasks/${taskId}/stages/${old?.current_stage_id}`;
       expect((await json(desk, auth, "POST", `${url}/reject`, { reason: "重来", expectedRunId: old?.current_run_id })).status).toBe(200);
-      const fresh = desk.store.getTask(taskId);
+      const fresh = desk.store.tasks.getTask(taskId);
       expect(fresh?.current_run_id).toBeTruthy();
       expect(fresh?.current_run_id).not.toBe(old?.current_run_id);
       const stale = await json(desk, auth, "POST", `${url}/approve`, { summary: "旧审批", expectedRunId: old?.current_run_id });
@@ -793,15 +793,15 @@ describe("workflow reject and tokens", () => {
       const omitted = await json(desk, auth, "POST", `${url}/approve`, { summary: "没带版本" });
       expect(omitted.status).toBe(400);
       expect(await errorCode(omitted)).toBe("expected_run_required");
-      expect(desk.store.getTask(taskId)?.status).not.toBe("done");
+      expect(desk.store.tasks.getTask(taskId)?.status).not.toBe("done");
       expect((await json(desk, auth, "POST", `${url}/approve`, { summary: "新审批", expectedRunId: fresh?.current_run_id })).status).toBe(200);
-      expect(desk.store.getTask(taskId)?.status).toBe("done");
+      expect(desk.store.tasks.getTask(taskId)?.status).toBe("done");
 
       const parkedId = await makeTask(desk, auth, project, "没有运行", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${parkedId}/start`, {})).status).toBe(200);
-      const parked = desk.store.getTask(parkedId);
+      const parked = desk.store.tasks.getTask(parkedId);
       const parkedUrl = `/api/tasks/${parkedId}/stages/${parked?.current_stage_id}`;
-      desk.store.updateTask(parkedId, { current_run_id: null, workflow_state: "waiting_dependencies", updated_at: new Date().toISOString() });
+      desk.store.tasks.updateTask(parkedId, { current_run_id: null, workflow_state: "waiting_dependencies", updated_at: new Date().toISOString() });
       const oldWhileEmpty = await json(desk, auth, "POST", `${parkedUrl}/reject`, { reason: "旧指针", expectedRunId: parked?.current_run_id });
       expect(oldWhileEmpty.status).toBe(409);
       expect(await errorCode(oldWhileEmpty)).toBe("stale_run");
@@ -833,7 +833,7 @@ describe("workflow reject and tokens", () => {
           reason: "核实远端后打回重做",
           expectedRunId: current.id,
         });
-        const replacement = hidden.desk.store.getTask(hidden.taskId)!.current_run_id!;
+        const replacement = hidden.desk.store.tasks.getTask(hidden.taskId)!.current_run_id!;
         expect(replacement).not.toBe(hidden.runId);
         expect(hidden.desk.store.getStageRun(hidden.runId)?.status).toBe("rejected");
         await until(() => hidden.requests.length >= 2 && hidden.desk.store.getStageRun(replacement)?.status === "running");
@@ -911,8 +911,8 @@ describe("workflow reject and tokens", () => {
           body: JSON.stringify({ summary: "旧 attempt 由订阅认领后交付" }),
         });
         expect(delivered.status).toBe(200);
-        const stageId = hidden.desk.store.getTask(hidden.taskId)?.current_stage_id ?? "";
-        const deliveredRunId = hidden.desk.store.getTask(hidden.taskId)?.current_run_id ?? "";
+        const stageId = hidden.desk.store.tasks.getTask(hidden.taskId)?.current_stage_id ?? "";
+        const deliveredRunId = hidden.desk.store.tasks.getTask(hidden.taskId)?.current_run_id ?? "";
         const before = hidden.session.creates.length;
         const wrapped = hidden.session.createAgent.bind(hidden.session);
         hidden.session.createAgent = async (options) => {
@@ -925,7 +925,7 @@ describe("workflow reject and tokens", () => {
           expectedRunId: deliveredRunId,
         });
         await until(() => hidden.session.creates.length === before + 1);
-        const freshId = hidden.desk.store.getTask(hidden.taskId)?.current_run_id ?? "";
+        const freshId = hidden.desk.store.tasks.getTask(hidden.taskId)?.current_run_id ?? "";
         const freshRun = hidden.desk.store.getStageRun(freshId);
         expect(freshRun?.status).toBe("starting");
         expect(freshRun?.unreconciled_nonce ?? null).toBeNull();
@@ -967,10 +967,10 @@ describe("workflow reject and tokens", () => {
       const taskId = await makeTask(desk, auth, project, "待对账", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
       await until(() => {
-        const run = desk.store.getStageRun(desk.store.getTask(taskId)?.current_run_id ?? "");
+        const run = desk.store.getStageRun(desk.store.tasks.getTask(taskId)?.current_run_id ?? "");
         return session.creates.length === 1 && run?.status === "running" && Boolean(run.spawn_nonce);
       });
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const nonce = desk.store.getStageRun(runId)?.spawn_nonce ?? "";
       const oldToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
       desk.store.updateStageRun(runId, {
@@ -1015,7 +1015,7 @@ describe("workflow reject and tokens", () => {
       });
       expect(staleDeliver.status).toBe(401);
       await until(() => {
-        const current = desk.store.getTask(taskId)?.current_run_id ?? "";
+        const current = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
         return current !== runId && desk.store.getStageRun(current)?.status === "running";
       });
       const again = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/deliver`, {
@@ -1102,7 +1102,7 @@ describe("workflow reject and tokens", () => {
       const templateId = await makeTemplate(desk, auth, [stage("开发", "agent", 0, ["omp/first", "codex/second"], isolate)]);
       const taskId = await makeTask(desk, auth, project, "隐藏回放", templateId);
       expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-      const runId = desk.store.getTask(taskId)?.current_run_id ?? "";
+      const runId = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
       const create = session.createAgent.bind(session);
       const requests: CreateAgentOptions[] = [];
       const held = new Map<string, { agentId: string; token: string }>();

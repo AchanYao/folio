@@ -1,7 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto } from "@shared/types.js";
 import { newId } from "../crypto.js";
-import type { DeskStore, ScheduleRunImportTask, TaskRow } from "../db.js";
+import type { DeskStore, ScheduleRunImportTask } from "../db.js";
+import type { TaskRow } from "../store/tasks.js";
 import { HttpError } from "../errors.js";
 import { presentTask } from "../present.js";
 import type { PaseoBridge } from "./bridge.js";
@@ -71,7 +72,7 @@ export async function confirmScheduleRunTask(
   if (existing) return { created: false, deduplicated: true, task: savedTask(opts.store, existing.task_id) };
   const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
   if (!projectId) throw new HttpError(400, "bad_project", "请选择一个项目。");
-  if (!opts.store.getProject(projectId)) throw new HttpError(400, "bad_project", "请选择一个项目。");
+  if (!opts.store.tasks.getProject(projectId)) throw new HttpError(400, "bad_project", "请选择一个项目。");
   const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
   const previewToken = typeof body.previewToken === "string" ? body.previewToken : "";
   if (!previewToken) throw new HttpError(400, "preview_required", "请先预览这次运行。");
@@ -87,8 +88,8 @@ export async function confirmScheduleRunTask(
     const outcome = opts.store.transaction(() => {
       const again = opts.store.getScheduleRunImport(connectionId, scheduleId, runId);
       if (again) return { created: false, taskId: again.task_id };
-      if (!opts.store.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
-      opts.store.insertTask(opts.buildTaskRow({
+      if (!opts.store.tasks.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
+      opts.store.tasks.insertTask(opts.buildTaskRow({
         id: taskId,
         project_id: projectId,
         title,
@@ -256,7 +257,7 @@ function requireExactSource(value: string, label: string, secrets: readonly stri
 }
 
 function savedTask(store: DeskStore, taskId: string): ScheduleRunTaskResultDto["task"] {
-  const task = store.getTask(taskId);
+  const task = store.tasks.getTask(taskId);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return presentTask(task);
 }

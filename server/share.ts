@@ -11,7 +11,8 @@ import {
   type ShareView,
 } from "@shared/share-link.js";
 import { hashToken, newId } from "./crypto.js";
-import type { StageRunRow, TaskRow, TaskShareLinkRow, TaskStageRow } from "./db.js";
+import type { StageRunRow, TaskShareLinkRow, TaskStageRow } from "./db.js";
+import type { TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
 import { HttpError } from "./errors.js";
 

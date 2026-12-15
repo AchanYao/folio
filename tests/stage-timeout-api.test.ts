@@ -226,7 +226,7 @@ describe("stage timeout API", () => {
     const task = await createTask(desk, project, "迁移任务", template.id);
     desk.session.failCreate = new Error("fixture launch failure");
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/start`, {})).status).toBe(200);
-    expect(desk.store.getTask(task.id)?.workflow_state).toBe("failed");
+    expect(desk.store.tasks.getTask(task.id)?.workflow_state).toBe("failed");
     expect(desk.store.listTaskStages(task.id)[0]).toMatchObject({ timeout_seconds: 7200, timeout_escalation: "inbox" });
 
     const edited = await humanJson(desk, "PATCH", `/api/templates/${template.id}`, {
@@ -343,7 +343,7 @@ describe("stage timeout API", () => {
     const task = await createTask(desk, project, "换模型重派", template.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${task.id}/start`, {})).status).toBe(200);
     const devStage = desk.store.listTaskStages(task.id)[0]!;
-    const firstRun = desk.store.getTask(task.id)!.current_run_id!;
+    const firstRun = desk.store.tasks.getTask(task.id)!.current_run_id!;
     expect(desk.store.getStageRun(firstRun)?.candidate_index).toBe(0);
     const rejectPath = `/api/tasks/${task.id}/stages/${devStage.id}/reject`;
 
@@ -353,12 +353,12 @@ describe("stage timeout API", () => {
       expect(await errorCode(response)).toBe("bad_field");
     }
     expect((await humanJson(desk, "POST", rejectPath, { reason: "越界候选", expectedRunId: firstRun, candidateIndex: 2 })).status).toBe(400);
-    expect(desk.store.getTask(task.id)?.current_run_id).toBe(firstRun);
+    expect(desk.store.tasks.getTask(task.id)?.current_run_id).toBe(firstRun);
     expect(session.creates).toHaveLength(1);
 
     const rejected = await humanJson(desk, "POST", rejectPath, { reason: "换成第二个候选", expectedRunId: firstRun, candidateIndex: 1 });
     expect(rejected.status).toBe(200);
-    const secondRun = desk.store.getTask(task.id)!.current_run_id!;
+    const secondRun = desk.store.tasks.getTask(task.id)!.current_run_id!;
     expect(secondRun).not.toBe(firstRun);
     expect(desk.store.getStageRun(secondRun)?.candidate_index).toBe(1);
     expect(session.creates.at(-1)?.options.provider).toBe("omp/viate/gpt-5.5");
@@ -377,10 +377,10 @@ describe("stage timeout API", () => {
 
     const waitingTask = await createTask(desk, project, "更早阶段不换模型", template.id);
     expect((await humanJson(desk, "POST", `/api/tasks/${waitingTask.id}/start`, {})).status).toBe(200);
-    const firstDevRun = desk.store.getTask(waitingTask.id)!.current_run_id!;
+    const firstDevRun = desk.store.tasks.getTask(waitingTask.id)!.current_run_id!;
     await desk.engine.deliverStage(waitingTask.id, firstDevRun, { kind: "agent", name: "开发 #1", stageRunId: firstDevRun }, { summary: "交给审查" });
     const reviewStage = desk.store.listTaskStages(waitingTask.id)[1]!;
-    const reviewRun = desk.store.getTask(waitingTask.id)!.current_run_id!;
+    const reviewRun = desk.store.tasks.getTask(waitingTask.id)!.current_run_id!;
     const earlier = await humanJson(desk, "POST", `/api/tasks/${waitingTask.id}/stages/${reviewStage.id}/reject`, {
       reason: "打回更早阶段", targetStageId: desk.store.listTaskStages(waitingTask.id)[0]!.id, expectedRunId: reviewRun, candidateIndex: 1,
     });

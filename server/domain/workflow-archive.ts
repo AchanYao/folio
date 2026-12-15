@@ -154,7 +154,7 @@ export class WorkflowArchive {
       if (!connectionId || !agentId) throw new ArchiveSkip("缺少运行关联的连接或 Agent");
       const generation = this.onlineGeneration(delivered);
       const fresh = this.store.getStageRun(delivered.id) ?? delivered;
-      const project = this.store.getProject(task.project_id);
+      const project = this.store.tasks.getProject(task.project_id);
       const enabled = effectiveWorktreeEnabled(task, project);
       const group = stage && isolationGroupKey(stage.connection_id ?? project?.default_connection_id ?? null, stage.cwd || project?.default_cwd || null);
       const laterReuse = enabled && stage?.isolate_workspace === 1 && this.store.listTaskStages(taskId).some((later) =>
@@ -177,7 +177,7 @@ export class WorkflowArchive {
   private async archiveWorkspaces(scope: ArchiveScope, sources: StageRunRow[], completionId?: string): Promise<void> {
     const { taskId } = scope;
     const isCurrent = () => Boolean(this.taskForArchive(scope)) && (scope.onClose === true
-      || (completionId !== undefined && this.store.isCurrentWorkflowCompletion(taskId, completionId)));
+      || (completionId !== undefined && this.store.tasks.isCurrentWorkflowCompletion(taskId, completionId)));
     const checkCurrent = () => {
       if (isCurrent()) return true;
       if (completionId !== undefined) this.activity(scope, "paseo_archive_skipped", "跳过旧一轮流程的 Workspace 归档：流程已重新打开或再次完成。");
@@ -297,7 +297,7 @@ export class WorkflowArchive {
 
   private taskForArchive({ taskId, onClose }: ArchiveScope) {
     if (this.closed) return null;
-    const task = this.store.getTask(taskId);
+    const task = this.store.tasks.getTask(taskId);
     return task && isTaskClosed(task) === (onClose === true) ? task : null;
   }
 

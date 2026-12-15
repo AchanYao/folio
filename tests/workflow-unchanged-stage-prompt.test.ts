@@ -57,7 +57,7 @@ async function setup(prompt: string, extra: { reuse?: boolean; stages?: object[]
   const { task } = await (await request("/tasks", "POST", { title: "原任务", projectId: project.id, templateId: template.id })).json();
   const id = task.id as string;
   await engine.startWorkflow(id, human);
-  const current = () => store.getStageRun(store.getTask(id)!.current_run_id!)!;
+  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   const reject = (reason = "重做") => engine.rejectStage(id, current().task_stage_id, human, { reason, expectedRunId: current().id, ...(current().unreconciled_nonce ? { expectedUnreconciled: true } : {}) });
   return { ...desk, request, connectionId, id, template, current, reject, auth };
 }
@@ -189,7 +189,7 @@ it("omits an unchanged prompt after a full stage remap and still sends the same 
   const firstAgent = f.session.creates[0]!.agentId;
   const first = f.current();
   await f.engine.deliverStage(f.id, first.id, { kind: "agent", name: "先", stageRunId: first.id }, { summary: "先完成" });
-  expect(f.store.getTask(f.id)?.workflow_state).toBe("waiting_human");
+  expect(f.store.tasks.getTask(f.id)?.workflow_state).toBe("waiting_human");
   expect((await f.request(`/templates/${f.template.id}`, "PATCH", { stages: f.template.stages, maxRejects: 4 })).status).toBe(200);
   const preview = await f.request(`/tasks/${f.id}/template-migration/preview`, "POST", {});
   expect(preview.status).toBe(200);
@@ -309,21 +309,21 @@ it("deletes confirmed stage prompts with the task and with the project", async (
   const removed = await taskDesk.request(`/tasks/${taskDesk.id}`, "DELETE");
   expect(removed.status).toBe(200);
   expect(await removed.json()).toEqual({ ok: true });
-  expect(taskDesk.store.getTask(taskDesk.id)).toBeNull();
+  expect(taskDesk.store.tasks.getTask(taskDesk.id)).toBeNull();
   expect(taskDesk.store.listStageRuns(taskDesk.id)).toEqual([]);
   expect(confirmationCount(taskDesk.store, taskDesk.id, marker)).toBe(0);
   expect(taskDesk.store.getWorkflowTemplate(taskDesk.template.id)).toBeTruthy();
 
   const projectDesk = await setup(marker);
-  const projectId = projectDesk.store.getTask(projectDesk.id)!.project_id;
+  const projectId = projectDesk.store.tasks.getTask(projectDesk.id)!.project_id;
   const connectionId = projectDesk.connectionId;
   await setPrompt(projectDesk, "replacement-after-confirm");
   expect(latestConfirmedPrompt(projectDesk.store, projectDesk.id)).toBe(marker);
   const removedProject = await projectDesk.request(`/projects/${projectId}`, "DELETE");
   expect(removedProject.status).toBe(200);
   expect(await removedProject.json()).toEqual({ ok: true });
-  expect(projectDesk.store.getProject(projectId)).toBeNull();
-  expect(projectDesk.store.getTask(projectDesk.id)).toBeNull();
+  expect(projectDesk.store.tasks.getProject(projectId)).toBeNull();
+  expect(projectDesk.store.tasks.getTask(projectDesk.id)).toBeNull();
   expect(projectDesk.store.listStageRuns(projectDesk.id)).toEqual([]);
   expect(confirmationCount(projectDesk.store, projectDesk.id, marker)).toBe(0);
   expect(projectDesk.store.connections.getConnection(connectionId)).toBeTruthy();
@@ -348,10 +348,10 @@ it("deletes a project that has more tasks than SQLite's bound-variable limit", a
   const removed = await f.request(`/projects/${projectId}`, "DELETE");
   expect(removed.status).toBe(200);
   expect(await removed.json()).toEqual({ ok: true });
-  expect(f.store.getProject(projectId)).toBeNull();
+  expect(f.store.tasks.getProject(projectId)).toBeNull();
   expect(f.store.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?").get(projectId)).toEqual({ n: 0 });
   expect(f.store.db.prepare("SELECT COUNT(*) AS n FROM stage_prompt_confirmations WHERE prompt = 'LEAK-BULK'").get()).toEqual({ n: 0 });
-  expect(f.store.getTask(f.id)).toBeTruthy();
+  expect(f.store.tasks.getTask(f.id)).toBeTruthy();
 }, 60_000);
 
 it("confirms the prompt frozen at create, not a migration that landed while create was unknown", async () => {
@@ -365,7 +365,7 @@ it("confirms the prompt frozen at create, not a migration that landed while crea
     await release.promise;
     throw Object.assign(new Error("ack lost"), { outcome: "unknown" });
   });
-  const projectId = f.store.getTask(f.id)!.project_id;
+  const projectId = f.store.tasks.getTask(f.id)!.project_id;
   const other = await (await f.request("/tasks", "POST", { title: "冻结", projectId, templateId: f.template.id })).json();
   const launching = f.engine.startWorkflow(other.task.id, human);
   await entered.promise;
@@ -380,12 +380,12 @@ it("confirms the prompt frozen at create, not a migration that landed while crea
   await launching;
   await f.engine.reconcileAfterConnect();
   await expect.poll(() => {
-    const run = f.store.getStageRun(f.store.getTask(other.task.id)!.current_run_id!)!;
+    const run = f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
     return { status: run.status, confirmed: latestConfirmedPrompt(f.store, other.task.id), agent: Boolean(run.paseo_agent_id), unreachable: run.paseo_unreachable_at };
   }).toMatchObject({ status: "running", confirmed: "OLD", agent: true, unreachable: null });
-  const run = f.store.getStageRun(f.store.getTask(other.task.id)!.current_run_id!)!;
+  const run = f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
   await f.engine.rejectStage(other.task.id, run.task_stage_id, human, { reason: "重做", expectedRunId: run.id });
-  expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", f.store.getStageRun(f.store.getTask(other.task.id)!.current_run_id!)!.attempt, f.store.getTask(other.task.id)!.current_run_id!, true, "NEW"));
+  expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", f.store.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!.attempt, f.store.tasks.getTask(other.task.id)!.current_run_id!, true, "NEW"));
 });
 
 it("does not backfill an upgraded run, then omits only after the conservative resend", async () => {
@@ -418,7 +418,7 @@ it("does not backfill an upgraded run, then omits only after the conservative re
   const request = (apiPath: string, method: string, body?: unknown) => desk.app.request(`http://localhost/api${apiPath}`,
     authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
   expect((await request(`/connections/${store.listStageRuns(id)[0]!.connection_id}/watch`, "POST", {})).status).toBe(200);
-  const current = () => store.getStageRun(store.getTask(id)!.current_run_id!)!;
+  const current = () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "升级后", expectedRunId: current().id });
   expect(session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", current().attempt, current().id, true, ROLE));
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "第二次", expectedRunId: current().id });

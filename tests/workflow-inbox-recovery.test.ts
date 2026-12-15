@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DeskStore, StageRunRow, TaskRow, TaskStageRow } from "../server/db.js";
+import type { DeskStore, StageRunRow, TaskStageRow } from "../server/db.js";
+import type { TaskRow } from "../server/store/tasks.js";
 import { buildInbox } from "../server/domain/inbox.js";
 
 describe("inbox recovery reasons", () => {
@@ -66,8 +67,10 @@ function inbox(task: Partial<TaskRow>, runPatch: Partial<StageRunRow>) {
     ...runPatch,
   } as StageRunRow;
   const store = {
-    listTasks: () => [taskRow],
-    listDispatches: () => [],
+    tasks: {
+      listTasks: () => [taskRow],
+      listDispatches: () => [],
+    },
     getStageRun: (id: string) => (id === stageRun.id ? stageRun : null),
     listTaskStages: () => [stage],
   } as unknown as DeskStore;

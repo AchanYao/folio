@@ -46,7 +46,7 @@ async function setup({ archive = false, start = true }: { archive?: boolean; sta
   const commentPath = `${detail}/comments`;
   return {
     ...desk, id, request, connectionId, detail, commentPath, stages: store.listTaskStages(id),
-    run: () => store.getStageRun(store.getTask(id)!.current_run_id!)!,
+    run: () => store.getStageRun(store.tasks.getTask(id)!.current_run_id!)!,
     post: (stageId?: string, submissionId?: string) => request("POST", commentPath, { body, notifyStageIds: stageId ? [stageId] : undefined, submissionId }),
     comments: async (): Promise<CommentDto[]> => (await (await request("GET", detail)).json()).comments,
     patchAgent: (id: string, patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === id ? { ...agent, ...patch } : agent); },
@@ -141,13 +141,13 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
   expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
-  const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length];
+  const before = [f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length];
   const comment = await saved(await f.post(first.task_stage_id));
   expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}:${first.task_stage_id}`, behavior: "steer", text: expect.any(String) }]);
   for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
   expect(comment.notifications).toEqual([{ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" }]);
   expect(await f.comments()).toContainEqual(comment);
-  expect([f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
+  expect([f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
 });
 
 it.each([false, true])("delivers to the latest selected bindings, coalescing shared sessions (shared: %s)", async (shared) => {
@@ -159,7 +159,7 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   const current = f.run();
   if (shared) f.store.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
   const stages = [latest.task_stage_id, current.task_stage_id];
-  const before = [f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)];
+  const before = [f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)];
   expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual(stages);
   const firstLabel = "@#1 Review";
   const secondLabel = "@#2 Verify";
@@ -178,7 +178,7 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
     { id: latest.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[0]}` },
     ...(shared ? [] : [{ id: current.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` }]),
   ]);
-  expect([f.store.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)]).toEqual(before);
+  expect([f.store.tasks.getTask(f.id), f.store.listTaskStages(f.id), f.store.listStageRuns(f.id)]).toEqual(before);
 });
 
 it("keeps independent receipts when another selected stage has pending permissions; rejects an invalid whole submission", async () => {
@@ -289,7 +289,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   f.session.releaseWait({ status: "idle", error: null, lastMessage: null });
   await vi.waitFor(() => expect(f.run().status).toBe("awaiting_delivery"));
   f.patchAgent(agentId, { status: "idle", activeTurn: null });
-  const before = f.store.getTask(f.id);
+  const before = f.store.tasks.getTask(f.id);
   const accepted = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const send = f.session.send.bind(f.session);
@@ -310,7 +310,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   try {
     await Promise.race([accepted.promise, posting.then(() => { throw new Error("Comment returned before sending"); })]);
     expect(f.run().status).toBe("awaiting_delivery");
-    expect(f.store.getTask(f.id)).toEqual(before);
+    expect(f.store.tasks.getTask(f.id)).toEqual(before);
   } finally { release.resolve(); }
   const comment = await saved(await posting);
   expect(comment.notifications[0].status).toBe("sent");

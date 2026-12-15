@@ -61,14 +61,14 @@ describe("delay stage migration", () => {
     const store = new DeskStore(file);
     expect(store.db.pragma("foreign_key_check")).toEqual([]);
     expect(store.db.pragma("foreign_keys", { simple: true })).toBe(1);
-    expect(store.getTask("tsk_old")?.description).toBe("保留");
+    expect(store.tasks.getTask("tsk_old")?.description).toBe("保留");
     expect(store.getWorkflowTemplate("tpl_old")?.description).toBe("说明");
     expect(store.listWorkflowStages("tpl_old").map((stage) => stage.name)).toEqual(["开发"]);
     expect(store.getTaskStage("tstg_old")?.prompt_template).toBe("留下");
     expect(store.getStageRun("run_old")?.status).toBe("running");
     expect(store.collaboration.getComment("cmt_old")?.stage_run_id).toBe("run_old");
     expect(store.auth.listRunTokens("run_old")).toHaveLength(1);
-    expect(store.getTaskLink("lnk_old")?.unlock_stage_id).toBe("tstg_old");
+    expect(store.tasks.getTaskLink("lnk_old")?.unlock_stage_id).toBe("tstg_old");
     for (const name of ["workflow_stages", "task_stages", "stage_runs"]) {
       const row = store.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) as { sql: string };
       expect(row.sql).toContain("'delay'");
@@ -108,8 +108,8 @@ describe("delay stage migration", () => {
 
     const again = new DeskStore(file);
     expect(again.db.pragma("foreign_key_check")).toEqual([]);
-    expect(again.getTask("tsk_old")?.description).toBe("保留");
-    expect(again.getTask("tsk_old")?.current_run_id).toBe("run_sooner");
+    expect(again.tasks.getTask("tsk_old")?.description).toBe("保留");
+    expect(again.tasks.getTask("tsk_old")?.current_run_id).toBe("run_sooner");
     expect(again.getStageRun("run_sooner")?.status).toBe("waiting_timer");
     expect(again.getStageRun("run_old")?.status).toBe("canceled");
     expect(again.getStageRun("run_later")?.status).toBe("canceled");
@@ -439,7 +439,7 @@ describe("delay stage engine", () => {
     const approved = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/stages/${detail.stages[1]!.id}/approve`, {
       method: "POST",
       headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
-      body: JSON.stringify({ summary: "提前过", expectedRunId: desk.store.getTask(taskId)?.current_run_id }),
+      body: JSON.stringify({ summary: "提前过", expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id }),
     });
     expect(approved.status).toBe(200);
     detail = await load(desk, auth, taskId);
@@ -460,7 +460,7 @@ describe("delay stage engine", () => {
     const rejected = await json(desk, auth, "POST", `/api/tasks/${rejectTask}/stages/${rejectedDetail.stages[1]!.id}/reject`, {
       targetStageId: rejectedDetail.stages[0]!.id,
       reason: "重做开发",
-      expectedRunId: desk.store.getTask(rejectTask)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(rejectTask)?.current_run_id,
     });
     expect(rejected.status).toBe(200);
     rejectedDetail = await load(desk, auth, rejectTask);
@@ -493,7 +493,7 @@ describe("delay stage engine", () => {
     const waiting = await load(desk, auth, approveTask);
     const approved = await json(desk, auth, "POST", `/api/tasks/${approveTask}/stages/${waiting.stages[0]!.id}/approve`, {
       summary: "人提前收",
-      expectedRunId: desk.store.getTask(approveTask)?.current_run_id,
+      expectedRunId: desk.store.tasks.getTask(approveTask)?.current_run_id,
     });
     expect(approved.status).toBe(200);
     const after = await load(desk, auth, approveTask);

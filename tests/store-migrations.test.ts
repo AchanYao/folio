@@ -35,14 +35,14 @@ describe("store migrations", () => {
       expect(schemaText(store.db)).not.toContain("'agent_auto'");
       expect(schemaText(store.db)).toContain("'delay'");
 
-      expect(store.getProject("prj_old")?.name).toBe("旧项目");
+      expect(store.tasks.getProject("prj_old")?.name).toBe("旧项目");
       expect(JSON.parse(store.getSetting("scheduling.config.v1")!)).toMatchObject({
         schedulingPolicy: "earlier_first",
         version: 1,
       });
       expect(store.getWorkflowTemplate("tpl_old")?.max_rejects).toBe(5);
       expect(store.listWorkflowStages("tpl_old").map((stage) => [stage.kind, stage.prompt_template])).toEqual([["agent", "留下"]]);
-      expect(store.getTask("tsk_agent")).toMatchObject({
+      expect(store.tasks.getTask("tsk_agent")).toMatchObject({
         owner_type: "human",
         owner_name: "旧代理",
         owner_agent_key: null,
@@ -76,7 +76,7 @@ describe("store migrations", () => {
         expect(indexNames(again.db)).toEqual(indexNames(fresh.db));
         expect(again.db.pragma("foreign_key_check")).toEqual([]);
         expect(again.collaboration.listActivity("tsk_live")).toHaveLength(1);
-        expect(again.getTask("tsk_agent")?.owner_name).toBe("旧代理");
+        expect(again.tasks.getTask("tsk_agent")?.owner_name).toBe("旧代理");
         expect(again.getStageRun("run_old")?.status).toBe("delivered");
         expect(JSON.parse(again.getSetting("scheduling.config.v1")!)).toMatchObject({
           schedulingPolicy: "earlier_first",

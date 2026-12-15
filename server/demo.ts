@@ -8,7 +8,7 @@ import { buildTaskRow } from "./domain/tasks/factory.js";
 export function seedDemoIfEmpty(store: DeskStore): void {
   if (store.getSetting("demo_seeded") === "1") return;
   // The default project is not demo data. Seed when it is the only project, or the database is empty.
-  if (store.listProjects().some((row) => row.id !== DEFAULT_PROJECT_ID)) {
+  if (store.tasks.listProjects().some((row) => row.id !== DEFAULT_PROJECT_ID)) {
     store.setSetting("demo_seeded", "1");
     return;
   }
@@ -17,14 +17,14 @@ export function seedDemoIfEmpty(store: DeskStore): void {
   const earlier = new Date(Date.now() - 1000 * 60 * 50).toISOString();
   const desk: string = newId("prj");
   const samples: string = newId("prj");
-  store.insertProject({
+  store.tasks.insertProject({
     id: desk,
     name: "Folio",
     summary: "把本机各个代理的工作收成可以验收的任务。",
     created_at: earlier,
     updated_at: now,
   });
-  store.insertProject({
+  store.tasks.insertProject({
     id: samples,
     name: "示例 · 对外账号",
     summary: "只为看清界面。X 和抖音出现在这里，不是 Folio 的业务逻辑。",
@@ -32,7 +32,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: earlier,
   });
   const review = newId("tsk");
-  store.insertTask(buildTaskRow({
+  store.tasks.insertTask(buildTaskRow({
     id: review,
     project_id: desk,
     title: "核对空状态是否会假装有代理在线",
@@ -63,7 +63,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_at: now,
   });
   const blocked = newId("tsk");
-  store.insertTask(buildTaskRow({
+  store.tasks.insertTask(buildTaskRow({
     id: blocked,
     project_id: desk,
     title: "权限请求留在 Paseo 里处理",
@@ -85,7 +85,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     body: "示例：真实连接后，Paseo 返回 permission 时任务会标成受阻。Folio 不会代为同意。",
     created_at: now,
   });
-  store.insertTask(buildTaskRow({
+  store.tasks.insertTask(buildTaskRow({
     id: newId("tsk"),
     project_id: desk,
     title: "给受信任的客户端签发管理令牌",
@@ -98,7 +98,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     updated_at: earlier,
   }));
   const weekly = newId("tsk");
-  store.insertTask(buildTaskRow({
+  store.tasks.insertTask(buildTaskRow({
     id: weekly,
     project_id: samples,
     title: "整理一条 X 时间线周报的格式",
@@ -110,7 +110,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_at: earlier,
     updated_at: earlier,
   }));
-  store.insertTask(buildTaskRow({
+  store.tasks.insertTask(buildTaskRow({
     id: newId("tsk"),
     project_id: samples,
     title: "抖音选题表只作为示例",
@@ -234,7 +234,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
       updated_at: now,
       auto_reject_parked: 0,
     });
-    store.updateTask(flow, {
+    store.tasks.updateTask(flow, {
       status: "awaiting_review",
       workflow_state: "waiting_human",
       current_stage_id: human.id,
@@ -252,7 +252,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     body: "验收时看进度条、评论和附件就够了，不必连真实 Paseo。",
     created_at: now,
   });
-  store.insertTaskLink({
+  store.tasks.insertTaskLink({
     id: newId("lnk"),
     source_task_id: flow,
     target_task_id: weekly,
@@ -261,7 +261,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     created_by: HUMAN_ACTOR_NAME,
     created_at: now,
   });
-  store.insertTaskLink({
+  store.tasks.insertTaskLink({
     id: newId("lnk"),
     source_task_id: flow,
     target_task_id: blocked,
@@ -291,7 +291,7 @@ export function seedDemoIfEmpty(store: DeskStore): void {
     run_summary_json: null,
     created_at: now,
   });
-  store.updateProject(desk, {
+  store.tasks.updateProject(desk, {
     name: "Folio",
     summary: "把本机各个代理的工作收成可以验收的任务。",
     default_template_id: standard.id,

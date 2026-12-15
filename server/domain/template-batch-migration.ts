@@ -21,7 +21,7 @@ type Actor = { kind: "human" | "agent" | "system"; name: string };
 export function planTemplateTaskMigration(store: DeskStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
   if (!store.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
   const results: TemplateTaskMigrationPlanItem[] = [];
-  for (const task of store.listTasksByTemplate(templateId)) {
+  for (const task of store.tasks.listTasksByTemplate(templateId)) {
     const item = classifyTask(store, task.id, task.title, language);
     if (item) results.push(item);
   }
@@ -49,14 +49,14 @@ export function applyTemplateTaskMigration(store: DeskStore, templateId: string,
   const results = new Map<string, TemplateTaskMigrationResult>();
   const runnable: typeof entries = [];
   for (const entry of entries) {
-    const task = store.getTask(entry.taskId);
+    const task = store.tasks.getTask(entry.taskId);
     if (!task || task.template_id !== templateId || isTaskClosed(task)) {
       results.set(entry.taskId, skipped(entry.taskId, task?.title ?? "", staleReason(language)));
       continue;
     }
     runnable.push(entry);
   }
-  const tasks = new Map(runnable.map((entry) => [entry.taskId, store.getTask(entry.taskId)!]));
+  const tasks = new Map(runnable.map((entry) => [entry.taskId, store.tasks.getTask(entry.taskId)!]));
   for (const taskId of migrationOrder(store, runnable.map((entry) => entry.taskId))) {
     const entry = runnable.find((candidate) => candidate.taskId === taskId);
     const task = entry ? tasks.get(entry.taskId) : undefined;
@@ -110,7 +110,7 @@ function migrationOrder(store: DeskStore, taskIds: string[]): string[] {
   const index = new Map(taskIds.map((id, position) => [id, position]));
   const waiting = new Map(taskIds.map((id) => [id, new Set<string>()]));
   for (const id of taskIds) {
-    for (const link of store.listTaskLinks(id)) {
+    for (const link of store.tasks.listTaskLinks(id)) {
       if (link.relation !== "blocks" || !link.unlock_stage_id || link.source_task_id !== id) continue;
       if (index.has(link.target_task_id)) waiting.get(id)?.add(link.target_task_id);
     }

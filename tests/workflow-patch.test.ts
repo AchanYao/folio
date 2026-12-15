@@ -33,9 +33,9 @@ describe("workflow patch", () => {
   it("updates, inserts, removes, reorders, and changes policy without resetting the send-back count", () => {
     return fixture().then(async (f) => {
       const stages = f.desk.store.listTaskStages(f.taskId);
-      f.desk.store.updateTask(f.taskId, { auto_reject_count: 2, updated_at: "count" });
+      f.desk.store.tasks.updateTask(f.taskId, { auto_reject_count: 2, updated_at: "count" });
       f.desk.store.updateTaskStage(stages[0]!.id, { status: "delivered", updated_at: "done" });
-      f.desk.store.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
+      f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
       const inserted = "tstg_patch_inserted";
       const result = applyWorkflowPatch(f.desk.store, f.taskId, [
         { op: "update_stage", stageId: stages[2]!.id, fields: { prompt_template: "新提示", name: "后续改" } },
@@ -61,19 +61,19 @@ describe("workflow patch", () => {
     const f = await fixture();
     const stages = f.desk.store.listTaskStages(f.taskId);
     stages.slice(0, 1).forEach((stage) => f.desk.store.updateTaskStage(stage.id, { status: "delivered", updated_at: "done" }));
-    f.desk.store.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
     const before = f.desk.store.listTaskStages(f.taskId).map((stage) => stage.prompt_template);
     applyWorkflowPatch(f.desk.store, f.taskId, [{ op: "update_stage", stageId: stages[0]!.id, fields: { prompt_template: "暂停可改" } }], { kind: "human", name: "测试" });
     expect(f.desk.store.getTaskStage(stages[0]!.id)?.prompt_template).toBe("暂停可改");
     before[0] = "暂停可改";
-    f.desk.store.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "past" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "past" });
     expect(() => applyWorkflowPatch(f.desk.store, f.taskId, [{ op: "update_stage", stageId: stages[0]!.id, fields: { prompt_template: "不许" } }], { kind: "human", name: "测试" })).toThrow(/已交付/);
-    f.desk.store.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "run" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "run" });
     f.desk.store.updateTaskStage(stages[1]!.id, { status: "active", updated_at: "run" });
     expect(() => applyWorkflowPatch(f.desk.store, f.taskId, [{ op: "remove_stage", stageId: stages[1]!.id }], { kind: "human", name: "测试" })).toThrow(/当前阶段/);
     expect(() => applyWorkflowPatch(f.desk.store, f.taskId, [{ op: "update_stage", stageId: stages[1]!.id, fields: { kind: "agent" } as never }], { kind: "human", name: "测试" })).toThrow(/类型/);
     expect(f.desk.store.listTaskStages(f.taskId).map((stage) => stage.prompt_template)).toEqual(before);
-    f.desk.store.updateTask(f.taskId, { status: "closed", workflow_state: "closed", closed_at: "now", updated_at: "closed" });
+    f.desk.store.tasks.updateTask(f.taskId, { status: "closed", workflow_state: "closed", closed_at: "now", updated_at: "closed" });
     expect(() => applyWorkflowPatch(f.desk.store, f.taskId, [{ op: "update_policy", max_rejects: 4 }], { kind: "human", name: "测试" })).toThrow(/关闭/);
   });
 
@@ -81,7 +81,7 @@ describe("workflow patch", () => {
     const f = await fixture();
     const stages = f.desk.store.listTaskStages(f.taskId);
     f.desk.store.updateTaskStage(stages[0]!.id, { status: "delivered", updated_at: "done" });
-    f.desk.store.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "waiting_human", current_stage_id: stages[0]!.id, updated_at: "pause" });
     expect(() => applyWorkflowPatch(f.desk.store, f.taskId, [
       { op: "remove_stage", stageId: stages[1]!.id },
       { op: "remove_stage", stageId: stages[2]!.id },
@@ -98,7 +98,7 @@ describe("workflow patch", () => {
     const stages = f.desk.store.listTaskStages(f.taskId);
     f.desk.store.updateTaskStage(stages[0]!.id, { status: "delivered", updated_at: "done" });
     f.desk.store.updateTaskStage(stages[1]!.id, { status: "active", updated_at: "run" });
-    f.desk.store.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, current_run_id: null, updated_at: "run" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, current_run_id: null, updated_at: "run" });
     const [, current, later] = f.template.stages;
     const { id: _laterId, ...laterRest } = later!;
     const templateStages = [
@@ -119,7 +119,7 @@ describe("workflow patch", () => {
     expect(after.map((stage) => stage.name)).toEqual(["已交付", "当前新", "新增"]);
     expect(after[0]).toMatchObject({ id: stages[0]!.id, status: "delivered", prompt_template: "提示-已交付" });
     expect(after[1]).toMatchObject({ id: stages[1]!.id, prompt_template: "当前提示", auto_advance: 0 });
-    expect(f.desk.store.getTask(f.taskId)).toMatchObject({ max_rejects: 4, auto_reject_count: 0, current_stage_id: stages[1]!.id });
+    expect(f.desk.store.tasks.getTask(f.taskId)).toMatchObject({ max_rejects: 4, auto_reject_count: 0, current_stage_id: stages[1]!.id });
     const stale = await f.request(`/tasks/${f.taskId}/template-migration`, "POST", { planToken: preview.planToken });
     expect(stale.status).toBe(409);
     expect(f.desk.store.listTaskStages(f.taskId).map((stage) => stage.name)).toEqual(["已交付", "当前新", "新增"]);
@@ -130,7 +130,7 @@ describe("workflow patch", () => {
     const stages = f.desk.store.listTaskStages(f.taskId);
     f.desk.store.updateTaskStage(stages[0]!.id, { status: "delivered", updated_at: "done" });
     f.desk.store.updateTaskStage(stages[1]!.id, { status: "active", updated_at: "run" });
-    f.desk.store.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "run" });
+    f.desk.store.tasks.updateTask(f.taskId, { workflow_state: "running", current_stage_id: stages[1]!.id, updated_at: "run" });
     const [delivered, current, first, second] = f.template.stages;
     const { id: _stageId, ...withoutId } = second!;
     const inserted = { ...withoutId, name: "插入", promptTemplate: "中" };
@@ -143,7 +143,7 @@ describe("workflow patch", () => {
     expect(f.desk.store.listTaskStages(f.taskId).map((stage) => stage.name)).toEqual(["已交付", "当前", "后乙", "插入", "后甲"]);
     expect(f.desk.store.listTaskStages(f.taskId)[0]?.id).toBe(stages[0]!.id);
     expect(f.desk.store.listTaskStages(f.taskId)[1]?.id).toBe(stages[1]!.id);
-    expect(f.desk.store.getTask(f.taskId)?.current_stage_id).toBe(stages[1]!.id);
+    expect(f.desk.store.tasks.getTask(f.taskId)?.current_stage_id).toBe(stages[1]!.id);
   });
 
   it("reshapes an unstarted snapshot in place and keeps matched stage ids", async () => {
@@ -161,6 +161,6 @@ describe("workflow patch", () => {
     expect(after.map((stage) => [stage.name, stage.prompt_template])).toEqual([["乙", "乙新"], ["丙", "提示-乙"], ["甲改", "提示-甲"]]);
     expect(after[0]?.id).toBe(stages[1]!.id);
     expect(after[2]?.id).toBe(stages[0]!.id);
-    expect(f.desk.store.getTask(f.taskId)?.workflow_state).toBe("idle");
+    expect(f.desk.store.tasks.getTask(f.taskId)?.workflow_state).toBe("idle");
   });
 });

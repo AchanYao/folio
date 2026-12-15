@@ -1,4 +1,5 @@
-import type { DeskStore, TaskRow } from "../../db.js";
+import type { DeskStore } from "../../db.js";
+import type { TaskRow } from "../../store/tasks.js";
 import { HttpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 

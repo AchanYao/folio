@@ -41,7 +41,7 @@ export function mountShareApi<E extends { Variables: object }>(
     if (!shareLinksEnabled(opts.store, opts.demo) || !link || link.revoked_at || Date.parse(link.expires_at) <= Date.now()) {
       throw shareUnavailable();
     }
-    const task = opts.store.getTask(link.task_id);
+    const task = opts.store.tasks.getTask(link.task_id);
     if (!task) throw shareUnavailable();
     const stages = opts.store.listTaskStages(task.id);
     const runs = opts.store.listStageRuns(task.id);
@@ -52,7 +52,7 @@ export function mountShareApi<E extends { Variables: object }>(
   app.get("/api/tasks/:id/shares", (c) => {
     if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
     human(c);
-    const task = opts.store.getTask(c.req.param("id"));
+    const task = opts.store.tasks.getTask(c.req.param("id"));
     if (!task) throw new HttpError(404, "not_found", "任务不存在。");
     const now = Date.now();
     return c.json({ shares: opts.store.listTaskShareLinks(task.id).map((row) => presentShareLink(row, now)) });
@@ -81,7 +81,7 @@ export function mountShareApi<E extends { Variables: object }>(
     opts.store.transaction(() => {
       const current = requireShareWriter(c, human);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
-      const task = opts.store.getTask(row.task_id);
+      const task = opts.store.tasks.getTask(row.task_id);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
       opts.store.insertTaskShareLink(row);
       opts.store.collaboration.insertActivity({
@@ -107,7 +107,7 @@ export function mountShareApi<E extends { Variables: object }>(
     const saved = opts.store.transaction(() => {
       const current = requireShareWriter(c, human);
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
-      const task = opts.store.getTask(taskId);
+      const task = opts.store.tasks.getTask(taskId);
       if (!task) throw new HttpError(404, "not_found", "任务不存在。");
       const existing = opts.store.getTaskShareLink(shareId);
       if (!existing || existing.task_id !== taskId) {

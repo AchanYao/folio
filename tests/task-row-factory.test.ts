@@ -214,7 +214,7 @@ describe("task row persistence", () => {
     const auth = await login(desk.app, desk.passphrase);
     const projectId = await createProject(desk, auth, "父项目");
     const parentId = await createHumanTask(desk, auth, { projectId, title: "父任务" });
-    desk.store.updateTask(parentId, {
+    desk.store.tasks.updateTask(parentId, {
       owner_type: "agent",
       owner_name: "代理甲",
       owner_agent_key: "key-1",
@@ -260,7 +260,7 @@ describe("task row persistence", () => {
       updated_at: STAMP,
       auto_reject_parked: 0,
     });
-    const parent = desk.store.getTask(parentId);
+    const parent = desk.store.tasks.getTask(parentId);
     if (!parent) throw new Error("missing parent");
     const spawned = insertSpawnedChildren(
       desk.store,
@@ -319,7 +319,7 @@ describe("task row persistence", () => {
       reuse_stage_agent: 1,
       worktree_enabled: 0,
     }));
-    expect(desk.store.getTask(id)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(id)?.workflow_state).toBe("idle");
   });
 
   it("stores a schedule import as an unstarted backlog task", async () => {
@@ -351,7 +351,7 @@ describe("task row persistence", () => {
 
   it("stores every demo seed task column", async () => {
     const desk = await open(undefined, true);
-    const projects = desk.store.listProjects();
+    const projects = desk.store.tasks.listProjects();
     const folio = projects.find((project) => project.name === "Folio");
     const samples = projects.find((project) => project.name === "示例 · 对外账号");
     if (!folio || !samples) throw new Error("missing demo projects");

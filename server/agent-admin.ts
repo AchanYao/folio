@@ -1,7 +1,8 @@
 import { isTaskStatus } from "@shared/types.js";
 import type { DeskAgentActor, FolioActor } from "./actors.js";
 import { newId } from "./crypto.js";
-import { seedStandardWorkflowTemplate, type DeskStore, type TaskRow } from "./db.js";
+import { seedStandardWorkflowTemplate, type DeskStore } from "./db.js";
+import type { TaskRow } from "./store/tasks.js";
 import type { WorkflowEngine } from "./domain/workflow.js";
 import { blocksWouldCycle } from "./domain/workflow/rules.js";
 import { optionalTaskTemplateId } from "./domain/templates/preference.js";
@@ -48,8 +49,8 @@ export function createProject(store: DeskStore, body: Record<string, unknown>) {
     created_at: now,
     updated_at: now,
   };
-  store.insertProject(row);
-  return store.getProject(row.id) ?? row;
+  store.tasks.insertProject(row);
+  return store.tasks.getProject(row.id) ?? row;
 }
 
 export async function updateProject(opts: AdminOptions, id: string, body: Record<string, unknown>) {
@@ -64,16 +65,16 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
   const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
   const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
-  const current = store.getProject(id);
+  const current = store.tasks.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
   const now = new Date().toISOString();
   const saved = store.transaction(() => {
-    const fresh = store.getProject(current.id);
+    const fresh = store.tasks.getProject(current.id);
     if (!fresh) throw new HttpError(404, "not_found", "项目不存在。");
     if (expectedMaxConcurrency !== undefined && fresh.max_concurrency !== expectedMaxConcurrency) {
       throw new HttpError(409, "conflict", "该项目的并发上限已被其他地方修改，请刷新后重试。", undefined, "This project's concurrency limit was changed elsewhere. Refresh and try again.");
     }
-    store.updateProject(fresh.id, {
+    store.tasks.updateProject(fresh.id, {
       name: name === undefined ? fresh.name : name,
       summary: summary === undefined ? fresh.summary : summary,
       default_template_id: defaultTemplateId === undefined ? fresh.default_template_id : defaultTemplateId,
@@ -84,7 +85,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
       worktree_enabled: worktreeEnabled,
       updated_at: now,
     });
-    const row = store.getProject(fresh.id);
+    const row = store.tasks.getProject(fresh.id);
     if (!row) throw new HttpError(404, "not_found", "项目不存在。");
     return { before: fresh.max_concurrency, row };
   });
@@ -93,11 +94,11 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
 }
 
 export async function deleteProject(opts: AdminOptions, id: string): Promise<void> {
-  const current = opts.store.getProject(id);
+  const current = opts.store.tasks.getProject(id);
   if (!current) throw new HttpError(404, "not_found", "项目不存在。");
   assertProjectDeletable(current.id);
-  const dependents = opts.store.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
-  opts.store.deleteProject(current.id);
+  const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
+  opts.store.tasks.deleteProject(current.id);
   schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
   await opts.engine.wakeTasks([...new Set(dependents)]);
 }
@@ -175,14 +176,14 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, task.id, body, { allowCustom: true });
   } catch (error) {
     if (custom && error instanceof HttpError && (error.status === 400 || error.status === 409)) {
-      opts.store.deleteTask(task.id);
+      opts.store.tasks.deleteTask(task.id);
       throw error;
     }
-    const latest = opts.store.getTask(task.id) ?? task;
+    const latest = opts.store.tasks.getTask(task.id) ?? task;
     if (error instanceof HttpError && error.code === "no_template") return { task: latest, started: false };
     return { task: latest, started: false, startError: startFailureText(opts, error) };
   }
-  const latest = opts.store.getTask(task.id) ?? task;
+  const latest = opts.store.tasks.getTask(task.id) ?? task;
   if (latest.workflow_state === "failed") {
     return { task: latest, started: false, startError: failedStartReason(opts, latest.id) };
   }
@@ -209,7 +210,7 @@ export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor
     allowWorkflowAdmin: true,
     allowHumanStage: actor.canApproveHumanStages,
   }, { summary, expectedRunId });
-  return opts.store.getTask(task.id) ?? task;
+  return opts.store.tasks.getTask(task.id) ?? task;
 }
 
 export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor, taskId: string, stageId: string, body: Record<string, unknown>): Promise<TaskRow> {
@@ -222,14 +223,14 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
     : text(body.targetStageId, "打回阶段", 1, 80);
   const reason = text(body.reason, "打回原因", 1, 4000);
   await opts.engine.rejectStage(task.id, targetStageId, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { reason, expectedRunId });
-  return opts.store.getTask(task.id) ?? task;
+  return opts.store.tasks.getTask(task.id) ?? task;
 }
 
 export async function createLink(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown>) {
   const task = requireTask(opts.store, taskId);
   const targetId = text(body.targetTaskId, "关联任务", 1, 80);
   if (targetId === task.id) throw new HttpError(400, "self_link", "任务不能关联自己。");
-  if (!opts.store.getTask(targetId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
+  if (!opts.store.tasks.getTask(targetId)) throw new HttpError(404, "not_found", "要关联的任务不存在。");
   const relation = relationOf(text(body.relation, "关联类型", 1, 40));
   const unlockStageId = unlockOf(opts.store, relation, task.id, body.unlockStageId);
   if (relation === "blocks" && blocksWouldCycle(opts.store, task.id, targetId)) {
@@ -245,7 +246,7 @@ export async function createLink(opts: AdminOptions, actor: DeskAgentActor, task
     created_at: new Date().toISOString(),
   };
   try {
-    opts.store.insertTaskLink(row);
+    opts.store.tasks.insertTaskLink(row);
   } catch (error) {
     if (isTaskLinkDuplicate(error)) throw new HttpError(409, "duplicate_link", "这条关联已经存在。");
     throw error;
@@ -256,7 +257,7 @@ export async function createLink(opts: AdminOptions, actor: DeskAgentActor, task
 export async function updateLink(opts: AdminOptions, taskId: string, linkId: string, body: Record<string, unknown>) {
   const relation = relationOf(text(body.relation, "关联类型", 1, 40));
   const task = requireTask(opts.store, taskId);
-  const current = opts.store.getTaskLink(linkId);
+  const current = opts.store.tasks.getTaskLink(linkId);
   if (!current || (current.source_task_id !== task.id && current.target_task_id !== task.id)) {
     throw new HttpError(404, "not_found", "关联不存在。");
   }
@@ -270,7 +271,7 @@ export async function updateLink(opts: AdminOptions, taskId: string, linkId: str
     throw new HttpError(400, "link_cycle", "阻塞关联不能成环。");
   }
   try {
-    const updated = opts.store.updateOwnedTaskLink(task.id, linkId, relation, unlockStageId);
+    const updated = opts.store.tasks.updateOwnedTaskLink(task.id, linkId, relation, unlockStageId);
     if (!updated) throw new HttpError(404, "not_found", "关联不存在。");
     if (current.relation === "blocks" || updated.relation === "blocks") await opts.engine.wakeTasks([updated.target_task_id]);
     return updated;
@@ -283,18 +284,18 @@ export async function updateLink(opts: AdminOptions, taskId: string, linkId: str
 
 export async function deleteLink(opts: AdminOptions, taskId: string, linkId: string): Promise<void> {
   const task = requireTask(opts.store, taskId);
-  const link = opts.store.getTaskLink(linkId);
+  const link = opts.store.tasks.getTaskLink(linkId);
   if (!link || (link.source_task_id !== task.id && link.target_task_id !== task.id)) {
     throw new HttpError(404, "not_found", "关联不存在。");
   }
   const downstream = link.relation === "blocks" ? link.target_task_id : null;
-  opts.store.deleteTaskLink(link.id);
+  opts.store.tasks.deleteTaskLink(link.id);
   if (downstream) await opts.engine.wakeTasks([downstream]);
 }
 
 export function filteredTasks(store: DeskStore, query: { projectId?: string; status?: string; q?: string; priority?: string }): TaskRow[] {
   if (query.status && !isTaskStatus(query.status)) throw new HttpError(400, "bad_status", "不认识的状态。");
-  return store.listTasks({
+  return store.tasks.listTasks({
     projectId: query.projectId,
     status: query.status,
     q: query.q,
@@ -303,7 +304,7 @@ export function filteredTasks(store: DeskStore, query: { projectId?: string; sta
 }
 
 function requireTask(store: DeskStore, id: string): TaskRow {
-  const task = store.getTask(id);
+  const task = store.tasks.getTask(id);
   if (!task) throw new HttpError(404, "not_found", "任务不存在。");
   return task;
 }

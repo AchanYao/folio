@@ -116,14 +116,14 @@ describe("stage concurrency admission", () => {
     const ids = [await makeTask(fx, "甲", templateId), await makeTask(fx, "乙", templateId), await makeTask(fx, "丙", templateId)];
     for (const id of ids) await start(fx, id);
     expect(fx.session.creates).toHaveLength(1);
-    expect(fx.desk.store.getTask(ids[0])).toMatchObject({ workflow_state: "running" });
-    expect(fx.desk.store.getTask(ids[1])?.workflow_state).toBe("waiting_slot");
-    expect(fx.desk.store.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(ids[0])).toMatchObject({ workflow_state: "running" });
+    expect(fx.desk.store.tasks.getTask(ids[1])?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
     expect(await slotWait(fx, ids[1])).toMatchObject({ reason: "stage_limit", limit: 1, activeCount: 1, concurrencyKey: null });
     await deliver(fx, ids[0]!);
     expect(fx.session.creates).toHaveLength(2);
-    expect(fx.desk.store.getTask(ids[1])?.workflow_state).toBe("running");
-    expect(fx.desk.store.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(ids[1])?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
   });
 
   it("serializes a shared key across stages and templates, and does not block another project", async () => {
@@ -134,18 +134,18 @@ describe("stage concurrency admission", () => {
     const second = await makeTask(fx, "再推送", push);
     await start(fx, first);
     await deliver(fx, first);
-    expect(fx.desk.store.getTask(first)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(first)?.workflow_state).toBe("running");
     const creates = fx.session.creates.length;
     await start(fx, second);
     expect(fx.session.creates).toHaveLength(creates);
-    expect(fx.desk.store.getTask(second)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(second)?.workflow_state).toBe("waiting_slot");
     expect(await slotWait(fx, second)).toMatchObject({ reason: "concurrency_key", concurrencyKey: "ship", limit: 1, activeCount: 1 });
 
     const other = await otherProject(fx);
     const foreignTemplate = await makeTemplate(fx, [agentStage("推送", 0, { concurrencyKey: "ship" })]);
     const foreign = await makeTask(fx, "别的项目", foreignTemplate, other);
     await start(fx, foreign);
-    expect(fx.desk.store.getTask(foreign)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(foreign)?.workflow_state).toBe("running");
   });
 
   it("does not let a full single lane block a task on a free stage", async () => {
@@ -157,9 +157,9 @@ describe("stage concurrency admission", () => {
     const other = await makeTask(fx, "别的阶段", open);
     await start(fx, holder);
     await start(fx, waiter);
-    expect(fx.desk.store.getTask(waiter)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("waiting_slot");
     await start(fx, other);
-    expect(fx.desk.store.getTask(other)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(other)?.workflow_state).toBe("running");
     expect(fx.session.creates).toHaveLength(2);
   });
 
@@ -178,19 +178,19 @@ describe("stage concurrency admission", () => {
     const stages = fx.desk.store.listTaskStages(waiter);
     const deploy = stages.find((stage) => stage.name === "部署");
     const prepare = stages.find((stage) => stage.name === "准备");
-    const runId = fx.desk.store.getTask(waiter)?.current_run_id;
+    const runId = fx.desk.store.tasks.getTask(waiter)?.current_run_id;
     expect(deploy && prepare && runId).toBeTruthy();
-    const heldRun = fx.desk.store.getTask(holder)?.current_run_id;
+    const heldRun = fx.desk.store.tasks.getTask(holder)?.current_run_id;
     expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${holder}/close`, { reason: "不做了", expectedRunId: heldRun })).status).toBe(200);
-    expect(fx.desk.store.getTask(waiter)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("running");
     const parked = await makeTask(fx, "打回后", templateId);
     await start(fx, parked);
     await deliver(fx, parked);
-    expect(fx.desk.store.getTask(parked)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(parked)?.workflow_state).toBe("waiting_slot");
     expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${waiter}/stages/${deploy!.id}/reject`, {
       reason: "重做", expectedRunId: runId, targetStageId: prepare!.id,
     })).status).toBe(200);
-    expect(fx.desk.store.getTask(parked)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(parked)?.workflow_state).toBe("running");
   });
 
   it("wakes a waiter when the limit is raised and does not stop a task already running", async () => {
@@ -200,7 +200,7 @@ describe("stage concurrency admission", () => {
     const waiter = await makeTask(fx, "在等", templateId);
     await start(fx, holder);
     await start(fx, waiter);
-    const runId = fx.desk.store.getTask(holder)!.current_run_id!;
+    const runId = fx.desk.store.tasks.getTask(holder)!.current_run_id!;
     const source = fx.desk.store.listWorkflowStages(templateId)[0];
     const raising = await json(fx.desk, fx.auth, "PATCH", `/api/templates/${templateId}`, {
       stages: [agentStage("部署", 0, { id: source?.id, maxConcurrency: 2 })],
@@ -215,8 +215,8 @@ describe("stage concurrency admission", () => {
       expect(migrated.status).toBe(200);
     }
     expect(fx.desk.store.getStageRun(runId)?.status).not.toBe("canceled");
-    expect(fx.desk.store.getTask(holder)?.workflow_state).toBe("running");
-    expect(fx.desk.store.getTask(waiter)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("running");
   });
 
   it("does not put the stage limit on a read-only share", async () => {
@@ -252,16 +252,16 @@ describe("stage concurrency admission", () => {
       const plan = await preview.json() as { planToken: string };
       expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration`, { planToken: plan.planToken })).status).toBe(200);
     }
-    expect(fx.desk.store.getTask(home)?.workflow_state).toBe("running");
-    expect(fx.desk.store.getTask(peer)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(peer)?.workflow_state).toBe("running");
 
     const other = await otherProject(fx);
     const occupantId = await makeTask(fx, "对方", templateId, other);
     await start(fx, occupantId);
     const moved = await json(fx.desk, fx.auth, "PATCH", `/api/tasks/${home}`, { projectId: other });
     expect(moved.status).toBe(200);
-    expect(fx.desk.store.getTask(home)?.workflow_state).toBe("waiting_slot");
-    expect(fx.desk.store.getTask(occupantId)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(occupantId)?.workflow_state).toBe("running");
   });
 });
 
@@ -334,7 +334,7 @@ async function start(fx: { desk: OpenedDesk; auth: { cookie: string; csrf: strin
 }
 
 async function deliver(fx: { desk: OpenedDesk }, taskId: string) {
-  const runId = fx.desk.store.getTask(taskId)?.current_run_id;
+  const runId = fx.desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error(`missing run for ${taskId}`);
   await fx.desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交付" });
 }
@@ -351,7 +351,7 @@ async function stageToken(desk: OpenedDesk, auth: { cookie: string; csrf: string
   const templateId = await makeTemplate({ desk, auth }, [agentStage("实现", 0)]);
   const taskId = await makeTask({ desk, auth, project: projectId }, "令牌任务", templateId);
   await start({ desk, auth }, taskId);
-  return bindRunToken(desk.store, desk.store.getTask(taskId)!.current_run_id!);
+  return bindRunToken(desk.store, desk.store.tasks.getTask(taskId)!.current_run_id!);
 }
 
 function json(desk: OpenedDesk, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {

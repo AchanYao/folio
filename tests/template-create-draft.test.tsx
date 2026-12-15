@@ -138,7 +138,7 @@ describe("template create draft", () => {
     expect(template).toBeDefined();
     changed.mockClear();
     const now = new Date().toISOString();
-    desk.store.insertProject({ id: "prj_view", name: "会被清空的项目", summary: "", default_template_id: template!.id, created_at: now, updated_at: now });
+    desk.store.tasks.insertProject({ id: "prj_view", name: "会被清空的项目", summary: "", default_template_id: template!.id, created_at: now, updated_at: now });
     expect(host.textContent).toContain("删除模板");
     await act(async () => button("删除模板").click());
     expect(dialog().textContent).toContain("读取引用失败");

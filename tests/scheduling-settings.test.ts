@@ -125,29 +125,29 @@ describe("global scheduling settings", () => {
     const lost = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { maxConcurrency: 4, expectedMaxConcurrency: 0 });
     expect(lost.status).toBe(409);
     expect(await errorCode(lost)).toBe("conflict");
-    expect(desk.store.getProject(project.id)?.max_concurrency).toBe(2);
+    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(2);
 
     const matched = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { maxConcurrency: 4, expectedMaxConcurrency: 2 });
     expect(matched.status).toBe(200);
-    expect(desk.store.getProject(project.id)?.max_concurrency).toBe(4);
+    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
 
     for (const expectedMaxConcurrency of [-1, 1.5, 101, "2"]) {
       const rejected = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { expectedMaxConcurrency });
       expect(rejected.status).toBe(400);
       expect(await errorCode(rejected)).toBe("bad_field");
     }
-    expect(desk.store.getProject(project.id)?.max_concurrency).toBe(4);
+    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
 
     const admin = await issueAdmin(desk, auth);
     const adminLost = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { maxConcurrency: 1, expectedMaxConcurrency: 2 });
     expect(adminLost.status).toBe(409);
-    expect(desk.store.getProject(project.id)?.max_concurrency).toBe(4);
+    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
     const viaTool = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { id: project.id, maxConcurrency: 6, expectedMaxConcurrency: 4 } });
     expect(toolJson(viaTool)).toMatchObject({ project: { maxConcurrency: 6 } });
     expect(toolJson(viaTool).project).not.toHaveProperty("schedulingPolicy");
     const explicit = await rpc(desk, admin, "tools/call", { name: "create_project", arguments: { name: "丙", schedulingPolicy: "earlier_first" } });
     expect(toolCode(explicit)).toBe("bad_field");
-    expect(desk.store.listProjects().some((item) => item.name === "丙")).toBe(false);
+    expect(desk.store.tasks.listProjects().some((item) => item.name === "丙")).toBe(false);
   });
 });
 

@@ -102,7 +102,7 @@ describe("external events", () => {
       "x-hub-signature-256": sign("wrong-secret", opened.raw),
     });
     expect(bad.status).toBe(401);
-    expect(desk.store.listTasks({})).toHaveLength(0);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(0);
 
     const unsigned = await hook(desk, nakedId, opened.raw, {
       "x-github-event": "issues",
@@ -121,7 +121,7 @@ describe("external events", () => {
     expect(first.status).toBe("processed");
     expect(first.task?.title).toBe("登录失败");
     expect(first.task?.workflowState).not.toBe("idle");
-    expect(desk.store.listTasks({})).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(1);
 
     const replay = await hook(desk, sourceId, opened.raw, {
       "x-github-event": "issues",
@@ -132,7 +132,7 @@ describe("external events", () => {
     const replayed = (await replay.json()) as { status: string; task: { id: string } | null };
     expect(replayed.status).toBe("deduplicated");
     expect(replayed.task?.id).toBe(first.task?.id);
-    expect(desk.store.listTasks({})).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(1);
     expect(desk.store.collaboration.listComments(first.task!.id)).toHaveLength(0);
 
     const comment = githubComment("22222222-2222-2222-2222-222222222222");
@@ -145,7 +145,7 @@ describe("external events", () => {
     const foldedBody = (await folded.json()) as { status: string; task: { id: string } | null };
     expect(foldedBody.status).toBe("processed");
     expect(foldedBody.task?.id).toBe(first.task?.id);
-    expect(desk.store.listTasks({})).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(1);
     const comments = desk.store.collaboration.listComments(first.task!.id);
     expect(comments).toHaveLength(1);
     expect(comments[0]?.body).toContain("补一句口径");
@@ -182,7 +182,7 @@ describe("external events", () => {
     expect(createdBody.status).toBe("processed");
     expect(createdBody.task?.projectId).toBe(backend);
     expect(createdBody.event.startStatus).toBe("not_requested");
-    const task = desk.store.getTask(createdBody.task!.id);
+    const task = desk.store.tasks.getTask(createdBody.task!.id);
     expect(task?.template_id).toBe(templateId);
     expect(desk.store.listTaskStages(task!.id)).toHaveLength(0);
 
@@ -190,7 +190,7 @@ describe("external events", () => {
     const skip = await hook(desk, sourceId, ignored, { authorization: `Bearer ${secret}` });
     expect(skip.status).toBe(200);
     expect(((await skip.json()) as { status: string }).status).toBe("ignored");
-    expect(desk.store.listTasks({}).map((item) => item.title)).toEqual(["接口超时"]);
+    expect(desk.store.tasks.listTasks({}).map((item) => item.title)).toEqual(["接口超时"]);
 
     const fallback = jira("jira:issue_updated", "API-9", [], "普通更新");
     const generalTask = await hook(desk, sourceId, fallback, {
@@ -247,7 +247,7 @@ describe("external events", () => {
     const secondBody = toolJson(second.body) as { status: string; task: { id: string } | null };
     expect(secondBody.status).toBe("processed");
     expect(secondBody.task?.id).toBe(firstBody.task?.id);
-    expect(desk.store.listTasks({})).toHaveLength(1);
+    expect(desk.store.tasks.listTasks({})).toHaveLength(1);
     expect(desk.store.collaboration.listComments(firstBody.task!.id).some((comment) => comment.body.includes("改到四点"))).toBe(true);
 
     const listed = await rpc(desk, secret, { name: "list_external_events", arguments: { sourceId } });
@@ -469,7 +469,7 @@ describe("external events", () => {
     const body = (await created.json()) as { status: string; event: { startStatus: string }; task: { id: string } };
     expect(body.status).toBe("processed");
     expect(body.event.startStatus).toBe("started");
-    expect(desk.store.getTask(body.task.id)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(body.task.id)?.template_id).toBe(templateId);
     expect(desk.store.listTaskStages(body.task.id).length).toBeGreaterThan(0);
 
     const seen: string[] = [];
@@ -489,7 +489,7 @@ describe("external events", () => {
     expect((await human(desk, auth, "POST", `/api/tasks/${humanTaskId}/start`, {})).status).toBe(200);
     const completed: string[] = [];
     const stopCompleted = onFolioEvent((event) => completed.push(event.type));
-    const accepted = await human(desk, auth, "POST", `/api/tasks/${humanTaskId}/accept`, { expectedRunId: desk.store.getTask(humanTaskId)?.current_run_id });
+    const accepted = await human(desk, auth, "POST", `/api/tasks/${humanTaskId}/accept`, { expectedRunId: desk.store.tasks.getTask(humanTaskId)?.current_run_id });
     expect(accepted.status).toBe(200);
     expect(completed).toContain("workflow.completed");
     stopCompleted();
@@ -608,9 +608,9 @@ describe("external events", () => {
     try {
       const legacy = store.db.prepare("SELECT id, source_namespace FROM external_events ORDER BY id").all() as Array<{ id: string; source_namespace: string }>;
       expect(legacy.map((row) => row.source_namespace)).toEqual(["legacy:jira:evt_a", "legacy:jira:evt_b"]);
-      expect(store.getTask("tsk_new")?.external_namespace).toBe("src:src_old");
-      expect(store.getTask("tsk_old")?.external_namespace).toBeNull();
-      expect(store.getTask("tsk_old")?.title).toBe("旧卡");
+      expect(store.tasks.getTask("tsk_new")?.external_namespace).toBe("src:src_old");
+      expect(store.tasks.getTask("tsk_old")?.external_namespace).toBeNull();
+      expect(store.tasks.getTask("tsk_old")?.title).toBe("旧卡");
       expect(() => store.db.prepare(
         `INSERT INTO tasks(
           id, project_id, title, description, status, owner_type, owner_name, reviewer_name,
@@ -661,12 +661,12 @@ describe("external events", () => {
     });
     expect(first.status).toBe(200);
     const taskId = ((await first.json()) as { task: { id: string } }).task.id;
-    const saved = desk.store.getTask(taskId);
+    const saved = desk.store.tasks.getTask(taskId);
     if (!saved) throw new Error("missing task");
-    expect(() => desk.store.insertTask({ ...saved, id: "tsk_dup" })).toThrow(/UNIQUE/);
+    expect(() => desk.store.tasks.insertTask({ ...saved, id: "tsk_dup" })).toThrow(/UNIQUE/);
     let miss = true;
-    const original = desk.store.findTaskByExternalIdentity.bind(desk.store);
-    desk.store.findTaskByExternalIdentity = (projectId, namespace, ref) => {
+    const original = desk.store.tasks.findTaskByExternalIdentity.bind(desk.store.tasks);
+    desk.store.tasks.findTaskByExternalIdentity = (projectId, namespace, ref) => {
       if (miss) {
         miss = false;
         return null;
@@ -723,8 +723,8 @@ describe("external events", () => {
     expect(created.status).toBe(200);
     const body = (await created.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(body.event.startStatus).toBe("skipped_no_template");
-    expect(desk.store.getTask(body.task.id)?.workflow_state).toBe("idle");
-    expect(desk.store.getTask(body.task.id)?.template_id).toBeNull();
+    expect(desk.store.tasks.getTask(body.task.id)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(body.task.id)?.template_id).toBeNull();
     expect(desk.store.listTaskStages(body.task.id)).toHaveLength(0);
   });
 
@@ -740,8 +740,8 @@ describe("external events", () => {
     expect(task.status).toBe(201);
     const taskBody = (await task.json()) as { task: { id: string } };
     const taskId = taskBody.task.id;
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
-    expect(desk.store.getTask(taskId)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
     expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
     desk.store.insertExternalEvent({
       id: "evt_pending",
@@ -765,8 +765,8 @@ describe("external events", () => {
       created_at: "2026-11-25T00:00:00.000Z",
     });
     await desk.engine.reconcileAfterConnect();
-    expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("idle");
-    expect(desk.store.getTask(taskId)?.template_id).toBe(templateId);
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
+    expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateId);
     expect(desk.store.listTaskStages(taskId)).toHaveLength(1);
     expect(desk.store.getExternalEvent("evt_pending")?.start_status).toBe("started");
     expect(desk.store.listStageRuns(taskId)).toHaveLength(1);
@@ -797,7 +797,7 @@ describe("external events", () => {
     expect(explicitResponse.status).toBe(200);
     const explicitBody = (await explicitResponse.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(explicitBody.event.startStatus).toBe("not_requested");
-    expect(desk.store.getTask(explicitBody.task.id)?.template_id).toBe(explicit);
+    expect(desk.store.tasks.getTask(explicitBody.task.id)?.template_id).toBe(explicit);
     expect(desk.store.listTaskStages(explicitBody.task.id)).toHaveLength(0);
     const replayedResponse = await human(desk, auth, "POST", "/api/events/ingest", {
       sourceType: "generic",
@@ -824,9 +824,9 @@ describe("external events", () => {
     expect(inheritedResponse.status).toBe(200);
     const inheritedBody = (await inheritedResponse.json()) as { event: { startStatus: string }; task: { id: string } };
     expect(inheritedBody.event.startStatus).toBe("not_requested");
-    expect(desk.store.getTask(inheritedBody.task.id)?.template_id).toBeNull();
+    expect(desk.store.tasks.getTask(inheritedBody.task.id)?.template_id).toBeNull();
     expect(desk.store.listTaskStages(inheritedBody.task.id)).toHaveLength(0);
-    expect(desk.store.getProject(project)?.default_template_id).toBe(projectDefault);
+    expect(desk.store.tasks.getProject(project)?.default_template_id).toBe(projectDefault);
 
     const missingTemplate = await human(desk, auth, "POST", "/api/events/ingest", {
       sourceType: "generic",
@@ -839,7 +839,7 @@ describe("external events", () => {
     expect(missingTemplate.status).toBe(400);
     const missingBody = (await missingTemplate.json()) as { error: { code: string } };
     expect(missingBody.error.code).toBe("bad_template");
-    expect(desk.store.listTasks({}).some((item) => item.title === "不存在的模板")).toBe(false);
+    expect(desk.store.tasks.listTasks({}).some((item) => item.title === "不存在的模板")).toBe(false);
   });
 
   it("resumes a pending external event against the project default current at restart", async () => {
@@ -857,8 +857,8 @@ describe("external events", () => {
     expect(created.status).toBe(201);
     const createdBody = (await created.json()) as { task: { id: string } };
     const taskId = createdBody.task.id;
-    expect(desk.store.getTask(taskId)?.workflow_state).toBe("idle");
-    expect(desk.store.getTask(taskId)?.template_id).toBeNull();
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("idle");
+    expect(desk.store.tasks.getTask(taskId)?.template_id).toBeNull();
     expect(desk.store.listTaskStages(taskId)).toHaveLength(0);
 
     expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateB })).status).toBe(200);
@@ -884,8 +884,8 @@ describe("external events", () => {
       created_at: "2026-11-25T00:00:00.000Z",
     });
     await desk.engine.reconcileAfterConnect();
-    expect(desk.store.getTask(taskId)?.workflow_state).not.toBe("idle");
-    expect(desk.store.getTask(taskId)?.template_id).toBe(templateB);
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).not.toBe("idle");
+    expect(desk.store.tasks.getTask(taskId)?.template_id).toBe(templateB);
     expect(desk.store.listTaskStages(taskId).map((stage) => stage.name)).toEqual(["B 阶段"]);
     expect(["started", "launching", "queued"]).toContain(desk.store.getExternalEvent("evt_pending_default")?.start_status);
     await desk.engine.reconcileAfterConnect();
@@ -904,7 +904,7 @@ describe("external events", () => {
 
     const racingEngine = {
       startWorkflow: async (taskId: string, actor: Parameters<WorkflowEngine["startWorkflow"]>[1]) => {
-        desk.store.clearProjectDefaultTemplate(templateId);
+        desk.store.tasks.clearProjectDefaultTemplate(templateId);
         return desk.engine.startWorkflow(taskId, actor);
       },
     } as unknown as WorkflowEngine;
@@ -928,7 +928,7 @@ describe("external events", () => {
     });
     expect(result.status).toBe("processed");
     expect(result.event.start_status).toBe("skipped_no_template");
-    const task = desk.store.getTask(result.task!.id);
+    const task = desk.store.tasks.getTask(result.task!.id);
     expect(task?.workflow_state).toBe("idle");
     expect(task?.template_id).toBeNull();
     expect(desk.store.listTaskStages(result.task!.id)).toHaveLength(0);
