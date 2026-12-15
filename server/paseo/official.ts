@@ -3,7 +3,7 @@ import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from 
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { NormalizedAgent, RunStatus } from "@shared/types.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import {
   IncompleteArchiveDirectory,
   type CatalogProject,
@@ -707,7 +707,7 @@ export class OfficialSession implements DeskSession {
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions> {
-    if (!this.daemon) throw new HttpError(502, "paseo_unavailable", "这条连接不能读取分支。");
+    if (!this.daemon) throw httpError(502, "paseo_unavailable", "paseo.branches_unavailable");
     const payload = await this.daemon.getBranchSuggestions({ cwd: options.cwd, limit: options.limit });
     return {
       branches: payload.branches,

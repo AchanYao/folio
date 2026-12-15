@@ -1,7 +1,7 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { DeskStore } from "./store/index.js";
 import type { ProjectRow } from "./store/tasks.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 
 /** Omitted, null, or blank project ids land on the default project. Anything else must already exist. */
 export function resolveTaskProject(store: DeskStore, projectId: unknown): ProjectRow {
@@ -9,14 +9,14 @@ export function resolveTaskProject(store: DeskStore, projectId: unknown): Projec
     return store.tasks.ensureDefaultProject();
   }
   if (typeof projectId !== "string") {
-    throw new HttpError(400, "bad_project", "请选择一个项目。", undefined, "Select a project.");
+    throw httpError(400, "bad_project", "service.project_required");
   }
   const project = store.tasks.getProject(projectId.trim());
-  if (!project) throw new HttpError(400, "bad_project", "请选择一个项目。", undefined, "Select a project.");
+  if (!project) throw httpError(400, "bad_project", "service.project_required");
   return project;
 }
 
 export function assertProjectDeletable(id: string): void {
   if (id !== DEFAULT_PROJECT_ID) return;
-  throw new HttpError(409, "default_project_protected", "默认项目不能删除。", undefined, "The default project cannot be deleted.");
+  throw httpError(409, "default_project_protected", "service.default_project_protected");
 }

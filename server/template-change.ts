@@ -1,5 +1,5 @@
 import { diffAuditedTemplates, type AuditedStage, type AuditedTemplateSide } from "@shared/template-diff.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 import {
   type TemplateAuditOrigin,
   type TemplateAuditSide,
@@ -10,7 +10,7 @@ import type { AdminAuditActor } from "./store/audit.js";
 export function auditOriginOf(body: Record<string, unknown>, fallback: TemplateAuditOrigin): TemplateAuditOrigin {
   if (body.auditOrigin === undefined) return fallback;
   if (body.auditOrigin === "import") return "import";
-  throw new HttpError(400, "bad_field", "auditOrigin 只能是 import。");
+  throw httpError(400, "bad_field", "template.audit_origin");
 }
 
 export function templateChangeAudit(actor: AdminAuditActor, origin: TemplateAuditOrigin): TemplateChangeAudit {

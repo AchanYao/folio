@@ -3,7 +3,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { parseRoutingRules } from "../events/rules.js";
 import { humanName } from "../human-name.js";
@@ -35,7 +35,7 @@ export async function ingestExternalEvent(store: DeskStore, engine: WorkflowStar
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
   if (plan.kind === "error") {
     finish(store, input, "error", null, plan.error, runSummary(plan, { error: plan.error }));
-    throw new HttpError(400, plan.errorCode ?? "bad_event", plan.error ?? "无法处理外部事件。");
+    throw httpError(400, plan.errorCode ?? "bad_event", plan.errorKey ?? "event.unhandled");
   }
   const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   const namespace = plan.namespace;
@@ -132,11 +132,11 @@ export async function ingestFromBody(store: DeskStore, engine: WorkflowStarter, 
 function inboundFromBody(store: DeskStore, body: Record<string, unknown>): InboundEventInput {
   const sourceId = body.sourceId == null || body.sourceId === "" ? null : required(body.sourceId, "事件源");
   const source = sourceId ? store.events.getEventSource(sourceId) : null;
-  if (sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
+  if (sourceId && !source) throw httpError(400, "bad_source", "event.source_not_found");
   const sourceType = body.sourceType == null || body.sourceType === ""
     ? source?.source_type ?? ""
     : required(body.sourceType, "来源类型");
-  if (!sourceType) throw new HttpError(400, "bad_event", "来源类型不能为空。");
+  if (!sourceType) throw httpError(400, "bad_event", "event.source_type_required");
   const labels = body.labels === undefined ? [] : stringLabels(body.labels);
   const autoStart = body.autoStart === undefined ? null : boolFlag(body.autoStart, "自动启动");
   return {
@@ -277,7 +277,7 @@ function settleCreatedStart(store: DeskStore, plan: InboundPlan, claim: Extract<
 function requireEvent(store: DeskStore, id: string): ExternalEventRow {
   const row = store.events.getExternalEvent(id);
   if (row) return row;
-  throw new HttpError(500, "internal", "事件没有写上。");
+  throw httpError(500, "internal", "event.insert_failed");
 }
 
 function emitProcessed(result: IngestResult, input: InboundEventInput): void {
@@ -465,21 +465,21 @@ function claimInbound(
 }
 
 function required(value: unknown, label: string, allowEmpty = false): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`);
+  if (typeof value !== "string") throw httpError(400, "bad_field", "field.must_be_text", { label });
   const trimmed = value.trim();
-  if (!allowEmpty && trimmed.length === 0) throw new HttpError(400, "bad_field", `${label}不能为空。`);
-  if (trimmed.length > 20000) throw new HttpError(400, "bad_field", `${label}太长。`);
+  if (!allowEmpty && trimmed.length === 0) throw httpError(400, "bad_field", "field.required", { label });
+  if (trimmed.length > 20000) throw httpError(400, "bad_field", "field.too_long", { label });
   return allowEmpty ? value.trim() : trimmed;
 }
 
 function boolFlag(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value;
 }
 
 function stringLabels(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new HttpError(400, "bad_field", "标签需要是字符串列表。");
+    throw httpError(400, "bad_field", "event.label_list");
   }
   return value.map((item) => item.trim()).filter((item) => item.length > 0);
 }

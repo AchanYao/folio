@@ -4,7 +4,8 @@ import type {
 } from "@shared/types.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/types.js";
 import type { DeskStore } from "../store/index.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
+import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./template-migration.js";
 
@@ -19,7 +20,7 @@ const STALE_EN = "The preview expired because the template, task state, or unloc
 type Actor = { kind: "human" | "agent" | "system"; name: string };
 
 export function planTemplateTaskMigration(store: DeskStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
-  if (!store.templates.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
   const results: TemplateTaskMigrationPlanItem[] = [];
   for (const task of store.tasks.listTasksByTemplate(templateId)) {
     const item = classifyTask(store, task.id, task.title, language);
@@ -44,7 +45,7 @@ export function migrateTemplateTasks(store: DeskStore, templateId: string, actor
 }
 
 export function applyTemplateTaskMigration(store: DeskStore, templateId: string, rawEntries: unknown, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
-  if (!store.templates.getWorkflowTemplate(templateId)) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
   const entries = parseEntries(rawEntries);
   const results = new Map<string, TemplateTaskMigrationResult>();
   const runnable: typeof entries = [];
@@ -179,7 +180,7 @@ function parseEntries(value: unknown): Array<{ taskId: string; planToken: string
 }
 
 function badEntries(): HttpError {
-  return new HttpError(400, "bad_field", "迁移条目（entries）无效。", undefined, "The migration entries are invalid.");
+  return httpError(400, "bad_field", "template.migration_entries");
 }
 
 function countsOf(results: Array<Pick<TemplateTaskMigrationResult, "outcome" | "skippedItems">>): TemplateTaskMigrationReport["counts"] {
@@ -210,7 +211,7 @@ function staleReason(language?: FolioLanguage): TemplateTaskMigrationReason {
 }
 
 function reasonFromError(error: HttpError, language?: FolioLanguage): TemplateTaskMigrationReason {
-  const english = error.englishMessage ?? error.message;
+  const english = errorBody(error, ENGLISH_REQUEST).message;
   return {
     code: error.code,
     message: language === "en" ? english : error.message,

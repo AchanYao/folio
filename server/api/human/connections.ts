@@ -3,9 +3,9 @@ import { SUGGESTED_DAEMON_URL, type AgentViewDto } from "@shared/types.js";
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { englishErrorMessage, explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
+import { explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
-import { readExplained } from "../../paseo/explain.js";
+import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { DeskStore } from "../../store/index.js";
@@ -78,14 +78,14 @@ export function mountHumanConnectionsApi(
     const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
     return c.json({ connections: connections.map((connection) => {
       const relayUrl = relayUrls.get(connection.id);
-      const error = connection.lastError?.message;
+      const localizedError = connection.lastError ? explainedErrorBody(connection.lastError, request) : null;
       return {
         ...connection,
         placeText: { "zh-CN": connection.place, en: relayUrl ? relayPlace(relayUrl, "en") : connection.place },
-        lastError: connection.lastError ? explainedErrorBody(connection.lastError, request) : null,
+        lastError: localizedError,
         overviewText: {
-          "zh-CN": error ?? connection.place,
-          en: error ? englishErrorMessage(error) : relayUrl ? relayPlace(relayUrl, "en") : connection.place,
+          "zh-CN": localizedError?.translations?.["zh-CN"].message ?? localizedError?.message ?? connection.place,
+          en: localizedError?.translations?.en.message ?? localizedError?.message ?? (relayUrl ? relayPlace(relayUrl, "en") : connection.place),
         },
       };
     }), suggestedUrl: SUGGESTED_DAEMON_URL });
@@ -96,7 +96,7 @@ export function mountHumanConnectionsApi(
     const body = await readBody(c);
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const target = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
-    if (!target.ok) throw new HttpError(400, "bad_url", target.message, target.hint);
+    if (!target.ok) throw httpError(400, "bad_url", target.errorKey, target.errorParams);
     const now = new Date().toISOString();
     const row = {
       id: newId("con"),
@@ -128,7 +128,7 @@ export function mountHumanConnectionsApi(
     let target: Exclude<ResolvedConnection, { ok: false }> | null = null;
     if (body.url !== undefined) {
       const resolved = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
-      if (!resolved.ok) throw new HttpError(400, "bad_url", resolved.message, resolved.hint);
+      if (!resolved.ok) throw httpError(400, "bad_url", resolved.errorKey, resolved.errorParams);
       target = resolved;
     }
     const current = opts.store.connections.getConnection(id);
@@ -206,8 +206,8 @@ export function mountHumanConnectionsApi(
     try {
       await opts.bridge.watch(c.req.param("id"));
     } catch (error) {
-      const explained = (error as { explained?: { code: string; message: string; hint: string } }).explained;
-      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      const explained = readExplained(error);
+      if (explained) throw explainedToHttpError(502, explained);
       throw error;
     }
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
@@ -251,7 +251,7 @@ export function mountHumanConnectionsApi(
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
       const explained = readExplained(error);
-      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      if (explained) throw explainedToHttpError(502, explained);
       throw httpError(502, "paseo_unavailable", "paseo.directory_unavailable");
     }
   });

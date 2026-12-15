@@ -11,7 +11,7 @@ import {
 import { isModelSwitchOutcome, type AdminAuditEntry, type HumanAgentActorType, type ModelSwitchOutcome } from "@shared/vocab.js";
 import { newId } from "./crypto.js";
 import type { DeskStore } from "./store/index.js";
-import { HttpError } from "./errors.js";
+import { HttpError, httpError } from "./errors.js";
 import { redactSensitiveText } from "./redact.js";
 import type { ModelSwitchEventInput, ModelSwitchEventRow } from "./store/model-switch.js";
 
@@ -58,11 +58,12 @@ export function readModelSwitchConfig(store: DeskStore): ModelSwitchConfig {
 
 export function saveModelSwitchConfig(store: DeskStore, expectedVersion: number, body: unknown, now: string, audit?: AuditActor): ModelSwitchConfig {
   const parsed = validateModelSwitchBody(body, newId);
+  // Exempt: ConfigIssue already carries bilingual copy from shared/model-switch.ts.
   if (!parsed.ok) throw new HttpError(400, "bad_field", parsed.error.message, undefined, parsed.error.english);
   return store.transaction(() => {
     const current = readModelSwitchConfig(store);
     if (current.version !== expectedVersion) {
-      throw new HttpError(409, "conflict", "配置版本已过期，请刷新后重试。", undefined, "The configuration version is stale. Refresh and try again.");
+      throw httpError(409, "conflict", "service.model_switch_version_stale");
     }
     const next: ModelSwitchConfig = { ...parsed.value, version: expectedVersion + 1, updatedAt: now };
     store.settings.setSetting(MODEL_SWITCH_SETTING_KEY, JSON.stringify(next));
@@ -75,7 +76,7 @@ export function resetModelSwitchBuiltins(store: DeskStore, expectedVersion: numb
   return store.transaction(() => {
     const current = readModelSwitchConfig(store);
     if (current.version !== expectedVersion) {
-      throw new HttpError(409, "conflict", "配置版本已过期，请刷新后重试。", undefined, "The configuration version is stale. Refresh and try again.");
+      throw httpError(409, "conflict", "service.model_switch_version_stale");
     }
     const next: ModelSwitchConfig = { ...withResetBuiltins(current), version: expectedVersion + 1, updatedAt: now };
     store.settings.setSetting(MODEL_SWITCH_SETTING_KEY, JSON.stringify(next));
@@ -86,16 +87,17 @@ export function resetModelSwitchBuiltins(store: DeskStore, expectedVersion: numb
 
 export function diagnoseModelSwitch(store: DeskStore, body: unknown, secrets: Iterable<string | null | undefined>): ModelSwitchDecision {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new HttpError(400, "bad_field", "诊断请求必须是对象。", undefined, "The diagnosis request must be an object.");
+    throw httpError(400, "bad_field", "service.model_switch_diagnose_object");
   }
   const record = body as Record<string, unknown>;
   const errorText = typeof record.errorText === "string" ? record.errorText : null;
-  if (!errorText?.trim()) throw new HttpError(400, "bad_field", "报错文本不能为空。", undefined, "Error text is required.");
+  if (!errorText?.trim()) throw httpError(400, "bad_field", "service.model_switch_error_text_required");
   const provider = typeof record.provider === "string" ? record.provider.trim() : "";
-  if (!provider) throw new HttpError(400, "bad_field", "当前模型不能为空。", undefined, "The current model is required.");
+  if (!provider) throw httpError(400, "bad_field", "service.model_switch_provider_required");
   let config = readModelSwitchConfig(store);
   if ("draft" in record && record.draft != null) {
     const parsed = validateModelSwitchBody(record.draft, newId);
+    // Exempt: ConfigIssue already carries bilingual copy from shared/model-switch.ts.
     if (!parsed.ok) throw new HttpError(400, "bad_field", parsed.error.message, undefined, parsed.error.english);
     config = { ...parsed.value, version: config.version, updatedAt: config.updatedAt };
   }
@@ -151,11 +153,11 @@ export function clearModelSwitchCooldowns(store: DeskStore, provider: string | n
 export function listModelSwitchEvents(store: DeskStore, filter: { outcome?: string; taskId?: string; limit?: number }): ModelSwitchAudit[] {
   const limit = filter.limit == null ? 50 : filter.limit;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw new HttpError(400, "bad_field", "条数必须是 1 到 100 的整数。", undefined, "Limit must be an integer from 1 to 100.");
+    throw httpError(400, "bad_field", "service.model_switch_limit_range");
   }
   const outcome = filter.outcome ?? "";
   if (outcome && !isModelSwitchOutcome(outcome)) {
-    throw new HttpError(400, "bad_field", "结局筛选无效。", undefined, "The outcome filter is invalid.");
+    throw httpError(400, "bad_field", "service.model_switch_outcome_invalid");
   }
   return store.modelSwitch.listEvents({ outcome, taskId: filter.taskId ?? "", limit }).map(presentEvent);
 }

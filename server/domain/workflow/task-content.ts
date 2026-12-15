@@ -1,5 +1,5 @@
 import { newId } from "../../crypto.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -25,19 +25,19 @@ export class TaskContent {
   ): Promise<{ task: TaskRow; changedFields: string[]; revisionCommentId: string }> {
     const store = this.deps.store;
     if (Object.hasOwn(body, "templateId")) {
-      throw new HttpError(403, "forbidden", "阶段令牌不能修改流程模板。", undefined, "Stage tokens cannot change the workflow template.");
+      throw httpError(403, "forbidden", "workflow.content_template_forbidden");
     }
     this.assertRunCanEditContent(actor);
     const parsed = parseRunContentEdit(body);
     const current = store.tasks.getTask(actor.taskId);
-    if (!current) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!current) throw httpError(404, "not_found", "task.not_found");
     if (changedContent(current, parsed).length === 0) {
-      throw new HttpError(400, "no_change", "提交的内容与当前任务正文一致，未产生变更。");
+      throw httpError(400, "no_change", "workflow.content_no_change");
     }
     const saved = store.transaction(() => {
       const fresh = this.assertRunCanEditContent(actor);
       const changed = changedContent(fresh.task, parsed);
-      if (changed.length === 0) throw new HttpError(400, "no_change", "提交的内容与当前任务正文一致，未产生变更。");
+      if (changed.length === 0) throw httpError(400, "no_change", "workflow.content_no_change");
       const now = this.deps.host.stamp();
       const patch: { title?: string; description?: string; acceptance_criteria?: string; updated_at: string } = { updated_at: now };
       for (const item of changed) patch[item.column] = item.after;
@@ -62,7 +62,7 @@ export class TaskContent {
         created_at: now,
       });
       const task = store.tasks.getTask(fresh.task.id);
-      if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+      if (!task) throw httpError(404, "not_found", "task.not_found");
       return { task, comment, changedFields: changed.map((item) => item.key) };
     });
     publishComment(saved.comment);
@@ -85,16 +85,16 @@ export class TaskContent {
       || run.task_id !== actor.taskId
       || task.current_run_id !== run.id
     ) {
-      throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+      throw httpError(401, "agent_auth", "agent.token_invalid");
     }
-    if (!open) throw new HttpError(409, "not_active", "这次运行已经结束。");
+    if (!open) throw httpError(409, "not_active", "workflow.run_ended");
     if (task.status === "done" || task.workflow_state === "completed") {
-      throw new HttpError(409, "already_done", "任务已完成，不能再改需求正文。");
+      throw httpError(409, "already_done", "workflow.content_task_done");
     }
     const stage = store.workflow.getTaskStage(run.task_stage_id);
-    if (!stage || stage.task_id !== task.id) throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    if (!stage || stage.task_id !== task.id) throw httpError(401, "agent_auth", "agent.token_invalid");
     if (stage.allow_agent_edit_task !== 1) {
-      throw new HttpError(403, "agent_edit_task_disabled", "当前阶段未开启允许 Agent 编辑任务需求正文的权限。");
+      throw httpError(403, "agent_edit_task_disabled", "workflow.content_edit_disabled");
     }
     return { task, run, stage };
   }
@@ -131,23 +131,23 @@ type ContentChange = {
 
 function parseRunContentEdit(body: Record<string, unknown>): ParsedContentEdit {
   const illegal = Object.keys(body).filter((key) => CONTENT_KEYS[key] !== true);
-  if (illegal.length > 0) throw new HttpError(403, "forbidden_field", `不能修改字段：${illegal.join("、")}。`);
+  if (illegal.length > 0) throw httpError(403, "forbidden_field", "workflow.content_forbidden_fields", { fields: illegal.join("、") });
   if (!Object.hasOwn(body, "reason") || typeof body.reason !== "string" || body.reason.trim().length === 0) {
-    throw new HttpError(400, "bad_field", "变更原因不能为空。");
+    throw httpError(400, "bad_field", "workflow.change_reason_required");
   }
   const reason = body.reason.trim();
-  if (reason.length > 2000) throw new HttpError(400, "bad_field", "变更原因太长。");
+  if (reason.length > 2000) throw httpError(400, "bad_field", "workflow.change_reason_too_long");
   const provided = CONTENT_FIELDS.filter((field) => Object.hasOwn(body, field.key) && body[field.key] !== undefined);
   if (provided.length === 0) {
-    throw new HttpError(400, "bad_field", "至少需要提供一个要修改的字段（title、description 或 acceptanceCriteria）。");
+    throw httpError(400, "bad_field", "workflow.change_field_required");
   }
   const values: ParsedContentEdit["values"] = {};
   for (const field of provided) {
     const value = body[field.key];
-    if (typeof value !== "string") throw new HttpError(400, "bad_field", `${field.label}需要是文字。`);
+    if (typeof value !== "string") throw httpError(400, "bad_field", "field.must_be_text", { label: field.label });
     const trimmed = value.trim();
-    if (trimmed.length < field.min) throw new HttpError(400, "bad_field", `${field.label}不能为空。`);
-    if (trimmed.length > field.max) throw new HttpError(400, "bad_field", `${field.label}太长。`);
+    if (trimmed.length < field.min) throw httpError(400, "bad_field", "field.required", { label: field.label });
+    if (trimmed.length > field.max) throw httpError(400, "bad_field", "field.too_long", { label: field.label });
     values[field.column] = trimmed;
   }
   return { reason, values, provided };

@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import type { StageKind, TaskStageStatus, TimeoutEscalationMode } from "@shared/types.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import {
   listTaskEventRows,
   matchStageWaitEvent,
@@ -172,12 +172,11 @@ export class WorkflowStore {
   requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {
     const template = this.templates.getWorkflowTemplate(id);
     if (!template) {
-      throw new HttpError(400, "bad_template", "流程模板不存在或已删除，请重新选择。", undefined,
-        "The workflow template does not exist or was deleted. Choose another template.");
+      throw httpError(400, "bad_template", "store.template_missing");
     }
     const stages = this.templates.listWorkflowStages(id);
     if (!stages.length) {
-      throw new HttpError(400, "empty_template", "流程模板没有可用阶段。", undefined, "The workflow template has no available stages.");
+      throw httpError(400, "empty_template", "store.template_empty");
     }
     return { template, stages };
   }

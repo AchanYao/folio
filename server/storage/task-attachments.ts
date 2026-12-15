@@ -5,7 +5,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { AttachmentRow } from "../store/collaboration.js";
-import { HttpError } from "../errors.js";
+import { httpError, HttpError } from "../errors.js";
 import { assertStageRunCurrent } from "../domain/stage-run-guard.js";
 import { assertTaskNotClosed } from "../domain/task-closure.js";
 import {
@@ -18,7 +18,7 @@ import { MultipartReadError } from "./multipart.js";
 
 function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
@@ -30,7 +30,7 @@ function downloadName(name: string): string {
     if (code >= 32 && code !== 127) cleaned += char;
   }
   const points = Array.from(cleaned.trim());
-  if (points.length === 0) throw new HttpError(400, "bad_file", "附件缺少文件名。");
+  if (points.length === 0) throw httpError(400, "bad_file", "attachment.missing_filename");
   return points.slice(0, 180).join("");
 }
 
@@ -41,12 +41,15 @@ function normalizeMime(value: string): string {
 
 export function uploadFailure(error: unknown): HttpError {
   if (error instanceof HttpError) return error;
-  if (error instanceof MultipartReadError) return new HttpError(error.status, error.code, error.message);
-  if (error instanceof AttachmentStorageError) {
-    const tooLarge = error.message.includes("25");
-    return new HttpError(tooLarge ? 413 : 400, tooLarge ? "too_large" : "bad_file", error.message);
+  if (error instanceof MultipartReadError) {
+    return httpError(error.status, error.code, error.errorKey, error.errorParams);
   }
-  return new HttpError(502, "storage_unavailable", "附件存储暂时不可用。");
+  if (error instanceof AttachmentStorageError) {
+    const tooLarge = error.errorKey === "attachment.too_large";
+    const status = tooLarge ? 413 : 400;
+    return httpError(status, tooLarge ? "too_large" : "bad_file", error.errorKey, error.errorParams);
+  }
+  return httpError(502, "storage_unavailable", "attachment.storage_unavailable");
 }
 
 async function compensateStoredObject(
@@ -94,7 +97,7 @@ export async function persistTaskAttachment(
   }
   if (saved.sha256 !== input.sha256 || saved.size !== input.size) {
     await compensateStoredObject(opts, key);
-    throw new HttpError(500, "internal", "附件校验失败。");
+    throw httpError(500, "internal", "attachment.verify_failed");
   }
   const row: AttachmentRow = {
     id,
@@ -129,13 +132,13 @@ export async function sendTaskAttachment(
   attId: string,
 ): Promise<Response> {
   const row = opts.store.collaboration.getAttachment(attId);
-  if (!row || row.task_id !== taskId) throw new HttpError(404, "not_found", "附件不存在。");
+  if (!row || row.task_id !== taskId) throw httpError(404, "not_found", "attachment.not_found");
   if (row.storage_backend !== opts.storage.backend) {
-    throw new HttpError(410, "storage_switched", "该附件存于旧存储后端，当前不可访问。");
+    throw httpError(410, "storage_switched", "attachment.backend_switched");
   }
   const headers = attachmentContentHeaders(row.mime_type, c.req.query("inline") === "1", row.filename);
   const found = await opts.storage.get(row.storage_key);
-  if (!found) throw new HttpError(404, "not_found", "附件文件不存在。");
+  if (!found) throw httpError(404, "not_found", "attachment.file_not_found");
   const web = Readable.toWeb(found.stream) as ReadableStream;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Content-Type", headers.contentType);

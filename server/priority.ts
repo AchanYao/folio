@@ -1,8 +1,5 @@
 import { isTaskPriority, type TaskPriority } from "@shared/types.js";
-import { HttpError } from "./errors.js";
-
-const UNKNOWN = "不认识的优先级。";
-const UNKNOWN_EN = "Unknown priority.";
+import { httpError, type HttpError } from "./errors.js";
 
 /** Omitted on create becomes `none`. An empty string is not a priority. */
 export function priorityForCreate(value: unknown): TaskPriority {
@@ -33,5 +30,5 @@ function requirePriority(value: unknown): TaskPriority {
 }
 
 function unknownPriority(): HttpError {
-  return new HttpError(400, "bad_priority", UNKNOWN, undefined, UNKNOWN_EN);
+  return httpError(400, "bad_priority", "service.priority_unknown");
 }

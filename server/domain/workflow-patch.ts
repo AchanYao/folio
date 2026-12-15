@@ -10,7 +10,7 @@ import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
@@ -114,7 +114,7 @@ export function plannedStageId(taskId: string, key: string): string {
 
 export function tryCompileWorkflowPatch(store: DeskStore, taskId: string, ops: WorkflowPatchOp[]): Compiled | { ok: false; issue: PatchIssue } {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   if (isTaskClosed(task)) return { ok: false, issue: issue("migration_task_closed", "任务已关闭，不能修改流程。", "This task is closed and its workflow cannot be changed.") };
   if (task.status === "done" || task.workflow_state === "completed") {
     return { ok: false, issue: issue("migration_task_completed", "已完成任务不能修改流程。", "A completed task's workflow cannot be changed.") };

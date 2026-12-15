@@ -43,6 +43,8 @@ const PASEO_UNREACHABLE_DETAIL: LocalizedDetail = {
   en: "Communication with Paseo is down. The run is kept and will be checked automatically after recovery. Until then, you cannot approve or send back.",
 };
 const FOLIO_OUTAGE_PREFIX = "与 Paseo 通信中断：";
+// `stage_runs.paseo_unreachable_reason` stores the Chinese text of the run that wrote it,
+// so reading an old row still needs its English. New errors come from the shared catalog.
 const OUTAGE_REASON_EN: Record<string, string> = {
   "配对钥匙无法使用。": "The pairing key cannot be used.",
   "中继没有接通。": "The relay did not connect.",

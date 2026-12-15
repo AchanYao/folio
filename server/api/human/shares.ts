@@ -59,8 +59,8 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
     const body = await readBody(c);
     const now = Date.now();
     const expiresAt = resolveShareExpiry(body, now);
-    const includeComments = booleanFlag(body.includeComments, "附带评论需要是布尔值。", "Include comments must be a boolean.");
-    const includeWorkflow = booleanFlag(body.includeWorkflow, "附带流程需要是布尔值。", "Include workflow must be a boolean.");
+    const includeComments = booleanFlag(body.includeComments, "share.include_comments_boolean");
+    const includeWorkflow = booleanFlag(body.includeWorkflow, "share.include_workflow_boolean");
     const token = newShareToken();
     const createdAt = new Date(now).toISOString();
     const row = {

@@ -1,5 +1,5 @@
 import type { BlockedDependent, CloseRemoteNotice, CloseTaskResult } from "@shared/types.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -68,25 +68,25 @@ export class Closure {
 
   async closeTask(taskId: string, actor: WorkflowActor, input: Record<string, unknown>): Promise<Omit<CloseTaskResult, "task"> & { task: TaskRow }> {
     if (actor.kind !== "human" && (actor.kind !== "agent" || actor.allowWorkflowAdmin !== true || actor.stageRunId)) {
-      throw new HttpError(403, "forbidden", "只有负责人或管理令牌可以关闭任务。");
+      throw httpError(403, "forbidden", "workflow.close_token_forbidden");
     }
     const reason = typeof input.reason === "string" ? input.reason.trim() : "";
-    if (!reason || reason.length > 4000) throw new HttpError(400, "bad_field", "关闭原因须为 1–4000 字符。");
+    if (!reason || reason.length > 4000) throw httpError(400, "bad_field", "workflow.close_reason_invalid");
     const expected = input.expectedRunId;
     if (expected !== undefined && expected !== null && (typeof expected !== "string" || !expected.trim() || expected.length > 120)) {
-      throw new HttpError(400, "bad_field", "expectedRunId 必须是运行 ID 或 null。");
+      throw httpError(400, "bad_field", "workflow.close_expected_run_invalid");
     }
     const store = this.store;
     const now = this.deps.host.stamp();
     const result = store.transaction(() => {
       const task = requireTask(store, taskId);
-      if (isTaskClosed(task)) throw new HttpError(409, "already_closed", "任务已关闭。");
-      if (workflowAlreadyDone(task)) throw new HttpError(409, "already_done", "任务已经验收。");
+      if (isTaskClosed(task)) throw httpError(409, "already_closed", "workflow.already_closed");
+      if (workflowAlreadyDone(task)) throw httpError(409, "already_done", "workflow.already_done");
       if (expected === undefined && store.workflow.taskHasStages(taskId)) {
-        throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+        throw httpError(400, "expected_run_required", "task.expected_run_required");
       }
       if ((task.current_run_id ?? null) !== (expected ?? null)) {
-        throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+        throw httpError(409, "stale_run", "workflow.run_not_current");
       }
       const runs = store.runs.listStageRuns(taskId).filter((run) => OPEN_RUN_STATUS[run.status]);
       const remoteNotice = this.closeRemoteNotice(task, runs);

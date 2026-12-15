@@ -1,4 +1,4 @@
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -55,26 +55,26 @@ export class StageControls {
     const outcome = store.transaction(() => {
       const task = requireTask(store, taskId);
       assertTaskNotClosed(task);
-      if (workflowAlreadyDone(task)) throw new HttpError(409, "already_done", "任务已经验收。", undefined, "This task is already complete.");
+      if (workflowAlreadyDone(task)) throw httpError(409, "already_done", "workflow.already_done");
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
       if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || !run || run.task_stage_id !== stage.id || OPEN_RUN_STATUS[run.status] !== true) {
-        throw new HttpError(409, "not_active", "只有正在运行的代理阶段可以等待。", undefined, "Only a running agent stage can wait.");
+        throw httpError(409, "not_active", "workflow.wait_agent_stage_only");
       }
       if (actor.stageRunId) {
         const token = actor.tokenId ? store.auth.getRunToken(actor.tokenId) : null;
         if (!token || token.revoked_at || token.stage_run_id !== run.id || token.task_id !== task.id || actor.stageRunId !== run.id) {
-          throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+          throw httpError(401, "agent_auth", "agent.token_invalid");
         }
       } else {
         assertExpectedRun(task, typeof body.expectedRunId === "string" || body.expectedRunId === null ? body.expectedRunId : undefined);
         assertPaseoAction(run, actor);
       }
       if (run.status === "starting" && this.deps.host.isLaunching(run.id)) {
-        throw new HttpError(409, "already_starting", "当前阶段正在启动代理，请稍后再等待。", undefined, "The stage agent is still starting.");
+        throw httpError(409, "already_starting", "workflow.wait_stage_starting");
       }
       if (store.workflow.activeStageWait(task.id)) {
-        throw new HttpError(409, "wait_active", "当前阶段已经在等待。", undefined, "This stage is already waiting.");
+        throw httpError(409, "wait_active", "workflow.wait_active");
       }
       const built = buildWaitRows(store, task, stage, run.id, parsed, now);
       if (built.already) return { waited: false, status: "already_satisfied", remoteStopped: false, triggers: built.triggers };
@@ -114,7 +114,7 @@ export class StageControls {
 
   async cancelStageWait(taskId: string, actor: WorkflowActor, expectedRunId: string | null | undefined): Promise<Record<string, unknown>> {
     if (actor.stageRunId && actor.allowWorkflowAdmin !== true) {
-      throw new HttpError(403, "forbidden", "阶段令牌不能取消等待。", undefined, "A stage token cannot cancel a wait.");
+      throw httpError(403, "forbidden", "workflow.wait_cancel_forbidden");
     }
     const store = this.store;
     const now = this.deps.host.stamp();
@@ -124,7 +124,7 @@ export class StageControls {
       assertExpectedRun(task, expectedRunId);
       const wait = store.workflow.activeStageWait(task.id);
       if (!wait || task.workflow_state !== "waiting_dependencies") {
-        throw new HttpError(409, "not_active", "当前没有可取消的阶段等待。", undefined, "There is no stage wait to cancel.");
+        throw httpError(409, "not_active", "workflow.wait_missing");
       }
       const stage = store.workflow.getActiveTaskStage(wait.task_stage_id);
       store.workflow.markStageWait(wait.id, "canceled", now);
@@ -159,27 +159,27 @@ export class StageControls {
     const created = store.transaction(() => {
       const task = requireTask(store, taskId);
       assertTaskNotClosed(task);
-      if (workflowAlreadyDone(task)) throw new HttpError(409, "already_done", "任务已经验收。", undefined, "This task is already complete.");
+      if (workflowAlreadyDone(task)) throw httpError(409, "already_done", "workflow.already_done");
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
       if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || !run || run.task_stage_id !== stage.id || OPEN_RUN_STATUS[run.status] !== true) {
-        throw new HttpError(409, "not_active", "只有正在运行的代理阶段可以创建子任务。", undefined, "Only a running agent stage can create child tasks.");
+        throw httpError(409, "not_active", "workflow.child_agent_stage_only");
       }
       if (actor.stageRunId) {
         const token = actor.tokenId ? store.auth.getRunToken(actor.tokenId) : null;
         if (!token || token.revoked_at || token.stage_run_id !== run.id || token.task_id !== task.id || actor.stageRunId !== run.id) {
-          throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+          throw httpError(401, "agent_auth", "agent.token_invalid");
         }
         if (stage.allow_agent_spawn_tasks !== 1) {
-          throw new HttpError(403, "agent_spawn_disabled", "当前阶段不允许创建子任务。", undefined, "This stage cannot create child tasks.");
+          throw httpError(403, "agent_spawn_disabled", "workflow.child_spawn_disabled");
         }
         if (store.runs.countRunChildren(run.id) + parsed.tasks.length > 20) {
-          throw new HttpError(400, "child_task_limit", "这个阶段运行最多创建 20 个子任务。", undefined, "This stage run can create at most 20 child tasks.");
+          throw httpError(400, "child_task_limit", "workflow.child_task_limit");
         }
       }
       const last = store.workflow.listTaskStages(task.id).at(-1);
       if (last && stage.id === last.id && parsed.tasks.some((item) => item.waitForCompletion)) {
-        throw new HttpError(400, "last_stage", "最后阶段不能靠子任务完成来解锁。请改用阶段等待，完成后再交付。", undefined, "The last stage cannot wait on child tasks. Use a stage wait, then deliver.");
+        throw httpError(400, "last_stage", "workflow.child_last_stage");
       }
       const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now);
       recordActivity(store, task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);

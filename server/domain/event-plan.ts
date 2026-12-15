@@ -2,7 +2,8 @@ import type { RoutingRule } from "@shared/types.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
 import type { DeskStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
-import { HttpError } from "../errors.js";
+import { renderError, type ErrorKey } from "@shared/errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 
@@ -39,6 +40,7 @@ export type InboundPlan = {
   targetTaskId: string | null;
   predictedStart: "pending" | "skipped_no_template" | "not_requested";
   error: string | null;
+  errorKey: ErrorKey | null;
   errorCode: "bad_project" | "bad_template" | null;
 };
 
@@ -48,7 +50,7 @@ export function sourceNamespace(sourceId: string | null, sourceType: string): st
 
 export function planInboundEvent(store: DeskStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
   const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
-  if (input.sourceId && !source) throw new HttpError(400, "bad_source", "事件源不存在。");
+  if (input.sourceId && !source) throw httpError(400, "bad_source", "event.source_not_found");
   const namespace = sourceNamespace(input.sourceId, input.sourceType);
   const externalRef = `${input.sourceType}:${input.externalKey}`;
   const base = {
@@ -65,6 +67,7 @@ export function planInboundEvent(store: DeskStore, input: InboundEventInput, dra
     targetTaskId: null as string | null,
     predictedStart: "not_requested" as const,
     error: null as string | null,
+    errorKey: null as ErrorKey | null,
     errorCode: null as InboundPlan["errorCode"],
   };
   if (input.deliveryId) {
@@ -94,7 +97,7 @@ export function planInboundEvent(store: DeskStore, input: InboundEventInput, dra
   };
   if (action === "ignore") return { ...matched, kind: "ignored" };
   const project = projectId ? store.tasks.getProject(projectId) : null;
-  if (!projectId || !project) return { ...matched, kind: "error", error: "目标项目不存在。", errorCode: "bad_project" };
+  if (!projectId || !project) return { ...matched, kind: "error", error: renderError("event.target_project_missing", "zh"), errorKey: "event.target_project_missing", errorCode: "bad_project" };
   const task = store.tasks.findTaskByExternalIdentity(projectId, namespace, externalRef);
   if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project.default_template_id };
   if (task) {
@@ -110,7 +113,7 @@ export function planInboundEvent(store: DeskStore, input: InboundEventInput, dra
   try {
     preference = taskTemplatePreference(store, specifiedTemplate);
   } catch (error) {
-    if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorCode: "bad_template" };
+    if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorKey: error.errorKey ?? null, errorCode: "bad_template" };
     throw error;
   }
   const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) ? "pending" : "skipped_no_template";

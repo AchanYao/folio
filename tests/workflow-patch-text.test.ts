@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../server/errors.js";
+import { errorBody } from "../server/i18n.js";
 import { parseWorkflowPatchBody } from "../server/workflow-patch-parse.js";
 
 function thrown(run: () => unknown): HttpError {
@@ -10,6 +11,11 @@ function thrown(run: () => unknown): HttpError {
     return error as HttpError;
   }
   expect.fail("expected HttpError");
+}
+
+/** The English the human interface renders for a parsed field error. */
+function englishOf(error: HttpError): string {
+  return errorBody(error, { language: "en", explicit: true }).message;
 }
 
 function fieldsOf(fields: Record<string, unknown>): Record<string, unknown> {
@@ -39,20 +45,20 @@ describe("workflow patch text", () => {
     expect(error.status).toBe(400);
     expect(error.code).toBe("bad_field");
     expect(error.message).toBe("阶段名长度不符合要求。");
-    expect(error.englishMessage).toBe("阶段名 has an invalid length.");
+    expect(englishOf(error)).toBe("Stage name has an invalid length.");
   });
 
   it("uses one length error for empty and over-long values, and an explicit type message", () => {
     const empty = thrown(() => fieldsOf({ name: "   " }));
     expect(empty.message).toBe("阶段名长度不符合要求。");
-    expect(empty.englishMessage).toBe("阶段名 has an invalid length.");
+    expect(englishOf(empty)).toBe("Stage name has an invalid length.");
     const long = thrown(() => fieldsOf({ promptTemplate: "x".repeat(20001) }));
     expect(long.message).toBe("阶段说明长度不符合要求。");
-    expect(long.englishMessage).toBe("阶段说明 has an invalid length.");
+    expect(englishOf(long)).toBe("Stage description has an invalid length.");
     const kind = thrown(() => fieldsOf({ name: 1 }));
     expect(kind.status).toBe(400);
     expect(kind.code).toBe("bad_field");
     expect(kind.message).toBe("阶段名需要是文字。");
-    expect(kind.englishMessage).toBe("阶段名 must be text.");
+    expect(englishOf(kind)).toBe("Stage name must be a string.");
   });
 });

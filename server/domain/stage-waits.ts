@@ -3,7 +3,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow, StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";
 import type { TaskLinkRow, TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
 import { STAGE_WAIT_EVENT_TYPES, type StageWaitEventType } from "./task-events.js";
@@ -25,7 +25,7 @@ type ParsedStageWait = {
 export function parseStageWaitBody(body: Record<string, unknown>, secrets: readonly string[]): ParsedStageWait {
   const rawConditions = body.conditions;
   if (!Array.isArray(rawConditions) || rawConditions.length < 1 || rawConditions.length > MAX_CONDITIONS) {
-    throw new HttpError(400, "bad_field", "等待条件需要 1 到 20 条。", undefined, "A wait needs 1 to 20 conditions.");
+    throw httpError(400, "bad_field", "stage.wait_conditions_count");
   }
   const reason = body.reason === undefined || body.reason === null ? "" : textReason(body.reason);
   const conditions = rawConditions.map((item) => parseCondition(item));
@@ -74,10 +74,10 @@ type RegisteredCondition = {
 
 function assessCondition(store: DeskStore, condition: WaitConditionInput, at: string): RegisteredCondition {
   const target = store.tasks.getTask(condition.targetTaskId);
-  if (!target) throw new HttpError(404, "not_found", "要等待的任务不存在。", undefined, "The task to wait for does not exist.");
+  if (!target) throw httpError(404, "not_found", "stage.wait_target_missing");
   const stage = condition.targetStageId ? store.workflow.getActiveTaskStage(condition.targetStageId) : null;
   if (condition.targetStageId && (!stage || stage.task_id !== target.id)) {
-    throw new HttpError(400, "bad_stage", "等待的阶段不属于目标任务。", undefined, "The stage to wait for does not belong to that task.");
+    throw httpError(400, "bad_stage", "stage.wait_stage_not_owned");
   }
   const rowBase = {
     id: newId("wcond"),
@@ -122,7 +122,7 @@ export function buildWaitRows(
   const assessed = parsed.conditions.map((condition) => assessCondition(store, condition, at));
   const edges = assessed.filter((item) => !item.already).map((item) => ({ upstreamId: item.row.target_task_id, downstreamId: task.id }));
   if (dependencyWouldCycle(store, edges)) {
-    throw new HttpError(400, "link_cycle", "等待会形成循环依赖。", undefined, "This wait would create a dependency cycle.");
+    throw httpError(400, "link_cycle", "stage.wait_cycle");
   }
   const waitId = newId("wait");
   const conditions = assessed.map((item) => ({ ...item.row, wait_id: waitId }));
@@ -234,35 +234,35 @@ function parseSummary(raw: string | null): Record<string, unknown> {
 
 function parseCondition(value: unknown): WaitConditionInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError(400, "bad_field", "等待条件格式不对。", undefined, "A wait condition is malformed.");
+    throw httpError(400, "bad_field", "stage.wait_condition_malformed");
   }
   const record = value as Record<string, unknown>;
   const eventType = record.eventType;
   if (typeof eventType !== "string" || !STAGE_WAIT_EVENT_TYPES.includes(eventType as StageWaitEventType)) {
-    throw new HttpError(400, "bad_field", "等待事件类型不支持。", undefined, "That wait event type is not supported.");
+    throw httpError(400, "bad_field", "stage.wait_event_unsupported");
   }
   const targetTaskId = requiredId(record.targetTaskId, "目标任务");
   const stageEvents = eventType === "stage.delivered" || eventType === "stage.entered";
   const targetStageId = record.targetStageId == null || record.targetStageId === "" ? null : requiredId(record.targetStageId, "目标阶段");
   if (stageEvents && !targetStageId) {
-    throw new HttpError(400, "bad_field", "这个等待事件必须指定阶段。", undefined, "This wait event requires a stage.");
+    throw httpError(400, "bad_field", "stage.wait_stage_required");
   }
   if ((eventType === "task.done" || eventType === "task.closed") && targetStageId) {
-    throw new HttpError(400, "bad_field", "任务级等待不接受阶段。", undefined, "A task-level wait does not take a stage.");
+    throw httpError(400, "bad_field", "stage.wait_task_level_no_stage");
   }
   return { targetTaskId, eventType: eventType as StageWaitEventType, targetStageId };
 }
 
 function requiredId(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > 80) {
-    throw new HttpError(400, "bad_field", `${label}不正确。`, undefined, `${label} is invalid.`);
+    throw httpError(400, "bad_field", "stage.wait_id_invalid", { label });
   }
   return value.trim();
 }
 
 function textReason(value: unknown): string {
   if (typeof value !== "string" || value.trim().length > MAX_REASON) {
-    throw new HttpError(400, "bad_field", "等待说明不能超过 2000 字符。", undefined, "The wait reason must be at most 2000 characters.");
+    throw httpError(400, "bad_field", "stage.wait_reason_too_long");
   }
   return value.trim();
 }

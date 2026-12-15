@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { redactSensitiveText } from "../redact.js";
 
 export const STAGE_WAIT_EVENT_TYPES = [
@@ -77,7 +78,7 @@ export function parseEventLimit(value: string | undefined): number {
   if (value === undefined || value.trim() === "") return DEFAULT_LIMIT;
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_LIMIT) {
-    throw new EventQueryError("limit 必须是 1 到 200 的整数。");
+    throw new EventQueryError("event.limit_range");
   }
   return parsed;
 }
@@ -86,14 +87,14 @@ export function parseEventTypes(value: string | undefined): string[] | undefined
   if (value === undefined || value.trim() === "") return undefined;
   const types = value.split(",").map((item) => item.trim()).filter(Boolean);
   if (types.length === 0 || types.length > 20 || types.some((item) => item.length > 80)) {
-    throw new EventQueryError("事件类型筛选不合法。");
+    throw new EventQueryError("event.query_types");
   }
   return types;
 }
 
 export class EventQueryError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(readonly errorKey: ErrorKey, readonly errorParams?: ErrorParams) {
+    super(renderError(errorKey, "zh", errorParams));
     this.name = "EventQueryError";
   }
 }
@@ -263,8 +264,8 @@ function redactValue(value: unknown, secrets: readonly string[]): unknown {
 }
 
 function parseNonNegative(value: string, label: string): number {
-  if (!/^\d+$/.test(value.trim())) throw new EventQueryError(`${label} 必须是非负整数。`);
+  if (!/^\d+$/.test(value.trim())) throw new EventQueryError("event.query_cursor", { label });
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new EventQueryError(`${label} 必须是非负整数。`);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new EventQueryError("event.query_cursor", { label });
   return parsed;
 }

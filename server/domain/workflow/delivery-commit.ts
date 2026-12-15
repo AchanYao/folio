@@ -1,4 +1,4 @@
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { DeskStore } from "../../store/index.js";
@@ -86,14 +86,14 @@ export class DeliveryCommit {
     return store.transaction(() => {
       const freshTask = store.tasks.getTask(task.id);
       const freshRun = store.runs.getStageRun(run.id);
-      if (!freshTask || !freshRun || freshRun.task_id !== task.id) throw new HttpError(404, "not_found", "阶段运行不存在。");
+      if (!freshTask || !freshRun || freshRun.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
       if (freshTask.current_run_id && freshTask.current_run_id !== freshRun.id) {
-        throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
+        throw httpError(409, "not_current", "workflow.run_not_current");
       }
       if (actor.tokenId) {
         const token = store.auth.getRunToken(actor.tokenId);
         if (!token || token.revoked_at !== null || token.task_id !== task.id || token.stage_run_id !== freshRun.id) {
-          throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+          throw httpError(401, "agent_auth", "agent.token_invalid");
         }
       }
       assertTaskNotClosed(freshTask);
@@ -101,7 +101,7 @@ export class DeliveryCommit {
       // 末段停靠要在写入和 forgetRun 之前拒绝。事务回滚盖不住内存里的跟踪。
       const ownOutageDelivery = ownUnreachableRun(freshRun, actor) && !store.collaboration.humanBlockMarked(task.id);
       if (!next && !ownOutageDelivery && workflowCloseBlocked(store, freshTask, freshRun)) {
-        throw new HttpError(409, "workflow_blocked", "任务受阻或已失败，不能结单。");
+        throw httpError(409, "workflow_blocked", "workflow.close_blocked");
       }
       host.captureCachedUsage(freshRun);
       store.runs.updateStageRun(freshRun.id, {
@@ -136,7 +136,7 @@ export class DeliveryCommit {
           host.markWaiting(freshTask, unmet, next.id);
         } else {
         const project = store.tasks.getProject(freshTask.project_id);
-        if (!project) throw new HttpError(404, "not_found", "项目不存在。");
+        if (!project) throw httpError(404, "not_found", "project.not_found");
         const materialized = host.materializeStage(freshTask, next, project, actor, now, false);
         if (materialized?.kind === "agent") launch = { run: materialized.run, token: materialized.token };
         if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) dueDelayRunId = materialized.run.id;
@@ -179,33 +179,33 @@ export class DeliveryCommit {
     const { store, archive, host } = this.deps;
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
-    if (!store.workflow.taskHasStages(taskId)) throw new HttpError(400, "no_stages", "任务没有流程阶段。");
+    if (!store.workflow.taskHasStages(taskId)) throw httpError(400, "no_stages", "workflow.no_stages");
     const now = host.stamp();
     const emitted: { stage: { stageRunId: string; summary: string } | null } = { stage: null };
     const completionId = store.transaction(() => {
       const freshTask = store.tasks.getTask(taskId);
-      if (!freshTask) throw new HttpError(404, "not_found", "任务不存在。");
+      if (!freshTask) throw httpError(404, "not_found", "task.not_found");
       assertTaskNotClosed(freshTask);
       if (workflowAlreadyDone(freshTask)) {
-        throw new HttpError(409, "already_done", "任务已经验收。");
+        throw httpError(409, "already_done", "workflow.already_done");
       }
       if (input.expectedRunId !== undefined && (freshTask.current_run_id ?? null) !== input.expectedRunId) {
-        throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+        throw httpError(409, "stale_run", "workflow.run_not_current");
       }
       assertPaseoAction(freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null, actor);
       const close = resolveWorkflowClose(store, freshTask, store.workflow.listTaskStages(taskId), { stageRunId: input.stageRunId, actor });
       if (close.kind !== "ready") {
         if (close.kind === "workflow_blocked") {
-          throw new HttpError(409, "workflow_blocked", "任务受阻或已失败，不能结单。");
+          throw httpError(409, "workflow_blocked", "workflow.close_blocked");
         }
-        throw new HttpError(409, "stages_open", "还有未完成的阶段，不能验收。");
+        throw httpError(409, "stages_open", "workflow.stages_open");
       }
       const { stage: last, run: candidate } = close;
       if (candidate) {
         if (actor.tokenId) {
           const token = store.auth.getRunToken(actor.tokenId);
           if (!token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== candidate.id) {
-            throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+            throw httpError(401, "agent_auth", "agent.token_invalid");
           }
         }
         host.assertCanDeliver(candidate, actor);

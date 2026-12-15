@@ -2,10 +2,11 @@ import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, NormalizedAgent, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/types.js";
 import type { DeskStore } from "../store/index.js";
-import { HttpError } from "../errors.js";
+import { renderError } from "@shared/errors.js";
+import { HttpError, httpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
-import { explainConnectError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, scrubExplained, type ExplainedError } from "./explain.js";
+import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, type ExplainedError } from "./explain.js";
 import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
 import type { BranchSuggestions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
@@ -625,11 +626,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   private endpointChanged(): Error {
-    const explained = {
-      code: "endpoint_changed",
-      message: "Paseo 连接已变更，这次目录结果已丢弃。",
-      hint: "请对当前端点重新拉取。",
-    };
+    const explained = explainedError("endpoint_changed", "host.endpoint_changed");
     return Object.assign(new Error(explained.message), { explained, code: explained.code });
   }
 
@@ -637,7 +634,7 @@ export class PaseoBridge implements PaseoPort {
     const connections = this.store.connections.listConnections().filter((item) => !connectionId || item.id === connectionId);
     return Promise.all(connections.map(async (connection) => {
       if (!this.isLive(connection.id)) {
-        return { connectionId: connection.id, connectionName: connection.name, online: false, error: "宿主机当前未连接。", schedules: [] };
+        return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("connection.not_live", "zh"), schedules: [] };
       }
       try {
         const schedules = await this.listSchedulesBounded(this.requireLive(connection.id));
@@ -654,7 +651,7 @@ export class PaseoBridge implements PaseoPort {
             connectionId: connection.id,
             connectionName: connection.name,
             online: false,
-            error: "读取定时任务超时，该宿主机未及时应答。",
+            error: renderError("host.schedules_timeout", "zh"),
             schedules: [],
           };
         }
@@ -663,7 +660,7 @@ export class PaseoBridge implements PaseoPort {
           connectionId: connection.id,
           connectionName: connection.name,
           online: false,
-          error: code === "not_live" ? "宿主机当前未连接。" : this.scheduleFailureText(error),
+          error: code === "not_live" ? renderError("connection.not_live", "zh") : this.scheduleFailureText(error),
           schedules: [],
         };
       }
@@ -699,7 +696,7 @@ export class PaseoBridge implements PaseoPort {
     const runtime = this.runtimes.get(connectionId);
     const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || runtime.connection !== "connected" || !connection || runtime.endpointGeneration !== connection.endpoint_generation) {
-      throw new HttpError(409, "not_live", "宿主机当前未连接。");
+      throw httpError(409, "not_live", "connection.not_live");
     }
     const generation = connection.endpoint_generation;
     const session = runtime.session;
@@ -707,18 +704,18 @@ export class PaseoBridge implements PaseoPort {
     try {
       agent = await session.refreshAgent(agentId);
     } catch {
-      throw new HttpError(502, "target_agent_check_failed", "核验目标 Agent 失败，未创建定时任务。", "目标 Agent 没有通过核验，定时任务没有创建。请确认会话后重试。");
+      throw httpError(502, "target_agent_check_failed", "host.target_agent_check_failed");
     }
-    if (!agent) throw new HttpError(404, "target_agent_not_found", "该宿主机上不存在此 Agent，未创建定时任务。");
-    if (agent.archivedAt != null) throw new HttpError(409, "target_agent_unavailable", "该 Agent 已归档，不能作为定时任务目标。");
+    if (!agent) throw httpError(404, "target_agent_not_found", "host.target_agent_not_found");
+    if (agent.archivedAt != null) throw httpError(409, "target_agent_unavailable", "host.target_agent_archived");
     if (agent.status === "closed" && agent.resumable !== true) {
-      throw new HttpError(409, "target_agent_unavailable", "该 Agent 已关闭且不可续跑，不能作为定时任务目标。");
+      throw httpError(409, "target_agent_unavailable", "host.target_agent_closed");
     }
     const current = this.store.connections.getConnection(connectionId);
     const still = this.runtimes.get(connectionId);
     if (!still?.session || still.session !== session || still.connection !== "connected" || !current
       || current.endpoint_generation !== generation || still.endpointGeneration !== generation) {
-      throw new HttpError(409, "not_live", "Paseo 连接已变化，未创建定时任务。");
+      throw httpError(409, "not_live", "host.connection_changed");
     }
   }
 
@@ -970,19 +967,21 @@ export class PaseoBridge implements PaseoPort {
   private scheduleHttpError(error: unknown, kind: "read" | "write"): HttpError {
     if (error instanceof HttpError) return error;
     const code = this.readCode(error);
-    if (code === "not_live") return new HttpError(409, "not_live", "宿主机当前未连接。");
-    if (code === "mcp_injection_disabled") return new HttpError(400, "mcp_injection_disabled", "定时任务不接受注入 MCP。");
-    if (error instanceof Error && error.message.includes("定时任务不存在")) return new HttpError(404, "not_found", "定时任务不存在。");
+    if (code === "not_live") return httpError(409, "not_live", "connection.not_live");
+    if (code === "mcp_injection_disabled") return httpError(400, "mcp_injection_disabled", "schedule.mcp_injection_disabled");
+    if (error instanceof Error && error.message.includes("定时任务不存在")) return httpError(404, "not_found", "host.schedule_not_found");
     const attached = readExplained(error);
     if (kind === "write" && (attached?.code === "schedule_timeout" || isScheduleTimeout(error))) {
-      return new HttpError(504, "schedule_timeout", "请求超时，结果未知，请刷新确认后再操作，避免重复执行", attached?.hint);
+      const timeout = httpError(504, "schedule_timeout", "host.schedule_timeout");
+      return adoptExplainedHint(timeout, attached);
     }
     if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
       const explained = this.cleanScheduleError(attached ?? explainScheduleError(error));
-      return new HttpError(502, explained.code, explained.message, explained.hint);
+      return explainedToHttpError(502, explained);
     }
-    const safe = redactSensitiveText(error instanceof Error ? error.message : "定时任务操作失败。", this.knownSecrets());
-    return new HttpError(502, "paseo_unavailable", safe || "定时任务操作失败。");
+    const safe = redactSensitiveText(error instanceof Error ? error.message : "", this.knownSecrets());
+    if (!safe) return httpError(502, "paseo_unavailable", "host.schedule_operation_failed");
+    return new HttpError(502, "paseo_unavailable", safe);
   }
 
   private scheduleFailureText(error: unknown): string {
@@ -990,16 +989,12 @@ export class PaseoBridge implements PaseoPort {
     if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
       return this.cleanScheduleError(attached ?? explainScheduleError(error)).message;
     }
-    return redactSensitiveText(error instanceof Error ? error.message : "定时任务读取失败。", this.knownSecrets());
+    return redactSensitiveText(error instanceof Error ? error.message : renderError("host.schedule_read_failed", "zh"), this.knownSecrets());
   }
 
   private cleanScheduleError(error: ExplainedError): ExplainedError {
-    const clean = scrubExplained(error, this.knownSecrets());
-    return {
-      ...clean,
-      message: redactSensitiveText(clean.message, this.knownSecrets()),
-      hint: redactSensitiveText(clean.hint, this.knownSecrets()),
-    };
+    const secrets = this.knownSecrets();
+    return rewriteExplained(scrubExplained(error, secrets), (text) => redactSensitiveText(text, secrets));
   }
 
   private readCode(error: unknown): string {
@@ -1016,11 +1011,7 @@ export class PaseoBridge implements PaseoPort {
     if (connection.transport === "relay") {
       const key = this.secrets.getDaemonKey(id);
       if (!key) {
-        const explained: ExplainedError = {
-          code: "relay_key_missing",
-          message: "这条中继连接没有配对钥匙。",
-          hint: "重新粘贴那台设备的配对链接。钥匙只写在 secrets 文件里，不会回到浏览器。",
-        };
+        const explained: ExplainedError = explainedError("relay_key_missing", "host.relay_key_missing");
         throw Object.assign(new Error(explained.message), { explained });
       }
       return {

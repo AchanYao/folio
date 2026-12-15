@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, type ExplainedError } from "./explain.js";
+import { renderError } from "@shared/errors.js";
+import { explainedError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout } from "./explain.js";
 
 type ScheduleCadenceRaw =
   | { type: "cron"; expression: string; timezone?: string }
@@ -97,7 +98,7 @@ export function splitProviderModel(provider: string, model?: string | null): { p
 
 function assertNoScheduleMcp(config: { mcpServers?: unknown } | null | undefined): void {
   if (config && Object.prototype.hasOwnProperty.call(config, "mcpServers")) {
-    throw Object.assign(new Error("定时任务不接受 mcpServers。"), { code: "mcp_injection_disabled" });
+    throw Object.assign(new Error(renderError("paseo.schedule_mcp_servers", "zh")), { code: "mcp_injection_disabled" });
   }
 }
 
@@ -120,11 +121,7 @@ export function normalizeNewAgentConfig(config: ScheduleNewAgentConfig): Schedul
 
 function asScheduleError(error: unknown): Error {
   if (isScheduleTimeout(error)) {
-    const explained: ExplainedError = {
-      code: "schedule_timeout",
-      message: "请求超时，结果未知，请刷新确认后再操作，避免重复执行",
-      hint: "超时不代表宿主机没有执行。请刷新确认后再操作，不要立刻重试。",
-    };
+    const explained = explainedError("schedule_timeout", "paseo.schedule_timeout");
     return Object.assign(new Error(explained.message), { explained, code: "schedule_timeout", cause: error });
   }
   if (!isScheduleCapabilityFailure(error) && !isScheduleProtocolMismatch(error)) {
@@ -151,7 +148,7 @@ function daemonOf(daemon: DaemonClient | null): DaemonClient {
 }
 
 function readSchedule(value: unknown): ScheduleRecordRaw {
-  if (!value || typeof value !== "object") throw new Error("Paseo 没有返回这一定时任务。");
+  if (!value || typeof value !== "object") throw new Error(renderError("paseo.schedule_missing", "zh"));
   return value as ScheduleRecordRaw;
 }
 

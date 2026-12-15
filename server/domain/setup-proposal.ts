@@ -14,7 +14,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { SetupProposalRow } from "../store/setup-proposals.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
@@ -104,8 +104,6 @@ type AdvanceEngine = {
 
 type ConnectionStatus = (connectionId: string) => string;
 
-const fail = (status: number, code: string, message: string, english: string) => new HttpError(status, code, message, undefined, english);
-
 export function setupProposalSummary(row: SetupProposalRow | null) {
   if (!row) return null;
   const payload = readPayload(row);
@@ -145,7 +143,7 @@ export function presentSetupProposal(store: DeskStore, row: SetupProposalRow): S
 
 export function setupContext(store: DeskStore, taskId: string, connectionStatus: ConnectionStatus) {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   const proposal = store.setupProposals.latestSetupProposal(taskId);
   return {
     connections: store.connections.listConnections().map((connection) => {
@@ -185,23 +183,23 @@ export function submitSetupProposal(
   knownSecrets: readonly string[],
 ): SetupProposalRow {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(task);
   if (task.status === "done" || task.workflow_state === "completed") {
-    throw fail(409, "already_done", "任务已完成，不能再提交初始化方案。", "The task is already done, so a setup proposal cannot be submitted.");
+    throw httpError(409, "already_done", "setup.proposal_task_done");
   }
   const payload = normalizePayload(store, body, knownSecrets);
   const now = new Date().toISOString();
   return store.transaction(() => {
     const fresh = store.tasks.getTask(taskId);
-    if (!fresh) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
+    if (!fresh) throw httpError(404, "not_found", "task.not_found");
     assertTaskNotClosed(fresh);
     if (fresh.status === "done" || fresh.workflow_state === "completed") {
-      throw fail(409, "already_done", "任务已完成，不能再提交初始化方案。", "The task is already done, so a setup proposal cannot be submitted.");
+      throw httpError(409, "already_done", "setup.proposal_task_done");
     }
     const latest = store.setupProposals.latestSetupProposal(taskId);
     if (latest?.status === "applying") {
-      throw fail(409, "proposal_applying", "初始化方案正在创建，不能同时提交新版本。", "A setup proposal is being created, so a new draft cannot be submitted.");
+      throw httpError(409, "proposal_applying", "setup.proposal_applying_submit");
     }
     const revision = (latest?.revision ?? 0) + 1;
     store.setupProposals.supersedeOpenSetupProposals(taskId, now);
@@ -272,7 +270,7 @@ export async function retrySetupProposal(
   const selected = readSelection(loaded.row);
   const results = readResults(loaded.row);
   if (!selected || !results) {
-    throw fail(409, "stale_proposal", "这份初始化方案没有可重试的结果。", "This setup proposal has no result that can be retried.");
+    throw httpError(409, "stale_proposal", "setup.proposal_no_retry_result");
   }
   markRetryPending(results);
   const now = new Date().toISOString();
@@ -332,7 +330,7 @@ async function finishClaimed(
     warning = follow.warning;
   }
   const saved = store.setupProposals.getSetupProposal(proposalId);
-  if (!saved) throw new HttpError(500, "internal", "初始化方案没有写上。");
+  if (!saved) throw httpError(500, "internal", "setup.proposal_write_failed");
   return { proposal: presentSetupProposal(store, saved), advanced, warning };
 }
 
@@ -403,14 +401,14 @@ function runBindings(store: DeskStore, proposalId: string, payload: StoredSetupP
 function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string): string {
   const stages = parseStages(item.stages);
   if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) {
-    throw fail(400, "bad_field", "初始化方案里的流程不能再开启提交方案权限。", "A workflow in a setup proposal cannot itself submit setup proposals.");
+    throw httpError(400, "bad_field", "setup.workflow_self_submit_forbidden");
   }
   assertStageConnections(store, stages);
   if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) {
-    throw fail(400, "connection_missing", "模型目录宿主机已不存在。", "The model-catalog host no longer exists.");
+    throw httpError(400, "connection_missing", "setup.catalog_host_missing");
   }
   if (templateNeedsCatalogConnection(stages) && !item.catalogConnectionId) {
-    throw fail(400, "catalog_connection_required", "含 Agent 阶段的模板必须选择加载模型列表的宿主机。", "A template with an agent stage needs a host for its model catalog.");
+    throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
   }
   const id = newId("tpl");
   const row: WorkflowTemplateRow = {
@@ -432,7 +430,7 @@ function createTemplate(store: DeskStore, item: StoredSetupTemplate, now: string
 
 function importProject(store: DeskStore, item: StoredSetupProject, now: string): { status: "created" | "already_exists"; projectId: string; projectName: string } {
   if (!store.connections.getConnection(item.connectionId)) {
-    throw fail(400, "connection_missing", "宿主机已不存在，没有导入项目。", "The host no longer exists, so the project was not imported.");
+    throw httpError(400, "connection_missing", "setup.project_host_gone");
   }
   const root = catalogRootKey(item.defaultCwd);
   const existing = store.tasks.listProjects().find((project) => project.default_connection_id === item.connectionId && catalogRootKey(project.default_cwd) === root);
@@ -456,7 +454,7 @@ function importProject(store: DeskStore, item: StoredSetupProject, now: string):
 
 function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, projectId: string, results: StoredSetupResults, now: string): StoredBindingResult {
   const project = store.tasks.getProject(projectId);
-  if (!project) throw fail(400, "project_missing", "刚导入的项目已经不存在。", "The imported project no longer exists.");
+  if (!project) throw httpError(400, "project_missing", "setup.imported_project_gone");
   if (item.templateKey) {
     const template = results.templates.find((result) => result.key === item.templateKey);
     if (!template || template.status === "unselected") return { status: "skipped_unselected_template" };
@@ -478,7 +476,7 @@ function bindDefaultTemplate(store: DeskStore, item: StoredSetupProject, project
 
 function writeDefaultTemplate(store: DeskStore, projectId: string, templateId: string, now: string) {
   const project = store.tasks.getProject(projectId);
-  if (!project) throw fail(400, "project_missing", "刚导入的项目已经不存在。", "The imported project no longer exists.");
+  if (!project) throw httpError(400, "project_missing", "setup.imported_project_gone");
   store.tasks.updateProject(projectId, {
     name: project.name,
     summary: project.summary,
@@ -527,24 +525,24 @@ async function completeConfirmation(
 
 function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unknown>, action: "apply" | "retry") {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(task);
   if (task.status === "done" || task.workflow_state === "completed") {
-    throw fail(409, "already_done", "任务已完成，不能再执行初始化方案。", "The task is already done, so the setup proposal cannot be applied.");
+    throw httpError(409, "already_done", "setup.apply_task_done");
   }
   const expectedRunId = expectedRunOf(body.expectedRunId);
   if ((task.current_run_id ?? null) !== expectedRunId) {
-    throw fail(409, "stale_run", "这次运行已经不是当前阶段。", "That run is no longer current.");
+    throw httpError(409, "stale_run", "workflow.run_not_current");
   }
   const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
   if (run && run.kind === "agent" && OPEN_AGENT[run.status]) {
-    throw fail(409, "stage_running", "当前代理阶段还在运行，确认创建需要等它停下。", "The agent stage is still running. Wait until it stops before creating the selection.");
+    throw httpError(409, "stage_running", "setup.agent_stage_running");
   }
   const proposalId = text(body.proposalId, "方案", 1, 80, { english: true });
   const revision = revisionOf(body.revision);
   const row = store.setupProposals.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
-    throw fail(409, "stale_proposal", "这份初始化方案已经不是最新版本。", "This setup proposal is no longer current.");
+    throw httpError(409, "stale_proposal", "setup.stale_proposal");
   }
   if (action === "apply" && row.status !== "pending_confirmation") throw claimConflict(store, proposalId, taskId, revision, action);
   if (action === "retry" && row.status !== "partial_failed") throw claimConflict(store, proposalId, taskId, revision, action);
@@ -554,25 +552,25 @@ function loadForHuman(store: DeskStore, taskId: string, body: Record<string, unk
 function claimConflict(store: DeskStore, proposalId: string, taskId: string, revision: number, action: "apply" | "retry"): HttpError {
   const row = store.setupProposals.getSetupProposal(proposalId);
   if (!row || row.task_id !== taskId || row.revision !== revision) {
-    return fail(409, "stale_proposal", "这份初始化方案已经不是最新版本。", "This setup proposal is no longer current.");
+    return httpError(409, "stale_proposal", "setup.stale_proposal");
   }
-  if (row.status === "applying") return fail(409, "proposal_applying", "初始化方案正在创建，请不要重复确认。", "This setup proposal is already being created.");
-  if (row.status === "applied") return fail(409, "proposal_already_applied", "这份初始化方案已经创建过了。", "This setup proposal was already created.");
+  if (row.status === "applying") return httpError(409, "proposal_applying", "setup.proposal_applying");
+  if (row.status === "applied") return httpError(409, "proposal_already_applied", "setup.proposal_already_applied");
   if (row.status === "partial_failed" && action === "apply") {
-    return fail(409, "proposal_partial_failed", "这份方案已有失败项，请重试失败项而不是重新确认。", "This proposal already has failed items. Retry those items instead of confirming again.");
+    return httpError(409, "proposal_partial_failed", "setup.proposal_partial_failed");
   }
-  return fail(409, "stale_proposal", "这份初始化方案当前不能这样执行。", "This setup proposal cannot be executed that way.");
+  return httpError(409, "stale_proposal", "setup.proposal_unexecutable");
 }
 
 function normalizePayload(store: DeskStore, body: Record<string, unknown>, knownSecrets: readonly string[]): StoredSetupPayload {
   if (!Array.isArray(body.templates) || !Array.isArray(body.projects)) {
-    throw fail(400, "bad_field", "初始化方案需要流程列表和项目列表。", "A setup proposal needs a workflow list and a project list.");
+    throw httpError(400, "bad_field", "setup.payload_lists_required");
   }
   if (body.templates.length > 30 || body.projects.length > 50) {
-    throw fail(400, "bad_field", "初始化方案里的流程不能超过 30 个，项目不能超过 50 个。", "A setup proposal can contain at most 30 workflows and 50 projects.");
+    throw httpError(400, "bad_field", "setup.payload_too_large");
   }
   if (body.templates.length + body.projects.length < 1) {
-    throw fail(400, "bad_field", "初始化方案至少要包含一个流程或项目。", "A setup proposal needs at least one workflow or project.");
+    throw httpError(400, "bad_field", "setup.payload_empty");
   }
   const templates = body.templates.map((item) => normalizeTemplate(store, item, knownSecrets));
   const projects = body.projects.map((item) => normalizeProject(store, item, new Set(templates.map((template) => template.key)), knownSecrets));
@@ -582,7 +580,7 @@ function normalizePayload(store: DeskStore, body: Record<string, unknown>, known
   for (const project of projects) {
     const root = `${project.connectionId}\0${catalogRootKey(project.defaultCwd)}`;
     if (roots.has(root)) {
-      throw fail(400, "duplicate_project_root", "同一方案里不能有两份相同宿主机和根目录的项目。", "Two projects in one proposal cannot use the same host and root directory.");
+      throw httpError(400, "duplicate_project_root", "setup.duplicate_project_root");
     }
     roots.add(root);
   }
@@ -593,17 +591,17 @@ function normalizeTemplate(store: DeskStore, value: unknown, knownSecrets: reado
   const record = objectOf(value, "流程项");
   const key = keyOf(record.key, "流程键");
   const stages = Array.isArray(record.stages) ? record.stages.map((stage) => cloneStage(stage, knownSecrets)) : null;
-  if (!stages) throw fail(400, "bad_stages", "流程阶段需要是列表。", "Workflow stages must be a list.");
+  if (!stages) throw httpError(400, "bad_stages", "setup.stages_not_list");
   const parsed = parseStages(stages);
   if (parsed.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) {
-    throw fail(400, "bad_field", "初始化方案里的流程不能开启提交方案权限。", "A workflow in a setup proposal cannot submit setup proposals.");
+    throw httpError(400, "bad_field", "setup.workflow_submit_forbidden");
   }
   assertStageConnections(store, parsed);
   const catalog = record.catalogConnectionId === undefined || record.catalogConnectionId === null
     ? null
     : parseCatalogConnectionId(store, record.catalogConnectionId);
   if (templateNeedsCatalogConnection(parsed) && !catalog) {
-    throw fail(400, "catalog_connection_required", "含 Agent 阶段的模板必须选择加载模型列表的宿主机。", "A template with an agent stage needs a host for its model catalog.");
+    throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
   }
   return {
     key,
@@ -625,17 +623,17 @@ function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<st
   const templateKey = record.templateKey == null || record.templateKey === "" ? null : keyOf(record.templateKey, "默认流程");
   const existingTemplateId = record.existingTemplateId == null || record.existingTemplateId === "" ? null : text(record.existingTemplateId, "已有流程", 1, 80, { english: true });
   if (templateKey && existingTemplateId) {
-    throw fail(400, "bad_field", "项目不能同时指定新建流程和已有流程。", "A project cannot name both a new workflow and an existing workflow.");
+    throw httpError(400, "bad_field", "setup.project_both_workflows");
   }
   const connectionId = text(record.connectionId, "宿主机", 1, 80, { english: true });
   if (!store.connections.getConnection(connectionId)) {
-    throw fail(400, "bad_field", "项目宿主机不存在。", "The project host does not exist.");
+    throw httpError(400, "bad_field", "setup.project_host_missing");
   }
   if (templateKey && !templateKeys.has(templateKey)) {
-    throw fail(400, "bad_field", "项目引用的新建流程不在这份方案里。", "The project refers to a new workflow that is not in this proposal.");
+    throw httpError(400, "bad_field", "setup.project_template_not_in_payload");
   }
   if (existingTemplateId && !store.templates.getWorkflowTemplate(existingTemplateId)) {
-    throw fail(400, "bad_field", "项目要绑定的已有流程不存在。", "The existing workflow to bind does not exist.");
+    throw httpError(400, "bad_field", "setup.project_existing_template_missing");
   }
   return {
     key: keyOf(record.key, "项目键"),
@@ -651,7 +649,7 @@ function normalizeProject(store: DeskStore, value: unknown, templateKeys: Set<st
 
 function cloneStage(value: unknown, knownSecrets: readonly string[]): StoredSetupStage {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw fail(400, "bad_stages", "阶段格式不对。", "A stage is malformed.");
+    throw httpError(400, "bad_stages", "setup.stage_malformed");
   }
   const stage = { ...(value as Record<string, unknown>) };
   if (stage.promptTemplate !== undefined) stage.promptTemplate = redact(text(stage.promptTemplate, "阶段说明", 0, 20000, { english: true }), knownSecrets);
@@ -661,7 +659,7 @@ function cloneStage(value: unknown, knownSecrets: readonly string[]): StoredSetu
 function assertStageConnections(store: DeskStore, stages: WorkflowStageInput[]) {
   for (const stage of stages) {
     if (stage.connection_id && !store.connections.getConnection(stage.connection_id)) {
-      throw fail(400, "bad_field", "阶段宿主机不存在。", "A stage host does not exist.");
+      throw httpError(400, "bad_field", "setup.stage_host_missing");
     }
   }
 }
@@ -670,7 +668,7 @@ function selectionOf(body: Record<string, unknown>, payload: StoredSetupPayload)
   const templateKeys = keyList(body.selectedTemplateKeys, "所选流程", new Set(payload.templates.map((item) => item.key)));
   const projectKeys = keyList(body.selectedProjectKeys, "所选项目", new Set(payload.projects.map((item) => item.key)));
   if (templateKeys.length + projectKeys.length < 1) {
-    throw fail(400, "bad_field", "至少选择一个流程或项目。", "Select at least one workflow or project.");
+    throw httpError(400, "bad_field", "setup.selection_empty");
   }
   return { templateKeys, projectKeys };
 }
@@ -852,37 +850,37 @@ function flag(record: Record<string, unknown>, key: "archiveAgentOnStageDeliver"
 function assertUnique(keys: string[], label: string) {
   const seen = new Set<string>();
   for (const key of keys) {
-    if (seen.has(key)) throw fail(400, "bad_field", `${label}键不能重复。`, `Each ${label} key must be unique.`);
+    if (seen.has(key)) throw httpError(400, "bad_field", "setup.key_duplicate", { label });
     seen.add(key);
   }
 }
 
 function keyList(value: unknown, label: string, allowed: Set<string>): string[] {
-  if (!Array.isArray(value)) throw fail(400, "bad_field", `${label}需要是列表。`, `${label} must be a list.`);
+  if (!Array.isArray(value)) throw httpError(400, "bad_field", "setup.list_required", { label });
   const keys = value.map((item) => keyOf(item, label));
   assertUnique(keys, label);
   for (const key of keys) {
-    if (!allowed.has(key)) throw fail(400, "bad_field", `${label}里有方案中不存在的键。`, `${label} contains a key that is not in the proposal.`);
+    if (!allowed.has(key)) throw httpError(400, "bad_field", "setup.list_unknown_key", { label });
   }
   return keys;
 }
 
 function keyOf(value: unknown, label: string): string {
   const key = text(value, label, 1, 80, { english: true });
-  if (!KEY_PATTERN.test(key)) throw fail(400, "bad_field", `${label}只能包含字母、数字、点、下划线和短横线，且要以字母或数字开头。`, `${label} must start with a letter or number and contain only letters, numbers, dots, underscores, and hyphens.`);
+  if (!KEY_PATTERN.test(key)) throw httpError(400, "bad_field", "setup.key_invalid", { label });
   return key;
 }
 
 function revisionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-    throw fail(400, "bad_field", "方案版本号不对。", "The proposal revision is invalid.");
+    throw httpError(400, "bad_field", "setup.revision_invalid");
   }
   return value;
 }
 
 function expectedRunOf(value: unknown): string | null {
   if (value === undefined) {
-    throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。", undefined, "Pass expectedRunId for the current run.");
+    throw httpError(400, "expected_run_required", "task.expected_run_required");
   }
   if (value === null || value === "") return null;
   return text(value, "运行", 1, 80, { english: true });
@@ -890,7 +888,7 @@ function expectedRunOf(value: unknown): string | null {
 
 function objectOf(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw fail(400, "bad_field", `${label}格式不对。`, `${label} is malformed.`);
+    throw httpError(400, "bad_field", "setup.malformed", { label });
   }
   return value as Record<string, unknown>;
 }

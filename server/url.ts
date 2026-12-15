@@ -1,47 +1,34 @@
+import { renderError, renderErrorHint, type ErrorKey } from "@shared/errors.js";
+
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
-export function validateDaemonUrl(
-  input: string,
-): { ok: true; url: string } | { ok: false; message: string; hint: string } {
+type DaemonUrlFailure = { ok: false; message: string; hint: string; errorKey: ErrorKey };
+
+export function validateDaemonUrl(input: string): { ok: true; url: string } | DaemonUrlFailure {
   let url: URL;
   try {
     url = new URL(input.trim());
   } catch {
-    return {
-      ok: false,
-      message: "端点不是合法的 URL。",
-      hint: "建议格式是 ws://127.0.0.1:6767/ws。这只是官方文档里的默认值，请改成你本机 Paseo 实际监听的地址。",
-    };
+    return daemonUrlError("daemon.url_invalid");
   }
   if (url.protocol !== "ws:" && url.protocol !== "wss:") {
-    return {
-      ok: false,
-      message: "只接受 ws:// 或 wss://。",
-      hint: "官方 SDK 通过 WebSocket 连接守护进程，路径以 /ws 结尾。",
-    };
+    return daemonUrlError("daemon.url_scheme");
   }
   if (url.username || url.password) {
-    return {
-      ok: false,
-      message: "不要把密码写进 URL。",
-      hint: "密码填在单独的密码栏。它只写在服务器的 secrets 文件里，不会回到浏览器。",
-    };
+    return daemonUrlError("daemon.url_credentials");
   }
   if (!LOOPBACK.has(url.hostname)) {
-    return {
-      ok: false,
-      message: "只连接环回地址上的守护进程。",
-      hint: "Folio 不会去连公网或其他机器。请使用 127.0.0.1、localhost 或 ::1。",
-    };
+    return daemonUrlError("daemon.loopback_only");
   }
   if (!url.pathname.endsWith("/ws")) {
-    return {
-      ok: false,
-      message: "路径需要以 /ws 结尾。",
-      hint: "例如 ws://127.0.0.1:6767/ws。端口以你本机的 Paseo 配置为准，6767 不是已确认的值。",
-    };
+    return daemonUrlError("daemon.url_path");
   }
   return { ok: true, url: url.toString() };
+}
+
+/** The key travels with the rejection so callers can render English from the catalog. */
+function daemonUrlError(errorKey: ErrorKey): DaemonUrlFailure {
+  return { ok: false, message: renderError(errorKey, "zh"), hint: renderErrorHint(errorKey, "zh") ?? "", errorKey };
 }
 
 export function requestHostname(hostHeader: string | undefined): string {

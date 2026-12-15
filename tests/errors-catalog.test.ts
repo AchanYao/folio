@@ -5,10 +5,18 @@ import { authErrors } from "../shared/errors/auth.js";
 import { commonErrors } from "../shared/errors/common.js";
 import { connectionErrors } from "../shared/errors/connection.js";
 import { eventErrors } from "../shared/errors/event.js";
+import { hostErrors } from "../shared/errors/host.js";
 import { httpErrors } from "../shared/errors/http.js";
+import { paseoErrors } from "../shared/errors/paseo.js";
 import { projectErrors } from "../shared/errors/project.js";
 import { scheduleErrors } from "../shared/errors/schedule.js";
+import { serviceErrors } from "../shared/errors/service.js";
+import { setupErrors } from "../shared/errors/setup.js";
+import { stageErrors } from "../shared/errors/stage.js";
+import { storageErrors } from "../shared/errors/storage.js";
 import { taskErrors } from "../shared/errors/task.js";
+import { templateErrors } from "../shared/errors/template.js";
+import { workflowErrors } from "../shared/errors/workflow.js";
 
 const shards: Record<string, Record<string, ErrorEntry>> = {
   common: commonErrors,
@@ -20,6 +28,14 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   event: eventErrors,
   connection: connectionErrors,
   project: projectErrors,
+  workflow: workflowErrors,
+  template: templateErrors,
+  stage: stageErrors,
+  setup: setupErrors,
+  storage: storageErrors,
+  paseo: paseoErrors,
+  host: hostErrors,
+  service: serviceErrors,
 };
 
 const PLACEHOLDER = /\{([^{}]+)\}/g;

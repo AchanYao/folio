@@ -1,6 +1,89 @@
+import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { SDK_PIN } from "@shared/types.js";
+import { HttpError } from "../errors.js";
 
 export type ExplainedError = { code: string; message: string; hint: string };
+
+/**
+ * Catalog metadata for an explained error. It is kept off the object so the
+ * DTO that the connections view serializes stays exactly `{ code, message, hint }`.
+ */
+type ExplainedMeta = {
+  messageKey: ErrorKey;
+  messageParams?: ErrorParams;
+  hintKey?: ErrorKey;
+  hintParams?: ErrorParams;
+};
+
+const META = new WeakMap<ExplainedError, ExplainedMeta>();
+
+export function explainedMeta(error: ExplainedError): ExplainedMeta | undefined {
+  return META.get(error);
+}
+
+/** Builds an explained error from one catalog entry, its optional hint included. */
+export function explainedError(code: string, messageKey: ErrorKey, params?: ErrorParams): ExplainedError {
+  return explainedWithHint(code, messageKey, params, undefined, undefined);
+}
+
+/** Builds an explained error whose hint comes from another catalog entry. */
+function explainedWithHint(
+  code: string,
+  messageKey: ErrorKey,
+  params?: ErrorParams,
+  hintKey?: ErrorKey,
+  hintParams?: ErrorParams,
+): ExplainedError {
+  const hint = hintKey
+    ? renderError(hintKey, "zh", hintParams ?? params)
+    : renderErrorHint(messageKey, "zh", params) ?? "";
+  const error: ExplainedError = { code, message: renderError(messageKey, "zh", params), hint };
+  META.set(error, { messageKey, messageParams: params, hintKey, hintParams });
+  return error;
+}
+
+/** The HTTP error a human route raises from an explained failure, metadata included. */
+export function explainedToHttpError(status: number, explained: ExplainedError): HttpError {
+  const error = new HttpError(status, explained.code, explained.message, explained.hint || undefined);
+  const meta = META.get(explained);
+  if (meta) {
+    error.errorKey = meta.messageKey;
+    error.errorParams = meta.messageParams;
+    error.hintKey = meta.hintKey;
+    error.hintParams = meta.hintParams;
+  }
+  return error;
+}
+
+/** Copies the hint of an explained failure onto `target`, English rendering included. */
+export function adoptExplainedHint(target: HttpError, explained: ExplainedError | null | undefined): HttpError {
+  if (!explained) return target;
+  const meta = META.get(explained);
+  target.hint = explained.hint || undefined;
+  target.hintKey = meta ? meta.hintKey ?? meta.messageKey : undefined;
+  target.hintParams = meta ? meta.hintKey ? meta.hintParams : meta.messageParams : undefined;
+  return target;
+}
+
+/** Rewrites every rendered string, catalog parameters included, and keeps the metadata. */
+export function rewriteExplained(error: ExplainedError, rewrite: (text: string) => string): ExplainedError {
+  const meta = META.get(error);
+  const next: ExplainedError = { ...error, message: rewrite(error.message), hint: rewrite(error.hint) };
+  if (meta) META.set(next, rewriteMeta(meta, rewrite));
+  return next;
+}
+
+function rewriteMeta(meta: ExplainedMeta, rewrite: (text: string) => string): ExplainedMeta {
+  const rewriteParams = (params: ErrorParams | undefined) => {
+    if (!params) return undefined;
+    return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, typeof value === "string" ? rewrite(value) : value]));
+  };
+  return {
+    ...meta,
+    messageParams: rewriteParams(meta.messageParams),
+    hintParams: rewriteParams(meta.hintParams),
+  };
+}
 
 function scrubSensitive(value: string): string {
   return value
@@ -13,8 +96,7 @@ function scrubSensitive(value: string): string {
 
 export function scrubExplained(error: ExplainedError, secret?: string | Array<string | undefined>): ExplainedError {
   const secrets = (Array.isArray(secret) ? secret : [secret]).filter((item): item is string => Boolean(item));
-  const clean = (value: string) => secrets.reduce((text, item) => text.split(item).join("[redacted]"), scrubSensitive(value));
-  return { ...error, message: clean(error.message), hint: clean(error.hint) };
+  return rewriteExplained(error, (value) => secrets.reduce((text, item) => text.split(item).join("[redacted]"), scrubSensitive(value)));
 }
 
 export function readExplained(error: unknown): ExplainedError | null {
@@ -24,19 +106,15 @@ export function readExplained(error: unknown): ExplainedError | null {
   if (!("code" in explained) || !("message" in explained) || typeof explained.code !== "string" || typeof explained.message !== "string") {
     return null;
   }
-  const hint = "hint" in explained && typeof explained.hint === "string" ? explained.hint : "";
-  return { code: explained.code, message: explained.message, hint };
+  if ("hint" in explained && typeof explained.hint === "string") return explained as ExplainedError;
+  return { code: explained.code, message: explained.message, hint: "" };
 }
 
 export function explainConnectError(error: unknown): ExplainedError {
   const raw = error instanceof Error ? error.message : String(error);
   const lower = raw.toLowerCase();
   if (lower.includes("public key") || lower.includes("invalid key")) {
-    return {
-      code: "relay_key_invalid",
-      message: "配对钥匙无法使用。",
-      hint: "请重新从那台设备复制完整配对链接。钥匙只留在服务器上，不会回显。",
-    };
+    return explainedError("relay_key_invalid", "host.relay_key_invalid");
   }
   if (
     lower.includes("relay") ||
@@ -44,18 +122,10 @@ export function explainConnectError(error: unknown): ExplainedError {
     lower.includes("daemonpublickey") ||
     lower.includes("handshake")
   ) {
-    return {
-      code: "relay_failed",
-      message: "中继没有接通。",
-      hint: "确认那台设备已经启用 relay，并且粘贴的是完整配对链接。链接相当于钥匙，只留在服务器上，不会回显。直连仍然只接受本机环回地址。",
-    };
+    return explainedError("relay_failed", "host.relay_failed");
   }
   if (lower.includes("econnrefused") || lower.includes("connect econnrefused") || lower.includes("connection refused")) {
-    return {
-      code: "daemon_unreachable",
-      message: "连不上这个地址。",
-      hint: "ws://127.0.0.1:6767/ws 只是官方文档里的建议值，不一定是你本机的配置。先确认 Paseo 守护进程已启动，再把端点改成它实际监听的 WebSocket，路径以 /ws 结尾。",
-    };
+    return explainedError("daemon_unreachable", "host.daemon_unreachable");
   }
   if (
     lower.includes("401") ||
@@ -64,31 +134,22 @@ export function explainConnectError(error: unknown): ExplainedError {
     lower.includes("password") ||
     lower.includes("auth failed")
   ) {
-    return {
-      code: "auth_rejected",
-      message: "守护进程拒绝了认证。",
-      hint: "密码只保存在服务器的 secrets 文件里，不会回到浏览器或日志。请核对密码，或确认这个端点是否需要密码。",
-    };
+    return explainedError("auth_rejected", "host.auth_rejected");
   }
   if (lower.includes("update the host") || lower.includes("update the paseo host") || lower.includes("unsupported")) {
-    return {
-      code: "daemon_capability",
-      message: "守护进程缺少当前 SDK 需要的能力。",
-      hint: `本应用按 @getpaseo/client@${SDK_PIN} 的公开接口编写。请升级本机 Paseo 后再试。原始信息：${clip(raw)}`,
-    };
+    return explainedError("daemon_capability", "host.daemon_capability", capabilityParams(raw));
   }
   if (lower.includes("timeout") || lower.includes("timed out")) {
-    return {
-      code: "connect_timeout",
-      message: "连接超时。",
-      hint: "端点没有在时限内完成握手。请确认地址、端口和 /ws 路径。超时不是取消，也不是任务完成。",
-    };
+    return explainedError("connect_timeout", "host.connect_timeout");
   }
-  return {
-    code: "connect_failed",
-    message: "连接失败。",
-    hint: clip(raw) || "没有更多细节。请核对端点后重试。",
-  };
+  const detail = clip(raw);
+  return detail
+    ? explainedWithHint("connect_failed", "host.connect_failed", undefined, "host.raw_detail", { raw: detail })
+    : explainedWithHint("connect_failed", "host.connect_failed", undefined, "host.connect_failed_detail");
+}
+
+function capabilityParams(raw: string): ErrorParams {
+  return { sdk: `@getpaseo/client@${SDK_PIN}`, raw: clip(raw) };
 }
 
 export function isCapabilityError(error: unknown): boolean {
@@ -152,19 +213,13 @@ export function isScheduleTimeout(error: unknown): boolean {
 
 export function explainScheduleError(error: unknown): ExplainedError {
   if (isScheduleProtocolMismatch(error)) {
-    const raw = error instanceof Error ? error.message : String(error);
-    return {
-      code: "schedule_unsupported",
-      message: "该宿主机版本暂不支持定时任务或返回了不兼容的协议格式。",
-      hint: `本应用按 @getpaseo/client@${SDK_PIN} 校验 schedule 响应。守护进程返回了无法通过该协议的报文。原始信息：${clip(raw)}`,
-    };
+    return explainedError("schedule_unsupported", "host.schedule_unsupported", capabilityParams(error instanceof Error ? error.message : String(error)));
   }
   const base = explainConnectError(error);
   if (base.code !== "daemon_capability" && !isScheduleCapabilityFailure(error)) return base;
-  const raw = error instanceof Error ? error.message : String(error);
-  return {
-    code: "daemon_capability",
-    message: "该宿主机版本暂不支持定时任务或该字段。",
-    hint: `本应用按 @getpaseo/client@${SDK_PIN} 调用 schedule RPC。0.15.x 等旧守护进程可能没有这些接口或字段。原始信息：${clip(raw)}`,
-  };
+  return explainedError(
+    "daemon_capability",
+    "host.schedule_capability",
+    capabilityParams(error instanceof Error ? error.message : String(error)),
+  );
 }

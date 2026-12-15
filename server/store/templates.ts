@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import type { StageKind, TimeoutEscalationMode } from "@shared/types.js";
 import type { TemplateChangeAudit } from "../admin-audit.js";
 import { newId } from "../crypto.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import type { AdminAuditStore } from "./audit.js";
 import {
   logWorkflowTemplateDeleted,
@@ -152,7 +152,7 @@ export class TemplatesStore {
         for (const stage of patch.stages) {
           if (stage.id === undefined) continue;
           if (!existingIds.has(stage.id) || retained.has(stage.id)) {
-            throw new HttpError(400, "bad_stages", "阶段 ID 必须属于当前模板，且不能重复。");
+            throw httpError(400, "bad_stages", "store.stage_ids_invalid");
           }
           retained.add(stage.id);
         }

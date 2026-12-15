@@ -1,5 +1,5 @@
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 
 type TemplateRef = { id: string; name: string };
 
@@ -62,7 +62,7 @@ export function stripTemplateIdFromRules(raw: string, templateId: string): { jso
 }
 
 export function deletedTemplateOrThrow(result: TemplateDeleteResult | null): TemplateDeleteResult {
-  if (!result) throw new HttpError(404, "not_found", "流程模板不存在。");
+  if (!result) throw httpError(404, "not_found", "template.not_found");
   return result;
 }
 

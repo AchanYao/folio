@@ -1,0 +1,31 @@
+import type { ErrorCatalog } from "./types.js";
+
+/** Model switching, share links, scheduling, projects and other service-level input errors. */
+export const serviceErrors = {
+  "service.model_switch_version_stale": { zh: "配置版本已过期，请刷新后重试。", en: "The configuration version is stale. Refresh and try again." },
+  "service.model_switch_diagnose_object": { zh: "诊断请求必须是对象。", en: "The diagnosis request must be an object." },
+  "service.model_switch_error_text_required": { zh: "报错文本不能为空。", en: "Error text is required." },
+  "service.model_switch_provider_required": { zh: "当前模型不能为空。", en: "The current model is required." },
+  "service.model_switch_limit_range": { zh: "条数必须是 1 到 100 的整数。", en: "Limit must be an integer from 1 to 100." },
+  "service.model_switch_outcome_invalid": { zh: "结局筛选无效。", en: "The outcome filter is invalid." },
+  "share.unavailable": { zh: "这条分享链接不可用。", en: "This share link is unavailable." },
+  "share.disabled": { zh: "未启用站点口令，不能使用分享链接。", en: "Share links are unavailable until a site passphrase is set." },
+  "share.expiry_choice": { zh: "请指定一种有效期。", en: "Choose one expiry." },
+  "share.expiry_invalid": { zh: "到期时间格式不正确。", en: "The expiry time is not a valid date." },
+  "share.expiry_range": { zh: "分享链接的有效期须在 10 分钟到 30 天之间。", en: "A share link must last between 10 minutes and 30 days." },
+  "share.include_comments_boolean": { zh: "附带评论需要是布尔值。", en: "Include comments must be a boolean." },
+  "share.include_workflow_boolean": { zh: "附带流程需要是布尔值。", en: "Include workflow must be a boolean." },
+  "service.retired_scheduling_policy": { zh: "调度规则已改为全站设置，请改用全局调度设置。", en: "Scheduling is now a site-wide setting. Use the global scheduling settings." },
+  "service.expected_concurrency_range": { zh: "预期并发上限必须是 0 到 100 的整数。", en: "Expected concurrency must be an integer from 0 to 100." },
+  "service.worktree_base_text": { zh: "worktree 基线需要是文字。", en: "The worktree base must be a string." },
+  "service.worktree_base_too_long": { zh: "worktree 基线太长。", en: "The worktree base is too long." },
+  "service.worktree_toggle_boolean": { zh: "worktree 开关需要是布尔值。", en: "The worktree switch must be true or false." },
+  "service.worktree_toggle_boolean_or_null": { zh: "worktree 开关需要是布尔值或 null。", en: "The worktree switch must be true, false, or null." },
+  "service.worktree_locked": { zh: "只有尚未绑定且未完成或关闭的任务才能修改 worktree 设置。", en: "Only open, unfinished tasks that have not bound a workflow can change worktree settings." },
+  "service.project_required": { zh: "请选择一个项目。", en: "Select a project." },
+  "service.default_project_protected": { zh: "默认项目不能删除。", en: "The default project cannot be deleted." },
+  "service.scheduling_policy_invalid": { zh: "调度规则只能是 continue_current 或 earlier_first。", en: "Scheduling rule must be continue_current or earlier_first." },
+  "service.scheduling_policy_conflict": { zh: "调度规则已被其他地方修改，请刷新后重试。", en: "The scheduling rule was changed elsewhere. Refresh and try again." },
+  "service.version_non_negative": { zh: "版本必须是非负整数。", en: "Version must be a non-negative integer." },
+  "service.priority_unknown": { zh: "不认识的优先级。", en: "Unknown priority." },
+} as const satisfies ErrorCatalog;

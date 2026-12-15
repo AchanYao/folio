@@ -1,6 +1,6 @@
 import { isOpenStageRunStatus } from "@shared/vocab.js";
 import type { DeskStore } from "../store/index.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 
 export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRunId: string, tokenId?: string | null): void {
   const token = tokenId ? store.auth.getRunToken(tokenId) : null;
@@ -17,7 +17,7 @@ export function assertStageRunCurrent(store: DeskStore, taskId: string, stageRun
     run.task_id !== taskId ||
     task.current_run_id !== run.id
   ) {
-    throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    throw httpError(401, "agent_auth", "agent.token_invalid");
   }
-  if (!open) throw new HttpError(409, "not_active", "这次运行已经结束。");
+  if (!open) throw httpError(409, "not_active", "workflow.run_ended");
 }

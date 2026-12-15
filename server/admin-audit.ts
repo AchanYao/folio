@@ -1,6 +1,6 @@
 import type { AdminAuditEntry, HumanAgentActorType } from "@shared/vocab.js";
 import type { AdminAuditActor, AdminAuditRow, AdminAuditStore } from "./store/audit.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 
 export type TemplateAuditOrigin = "human_rest" | "admin_rest" | "mcp" | "import";
 
@@ -89,6 +89,6 @@ function presentTemplateAudit(row: AdminAuditRow): TemplateAuditDto {
 export function templateAuditLimit(value: string | undefined): number {
   if (!value) return 20;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) throw new HttpError(400, "bad_limit", "limit 必须是 1 到 100 的整数。");
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) throw httpError(400, "bad_limit", "agent.limit_range");
   return parsed;
 }

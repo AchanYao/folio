@@ -45,7 +45,7 @@ import { hashToken, newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
 import { HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { readExplained } from "../../paseo/explain.js";
+import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
 import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
 import { buildInbox } from "../../domain/inbox.js";
@@ -628,7 +628,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
       const explained = readExplained(error);
-      if (explained) throw new HttpError(502, explained.code, explained.message, explained.hint);
+      if (explained) throw explainedToHttpError(502, explained);
       throw httpError(502, "paseo_unavailable", "paseo.directory_unavailable");
     }
   });

@@ -2,7 +2,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { buildTaskRow } from "./tasks/factory.js";
 
@@ -17,15 +17,15 @@ type ChildTaskSpec = {
 
 export function parseChildTaskBody(body: Record<string, unknown>, parentProjectId: string): { autoStart: boolean; tasks: ChildTaskSpec[] } {
   if (body.projectId !== undefined && body.projectId !== parentProjectId) {
-    throw new HttpError(403, "cross_project", "子任务必须属于当前项目。", undefined, "Child tasks must stay in the current project.");
+    throw httpError(403, "cross_project", "task_event.child_cross_project");
   }
   const raw = body.tasks;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_CHILDREN) {
-    throw new HttpError(400, "bad_field", "一次最多创建 20 个子任务。", undefined, "Create at most 20 child tasks at a time.");
+    throw httpError(400, "bad_field", "task_event.child_limit");
   }
   const autoStart = body.autoStart === undefined ? true : body.autoStart;
   if (typeof autoStart !== "boolean") {
-    throw new HttpError(400, "bad_field", "autoStart 必须是布尔值。", undefined, "autoStart must be a boolean.");
+    throw httpError(400, "bad_field", "task_event.child_autostart_boolean");
   }
   return { autoStart, tasks: raw.map((item) => parseChild(item, parentProjectId)) };
 }
@@ -41,12 +41,12 @@ export function insertSpawnedChildren(
   at: string,
 ): { ids: string[]; commentId: string } {
   const project = store.tasks.getProject(parent.project_id);
-  if (!project) throw new HttpError(404, "not_found", "项目不存在。");
+  if (!project) throw httpError(404, "not_found", "project.not_found");
   const ids: string[] = [];
   for (const spec of tasks) {
     const templateId = spec.templateId ?? project.default_template_id;
     if (!templateId) {
-      throw new HttpError(400, "no_template", "子任务没有可用流程模板。", undefined, "A child task needs a workflow template.");
+      throw httpError(400, "no_template", "task_event.child_template_missing");
     }
     store.workflow.requireTaskTemplate(templateId);
     const id = newId("tsk");
@@ -103,27 +103,27 @@ export function insertSpawnedChildren(
 
 function parseChild(value: unknown, parentProjectId: string): ChildTaskSpec {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError(400, "bad_field", "子任务格式不对。", undefined, "A child task is malformed.");
+    throw httpError(400, "bad_field", "task_event.child_malformed");
   }
   const record = value as Record<string, unknown>;
   if (record.projectId !== undefined && record.projectId !== parentProjectId) {
-    throw new HttpError(403, "cross_project", "子任务必须属于当前项目。", undefined, "Child tasks must stay in the current project.");
+    throw httpError(403, "cross_project", "task_event.child_cross_project");
   }
   const title = record.title;
   if (typeof title !== "string" || !title.trim() || title.trim().length > 160) {
-    throw new HttpError(400, "bad_field", "子任务标题需要 1 到 160 个字符。", undefined, "A child task title must be 1 to 160 characters.");
+    throw httpError(400, "bad_field", "task_event.child_title_range");
   }
   const description = record.description === undefined ? "" : record.description;
   if (typeof description !== "string" || description.length > 20000) {
-    throw new HttpError(400, "bad_field", "子任务说明太长。", undefined, "The child task description is too long.");
+    throw httpError(400, "bad_field", "task_event.child_description_long");
   }
   const templateId = record.templateId == null || record.templateId === "" ? null : record.templateId;
   if (templateId !== null && (typeof templateId !== "string" || templateId.length > 80)) {
-    throw new HttpError(400, "bad_field", "子任务模板不正确。", undefined, "The child task template is invalid.");
+    throw httpError(400, "bad_field", "task_event.child_template_invalid");
   }
   const waitForCompletion = record.waitForCompletion === undefined ? true : record.waitForCompletion;
   if (typeof waitForCompletion !== "boolean") {
-    throw new HttpError(400, "bad_field", "waitForCompletion 必须是布尔值。", undefined, "waitForCompletion must be a boolean.");
+    throw httpError(400, "bad_field", "task_event.child_wait_boolean");
   }
   return { title: title.trim(), description, templateId, waitForCompletion };
 }

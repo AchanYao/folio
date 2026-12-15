@@ -3,10 +3,18 @@ import { authErrors } from "./errors/auth.js";
 import { commonErrors } from "./errors/common.js";
 import { connectionErrors } from "./errors/connection.js";
 import { eventErrors } from "./errors/event.js";
+import { hostErrors } from "./errors/host.js";
 import { httpErrors } from "./errors/http.js";
+import { paseoErrors } from "./errors/paseo.js";
 import { projectErrors } from "./errors/project.js";
 import { scheduleErrors } from "./errors/schedule.js";
+import { serviceErrors } from "./errors/service.js";
+import { setupErrors } from "./errors/setup.js";
+import { stageErrors } from "./errors/stage.js";
+import { storageErrors } from "./errors/storage.js";
 import { taskErrors } from "./errors/task.js";
+import { templateErrors } from "./errors/template.js";
+import { workflowErrors } from "./errors/workflow.js";
 import { fieldLabelEn } from "./errors/labels.js";
 import type { ErrorCatalog, ErrorEntry, ErrorLanguage, ErrorParams } from "./errors/types.js";
 
@@ -27,6 +35,14 @@ export const ERROR_CATALOG = {
   ...eventErrors,
   ...connectionErrors,
   ...projectErrors,
+  ...workflowErrors,
+  ...templateErrors,
+  ...stageErrors,
+  ...setupErrors,
+  ...storageErrors,
+  ...paseoErrors,
+  ...hostErrors,
+  ...serviceErrors,
 } as const satisfies ErrorCatalog;
 
 export type ErrorKey = keyof typeof ERROR_CATALOG;

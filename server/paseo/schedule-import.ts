@@ -4,7 +4,7 @@ import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { ScheduleRunImportTask } from "../store/schedule-imports.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { presentTask } from "../api/present.js";
 import type { PaseoBridge } from "./bridge.js";
 import { redactScheduleText } from "./schedule-view.js";
@@ -72,13 +72,13 @@ export async function confirmScheduleRunTask(
   const existing = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
   if (existing) return { created: false, deduplicated: true, task: savedTask(opts.store, existing.task_id) };
   const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
-  if (!projectId) throw new HttpError(400, "bad_project", "请选择一个项目。");
-  if (!opts.store.tasks.getProject(projectId)) throw new HttpError(400, "bad_project", "请选择一个项目。");
+  if (!projectId) throw httpError(400, "bad_project", "service.project_required");
+  if (!opts.store.tasks.getProject(projectId)) throw httpError(400, "bad_project", "service.project_required");
   const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
   const previewToken = typeof body.previewToken === "string" ? body.previewToken : "";
-  if (!previewToken) throw new HttpError(400, "preview_required", "请先预览这次运行。");
+  if (!previewToken) throw httpError(400, "preview_required", "paseo.preview_required");
   if (!samePreviewToken(previewTokenFor(connectionId, scheduleId, runId, loaded.draft.description), previewToken)) {
-    throw new HttpError(409, "preview_stale", "来源已变化，请重新预览后再确认。");
+    throw httpError(409, "preview_stale", "paseo.preview_stale");
   }
   const title = body.title === undefined ? loaded.draft.title : readTitle(body.title);
   const now = new Date().toISOString();
@@ -89,7 +89,7 @@ export async function confirmScheduleRunTask(
     const outcome = opts.store.transaction(() => {
       const again = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
       if (again) return { created: false, taskId: again.task_id };
-      if (!opts.store.tasks.touchProject(projectId, now)) throw new HttpError(400, "bad_project", "项目不存在或已删除，请重新选择。");
+      if (!opts.store.tasks.touchProject(projectId, now)) throw httpError(400, "bad_project", "paseo.project_gone");
       opts.store.tasks.insertTask(opts.buildTaskRow({
         id: taskId,
         project_id: projectId,
@@ -141,13 +141,13 @@ async function loadImportableRun(bridge: PaseoBridge, connectionId: string, sche
     throw importReadError(error);
   }
   if (schedule.id !== scheduleId || schedule.connectionId !== connectionId) {
-    throw new HttpError(409, "source_mismatch", "读到的定时任务与请求的来源不一致，没有转为待办。");
+    throw httpError(409, "source_mismatch", "paseo.source_mismatch");
   }
   const run = runs.find((item) => item.id === runId && item.id.trim().length > 0);
-  if (!run) throw new HttpError(404, "not_found", "找不到这次运行记录。");
-  if (run.status !== "succeeded") throw new HttpError(409, "run_not_importable", "只有成功的运行可以转为待办。");
+  if (!run) throw httpError(404, "not_found", "paseo.run_not_found");
+  if (run.status !== "succeeded") throw httpError(409, "run_not_importable", "paseo.run_not_succeeded");
   const output = run.output ?? "";
-  if (output.trim().length === 0) throw new HttpError(409, "run_not_importable", "这次运行没有可保存的输出。");
+  if (output.trim().length === 0) throw httpError(409, "run_not_importable", "paseo.run_output_empty");
   const secrets = bridge.knownSecrets();
   const shown = (value: string) => redactScheduleText(value, secrets);
   requireExactSource(connectionId, "宿主机", secrets);
@@ -171,7 +171,7 @@ async function loadImportableRun(bridge: PaseoBridge, connectionId: string, sche
     output: shown(output),
   });
   if (draft.description.length > SCHEDULE_IMPORT_DESCRIPTION_MAX) {
-    throw new HttpError(409, "run_not_importable", "这次运行的来源信息过长，无法保存。");
+    throw httpError(409, "run_not_importable", "paseo.run_source_too_long");
   }
   return {
     draft,
@@ -253,13 +253,13 @@ function samePreviewToken(expected: string, given: string): boolean {
 
 function requireExactSource(value: string, label: string, secrets: readonly string[]): void {
   if (redactScheduleText(value, secrets) !== value) {
-    throw new HttpError(409, "source_unsafe", `${label}含有不能原样保存的凭据，没有转为待办。`);
+    throw httpError(409, "source_unsafe", "paseo.source_unsafe", { label });
   }
 }
 
 function savedTask(store: DeskStore, taskId: string): ScheduleRunTaskResultDto["task"] {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return presentTask(task);
 }
 
@@ -275,21 +275,21 @@ function toImported(row: ScheduleRunImportTask): ScheduleImportedTaskDto {
 }
 
 function readTitle(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "标题需要是文字。");
+  if (typeof value !== "string") throw httpError(400, "bad_field", "field.must_be_text", { label: "标题" });
   const title = value.trim();
-  if (title.length < 1) throw new HttpError(400, "bad_field", "标题不能为空。");
-  if (title.length > SCHEDULE_IMPORT_TITLE_MAX) throw new HttpError(400, "bad_field", "标题太长。");
+  if (title.length < 1) throw httpError(400, "bad_field", "field.required", { label: "标题" });
+  if (title.length > SCHEDULE_IMPORT_TITLE_MAX) throw httpError(400, "bad_field", "field.too_long", { label: "标题" });
   return title;
 }
 
 function importReadError(error: unknown): HttpError {
   if (error instanceof HttpError) {
     if (error.status === 504 || error.code === "schedule_timeout" || /timeout|timed out/i.test(error.message)) {
-      return new HttpError(504, "schedule_timeout", "读取这次运行超时，没有转为待办。请稍后再试。");
+      return httpError(504, "schedule_timeout", "paseo.run_read_timeout");
     }
     return error;
   }
-  return new HttpError(502, "paseo_unavailable", "读取这次运行失败，没有转为待办。");
+  return httpError(502, "paseo_unavailable", "paseo.run_read_failed");
 }
 
 function isImportConflict(error: unknown): boolean {

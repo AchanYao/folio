@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../server/errors.js";
-import { englishErrorMessage } from "../server/i18n.js";
+import { errorBody } from "../server/i18n.js";
 import {
   optionalId,
   optionalRequiredText,
@@ -9,6 +9,8 @@ import {
   requiredText,
   text,
 } from "../server/http/validate.js";
+
+const ENGLISH = { language: "en", explicit: true } as const;
 
 function thrown(run: () => unknown): HttpError {
   try {
@@ -20,6 +22,11 @@ function thrown(run: () => unknown): HttpError {
   expect.fail("expected HttpError");
 }
 
+/** The English the human interface shows for a thrown validation error. */
+function english(error: HttpError): string {
+  return errorBody(error, ENGLISH).message;
+}
+
 describe("text english option", () => {
   it("keeps templated English off unless the caller asks for an explicit message", () => {
     const plain = thrown(() => text(1, "方案说明", 0, 20));
@@ -27,11 +34,17 @@ describe("text english option", () => {
     expect(plain.code).toBe("bad_field");
     expect(plain.message).toBe("方案说明需要是文字。");
     expect(plain.englishMessage).toBeUndefined();
-    expect(englishErrorMessage(plain.message)).toBe("方案说明 must be a string.");
+    expect(english(plain)).toBe("Proposal description must be a string.");
 
     const bilingual = thrown(() => text(1, "方案说明", 0, 20, { english: true }));
     expect(bilingual.message).toBe("方案说明需要是文字。");
     expect(bilingual.englishMessage).toBe("方案说明 must be text.");
+  });
+
+  it("leaves an unregistered field label as it is", () => {
+    const unknown = thrown(() => text(1, "自定义字段", 0, 20));
+    expect(unknown.message).toBe("自定义字段需要是文字。");
+    expect(english(unknown)).toBe("自定义字段 must be a string.");
   });
 
   it("uses cannot-be-empty and too-long English only when requested", () => {
@@ -44,7 +57,7 @@ describe("text english option", () => {
 
     const plain = thrown(() => text("  ", "标题", 1, 80));
     expect(plain.englishMessage).toBeUndefined();
-    expect(englishErrorMessage(plain.message)).toBe("Title cannot be empty.");
+    expect(english(plain)).toBe("Title cannot be empty.");
     expect(text("  ok  ", "流程名", 1, 80, { english: true })).toBe("ok");
   });
 });
@@ -57,8 +70,8 @@ describe("requiredText", () => {
       expect(error.code).toBe("bad_field");
       expect(error.message).toBe("任务不能为空。");
       expect(error.englishMessage).toBeUndefined();
+      expect(english(error)).toBe("Task cannot be empty.");
     }
-    expect(englishErrorMessage("任务不能为空。")).toBe("任务 cannot be empty.");
     const long = "x".repeat(500);
     expect(requiredText(`  ${long}  `, "任务")).toBe(long);
   });
@@ -67,7 +80,7 @@ describe("requiredText", () => {
     const error = thrown(() => requiredText("  ", "会话", { english: true }));
     expect(error.message).toBe("会话不能为空。");
     expect(error.englishMessage).toBe("会话 is required.");
-    expect(englishErrorMessage(error.message)).toBe("Session cannot be empty.");
+    expect(english(error)).toBe("会话 is required.");
   });
 });
 
@@ -82,6 +95,7 @@ describe("parseStatus", () => {
     expect(unknown.code).toBe("bad_status");
     expect(unknown.message).toBe("不认识的状态。");
     expect(unknown.englishMessage).toBeUndefined();
+    expect(english(unknown)).toBe("Unknown status.");
 
     const closed = thrown(() => parseStatus("closed", "accept"));
     expect(closed.status).toBe(400);
@@ -92,7 +106,7 @@ describe("parseStatus", () => {
     expect(done.status).toBe(403);
     expect(done.code).toBe("human_accept_required");
     expect(done.message).toBe("完成只能由人在待验收时点验收通过。");
-    expect(englishErrorMessage(done.message)).toBe("Only a human can mark a task done by accepting it while it awaits acceptance.");
+    expect(english(done)).toBe("Only a human can mark a task done by accepting it while it awaits acceptance.");
 
     const kind = thrown(() => parseStatus(1, "patch"));
     expect(kind.code).toBe("bad_field");

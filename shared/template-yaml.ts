@@ -1,10 +1,14 @@
 import { Document, parseAllDocuments, Scalar, YAMLMap, YAMLSeq, type YAMLError } from "yaml";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 
 const PARSE = { schema: "core" as const, uniqueKeys: true, maxAliasCount: 50, version: "1.2" as const, logLevel: "silent" as const };
 
 export class TemplateDocumentError extends Error {
   readonly line: number | null;
   readonly column: number | null;
+  /** Catalog entry behind the fixed copy; a parser detail stays in `message`. */
+  errorKey?: ErrorKey;
+  errorParams?: ErrorParams;
 
   constructor(message: string, line: number | null, column: number | null) {
     super(message);
@@ -12,6 +16,12 @@ export class TemplateDocumentError extends Error {
     this.line = line;
     this.column = column;
   }
+}
+
+function catalogError(key: ErrorKey): TemplateDocumentError {
+  const error = new TemplateDocumentError(renderError(key, "zh"), null, null);
+  error.errorKey = key;
+  return error;
 }
 
 export function stringifyTemplateShare(value: unknown): string {
@@ -26,12 +36,12 @@ export function parseTemplateDocument(text: string): unknown {
   } catch (error) {
     throw documentError(error);
   }
-  if (docs.length !== 1) throw new TemplateDocumentError("YAML 只能包含一个文档。", null, null);
+  if (docs.length !== 1) throw catalogError("template.yaml_single_document");
   const doc = docs[0];
-  if (!doc) throw new TemplateDocumentError("YAML 文档是空的。", null, null);
+  if (!doc) throw catalogError("template.yaml_empty");
   const failure = doc.errors[0];
   if (failure) throw documentError(failure);
-  if (doc.contents == null) throw new TemplateDocumentError("YAML 文档是空的。", null, null);
+  if (doc.contents == null) throw catalogError("template.yaml_empty");
   try {
     return doc.toJS({ maxAliasCount: PARSE.maxAliasCount });
   } catch (error) {
@@ -56,7 +66,7 @@ function toNode(value: unknown): Scalar | YAMLMap | YAMLSeq {
     for (const [key, item] of Object.entries(value)) map.set(key, toNode(item));
     return map;
   }
-  throw new TemplateDocumentError("模板含有无法导出的值。", null, null);
+  throw catalogError("template.yaml_unexportable");
 }
 
 function documentError(error: unknown): TemplateDocumentError {
@@ -67,5 +77,6 @@ function documentError(error: unknown): TemplateDocumentError {
   const column = pos && Number.isInteger(pos.col) ? pos.col : null;
   const detail = yaml && typeof yaml.message === "string" && yaml.message.trim() ? yaml.message.trim() : "无法解析。";
   const where = line != null && column != null ? `第 ${line} 行第 ${column} 列：` : "";
+  // The parser's own detail is another system's copy, so it stays pass-through.
   return new TemplateDocumentError(`YAML ${where}${detail}`, line, column);
 }

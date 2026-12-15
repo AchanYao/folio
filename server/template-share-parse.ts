@@ -2,7 +2,7 @@ import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { normalizeIsolation } from "@shared/workspace-isolation.js";
 import { TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import type { StageKind } from "@shared/vocab.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 import { text } from "./http/validate.js";
 
 const SHARE_TEMPLATE_FIELDS = ["name", "description", "maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent", "stages"];
@@ -20,8 +20,8 @@ export type ShareParseDeps = {
 
 export function previewTemplateImport(value: unknown, deps: ShareParseDeps): TemplateImportPreview {
   const envelope = shareObject(value, "模板交换包");
-  if (envelope.format !== TEMPLATE_SHARE_FORMAT) throw new HttpError(400, "bad_template_format", "不是 Folio 流程模板交换格式。");
-  if (envelope.schemaVersion !== 1) throw new HttpError(400, "bad_template_version", "不支持此模板格式版本；当前仅支持版本 1。");
+  if (envelope.format !== TEMPLATE_SHARE_FORMAT) throw httpError(400, "bad_template_format", "template.share_format");
+  if (envelope.schemaVersion !== 1) throw httpError(400, "bad_template_version", "template.share_version");
   shareFields(envelope, "模板交换包", ["format", "schemaVersion", "template"], ["exportedAt"]);
   if (Object.hasOwn(envelope, "exportedAt")) deps.canonicalWaitUntil(envelope.exportedAt, "导出时间");
   const template = shareObject(envelope.template, "模板");
@@ -34,19 +34,19 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
   deps.workflowFlag(template, "archiveWorkspaceOnWorkflowComplete");
   deps.workflowFlag(template, "reuseStageAgent");
   if (!Array.isArray(template.stages) || template.stages.length < 1 || template.stages.length > 30) {
-    throw new HttpError(400, "bad_stages", "模板必须包含 1 到 30 个阶段。");
+    throw httpError(400, "bad_stages", "template.share_stages");
   }
   const stages = template.stages.map((item, position) => {
     const label = `阶段 ${position + 1}`;
     const stage = shareObject(item, label);
-    if (stage.position !== position) throw new HttpError(400, "bad_position", "阶段必须按位置从 0 连续排列。");
+    if (stage.position !== position) throw httpError(400, "bad_position", "template.share_stage_position");
     const kind = deps.stageKind(typeof stage.kind === "string" ? stage.kind : "");
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
       shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > 16) {
-        throw new HttpError(400, "bad_models", `${label}候选模型必须是最多 16 项的列表。`);
+        throw httpError(400, "bad_models", "template.share_candidates", { label });
       }
       for (const candidateValue of stage.modelCandidates) {
         const candidate = shareObject(candidateValue, `${label}的候选模型`);
@@ -58,15 +58,15 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
       if (Object.hasOwn(stage, "rebindHints")) {
         const hints = shareObject(stage.rebindHints, `${label}的重绑提示`);
         shareFields(hints, `${label}的重绑提示`, [], ["hadConnectionOverride", "hadCwdOverride"]);
-        if (Object.values(hints).some((hint) => typeof hint !== "boolean")) throw new HttpError(400, "bad_template_share", `${label}的重绑提示只能是布尔值。`);
+        if (Object.values(hints).some((hint) => typeof hint !== "boolean")) throw httpError(400, "bad_template_share", "template.share_rebind_hints", { label });
       }
     } else if (kind === "delay") {
       shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
       if (["delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone"].some((key) => stage[key] === null)) {
-        throw new HttpError(400, "bad_field", `${label}不能使用空值等待规则。`);
+        throw httpError(400, "bad_field", "template.share_wait_null", { label });
       }
       if (typeof stage.waitTimezone === "string" && /^[+-]/.test(stage.waitTimezone.trim())) {
-        throw new HttpError(400, "bad_field", `${label}的时区必须是 IANA 时区名称。`);
+        throw httpError(400, "bad_field", "template.share_zone", { label });
       }
     } else {
       shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
@@ -85,20 +85,20 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
 }
 
 function shareObject(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_template_share", `${label}必须是 JSON 对象。`);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_template_share", "template.share_object", { label });
   return value as Record<string, unknown>;
 }
 
 function shareFields(record: Record<string, unknown>, label: string, required: readonly string[], optional: readonly string[] = []): void {
   for (const key of required) {
-    if (!Object.hasOwn(record, key)) throw new HttpError(400, "bad_template_share", `${label}缺少字段 ${key}。`);
+    if (!Object.hasOwn(record, key)) throw httpError(400, "bad_template_share", "template.share_missing_field", { label, key });
   }
   if (Object.keys(record).some((key) => !required.includes(key) && !optional.includes(key))) {
-    throw new HttpError(400, "bad_template_share", `${label}含有不支持或不可移植的字段。请使用 Folio 导出的模板。`);
+    throw httpError(400, "bad_template_share", "template.share_unsupported_field", { label });
   }
 }
 
 function shareText(value: unknown, label: string, min: number, max: number): void {
-  if (typeof value === "string" && value.length > max) throw new HttpError(400, "bad_field", `${label}太长。`);
+  if (typeof value === "string" && value.length > max) throw httpError(400, "bad_field", "field.too_long", { label });
   text(value, label, min, max);
 }

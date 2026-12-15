@@ -1,5 +1,5 @@
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { DeskStore } from "../../store/index.js";
@@ -157,7 +157,7 @@ export class Timers {
   }
 
   async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {
-    if (actor.kind !== "human") throw new HttpError(403, "forbidden", "只有人可以延后超时提醒。");
+    if (actor.kind !== "human") throw httpError(403, "forbidden", "workflow.snooze_human_only");
     const now = this.deps.clock();
     this.store.transaction(() => {
       const task = requireTask(this.store, taskId);
@@ -166,16 +166,16 @@ export class Timers {
       const run = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
       const stage = this.store.workflow.getActiveTaskStage(stageId);
       if (task.current_stage_id !== stageId || run?.task_stage_id !== stageId || !stage || stage.task_id !== taskId) {
-        throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+        throw httpError(409, "stale_run", "workflow.run_not_current");
       }
       assertPaseoAction(run, actor);
       if (run.kind !== "agent" || run.status !== "running" || !run.timeout_escalated_at || stage.timeout_seconds === null
         || run.auto_reject_parked === 1 || task.workflow_state !== "running" || observedPermissions(this.store, run).length > 0) {
-        throw new HttpError(409, "timeout_not_active", "当前运行没有可延后的超时提醒。");
+        throw httpError(409, "timeout_not_active", "workflow.timeout_not_active");
       }
       const seconds = input.extendSeconds ?? stage.timeout_seconds;
       if (!isStageTimeoutSeconds(seconds)) {
-        throw new HttpError(400, "bad_field", "extendSeconds 必须是 60 到 2592000 之间的整数。");
+        throw httpError(400, "bad_field", "workflow.extend_seconds_invalid");
       }
       const until = new Date(now.getTime() + seconds * 1000).toISOString();
       this.store.runs.updateStageRun(run.id, { timeout_escalated_at: null, timeout_snoozed_until: until, updated_at: now.toISOString() });

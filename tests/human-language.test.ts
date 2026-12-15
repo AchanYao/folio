@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import path from "node:path";
 import { createApp } from "../server/app.js";
+import { httpError } from "../server/errors.js";
 import { errorBody, requestLanguage } from "../server/i18n.js";
 import type { OpenedDesk } from "../server/open.js";
 import { createAttachmentStorage } from "../server/storage/attachments.js";
@@ -84,11 +85,12 @@ it("localizes project defaults and MCP-injection validation on creation and upda
 });
 
 it.each(["en", "zh-CN", undefined])("translates the local attachment storage error (%s)", (language) => {
-  const input = { code: "storage_write_failed", message: "无法保存附件。" };
+  const error = httpError(500, "storage_write_failed", "attachment.save_failed");
   const en = "Could not save the attachment.";
-  expect(errorBody(input, requestLanguage(language))).toEqual({
-    ...input, message: language === "en" ? en : input.message,
-    ...(language ? { translations: { "zh-CN": { message: input.message }, en: { message: en } } } : {}),
+  expect(errorBody(error, requestLanguage(language))).toEqual({
+    code: "storage_write_failed",
+    message: language === "en" ? en : "无法保存附件。",
+    ...(language ? { translations: { "zh-CN": { message: "无法保存附件。" }, en: { message: en } } } : {}),
   });
 });
 

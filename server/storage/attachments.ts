@@ -12,6 +12,7 @@ import {
   type GetObjectCommandOutput,
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { readAttachmentConfig, type S3AttachmentOptions } from "../config.js";
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -31,15 +32,21 @@ const BLOCKED_INLINE: Record<string, true> = {
 };
 
 export class AttachmentStorageError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(
+    readonly errorKey: ErrorKey,
+    readonly errorParams?: ErrorParams,
+  ) {
+    super(renderError(errorKey, "zh", errorParams));
     this.name = "AttachmentStorageError";
   }
 }
 
 class AttachmentBackendError extends Error {
-  constructor(message = "无法保存附件。") {
-    super(message);
+  constructor(
+    readonly errorKey: ErrorKey,
+    readonly errorParams?: ErrorParams,
+  ) {
+    super(renderError(errorKey, "zh", errorParams));
     this.name = "AttachmentBackendError";
   }
 }
@@ -129,10 +136,10 @@ export class LocalAttachmentStorage implements AttachmentStorage {
 
   private fileFor(key: string): string {
     const parts = assertKey(key);
-    if (parts.length !== 2) throw new AttachmentStorageError("附件存储键无效。");
+    if (parts.length !== 2) throw new AttachmentStorageError("attachment.bad_key");
     const root = path.resolve(this.dataDir, "attachments");
     const file = path.resolve(root, parts[0] ?? "", parts[1] ?? "");
-    if (file !== root && !file.startsWith(root + path.sep)) throw new AttachmentStorageError("附件存储键无效。");
+    if (file !== root && !file.startsWith(root + path.sep)) throw new AttachmentStorageError("attachment.bad_key");
     return file;
   }
 }
@@ -175,7 +182,7 @@ export class S3AttachmentStorage implements AttachmentStorage {
         ContentType: mimeType,
       }));
     } catch {
-      throw new AttachmentBackendError("无法保存附件。");
+      throw new AttachmentBackendError("attachment.save_failed");
     }
     return saved;
   }
@@ -187,7 +194,7 @@ export class S3AttachmentStorage implements AttachmentStorage {
       return { stream: bodyStream(out.Body), size: out.ContentLength };
     } catch (error) {
       if (missingObject(error)) return null;
-      throw new AttachmentBackendError("无法读取附件。");
+      throw new AttachmentBackendError("attachment.read_failed");
     }
   }
 
@@ -196,19 +203,19 @@ export class S3AttachmentStorage implements AttachmentStorage {
     try {
       await this.client.send(new DeleteObjectCommand({ Bucket: this.options.bucket, Key: key }));
     } catch (error) {
-      if (!missingObject(error)) throw new AttachmentBackendError("无法删除附件。");
+      if (!missingObject(error)) throw new AttachmentBackendError("attachment.delete_failed");
     }
   }
 }
 
 function assertSegment(value: string): void {
-  if (!SEGMENT.test(value)) throw new AttachmentStorageError("附件存储键无效。");
+  if (!SEGMENT.test(value)) throw new AttachmentStorageError("attachment.bad_key");
 }
 
 function assertKey(key: string): string[] {
   const parts = key.split("/");
   if (parts.length < 2 || parts.some((part) => !SEGMENT.test(part))) {
-    throw new AttachmentStorageError("附件存储键无效。");
+    throw new AttachmentStorageError("attachment.bad_key");
   }
   return parts;
 }
@@ -222,7 +229,7 @@ async function writeHashed(source: string, part: string, declaredSize: number): 
     for await (const piece of input) {
       const buf = Buffer.isBuffer(piece) ? piece : Buffer.from(piece);
       size += buf.length;
-      if (size > MAX_ATTACHMENT_BYTES) throw new AttachmentStorageError("附件不能超过 25MB。");
+      if (size > MAX_ATTACHMENT_BYTES) throw new AttachmentStorageError("attachment.too_large");
       hash.update(buf);
       if (!output.write(buf)) await once(output, "drain");
     }
@@ -235,7 +242,7 @@ async function writeHashed(source: string, part: string, declaredSize: number): 
   }
   if (size !== declaredSize) {
     await rm(part, { force: true });
-    throw new AttachmentStorageError("附件大小不一致。");
+    throw new AttachmentStorageError("attachment.size_mismatch");
   }
   return { sha256: hash.digest("hex"), size };
 }
@@ -248,14 +255,14 @@ async function measureFile(file: string, declaredSize: number): Promise<StoredOb
     for await (const piece of input) {
       const buf = Buffer.isBuffer(piece) ? piece : Buffer.from(piece);
       size += buf.length;
-      if (size > MAX_ATTACHMENT_BYTES) throw new AttachmentStorageError("附件不能超过 25MB。");
+      if (size > MAX_ATTACHMENT_BYTES) throw new AttachmentStorageError("attachment.too_large");
       hash.update(buf);
     }
   } catch (error) {
     input.destroy();
     throw error;
   }
-  if (size !== declaredSize) throw new AttachmentStorageError("附件大小不一致。");
+  if (size !== declaredSize) throw new AttachmentStorageError("attachment.size_mismatch");
   return { sha256: hash.digest("hex"), size };
 }
 
@@ -271,7 +278,7 @@ function endFile(file: WriteStream): Promise<void> {
 }
 
 function bodyStream(body: GetObjectCommandOutput["Body"]): Readable {
-  if (!body) throw new AttachmentStorageError("无法读取附件。");
+  if (!body) throw new AttachmentStorageError("attachment.read_failed");
   if (body instanceof Readable) return body;
   return Readable.from(body as AsyncIterable<Uint8Array>);
 }
@@ -301,7 +308,7 @@ function contentDisposition(kind: "inline" | "attachment", filename: string): st
   const header = `${kind}; filename="${fallback}"; filename*=UTF-8''${star}`;
   for (let index = 0; index < header.length; index += 1) {
     if ((header.charCodeAt(index) ?? 0) > 255) {
-      throw new AttachmentStorageError("附件响应头无效。");
+      throw new AttachmentStorageError("attachment.bad_headers");
     }
   }
   return header;

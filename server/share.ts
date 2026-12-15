@@ -10,13 +10,14 @@ import {
   type ShareStageView,
   type ShareView,
 } from "@shared/share-link.js";
+import type { ErrorKey } from "@shared/errors.js";
 import { hashToken, newId } from "./crypto.js";
 import type { TaskShareLinkRow } from "./store/shares.js";
 import type { TaskStageRow } from "./store/workflow.js";
 import type { StageRunRow } from "./store/stage-runs.js";
 import type { TaskRow } from "./store/tasks.js";
 import type { CommentRow } from "./store/collaboration.js";
-import { HttpError } from "./errors.js";
+import { httpError, type HttpError } from "./errors.js";
 
 const TOKEN_PREFIX = "fsh_";
 
@@ -29,35 +30,35 @@ export function newShareId(): string {
 }
 
 export function shareUnavailable(): HttpError {
-  return new HttpError(404, "not_found", "这条分享链接不可用。", undefined, "This share link is unavailable.");
+  return httpError(404, "not_found", "share.unavailable");
 }
 
 export function shareDisabled(): HttpError {
-  return new HttpError(403, "share_disabled", "未启用站点口令，不能使用分享链接。", undefined, "Share links are unavailable until a site passphrase is set.");
+  return httpError(403, "share_disabled", "share.disabled");
 }
 
 export function resolveShareExpiry(body: { preset?: unknown; expiresAt?: unknown }, now: number): string {
   const hasPreset = body.preset !== undefined;
   const hasCustom = body.expiresAt !== undefined;
   if (hasPreset === hasCustom) {
-    throw new HttpError(400, "bad_expiry", "请指定一种有效期。", undefined, "Choose one expiry.");
+    throw httpError(400, "bad_expiry", "share.expiry_choice");
   }
   if (hasPreset) {
     if (typeof body.preset !== "string" || !Object.hasOwn(SHARE_PRESETS, body.preset)) {
-      throw new HttpError(400, "bad_expiry", "请指定一种有效期。", undefined, "Choose one expiry.");
+      throw httpError(400, "bad_expiry", "share.expiry_choice");
     }
     return new Date(now + SHARE_PRESETS[body.preset as SharePreset]).toISOString();
   }
   if (typeof body.expiresAt !== "string" || !body.expiresAt.trim()) {
-    throw new HttpError(400, "bad_expiry", "到期时间格式不正确。", undefined, "The expiry time is not a valid date.");
+    throw httpError(400, "bad_expiry", "share.expiry_invalid");
   }
   const at = parseUtcExpiry(body.expiresAt);
   if (at === null) {
-    throw new HttpError(400, "bad_expiry", "到期时间格式不正确。", undefined, "The expiry time is not a valid date.");
+    throw httpError(400, "bad_expiry", "share.expiry_invalid");
   }
   const delta = at - now;
   if (delta < SHARE_MIN_MS || delta > SHARE_MAX_MS) {
-    throw new HttpError(400, "bad_expiry", "分享链接的有效期须在 10 分钟到 30 天之间。", undefined, "A share link must last between 10 minutes and 30 days.");
+    throw httpError(400, "bad_expiry", "share.expiry_range");
   }
   return new Date(at).toISOString();
 }
@@ -80,9 +81,9 @@ function parseUtcExpiry(value: string): number | null {
   return at;
 }
 
-export function booleanFlag(value: unknown, label: string, english: string): boolean {
+export function booleanFlag(value: unknown, key: ErrorKey): boolean {
   if (value === undefined) return false;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", label, undefined, english);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", key);
   return value;
 }
 

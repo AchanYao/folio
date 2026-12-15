@@ -1,4 +1,4 @@
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 
 type NormalizedInboundEvent = {
   externalKey: string;
@@ -37,7 +37,7 @@ const genericAdapter: EventAdapter = {
   type: "generic",
   normalize(headers, _rawBody, parsedJson) {
     const record = asRecord(parsedJson);
-    if (!record) throw new HttpError(400, "bad_event", "事件需要是 JSON 对象。");
+    if (!record) throw httpError(400, "bad_event", "event_route.payload_object");
     const externalKey = requiredText(record.externalKey, "外部键");
     const eventType = requiredText(record.eventType, "事件类型");
     const title = requiredText(record.title, "标题");
@@ -66,18 +66,18 @@ const githubAdapter: EventAdapter = {
     const event = headers.get("x-github-event") ?? "";
     const deliveryId = headers.get("x-github-delivery");
     const record = asRecord(parsedJson);
-    if (!record) throw new HttpError(400, "bad_event", "GitHub 事件需要是 JSON 对象。");
+    if (!record) throw httpError(400, "bad_event", "event_route.github_payload_object");
     if (event !== "issues" && event !== "pull_request" && event !== "issue_comment") {
       return { ignored: true, reason: event ? `未处理的 GitHub 事件 ${event}` : "缺少 X-GitHub-Event", deliveryId };
     }
     const repository = asRecord(record.repository);
     const repo = typeof repository?.full_name === "string" ? repository.full_name : "";
-    if (!repo) throw new HttpError(400, "bad_event", "GitHub 事件缺少仓库名。");
+    if (!repo) throw httpError(400, "bad_event", "event_route.github_repo_missing");
     if (event === "issue_comment") {
       const issue = asRecord(record.issue);
       const comment = asRecord(record.comment);
       const number = issueNumber(issue?.number);
-      if (!issue || number == null) throw new HttpError(400, "bad_event", "GitHub 评论缺少 issue。");
+      if (!issue || number == null) throw httpError(400, "bad_event", "event_route.github_issue_missing");
       const user = asRecord(comment?.user);
       return {
         externalKey: `github:${repo}#${number}`,
@@ -93,7 +93,7 @@ const githubAdapter: EventAdapter = {
     }
     const subject = asRecord(event === "pull_request" ? record.pull_request : record.issue);
     const number = issueNumber(subject?.number);
-    if (!subject || number == null) throw new HttpError(400, "bad_event", "GitHub 事件缺少编号。");
+    if (!subject || number == null) throw httpError(400, "bad_event", "event_route.github_number_missing");
     const action = textOr(record.action, "updated");
     const user = asRecord(subject.user);
     const eventType = event === "pull_request"
@@ -117,7 +117,7 @@ const jiraAdapter: EventAdapter = {
   type: "jira",
   normalize(headers, _rawBody, parsedJson) {
     const record = asRecord(parsedJson);
-    if (!record) throw new HttpError(400, "bad_event", "Jira 事件需要是 JSON 对象。");
+    if (!record) throw httpError(400, "bad_event", "event_route.jira_payload_object");
     const deliveryId = trimmedOrNull(headers.get("x-atlassian-webhook-identifier"))
       ?? trimmedOrNull(headers.get("x-jira-delivery"))
       ?? trimmedOrNull(headers.get("x-folio-delivery"))
@@ -127,7 +127,7 @@ const jiraAdapter: EventAdapter = {
     if (!known) return { ignored: true, reason: webhookEvent ? `未处理的 Jira 事件 ${webhookEvent}` : "缺少 webhookEvent", deliveryId };
     const issue = asRecord(record.issue);
     const key = textOr(issue?.key, "");
-    if (!key) throw new HttpError(400, "bad_event", "Jira 事件缺少 issue key。");
+    if (!key) throw httpError(400, "bad_event", "event_route.jira_key_missing");
     const fields = asRecord(issue?.fields);
     const priorityField = asRecord(fields?.priority);
     const comment = asRecord(record.comment);
@@ -174,7 +174,7 @@ function trimmedOrNull(value: unknown): string | null {
 
 function requiredText(value: unknown, label: string): string {
   const text = trimmedOrNull(value);
-  if (!text) throw new HttpError(400, "bad_event", `${label}不能为空。`);
+  if (!text) throw httpError(400, "bad_event", "field.required", { label });
   return text;
 }
 

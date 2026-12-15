@@ -1,7 +1,7 @@
 import type { ModelCandidate, StageKind } from "@shared/types.js";
 import { normalizeStageModels } from "@shared/types.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
 import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
@@ -17,28 +17,27 @@ export function parseStartCustomization(body: Record<string, unknown>): StartCus
   const stagesPresent = Object.hasOwn(body, "stages");
   const patchesPresent = Object.hasOwn(body, "stagePatches");
   const patches = patchesPresent ? body.stagePatches : undefined;
-  if (patchesPresent && !Array.isArray(patches)) throw new HttpError(400, "bad_field", "stagePatches 需要是列表。", undefined, "stagePatches must be a list.");
+  if (patchesPresent && !Array.isArray(patches)) throw httpError(400, "bad_field", "patch.stage_patches_list");
   const patchesActive = Array.isArray(patches) && patches.length > 0;
   const policyPresent = POLICY_KEYS.some((key) => Object.hasOwn(body, key));
   if (stagesPresent && patchesPresent) {
-    throw new HttpError(400, "bad_field", "不能同时传入 stages 和 stagePatches。", undefined, "stages and stagePatches cannot be sent together.");
+    throw httpError(400, "bad_field", "patch.stages_and_patches");
   }
   if (!stagesPresent && !patchesActive) {
     if (policyPresent) {
-      throw new HttpError(400, "bad_field", "启动策略只能和自定义 stages 一起使用。", undefined, "Start policy fields can only be sent with custom stages.");
+      throw httpError(400, "bad_field", "patch.policy_with_stages_only");
     }
     return null;
   }
   const reason = optionalReason(body.reason);
   if (stagesPresent) {
     if (typeof body.templateId === "string" && body.templateId.trim()) {
-      throw new HttpError(400, "bad_field", "自定义 stages 不能同时指定模板。", undefined, "Custom stages cannot be sent with a template.");
+      throw httpError(400, "bad_field", "patch.stages_with_template");
     }
     return { mode: "stages", stages: parseStages(body.stages), policy: startPolicy(body), reason };
   }
   if (policyPresent) {
-    throw new HttpError(400, "bad_field", "基于模板打补丁时，策略请放进 stagePatches 的 update_policy。", undefined,
-      "When patching a template at start, put policy changes in an update_policy operation.");
+    throw httpError(400, "bad_field", "patch.policy_via_update_policy");
   }
   return { mode: "patches", ops: parseWorkflowPatchOps(patches), reason };
 }
@@ -50,7 +49,7 @@ export function parseWorkflowPatchBody(body: Record<string, unknown>): {
   expectedRunId: string | null;
 } {
   if (!Object.hasOwn(body, "expectedStageId") || !Object.hasOwn(body, "expectedRunId")) {
-    throw new HttpError(400, "bad_field", "请传入 expectedStageId 和 expectedRunId。", undefined, "expectedStageId and expectedRunId are required.");
+    throw httpError(400, "bad_field", "patch.expected_ids_required");
   }
   return {
     ops: parseWorkflowPatchOps(body.ops),
@@ -62,7 +61,7 @@ export function parseWorkflowPatchBody(body: Record<string, unknown>): {
 
 function parseWorkflowPatchOps(value: unknown): WorkflowPatchOp[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 60) {
-    throw new HttpError(400, "bad_field", "ops 需要是 1 到 60 条流程补丁。", undefined, "ops must be 1 to 60 workflow patch operations.");
+    throw httpError(400, "bad_field", "patch.ops_count");
   }
   return value.map((item) => parseOp(item));
 }
@@ -81,23 +80,23 @@ function startPolicy(body: Record<string, unknown>): StartPolicy {
 }
 
 function parseOp(value: unknown): WorkflowPatchOp {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_field", "流程补丁格式不对。", undefined, "A workflow patch operation is malformed.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.op_malformed");
   const record = value as Record<string, unknown>;
   if (record.op === "update_stage") return { op: "update_stage", stageId: idOf(record.stageId, "阶段"), fields: fieldsOf(record.fields) };
   if (record.op === "remove_stage") return { op: "remove_stage", stageId: idOf(record.stageId, "阶段") };
   if (record.op === "reorder_stages") {
     if (!Array.isArray(record.stageIds) || record.stageIds.some((item) => typeof item !== "string" || !item.trim())) {
-      throw new HttpError(400, "bad_field", "重排需要阶段 id 列表。", undefined, "Reorder needs a list of stage ids.");
+      throw httpError(400, "bad_field", "patch.reorder_ids");
     }
     return { op: "reorder_stages", stageIds: record.stageIds.map((item) => idOf(item, "阶段")) };
   }
   if (record.op === "insert_stage") {
     const stage = stageOf(record.stage);
     if (stage.kind !== "agent" && stage.allow_agent_edit_future_stages === 1) {
-      throw new HttpError(400, "bad_field", "只有 Agent 阶段可以允许调整后续未开始阶段。", undefined, "Only an Agent stage can be allowed to edit later stages.");
+      throw httpError(400, "bad_field", "patch.agent_only_future_edit");
     }
     if (stage.kind !== "agent" && stage.allow_agent_submit_setup_proposal === 1) {
-      throw new HttpError(400, "bad_field", "只有 Agent 阶段可以提交初始化方案。", undefined, "Only an Agent stage can submit a setup proposal.");
+      throw httpError(400, "bad_field", "patch.agent_only_setup");
     }
     return {
       op: "insert_stage",
@@ -108,7 +107,7 @@ function parseOp(value: unknown): WorkflowPatchOp {
     };
   }
   if (record.op === "update_policy") return policyOp(record);
-  throw new HttpError(400, "bad_field", "未知的流程补丁操作。", undefined, "Unknown workflow patch operation.");
+  throw httpError(400, "bad_field", "patch.unknown_op");
 }
 
 function policyOp(record: Record<string, unknown>): WorkflowPatchOp {
@@ -129,7 +128,7 @@ function policyOp(record: Record<string, unknown>): WorkflowPatchOp {
 }
 
 function stageOf(value: unknown): StageFieldPatch & { name: string; kind: StageKind } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_field", "新阶段格式不对。", undefined, "The inserted stage is malformed.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.stage_malformed");
   const record = value as Record<string, unknown>;
   const kind = kindOf(record.kind);
   const name = patchText(record.name, "阶段名", 1, 80);
@@ -137,13 +136,13 @@ function stageOf(value: unknown): StageFieldPatch & { name: string; kind: StageK
 }
 
 function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "bad_field", "阶段字段格式不对。", undefined, "Stage fields are malformed.");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.stage_fields_malformed");
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (skipIdentity && (key === "name" || key === "kind")) continue;
     if (key === "kind" && !skipIdentity) continue;
     if (!FIELD_KEYS.includes(key as typeof FIELD_KEYS[number])) {
-      throw new HttpError(400, "bad_field", `不能修改字段 ${key}。`, undefined, `Field ${key} cannot be changed.`);
+      throw httpError(400, "bad_field", "patch.field_immutable", { field: key });
     }
   }
   const fields: StageFieldPatch = {};
@@ -185,7 +184,7 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
 function concurrencyLimitField(value: unknown): number | null {
   if (value == null || value === "") return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100) {
-    throw new HttpError(400, "bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。", undefined, "Stage concurrency limit must be an integer from 1 to 100, or empty.");
+    throw httpError(400, "bad_field", "patch.max_concurrency");
   }
   return value;
 }
@@ -193,27 +192,27 @@ function concurrencyLimitField(value: unknown): number | null {
 function concurrencyKeyField(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value !== "string") {
-    throw new HttpError(400, "bad_field", "共享并发键须为文字，或留空。", undefined, "A shared concurrency key must be text, or empty.");
+    throw httpError(400, "bad_field", "patch.concurrency_key_text");
   }
   const trimmed = value.trim();
   if (!trimmed) return null;
   if (concurrencyKeyError(trimmed)) {
-    throw new HttpError(400, "bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。", undefined, "A shared concurrency key must be 1 to 80 characters and cannot contain control characters.");
+    throw httpError(400, "bad_field", "patch.concurrency_key_length");
   }
   return trimmed;
 }
 
 function candidates(value: unknown): ModelCandidate[] {
-  if (!Array.isArray(value)) throw new HttpError(400, "bad_models", "候选模型需要是列表。", undefined, "Model candidates must be a list.");
-  if (value.length > 16) throw new HttpError(400, "bad_models", "候选模型太多。", undefined, "Too many model candidates.");
+  if (!Array.isArray(value)) throw httpError(400, "bad_models", "patch.candidates_list");
+  if (value.length > 16) throw httpError(400, "bad_models", "patch.candidates_too_many");
   const seen: Record<string, true> = {};
   return value.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_models", "候选模型格式不对。", undefined, "A model candidate is malformed.");
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw httpError(400, "bad_models", "patch.candidate_malformed");
     const record = item as Record<string, unknown>;
     const candidate = { provider: patchText(record.provider, "候选模型", 1, 200), modeId: blank(record.modeId, 2000), thinkingOptionId: blank(record.thinkingOptionId, 2000) };
     assertProviderModel(candidate.provider);
     const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
-    if (seen[key]) throw new HttpError(400, "bad_models", "候选模型不能重复。", undefined, "Model candidates must be unique.");
+    if (seen[key]) throw httpError(400, "bad_models", "patch.candidates_duplicate");
     seen[key] = true;
     return candidate;
   });
@@ -223,7 +222,7 @@ function assertProviderModel(provider: string): void {
   const slash = provider.indexOf("/");
   const name = slash > 0 ? provider.slice(0, slash).trim() : "";
   const model = slash >= 0 ? provider.slice(slash + 1).trim() : "";
-  if (!name || !model) throw new HttpError(400, "bad_models", "模型必须是 provider/model。", undefined, "A model must be provider/model.");
+  if (!name || !model) throw httpError(400, "bad_models", "patch.model_format");
 }
 
 function optionalReason(value: unknown): string | null {
@@ -232,9 +231,9 @@ function optionalReason(value: unknown): string | null {
 }
 
 function requiredReason(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "原因须为 1–4000 字符。", undefined, "The reason must be 1 to 4000 characters.");
+  if (typeof value !== "string") throw httpError(400, "bad_field", "patch.reason_length");
   const reason = value.trim();
-  if (reason.length < 1 || reason.length > 4000) throw new HttpError(400, "bad_field", "原因须为 1–4000 字符。", undefined, "The reason must be 1 to 4000 characters.");
+  if (reason.length < 1 || reason.length > 4000) throw httpError(400, "bad_field", "patch.reason_length");
   return reason;
 }
 
@@ -249,25 +248,25 @@ function idOf(value: unknown, label: string): string {
 
 function kindOf(value: unknown): StageKind {
   if (value === "agent" || value === "human_only" || value === "delay") return value;
-  throw new HttpError(400, "bad_kind", "阶段类型只能是 agent、human_only 或 delay。", undefined, "Stage type must be agent, human_only, or delay.");
+  throw httpError(400, "bad_kind", "patch.stage_kind");
 }
 
 function indexOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 30) {
-    throw new HttpError(400, "bad_field", "插入位置必须是 0 到 30 的整数。", undefined, "The insert position must be an integer from 0 to 30.");
+    throw httpError(400, "bad_field", "patch.insert_position");
   }
   return value;
 }
 
 function flag(value: unknown, label: string): number {
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`, undefined, `${label} must be a boolean.`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value ? 1 : 0;
 }
 
 function positionOrNull(value: unknown): number | null {
   if (value === null) return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw new HttpError(400, "bad_field", "默认打回目标必须是阶段位置。", undefined, "The default send-back target must be a stage position.");
+    throw httpError(400, "bad_field", "patch.default_reject_position");
   }
   return value;
 }
@@ -275,7 +274,7 @@ function positionOrNull(value: unknown): number | null {
 function nonNegative(value: unknown, label: string): number | null {
   if (value === null) return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new HttpError(400, "bad_field", `${label} 需要是非负整数或空。`, undefined, `${label} must be a non-negative integer or empty.`);
+    throw httpError(400, "bad_field", "patch.non_negative", { label });
   }
   return value;
 }
@@ -283,7 +282,7 @@ function nonNegative(value: unknown, label: string): number | null {
 function escalation(value: unknown): "inbox" | "inbox_and_notify" | null {
   if (value === null) return null;
   if (value === "inbox" || value === "inbox_and_notify") return value;
-  throw new HttpError(400, "bad_field", "超时升级方式无效。", undefined, "The timeout escalation mode is invalid.");
+  throw httpError(400, "bad_field", "patch.escalation_mode");
 }
 
 function blank(value: unknown, max: number): string | null {
@@ -292,8 +291,8 @@ function blank(value: unknown, max: number): string | null {
 }
 
 function patchText(value: unknown, label: string, min: number, max: number): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", `${label}需要是文字。`, undefined, `${label} must be text.`);
+  if (typeof value !== "string") throw httpError(400, "bad_field", "field.must_be_text", { label });
   const trimmed = min === 0 ? value : value.trim();
-  if (trimmed.length < min || value.length > max) throw new HttpError(400, "bad_field", `${label}长度不符合要求。`, undefined, `${label} has an invalid length.`);
+  if (trimmed.length < min || value.length > max) throw httpError(400, "bad_field", "patch.text_length", { label });
   return min === 0 ? value : trimmed;
 }

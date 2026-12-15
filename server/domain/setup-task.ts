@@ -6,7 +6,7 @@ import type { DeskStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
 import { isTempWorktreePath } from "./ports/paseo-helpers.js";
 import type { StageEnvGap } from "../stage-env.js";
@@ -64,7 +64,7 @@ export async function createOrReuseSetupTask(
     }));
     store.workflow.insertCustomTaskStages(id, stagesFor(language, resolved), now);
     const task = store.tasks.getTask(id);
-    if (!task) throw new HttpError(500, "internal", "初始化任务没有写上。");
+    if (!task) throw httpError(500, "internal", "setup.task_write_failed");
     return { task, created: true };
   });
   if (!saved.created) await fillBlankEnvironment(store, bridge, saved.task.id);
@@ -304,16 +304,16 @@ function stagesFor(language: FolioLanguage, env: ResolvedEnv): WorkflowStageInpu
 
 function parseRequest(body: Record<string, unknown>): { autoStart: boolean; reuseExisting: boolean; connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] } {
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
-    throw new HttpError(400, "bad_field", "autoStart 需要是布尔值。", undefined, "autoStart must be a boolean.");
+    throw httpError(400, "bad_field", "setup.auto_start_boolean");
   }
   if (body.reuseExisting !== undefined && typeof body.reuseExisting !== "boolean") {
-    throw new HttpError(400, "bad_field", "reuseExisting 需要是布尔值。", undefined, "reuseExisting must be a boolean.");
+    throw httpError(400, "bad_field", "setup.reuse_existing_boolean");
   }
   if (body.connectionId !== undefined && body.connectionId !== null && typeof body.connectionId !== "string") {
-    throw new HttpError(400, "bad_field", "connectionId 需要是文字。", undefined, "connectionId must be a string.");
+    throw httpError(400, "bad_field", "setup.connection_id_text");
   }
   if (body.cwd !== undefined && body.cwd !== null && typeof body.cwd !== "string") {
-    throw new HttpError(400, "bad_field", "cwd 需要是文字。", undefined, "cwd must be a string.");
+    throw httpError(400, "bad_field", "setup.cwd_text");
   }
   return {
     autoStart: body.autoStart === true,
@@ -326,15 +326,15 @@ function parseRequest(body: Record<string, unknown>): { autoStart: boolean; reus
 
 function parseCandidates(value: unknown): ModelCandidate[] {
   if (!Array.isArray(value)) {
-    throw new HttpError(400, "bad_field", "modelCandidates 需要是数组。", undefined, "modelCandidates must be an array.");
+    throw httpError(400, "bad_field", "setup.model_candidates_list");
   }
   return value.map((item) => {
     if (!item || typeof item !== "object") {
-      throw new HttpError(400, "bad_field", "模型候选不合法。", undefined, "A model candidate is invalid.");
+      throw httpError(400, "bad_field", "setup.model_candidate_invalid");
     }
     const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
     if (typeof record.provider !== "string" || !record.provider.trim()) {
-      throw new HttpError(400, "bad_field", "模型候选缺少 provider。", undefined, "A model candidate needs a provider.");
+      throw httpError(400, "bad_field", "setup.model_candidate_provider");
     }
     return {
       provider: record.provider.trim(),

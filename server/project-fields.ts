@@ -1,15 +1,9 @@
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 
 /** Project bodies no longer carry a scheduling rule. An explicit value is a mistake, not a default. */
 export function rejectRetiredSchedulingPolicy(body: Record<string, unknown>): void {
   if (Object.hasOwn(body, "schedulingPolicy") && body.schedulingPolicy !== undefined) {
-    throw new HttpError(
-      400,
-      "bad_field",
-      "调度规则已改为全站设置，请改用全局调度设置。",
-      undefined,
-      "Scheduling is now a site-wide setting. Use the global scheduling settings.",
-    );
+    throw httpError(400, "bad_field", "service.retired_scheduling_policy");
   }
 }
 
@@ -17,7 +11,7 @@ export function rejectRetiredSchedulingPolicy(body: Record<string, unknown>): vo
 export function parseExpectedMaxConcurrency(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw new HttpError(400, "bad_field", "预期并发上限必须是 0 到 100 的整数。", undefined, "Expected concurrency must be an integer from 0 to 100.");
+    throw httpError(400, "bad_field", "service.expected_concurrency_range");
   }
   return value;
 }
@@ -26,8 +20,8 @@ export function parseExpectedMaxConcurrency(value: unknown): number | undefined 
 export function parseWorktreeBase(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "worktree 基线需要是文字。");
-  if (value.length > 200) throw new HttpError(400, "bad_field", "worktree 基线太长。");
+  if (typeof value !== "string") throw httpError(400, "bad_field", "service.worktree_base_text");
+  if (value.length > 200) throw httpError(400, "bad_field", "service.worktree_base_too_long");
   return value;
 }
 
@@ -36,7 +30,7 @@ export function parseProjectWorktreeEnabled(value: unknown): 0 | 1 | undefined {
   if (value === undefined) return undefined;
   if (value === true) return 1;
   if (value === false) return 0;
-  throw new HttpError(400, "bad_field", "worktree 开关需要是布尔值。");
+  throw httpError(400, "bad_field", "service.worktree_toggle_boolean");
 }
 
 /** Task preference: omit, `null` (follow the project), or a boolean override. */
@@ -45,7 +39,7 @@ function parseTaskWorktreeEnabled(value: unknown): 0 | 1 | null | undefined {
   if (value === null) return null;
   if (value === true) return 1;
   if (value === false) return 0;
-  throw new HttpError(400, "bad_field", "worktree 开关需要是布尔值或 null。");
+  throw httpError(400, "bad_field", "service.worktree_toggle_boolean_or_null");
 }
 
 export type StartWorktree = {
@@ -74,8 +68,7 @@ export function assertWorktreePreferenceEditable(
 ): void {
   if (!Object.hasOwn(body, "worktreeEnabled") && !Object.hasOwn(body, "worktreeBase")) return;
   if (task.closed_at || task.status === "closed" || task.status === "done" || task.workflow_state !== "idle" || hasStages) {
-    throw new HttpError(409, "already_bound", "只有尚未绑定且未完成或关闭的任务才能修改 worktree 设置。", undefined,
-      "Only open, unfinished tasks that have not bound a workflow can change worktree settings.");
+    throw httpError(409, "already_bound", "service.worktree_locked");
   }
 }
 

@@ -7,8 +7,17 @@ import {
   parseRelayConnectionUri,
   shouldUseTlsForDefaultHostedRelay,
 } from "@getpaseo/protocol/daemon-endpoints";
+import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import type { FolioLanguage } from "@shared/types.js";
 import { validateDaemonUrl } from "../url.js";
+
+type ResolvedConnectionFailure = {
+  ok: false;
+  message: string;
+  hint: string;
+  errorKey: ErrorKey;
+  errorParams?: ErrorParams;
+};
 
 export type ResolvedConnection =
   | { ok: true; transport: "direct"; url: string }
@@ -22,20 +31,11 @@ export type ResolvedConnection =
       minimumSecurityMode: "protected" | null;
       password?: string;
     }
-  | { ok: false; message: string; hint: string };
-
-const RELAY_HINT =
-  "在那台设备上运行 paseo daemon pair，或在 Paseo 桌面端打开「配对设备」并启用 relay，然后把完整配对链接粘贴到这里。钥匙不会回显。本机守护进程仍用环回地址上的 ws://…/ws。";
+  | ResolvedConnectionFailure;
 
 export function resolveConnectionTarget(input: string): ResolvedConnection {
   const trimmed = input.trim().replace(/\s+/g, "");
-  if (!trimmed) {
-    return {
-      ok: false,
-      message: "端点不能为空。",
-      hint: "本机填 WebSocket。其他设备粘贴配对链接。",
-    };
-  }
+  if (!trimmed) return targetError("connection.endpoint_empty");
   if (trimmed.includes("#offer=") || trimmed.startsWith("offer=")) {
     return fromOffer(trimmed.startsWith("offer=") ? `#${trimmed}` : trimmed);
   }
@@ -44,16 +44,15 @@ export function resolveConnectionTarget(input: string): ResolvedConnection {
   }
   const direct = validateDaemonUrl(trimmed);
   if (!direct.ok) {
-    if (direct.message.includes("环回")) {
-      return {
-        ok: false,
-        message: "这台机器以外的守护进程请用中继配对链接。",
-        hint: RELAY_HINT,
-      };
-    }
+    if (direct.errorKey === "daemon.loopback_only") return targetError("connection.relay_required");
     return direct;
   }
   return { ok: true, transport: "direct", url: direct.url };
+}
+
+/** The key travels with the rejection so callers can render English from the catalog. */
+function targetError(errorKey: ErrorKey): ResolvedConnectionFailure {
+  return { ok: false, message: renderError(errorKey, "zh"), hint: renderErrorHint(errorKey, "zh") ?? "", errorKey };
 }
 
 export function relayPlace(url: string, language: FolioLanguage = "zh-CN"): string {
@@ -73,20 +72,10 @@ export function relayPlace(url: string, language: FolioLanguage = "zh-CN"): stri
 function fromOffer(input: string): ResolvedConnection {
   try {
     const offer = parseConnectionOfferFromUrl(input);
-    if (!offer) {
-      return {
-        ok: false,
-        message: "配对链接里没有 offer。",
-        hint: "链接里需要有 #offer=。请重新从那台设备复制完整链接。",
-      };
-    }
+    if (!offer) return targetError("connection.offer_missing");
     return materialize(offer);
   } catch {
-    return {
-      ok: false,
-      message: "配对链接无法解析。",
-      hint: "请粘贴完整链接，形如 https://app.paseo.sh/#offer=…。不要只粘贴一半，也不要把钥匙写进普通的 ws:// 地址。",
-    };
+    return targetError("connection.offer_unparsable");
   }
 }
 
@@ -98,11 +87,7 @@ function fromRelayUri(input: string): ResolvedConnection {
     if (!parsed.password) return relay;
     return { ...relay, password: parsed.password };
   } catch {
-    return {
-      ok: false,
-      message: "中继地址无法解析。",
-      hint: "使用配对链接，或官方的 relay://主机:端口/会话?key=… 形式。",
-    };
+    return targetError("connection.relay_uri_unparsable");
   }
 }
 
@@ -126,10 +111,6 @@ function materialize(offer: ConnectionOffer): ResolvedConnection {
       minimumSecurityMode: offer.minimumSecurityMode ?? null,
     };
   } catch {
-    return {
-      ok: false,
-      message: "配对链接里的中继地址无效。",
-      hint: "中继端点需要是主机和端口，例如 relay.paseo.sh:443。请在那台设备上重新生成配对链接。",
-    };
+    return targetError("connection.relay_endpoint_invalid");
   }
 }

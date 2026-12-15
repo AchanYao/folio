@@ -8,7 +8,8 @@ import { type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
+import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
 import {
   applyWorkflowPatch, isolationField, partitionTaskStages, plannedStageId, tryCompileWorkflowPatch,
@@ -33,11 +34,11 @@ export function previewTaskTemplateMigration(store: DeskStore, taskId: string, r
 export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken: unknown, actor: PatchActor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
   rejectMigrationScope(rawScope);
   if (typeof planToken !== "string" || planToken.length > 128 || !planToken.trim()) {
-    throw new HttpError(400, "bad_field", "缺少或无效的迁移预览令牌（planToken）。", undefined, "The migration preview token (planToken) is missing or invalid.");
+    throw httpError(400, "bad_field", "template.plan_token");
   }
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     const plan = planMigration(store, taskId);
     const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable");
     if (hard) throw new HttpError(409, hard.code, hard.message, undefined, hard.messageByLanguage?.en ?? hard.message);
@@ -55,18 +56,16 @@ export function migrateTaskTemplate(store: DeskStore, taskId: string, planToken:
 
 function rejectMigrationScope(value: unknown): void {
   if (value === undefined) return;
-  throw new HttpError(400, "bad_field", "迁移已改为统一 Patch，不再接受 scope（full、prompts_only、tail 均已移除）。请省略 scope 后重新预览。", undefined,
-    "Template migration now uses one patch plan. full, prompts_only, and tail were removed. Omit scope and preview again.");
+  throw httpError(400, "bad_field", "template.migration_scope");
 }
 
 function stalePlan(): HttpError {
-  return new HttpError(409, "migration_stale_plan", "预览已过期：模板、任务状态或解锁关联已变化，请重新预览后再确认。", undefined,
-    "The preview expired because the template, task state, or unlock links changed. Preview again before confirming.");
+  return httpError(409, "migration_stale_plan", "template.stale_plan");
 }
 
 function planMigration(store: DeskStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   const previous = store.workflow.listTaskStages(taskId);
   const runs = store.runs.listStageRuns(taskId);
   const template = task.template_id ? store.templates.getWorkflowTemplate(task.template_id) : null;
@@ -99,7 +98,7 @@ function planMigration(store: DeskStore, taskId: string, language?: FolioLanguag
       compiled = tryCompileWorkflowPatch(store, taskId, built.ops);
     } catch (error) {
       if (error instanceof HttpError && error.status === 400) {
-        built = { ...built, ops: [], skips: [...built.skips, { code: error.code, text: copy(error.message, error.englishMessage ?? error.message) }] };
+        built = { ...built, ops: [], skips: [...built.skips, { code: error.code, text: copy(error.message, errorBody(error, ENGLISH_REQUEST).message) }] };
         break;
       }
       throw error;

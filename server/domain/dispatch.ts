@@ -3,7 +3,7 @@ import type { DispatchState, NormalizedAgent } from "@shared/types.js";
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { DispatchRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";
 import type { DispatchPaseoPort } from "./ports/paseo.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
@@ -32,12 +32,12 @@ export async function dispatchTask(input: {
 }): Promise<DispatchRow> {
   const key = input.idempotencyKey.trim();
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(key)) {
-    throw new HttpError(400, "bad_key", "缺少稳定的幂等键。重复点击必须带同一个键，才不会多发一次。");
+    throw httpError(400, "bad_key", "dispatch.idempotency_key");
   }
   if (locks.has(key)) {
     const current = input.store.tasks.getDispatchByKey(key);
     if (current) return current;
-    throw new HttpError(409, "in_progress", "同一次派发还在处理，没有再次发送。");
+    throw httpError(409, "in_progress", "dispatch.in_progress");
   }
   locks.add(key);
   try {
@@ -60,33 +60,33 @@ async function runDispatch(input: {
   waitTimeoutMs: number;
 }): Promise<DispatchRow> {
   const task = input.store.tasks.getTask(input.taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(task);
-  if (task.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
+  if (task.status === "done") throw httpError(409, "already_done", "dispatch.already_accepted");
   if (input.store.workflow.taskHasStages(task.id)) {
-    throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
+    throw httpError(409, "workflow_managed", "task.workflow_dispatch");
   }
   const association = input.store.tasks.getAssociation(task.id, input.connectionId, input.agentId);
   if (!association) {
-    throw new HttpError(400, "not_associated", "请先把这个 Paseo 会话关联到任务，再单独派发。关联本身不会发送提示。");
+    throw httpError(400, "not_associated", "dispatch.not_associated");
   }
 
   const existing = input.store.tasks.getDispatchByKey(input.idempotencyKey);
   if (existing && alreadySent(existing.state)) return existing;
   if (existing && existing.state === "reserved") return existing;
   if (!input.bridge.isLive(input.connectionId)) {
-    throw new HttpError(409, "not_live", "这条连接不是实时的。请先测试并开始观察，Folio 不会凭空填写代理状态，也不会发送。");
+    throw httpError(409, "not_live", "dispatch.not_live");
   }
 
   const agent = await input.bridge.inspect(input.connectionId, input.agentId);
   const afterInspect = input.store.tasks.getTask(task.id);
-  if (!afterInspect) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!afterInspect) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(afterInspect);
-  if (afterInspect.status === "done") throw new HttpError(409, "already_done", "任务已验收，不能再派发。");
+  if (afterInspect.status === "done") throw httpError(409, "already_done", "dispatch.already_accepted");
   if (input.store.workflow.taskHasStages(afterInspect.id)) {
-    throw new HttpError(409, "workflow_managed", "流程任务由工作流引擎自动派发，不支持手工旧派发。");
+    throw httpError(409, "workflow_managed", "task.workflow_dispatch");
   }
-  if (!agent) throw new HttpError(404, "agent_missing", "实时目录里没有这个会话。没有发送。");
+  if (!agent) throw httpError(404, "agent_missing", "dispatch.agent_missing");
 
   const gate = gateDispatch(agent, input.allowInterrupt);
   const now = new Date().toISOString();
@@ -96,7 +96,7 @@ async function runDispatch(input: {
 
   const inflight = input.store.tasks.findInflight(task.id, input.agentId);
   if (inflight && inflight.idempotency_key !== input.idempotencyKey) {
-    throw new HttpError(409, "inflight", "这条任务对这个会话已有尚未结束的派发，没有再次发送。");
+    throw httpError(409, "inflight", "dispatch.inflight");
   }
 
   const projectName = task.project_name ?? input.store.tasks.getProject(task.project_id)?.name ?? "Unnamed project";
@@ -170,7 +170,7 @@ async function runDispatch(input: {
     const failed = input.store.tasks.getDispatch(row.id);
     if (!failed) throw error;
     if (unknown) return failed;
-    throw new HttpError(502, "send_failed", "守护进程没有接受这次提示。", clip(message));
+    throw httpError(502, "send_failed", "dispatch.send_failed", { detail: clip(message) });
   }
 
   const acceptedAt = new Date().toISOString();
@@ -182,7 +182,7 @@ async function runDispatch(input: {
   }
   addActivity(input.store, task.id, `已把提示派发给「${row.agent_title}」。这是一次发送，不是验收。`);
   const running = input.store.tasks.getDispatch(row.id);
-  if (!running) throw new HttpError(500, "internal", "派发记录丢失。");
+  if (!running) throw httpError(500, "internal", "dispatch.record_missing");
   input.bridge.track(followTurn(input, running.id, agent));
   return running;
 }

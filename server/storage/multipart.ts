@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable, Transform, Writable, type Readable as NodeReadable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import Busboy from "busboy";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { MAX_ATTACHMENT_BYTES } from "./attachments.js";
 
 export const MAX_UPLOAD_BODY_BYTES = MAX_ATTACHMENT_BYTES + 256 * 1024;
@@ -23,9 +24,10 @@ export class MultipartReadError extends Error {
   constructor(
     readonly status: 400 | 413,
     readonly code: "bad_file" | "bad_multipart" | "too_large",
-    message: string,
+    readonly errorKey: ErrorKey,
+    readonly errorParams?: ErrorParams,
   ) {
-    super(message);
+    super(renderError(errorKey, "zh", errorParams));
     this.name = "MultipartReadError";
   }
 }
@@ -49,10 +51,10 @@ class BodyTooLargeError extends Error {
 export async function parseStreamingUpload(request: Request): Promise<ParsedUpload> {
   const contentType = request.headers.get("content-type") ?? "";
   if (!/^multipart\/form-data\b/i.test(contentType)) {
-    throw new MultipartReadError(400, "bad_file", "请用 multipart 字段 file 上传附件。");
+    throw new MultipartReadError(400, "bad_file", "multipart.file_field");
   }
   const web = request.body;
-  if (!web) throw new MultipartReadError(400, "bad_file", "请用 multipart 字段 file 上传附件。");
+  if (!web) throw new MultipartReadError(400, "bad_file", "multipart.file_field");
 
   const override = streamingUploadTempRoot;
   const dir = override ?? (await mkdtemp(path.join(tmpdir(), "folio-upload-")));
@@ -121,7 +123,7 @@ function readParts(
       },
     });
   } catch {
-    reject(new MultipartReadError(400, "bad_multipart", "multipart 格式不正确。"));
+    reject(new MultipartReadError(400, "bad_multipart", "multipart.malformed"));
     return promise;
   }
 
@@ -152,23 +154,23 @@ function readParts(
 
   limiter.on("error", (error: Error) => {
     if (error instanceof BodyTooLargeError) {
-      fail(new MultipartReadError(413, "too_large", "附件不能超过 25MB。"));
+      fail(new MultipartReadError(413, "too_large", "attachment.too_large"));
       return;
     }
-    fail(new MultipartReadError(400, "bad_file", "上传中断。"));
+    fail(new MultipartReadError(400, "bad_file", "multipart.interrupted"));
   });
-  source.on("error", () => fail(new MultipartReadError(400, "bad_file", "上传中断。")));
-  parser.on("error", () => fail(new MultipartReadError(400, "bad_multipart", "multipart 格式不正确。")));
-  parser.on("partsLimit", () => fail(new MultipartReadError(400, "bad_multipart", "上传部件太多。")));
-  parser.on("filesLimit", () => fail(new MultipartReadError(400, "bad_multipart", "一次只能上传一个附件。")));
-  parser.on("fieldsLimit", () => fail(new MultipartReadError(400, "bad_multipart", "表单字段太多。")));
+  source.on("error", () => fail(new MultipartReadError(400, "bad_file", "multipart.interrupted")));
+  parser.on("error", () => fail(new MultipartReadError(400, "bad_multipart", "multipart.malformed")));
+  parser.on("partsLimit", () => fail(new MultipartReadError(400, "bad_multipart", "multipart.too_many_parts")));
+  parser.on("filesLimit", () => fail(new MultipartReadError(400, "bad_multipart", "multipart.single_file")));
+  parser.on("fieldsLimit", () => fail(new MultipartReadError(400, "bad_multipart", "multipart.too_many_fields")));
   parser.on("field", (_name, value, info) => {
     if (info.valueTruncated || Buffer.byteLength(value) > MAX_UPLOAD_FIELD_BYTES) {
-      fail(new MultipartReadError(400, "bad_multipart", "表单字段太长。"));
+      fail(new MultipartReadError(400, "bad_multipart", "multipart.field_too_long"));
     }
   });
   parser.on("file", (name, stream, info) => {
-    stream.on("error", () => fail(new MultipartReadError(400, "bad_file", "上传中断。")));
+    stream.on("error", () => fail(new MultipartReadError(400, "bad_file", "multipart.interrupted")));
     activeFile = stream;
     if (settled) {
       stream.resume();
@@ -176,7 +178,7 @@ function readParts(
     }
     if (name !== "file" || sawFile) {
       stream.resume();
-      fail(new MultipartReadError(400, "bad_file", "请用 multipart 字段 file 上传附件。"));
+      fail(new MultipartReadError(400, "bad_file", "multipart.file_field"));
       return;
     }
     sawFile = true;
@@ -198,13 +200,13 @@ function readParts(
     });
     output.on("finish", maybeResolve);
     output.on("close", maybeResolve);
-    stream.on("limit", () => fail(new MultipartReadError(413, "too_large", "附件不能超过 25MB。")));
+    stream.on("limit", () => fail(new MultipartReadError(413, "too_large", "attachment.too_large")));
     stream.on("data", (chunk: Buffer | string) => {
       if (settled || !output) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       fileBytes += buf.length;
       if (fileBytes > MAX_ATTACHMENT_BYTES) {
-        fail(new MultipartReadError(413, "too_large", "附件不能超过 25MB。"));
+        fail(new MultipartReadError(413, "too_large", "attachment.too_large"));
         return;
       }
       hash.update(buf);
@@ -217,7 +219,7 @@ function readParts(
   parser.on("close", () => {
     if (settled || failed) return;
     if (!sawFile || !output) {
-      fail(new MultipartReadError(400, "bad_file", "请用 multipart 字段 file 上传附件。"));
+      fail(new MultipartReadError(400, "bad_file", "multipart.file_field"));
       return;
     }
     if (outputError || aborted) return;

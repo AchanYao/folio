@@ -5,7 +5,7 @@ import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import {
   applyWorkflowPatch,
   tryCompileWorkflowPatch,
@@ -43,8 +43,7 @@ export function remapTemplatePatchOps(ops: WorkflowPatchOp[], templateToTask: Ma
     const next = templateToTask.get(id);
     if (next) return next;
     if (!required) return id;
-    throw new HttpError(400, "bad_field", "stagePatches 引用了模板里不存在的阶段。", undefined,
-      "stagePatches names a stage that is not in the template.");
+    throw httpError(400, "bad_field", "stage.patch_stage_missing");
   };
   return ops.map((op) => {
     if (op.op === "update_stage" || op.op === "remove_stage") return { ...op, stageId: mapped(op.stageId, true) };
@@ -76,13 +75,12 @@ export function patchTaskWorkflow(
   const actor: PatchActor = { kind: "agent", name: caller.name };
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     if ((task.current_stage_id ?? null) !== request.expectedStageId || (task.current_run_id ?? null) !== request.expectedRunId) {
-      throw new HttpError(409, "not_current", "流程已经变化，请重读后再修改。", undefined,
-        "The workflow moved. Read it again before patching.");
+      throw httpError(409, "not_current", "stage.workflow_moved");
     }
     if (caller.kind === "run") {
-      if (caller.taskId !== taskId) throw new HttpError(403, "forbidden", "阶段令牌只能修改自己的任务。");
+      if (caller.taskId !== taskId) throw httpError(403, "forbidden", "agent.stage_token_modify_own_task");
       assertOpenRun(store, taskId, caller.stageRunId, caller.tokenId);
       assertRunMayPatchFuture(store, task, caller.stageRunId, request.ops);
     }
@@ -120,46 +118,39 @@ function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: st
   const run = store.runs.getStageRun(stageRunId);
   const current = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
   if (!current || current.task_id !== task.id || current.allow_agent_edit_future_stages !== 1) {
-    throw new HttpError(403, "agent_edit_future_disabled", "当前阶段未允许 Agent 调整后续未开始阶段。", undefined,
-      "This stage is not allowed to change later stages that have not started.");
+    throw httpError(403, "agent_edit_future_disabled", "stage.future_edit_disabled");
   }
   const stages = store.workflow.listTaskStages(task.id);
   const runs = store.runs.listStageRuns(task.id);
   const byId = new Map(stages.map((stage) => [stage.id, stage]));
   const future = (stage: TaskStageRow | undefined): TaskStageRow => {
     if (!stage || stage.position <= current.position || stage.status !== "pending" || protectedStage(runs, stage.id)) {
-      throw new HttpError(403, "future_stage_only", "阶段令牌只能调整当前阶段之后、尚未开始的阶段。", undefined,
-        "A stage token can only change stages that have not started and come after the current stage.");
+      throw httpError(403, "future_stage_only", "stage.future_only");
     }
     return stage;
   };
   for (const op of ops) {
     if (op.op === "update_policy") {
-      throw new HttpError(403, "future_policy_forbidden", "阶段令牌不能修改任务级流程策略。", undefined,
-        "A stage token cannot change task workflow policy.");
+      throw httpError(403, "future_policy_forbidden", "stage.future_policy_forbidden");
     }
     if (op.op === "update_stage") {
       const stage = future(byId.get(op.stageId));
       if (op.fields.allow_agent_edit_future_stages === 1) throw futureSpread();
       if (op.fields.allow_agent_submit_setup_proposal === 1) throw setupSpread();
       if (stage.auto_advance === 0 && op.fields.auto_advance === 1) {
-        throw new HttpError(403, "future_human_gate", "不能把尚未开始阶段的自动推进从关闭改为开启。", undefined,
-          "A stage token cannot turn on auto-advance for a later stage that currently waits.");
+        throw httpError(403, "future_human_gate", "stage.future_auto_advance");
       }
       if (stage.kind === "human_only" && "kind" in op.fields) {
-        throw new HttpError(403, "future_human_gate", "不能修改尚未开始的人工阶段类型。", undefined,
-          "A stage token cannot change the type of a later human-only stage.");
+        throw httpError(403, "future_human_gate", "stage.future_kind_locked");
       }
     } else if (op.op === "remove_stage") {
       const stage = future(byId.get(op.stageId));
       if (stage.kind === "human_only") {
-        throw new HttpError(403, "future_human_gate", "不能删除尚未开始的人工阶段。", undefined,
-          "A stage token cannot remove a later human-only stage.");
+        throw httpError(403, "future_human_gate", "stage.future_human_delete");
       }
     } else if (op.op === "insert_stage") {
       if (!Number.isInteger(op.at) || op.at <= current.position) {
-        throw new HttpError(403, "future_stage_only", "阶段令牌只能在当前阶段之后插入阶段。", undefined,
-          "A stage token can only insert stages after the current stage.");
+        throw httpError(403, "future_stage_only", "stage.future_insert_only");
       }
       if (op.stage.allow_agent_edit_future_stages === 1) throw futureSpread();
       if (op.stage.allow_agent_submit_setup_proposal === 1) throw setupSpread();
@@ -170,13 +161,11 @@ function assertRunMayPatchFuture(store: DeskStore, task: TaskRow, stageRunId: st
 }
 
 function futureSpread(): HttpError {
-  return new HttpError(403, "future_permission_spread", "阶段令牌不能给后续阶段开启调整后续阶段的权限。", undefined,
-    "A stage token cannot grant later stages permission to edit the workflow.");
+  return httpError(403, "future_permission_spread", "stage.future_spread_edit");
 }
 
 function setupSpread(): HttpError {
-  return new HttpError(403, "future_permission_spread", "阶段令牌不能给后续阶段开启提交初始化方案的权限。", undefined,
-    "A stage token cannot grant later stages permission to submit a setup proposal.");
+  return httpError(403, "future_permission_spread", "stage.future_spread_setup");
 }
 
 function protectedStage(runs: StageRunRow[], stageId: string): boolean {
@@ -192,9 +181,9 @@ function assertOpenRun(store: DeskStore, taskId: string, stageRunId: string, tok
     !token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== stageRunId
     || !task || !run || run.task_id !== taskId || task.current_run_id !== run.id
   ) {
-    throw new HttpError(401, "agent_auth", "令牌无效或已吊销。");
+    throw httpError(401, "agent_auth", "agent.token_invalid");
   }
-  if (!open) throw new HttpError(409, "not_active", "这次运行已经结束。");
+  if (!open) throw httpError(409, "not_active", "workflow.run_ended");
 }
 
 function patchActivityBody(summary: WorkflowPatchSummary, reason: string, ops: WorkflowPatchOp[], stages: TaskStageRow[], detached: boolean): string {

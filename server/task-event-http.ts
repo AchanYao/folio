@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import type { DeskStore } from "./store/index.js";
 import type { WorkflowEngine } from "./domain/workflow/engine.js";
 import { EventQueryError, formatTaskEventSse, parseEventCursor, parseEventLimit, parseEventTypes, type TaskEventDto, type TaskEventFilter } from "./domain/task-events.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 import type { FolioActor } from "./actors.js";
 
 const HEARTBEAT_MS = 15_000;
@@ -17,7 +17,7 @@ export function readEventFilter(c: Context): TaskEventFilter {
       limit: parseEventLimit(c.req.query("limit")),
     };
   } catch (error) {
-    if (error instanceof EventQueryError) throw new HttpError(400, "bad_field", error.message, undefined, error.message);
+    if (error instanceof EventQueryError) throw httpError(400, "bad_field", error.errorKey, error.errorParams);
     throw error;
   }
 }
@@ -126,7 +126,7 @@ export function workflowActorFromAgent(actor: FolioActor) {
 
 export async function declareFromAgent(engine: WorkflowEngine, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
   if (actor.kind === "run" && actor.taskId !== taskId) {
-    throw new HttpError(403, "forbidden", "阶段令牌只能访问自己的任务。");
+    throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
   }
   return engine.declareStageWait(taskId, workflowActorFromAgent(actor), body);
 }

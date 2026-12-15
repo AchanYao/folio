@@ -6,7 +6,7 @@ import type { DeskStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { StageEnvGap } from "../../stage-env.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
@@ -76,8 +76,7 @@ function setupProposalStillOpen(store: DeskStore, taskId: string): boolean {
 
 export function assertSetupProposalSettled(store: DeskStore, taskId: string): void {
   if (!setupProposalStillOpen(store, taskId)) return;
-  throw new HttpError(409, "setup_proposal_open", "初始化方案还没处理完，不能用普通验收跳过创建。", undefined,
-    "A setup proposal is still open, so the normal accept action cannot skip creation.");
+  throw httpError(409, "setup_proposal_open", "workflow.setup_proposal_open");
 }
 
 export type WorkflowActor = {
@@ -399,18 +398,18 @@ export function stageEnvGaps(stage: TaskStageRow, project: ProjectRow): StageEnv
 
 export function assertExpectedRun(task: TaskRow, expectedRunId: string | null | undefined): void {
   if (expectedRunId === undefined) {
-    throw new HttpError(400, "expected_run_required", "请传入当前运行节点 expectedRunId 以防止并发误操作。");
+    throw httpError(400, "expected_run_required", "task.expected_run_required");
   }
   const expected = expectedRunId === "" || expectedRunId === "none" ? null : expectedRunId;
   if ((task.current_run_id ?? null) !== expected) {
-    throw new HttpError(409, "stale_run", "这次运行已经不是当前阶段。");
+    throw httpError(409, "stale_run", "workflow.run_not_current");
   }
 }
 
 export function assertStageRunAligned(store: DeskStore, task: TaskRow, stageId: string): void {
   if (!task.current_run_id) return;
   const run = store.runs.getStageRun(task.current_run_id);
-  if (!run || run.task_stage_id !== stageId) throw new HttpError(409, "not_current", "当前阶段和开放运行不一致。");
+  if (!run || run.task_stage_id !== stageId) throw httpError(409, "not_current", "workflow.stage_run_misaligned");
 }
 
 export function humanBlockHeld(store: DeskStore, task: TaskRow): boolean {
@@ -475,7 +474,7 @@ export function markWaiting(
 
 export function requireTask(store: DeskStore, taskId: string): TaskRow {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
@@ -501,34 +500,34 @@ export function recordActivity(
 }
 
 export function assertCanDeliver(run: StageRunRow, actor: WorkflowActor): void {
-  if (OPEN_RUN_STATUS[run.status] !== true) throw new HttpError(409, "not_active", "这个阶段运行不能再交付。");
+  if (OPEN_RUN_STATUS[run.status] !== true) throw httpError(409, "not_active", "workflow.deliver_inactive_run");
   assertPaseoAction(run, actor);
   if (actor.kind === "system") {
     if (run.kind !== "delay" || run.status !== "waiting_timer") {
-      throw new HttpError(403, "forbidden", "定时器只能交付到期的定时阶段。");
+      throw httpError(403, "forbidden", "workflow.deliver_timer_only");
     }
     return;
   }
   if (actor.kind === "agent") {
     if (actor.stageRunId && actor.stageRunId !== run.id) {
-      throw new HttpError(403, "forbidden", "代理只能交付自己的阶段运行。");
+      throw httpError(403, "forbidden", "workflow.deliver_own_run");
     }
     if (!actor.stageRunId && actor.allowWorkflowAdmin !== true) {
-      throw new HttpError(403, "forbidden", "代理只能交付自己的阶段运行。");
+      throw httpError(403, "forbidden", "workflow.deliver_own_run");
     }
     if (run.kind === "delay" && actor.allowWorkflowAdmin !== true) {
-      throw new HttpError(403, "forbidden", "代理不能交付定时等待阶段。");
+      throw httpError(403, "forbidden", "workflow.deliver_timer_stage_restricted");
     }
     if (run.kind === "human_only" && actor.allowHumanStage !== true) {
-      throw new HttpError(403, "forbidden", "代理不能交付纯人工阶段。");
+      throw httpError(403, "forbidden", "workflow.deliver_human_stage_restricted");
     }
     return;
   }
-  if (actor.kind !== "human") throw new HttpError(403, "forbidden", "不能交付这个阶段。");
+  if (actor.kind !== "human") throw httpError(403, "forbidden", "workflow.deliver_forbidden");
 }
 
 export function assertPaseoAction(run: StageRunRow | null, actor: WorkflowActor): void {
   if (run?.paseo_unreachable_at && !ownUnreachableRun(run, actor)) {
-    throw new HttpError(409, "paseo_unreachable", "与 Paseo 通信中断，恢复查证前不能执行此操作。");
+    throw httpError(409, "paseo_unreachable", "paseo.unreachable");
   }
 }

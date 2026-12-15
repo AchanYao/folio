@@ -2,7 +2,7 @@ import { newId } from "../../crypto.js";
 import type { DeskStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { resolveTaskProject } from "../../default-project.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { parseStatus, text } from "../../http/validate.js";
 import { priorityForCreate, priorityForPatch } from "../../priority.js";
 import { assertWorktreePreferenceEditable, startWorktreeFromBody, taskWorktreeColumns, type StartWorktree } from "../../project-fields.js";
@@ -89,7 +89,7 @@ export function createTask(store: DeskStore, actor: TaskWriteActor, body: Record
 export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id: string, body: Record<string, unknown>): Promise<TaskRow> {
   const { store, engine } = deps;
   if (body.projectId !== undefined && !store.tasks.getProject(text(body.projectId, "项目", 1, 80))) {
-    throw new HttpError(400, "bad_project", "项目不存在。");
+    throw httpError(400, "bad_project", "project.not_found");
   }
   const now = new Date().toISOString();
   let previousProjectId = "";
@@ -102,7 +102,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     const priority = priorityForPatch(body.priority);
     previousProjectId = current.project_id;
     if ((body.status === "done" || body.status === "awaiting_review") && store.workflow.taskHasStages(current.id)) {
-      throw new HttpError(409, "workflow_managed", "有流程的任务不能直接改成待验收或完成。");
+      throw httpError(409, "workflow_managed", "task_event.workflow_status_managed");
     }
     if (
       body.status !== undefined &&
@@ -110,7 +110,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
       (current.status === "done" || current.workflow_state === "completed") &&
       body.status !== current.status
     ) {
-      throw new HttpError(409, "workflow_managed", "已完成的流程任务不能从看板改状态，请打回阶段重开。");
+      throw httpError(409, "workflow_managed", "task_event.workflow_status_completed");
     }
     store.tasks.updateTask(current.id, {
       ...templatePatch,
@@ -161,7 +161,7 @@ export async function startTask(
 
 function requireTask(store: DeskStore, id: string): TaskRow {
   const task = store.tasks.getTask(id);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 

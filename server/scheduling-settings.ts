@@ -1,5 +1,5 @@
 import { isSchedulingPolicy, type SchedulingPolicy } from "@shared/types.js";
-import { HttpError } from "./errors.js";
+import { httpError } from "./errors.js";
 import { SCHEDULING_SETTING_KEY } from "./store/settings.js";
 
 type SchedulingSettings = {
@@ -35,14 +35,14 @@ export function readSchedulingPolicy(store: ReadableSettings): SchedulingPolicy 
 
 export function saveSchedulingSettings(store: WritableSettings, body: Record<string, unknown>, now: string): SchedulingSettings {
   if (!isSchedulingPolicy(body.schedulingPolicy)) {
-    throw new HttpError(400, "bad_field", "调度规则只能是 continue_current 或 earlier_first。", undefined, "Scheduling rule must be continue_current or earlier_first.");
+    throw httpError(400, "bad_field", "service.scheduling_policy_invalid");
   }
   const version = versionOf(body.version);
   const policy = body.schedulingPolicy;
   return store.transaction(() => {
     const current = readSchedulingSettings(store);
     if (current.version !== version) {
-      throw new HttpError(409, "conflict", "调度规则已被其他地方修改，请刷新后重试。", undefined, "The scheduling rule was changed elsewhere. Refresh and try again.");
+      throw httpError(409, "conflict", "service.scheduling_policy_conflict");
     }
     const next: SchedulingSettings = { schedulingPolicy: policy, version: version + 1, updatedAt: now };
     store.settings.setSetting(SCHEDULING_SETTING_KEY, JSON.stringify(next));
@@ -52,7 +52,7 @@ export function saveSchedulingSettings(store: WritableSettings, body: Record<str
 
 function versionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new HttpError(400, "bad_field", "版本必须是非负整数。", undefined, "Version must be a non-negative integer.");
+    throw httpError(400, "bad_field", "service.version_non_negative");
   }
   return value;
 }

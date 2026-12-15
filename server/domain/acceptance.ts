@@ -3,7 +3,7 @@ import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES, type AcceptanceCh
 import { newId } from "../crypto.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
 
@@ -75,18 +75,18 @@ export function buildEvidencePack(store: DeskStore, taskId: string, counts: Pick
 export function setAcceptanceCheck(store: DeskStore, taskId: string, itemKey: string, input: { checked?: unknown; expectedRevision?: unknown }, actorName: string) {
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
-    if (!task) throw new HttpError(404, "not_found", "任务不存在。");
+    if (!task) throw httpError(404, "not_found", "task.not_found");
     assertTaskNotClosed(task);
     const { checked, expectedRevision } = input;
-    if (typeof checked !== "boolean") throw new HttpError(400, "bad_field", "核对状态必须是布尔值。");
+    if (typeof checked !== "boolean") throw httpError(400, "bad_field", "task_event.acceptance_check_boolean");
     if (typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-      throw new HttpError(400, "bad_field", "缺少有效的验收清单版本，请刷新后重试。");
+      throw httpError(400, "bad_field", "task_event.acceptance_revision_missing");
     }
     if (expectedRevision !== task.acceptance_checklist_revision) {
-      throw new HttpError(409, "stale_acceptance_checklist", "验收清单已更新。本次勾选未保存，请重新核对。");
+      throw httpError(409, "stale_acceptance_checklist", "task_event.acceptance_revision_stale");
     }
     if (!parseAcceptanceChecklist(task.acceptance_criteria).some((item) => item.itemKey === itemKey)) {
-      throw new HttpError(404, "not_found", "验收项不存在，可能已被编辑。请刷新后重试。");
+      throw httpError(404, "not_found", "task_event.acceptance_item_missing");
     }
     if (checked) {
       store.collaboration.upsertAcceptanceCheck(task.id, itemKey, actorName, new Date().toISOString());
@@ -98,7 +98,7 @@ export function setAcceptanceCheck(store: DeskStore, taskId: string, itemKey: st
 }
 
 function bad(field: string): never {
-  throw new HttpError(400, "bad_field", `证据字段 ${field} 不合法。`);
+  throw httpError(400, "bad_field", "task_event.evidence_field_invalid", { field });
 }
 
 function validText(value: unknown, field: string, max: number, min = 0, measureTrimmed = false): string {

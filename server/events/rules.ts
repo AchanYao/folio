@@ -1,5 +1,6 @@
 import type { RoutingRule } from "@shared/types.js";
-import { HttpError } from "../errors.js";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
+import { httpError } from "../errors.js";
 
 const RULE_KEYS: Record<string, true> = { match: true, action: true, projectId: true, templateId: true, autoStart: true };
 const MATCH_KEYS: Record<string, true> = {
@@ -25,8 +26,8 @@ type RuleEvent = {
 
 export function parseRoutingRules(value: unknown): RoutingRule[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new HttpError(400, "bad_rules", "路由规则需要是列表。");
-  if (value.length > 50) throw new HttpError(400, "bad_rules", "路由规则太多。");
+  if (!Array.isArray(value)) throw httpError(400, "bad_rules", "event_route.rules_list_required");
+  if (value.length > 50) throw httpError(400, "bad_rules", "event_route.rules_too_many");
   return value.map((item) => parseRule(item, true));
 }
 
@@ -69,10 +70,10 @@ export function ruleMatches(rule: RoutingRule, event: RuleEvent): boolean {
 }
 
 function parseRule(item: unknown, strict: boolean): RoutingRule {
-  if (!item || typeof item !== "object" || Array.isArray(item)) fail(strict, "路由规则格式不对。");
+  if (!item || typeof item !== "object" || Array.isArray(item)) fail(strict, "event_route.rule_malformed");
   const record = item as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (RULE_KEYS[key] !== true) fail(strict, `路由规则有未知字段 ${key}。`);
+    if (RULE_KEYS[key] !== true) fail(strict, "event_route.rule_unknown_field", { field: key });
   }
   const rule: RoutingRule = {};
   if (record.match !== undefined) rule.match = parseMatch(record.match, strict);
@@ -80,17 +81,17 @@ function parseRule(item: unknown, strict: boolean): RoutingRule {
   if (record.projectId !== undefined) rule.projectId = boundedText(record.projectId, "项目", 1, 80, strict);
   if (record.templateId !== undefined) rule.templateId = boundedText(record.templateId, "模板", 1, 80, strict);
   if (record.autoStart !== undefined) {
-    if (typeof record.autoStart !== "boolean") fail(strict, "自动启动需要是布尔值。");
+    if (typeof record.autoStart !== "boolean") fail(strict, "project.auto_start_boolean");
     rule.autoStart = record.autoStart;
   }
   return rule;
 }
 
 function parseMatch(value: unknown, strict: boolean): NonNullable<RoutingRule["match"]> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail(strict, "路由匹配格式不对。");
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(strict, "event_route.match_malformed");
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (MATCH_KEYS[key] !== true) fail(strict, `路由匹配有未知字段 ${key}。`);
+    if (MATCH_KEYS[key] !== true) fail(strict, "event_route.match_unknown_field", { field: key });
   }
   const match: NonNullable<RoutingRule["match"]> = {};
   if (record.eventTypes !== undefined) match.eventTypes = ruleStringList(record.eventTypes, "事件类型", strict);
@@ -103,43 +104,43 @@ function parseMatch(value: unknown, strict: boolean): NonNullable<RoutingRule["m
 
 function actionOf(value: unknown, strict: boolean): NonNullable<RoutingRule["action"]> {
   if (value === "create_or_update" || value === "comment_only" || value === "ignore") return value;
-  fail(strict, "路由动作只能是 create_or_update、comment_only 或 ignore。");
+  fail(strict, "event_route.action_invalid");
 }
 
 function ruleStringList(value: unknown, label: string, strict: boolean): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail(strict, `${label}需要是字符串列表。`);
-  if (value.length > 20) fail(strict, `${label}太多。`);
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail(strict, "event_route.list_required", { label });
+  if (value.length > 20) fail(strict, "event_route.list_too_many", { label });
   const items = value.map((item) => {
     const trimmed = item.trim();
-    if (trimmed.length > 200) fail(strict, `${label}太长。`);
+    if (trimmed.length > 200) fail(strict, "field.too_long", { label });
     return trimmed;
   }).filter((item) => item.length > 0);
-  if (items.length === 0) fail(strict, `${label}去掉空白后不能是空列表。`);
+  if (items.length === 0) fail(strict, "event_route.list_empty", { label });
   return items;
 }
 
 function boundedText(value: unknown, label: string, min: number, max: number, strict: boolean): string {
-  if (typeof value !== "string") fail(strict, `${label}需要是文字。`);
+  if (typeof value !== "string") fail(strict, "field.must_be_text", { label });
   const trimmed = value.trim();
-  if (trimmed.length < min || trimmed.length > max) fail(strict, `${label}长度不对。`);
+  if (trimmed.length < min || trimmed.length > max) fail(strict, "event_route.text_length", { label });
   return trimmed;
 }
 
 function payloadEquals(value: unknown, strict: boolean): Record<string, string | number | boolean> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail(strict, "payloadEquals 需要是对象。");
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(strict, "event_route.payload_equals_object");
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
-  if (keys.length === 0) fail(strict, "payloadEquals 不能是空对象。");
-  if (keys.length > 10) fail(strict, "payloadEquals 字段太多。");
+  if (keys.length === 0) fail(strict, "event_route.payload_equals_empty");
+  if (keys.length > 10) fail(strict, "event_route.payload_equals_too_many");
   const out: Record<string, string | number | boolean> = {};
   for (const key of keys) {
     assertPath(key, strict);
     const item = record[key];
     if (typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean") {
-      fail(strict, "payloadEquals 的值只能是字符串、数字或布尔值。");
+      fail(strict, "event_route.payload_equals_value");
     }
-    if (typeof item === "string" && item.length > 200) fail(strict, "payloadEquals 的值太长。");
-    if (typeof item === "number" && !Number.isFinite(item)) fail(strict, "payloadEquals 的数字必须有限。");
+    if (typeof item === "string" && item.length > 200) fail(strict, "event_route.payload_equals_long");
+    if (typeof item === "number" && !Number.isFinite(item)) fail(strict, "event_route.payload_equals_number");
     out[key] = item;
   }
   return out;
@@ -147,10 +148,10 @@ function payloadEquals(value: unknown, strict: boolean): Record<string, string |
 
 function assertPath(path: string, strict: boolean): void {
   if (!path || path.length > 200 || path.startsWith(".") || path.endsWith(".") || path.includes("..")) {
-    fail(strict, "payloadEquals 的路径不合法。");
+    fail(strict, "event_route.payload_equals_path");
   }
   for (const part of path.split(".")) {
-    if (!PATH_PART.test(part) || forbiddenPath(part)) fail(strict, "payloadEquals 的路径不合法。");
+    if (!PATH_PART.test(part) || forbiddenPath(part)) fail(strict, "event_route.payload_equals_path");
   }
 }
 
@@ -179,7 +180,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function fail(strict: boolean, message: string): never {
-  if (!strict) throw new Error(message);
-  throw new HttpError(400, "bad_rules", message);
+function fail(strict: boolean, key: ErrorKey, params?: ErrorParams): never {
+  if (!strict) throw new Error(renderError(key, "zh", params));
+  throw httpError(400, "bad_rules", key, params);
 }

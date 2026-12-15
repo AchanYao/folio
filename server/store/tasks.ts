@@ -11,7 +11,7 @@ import type {
 } from "@shared/types.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
-import { HttpError } from "../errors.js";
+import { httpError } from "../errors.js";
 import type { CollaborationStore } from "./collaboration.js";
 
 export type ProjectRow = {
@@ -672,7 +672,7 @@ export class TasksStore {
         .get(linkId, taskId, taskId) as TaskLinkRow | undefined;
       if (!current) return;
       if (current.source_task_id === current.target_task_id) {
-        throw new HttpError(400, "self_link", "任务不能关联自己。");
+        throw httpError(400, "self_link", "link.self");
       }
       const info = this.db
         .prepare(

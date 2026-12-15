@@ -6,7 +6,7 @@ import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } f
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import type { DeskStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
-import { HttpError } from "../../errors.js";
+import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import type { ShareParseDeps } from "../../template-share-parse.js";
 
@@ -24,14 +24,14 @@ export function shareParseDeps(): ShareParseDeps {
 }
 
 export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
-  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "bad_stages", "阶段需要是非空列表。");
-  if (value.length > 30) throw new HttpError(400, "bad_stages", "阶段太多。");
+  if (!Array.isArray(value) || value.length === 0) throw httpError(400, "bad_stages", "stage_config.stages_required");
+  if (value.length > 30) throw httpError(400, "bad_stages", "stage_config.stages_too_many");
   const stages = value.map((item, index) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_stages", "阶段格式不对。");
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw httpError(400, "bad_stages", "setup.stage_malformed");
     const record = item as Record<string, unknown>;
     const id = opts.preserveIds ? record.id : undefined;
     if (id !== undefined && (typeof id !== "string" || !id.trim() || id.length > 80)) {
-      throw new HttpError(400, "bad_stages", "阶段 ID 格式不对。");
+      throw httpError(400, "bad_stages", "stage_config.stage_id");
     }
     const kind = stageKindOf(text(record.kind, "阶段类型", 1, 40));
     const position = record.position === undefined ? index : positionOf(record.position);
@@ -39,7 +39,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
     const timers = timerConfigOf(kind, record);
     const timeout = timeoutPolicyOf(kind, record);
     if (kind === "delay" && record.autoAdvance === false) {
-      throw new HttpError(400, "bad_field", "定时阶段不能关闭自动推进。");
+      throw httpError(400, "bad_field", "stage_config.delay_auto_advance");
     }
     const models = normalizeStageModels({
       provider: blankToNull(record.provider),
@@ -80,13 +80,13 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
   });
   const positions = stages.map((stage) => stage.position).sort((left, right) => left - right);
   if (positions.some((position, index) => position !== index)) {
-    throw new HttpError(400, "bad_position", "阶段位置必须从 0 连续编号。");
+    throw httpError(400, "bad_position", "stage_config.position_sequence");
   }
   for (const stage of stages) {
     if (stage.default_reject_position === null) continue;
     const target = stages.find((item) => item.position === stage.default_reject_position);
     if (!target || target.position >= stage.position) {
-      throw new HttpError(400, "bad_field", "默认打回目标必须是更早的阶段。");
+      throw httpError(400, "bad_field", "stage_config.reject_target_earlier");
     }
   }
   assertWorkspaceIsolation(stages);
@@ -96,7 +96,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
 function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
   for (const stage of stages) {
     if (stage.kind === "human_only" && stage.isolate_workspace === 1) {
-      throw new HttpError(400, "bad_isolation", "人工阶段不建 Agent，不能开独立 worktree。");
+      throw httpError(400, "bad_isolation", "stage_config.human_isolation");
     }
   }
   const roles = isolationRoles(stages.map((stage) => ({
@@ -110,13 +110,13 @@ function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
     const role = roles.get(stage.position);
     if (role?.role !== "follower") continue;
     const owner = stages.find((item) => item.position === role.ownerPosition);
-    throw new HttpError(400, "bad_isolation", `同项目前面的阶段「${owner?.name ?? ""}」已开独立 worktree，后面的阶段会复用它，不能再开。`);
+    throw httpError(400, "bad_isolation", "stage_config.isolation_follower", { name: owner?.name ?? "" });
   }
 }
 
 export function parseCatalogConnectionId(store: DeskStore, value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || !store.connections.getConnection(value)) {
-    throw new HttpError(400, "bad_catalog_connection", "模型目录宿主机不存在或格式不对。");
+    throw httpError(400, "bad_catalog_connection", "stage_config.catalog_connection");
   }
   return value;
 }
@@ -126,11 +126,11 @@ export function templateNeedsCatalogConnection(stages: ReadonlyArray<{ kind: str
 }
 
 function parseCandidates(value: unknown): ModelCandidate[] {
-  if (!Array.isArray(value)) throw new HttpError(400, "bad_models", "候选模型需要是列表。");
-  if (value.length > MAX_MODEL_CANDIDATES) throw new HttpError(400, "bad_models", "候选模型太多。");
+  if (!Array.isArray(value)) throw httpError(400, "bad_models", "patch.candidates_list");
+  if (value.length > MAX_MODEL_CANDIDATES) throw httpError(400, "bad_models", "patch.candidates_too_many");
   const seen: Record<string, true> = {};
   return value.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new HttpError(400, "bad_models", "候选模型格式不对。");
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw httpError(400, "bad_models", "patch.candidate_malformed");
     const record = item as Record<string, unknown>;
     const candidate = {
       provider: text(record.provider, "候选模型", 1, 200),
@@ -139,7 +139,7 @@ function parseCandidates(value: unknown): ModelCandidate[] {
     };
     assertProviderModel(candidate.provider);
     const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
-    if (seen[key]) throw new HttpError(400, "bad_models", "候选模型不能重复。");
+    if (seen[key]) throw httpError(400, "bad_models", "patch.candidates_duplicate");
     seen[key] = true;
     return candidate;
   });
@@ -153,12 +153,12 @@ function assertProviderModelFormat(provider: string): void {
   const slash = provider.indexOf("/");
   const name = slash > 0 ? provider.slice(0, slash).trim() : "";
   const model = slash >= 0 ? provider.slice(slash + 1).trim() : "";
-  if (!name || !model) throw new HttpError(400, "bad_models", "模型必须是 provider/model。");
+  if (!name || !model) throw httpError(400, "bad_models", "patch.model_format");
 }
 
 function positionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw new HttpError(400, "bad_position", "阶段位置必须从 0 连续编号。");
+    throw httpError(400, "bad_position", "stage_config.position_sequence");
   }
   return value;
 }
@@ -170,7 +170,7 @@ function blankToNull(value: unknown): string | null {
 
 export function stageKindOf(value: string): StageKind {
   if (isStageKind(value)) return value;
-  throw new HttpError(400, "bad_kind", "阶段类型只能是 agent、human_only 或 delay。");
+  throw httpError(400, "bad_kind", "patch.stage_kind");
 }
 
 const MAX_DELAY_SECONDS = 365 * 86400;
@@ -181,7 +181,7 @@ function assertDelayHasNoExecutionConfig(record: Record<string, unknown>): void 
   const thinking = typeof record.thinkingOptionId === "string" ? record.thinkingOptionId.trim() : "";
   const candidates = Array.isArray(record.modelCandidates) ? record.modelCandidates : [];
   if (provider || modeId || thinking || candidates.length > 0 || record.isolateWorkspace === true) {
-    throw new HttpError(400, "bad_field", "定时阶段不能配置模型或并行隔离。");
+    throw httpError(400, "bad_field", "stage_config.delay_fields");
   }
 }
 
@@ -192,20 +192,20 @@ function stageConcurrencyOf(kind: StageKind, record: Record<string, unknown>): {
   let key: string | null = null;
   if (maxConcurrency !== null) {
     if (typeof maxConcurrency !== "number" || concurrencyLimitError(maxConcurrency)) {
-      throw new HttpError(400, "bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。");
+      throw httpError(400, "bad_field", "patch.max_concurrency");
     }
     max = maxConcurrency;
   }
   if (concurrencyKey !== null) {
-    if (typeof concurrencyKey !== "string") throw new HttpError(400, "bad_field", "共享并发键须为文字，或留空。");
+    if (typeof concurrencyKey !== "string") throw httpError(400, "bad_field", "patch.concurrency_key_text");
     const normalized = normalizeConcurrencyKey(concurrencyKey);
     if (normalized && concurrencyKeyError(normalized)) {
-      throw new HttpError(400, "bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。");
+      throw httpError(400, "bad_field", "patch.concurrency_key_length");
     }
     key = normalized;
   }
   if (kind !== "agent" && (max !== null || key !== null)) {
-    throw new HttpError(400, "bad_field", "只有代理阶段可以设置并发上限或共享并发键。");
+    throw httpError(400, "bad_field", "stage_config.concurrency_agent_only");
   }
   return { max_concurrency: max, concurrency_key: key };
 }
@@ -222,13 +222,13 @@ function timerConfigOf(kind: StageKind, record: Record<string, unknown>): {
   const hasZone = record.waitTimezone !== undefined && record.waitTimezone !== null;
   if (kind !== "delay") {
     if (hasSeconds || hasUntil || hasTime || hasZone) {
-      throw new HttpError(400, "bad_field", "只有定时阶段可以设置等待时间。");
+      throw httpError(400, "bad_field", "stage_config.wait_delay_only");
     }
     return { delay_seconds: null, wait_until: null, wait_until_time: null, wait_timezone: null };
   }
-  if (hasZone && !hasTime) throw new HttpError(400, "bad_field", "时区只能和每日时刻一起使用。");
+  if (hasZone && !hasTime) throw httpError(400, "bad_field", "stage_config.zone_needs_time");
   const selected = [hasSeconds, hasUntil, hasTime].filter(Boolean).length;
-  if (selected !== 1) throw new HttpError(400, "bad_field", "定时阶段必须且只能设置一种等待方式。");
+  if (selected !== 1) throw httpError(400, "bad_field", "stage_config.wait_mode");
   if (hasSeconds) {
     return { delay_seconds: delaySecondsOf(record.delaySeconds), wait_until: null, wait_until_time: null, wait_timezone: null };
   }
@@ -245,7 +245,7 @@ function timerConfigOf(kind: StageKind, record: Record<string, unknown>): {
 
 function delaySecondsOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_DELAY_SECONDS) {
-    throw new HttpError(400, "bad_field", "相对延时必须是 1 到 365 天的整数秒。");
+    throw httpError(400, "bad_field", "stage_config.delay_seconds");
   }
   return value;
 }
@@ -258,48 +258,48 @@ function timeoutPolicyOf(kind: StageKind, record: Record<string, unknown>): {
   const rawMode = record.timeoutEscalation;
   if (seconds === undefined || seconds === null) {
     if (rawMode !== undefined && rawMode !== null) {
-      throw new HttpError(400, "bad_field", "配置超时升级提醒方式前请先设置超时秒数。");
+      throw httpError(400, "bad_field", "stage_config.timeout_mode_needs_seconds");
     }
     return { timeout_seconds: null, timeout_escalation: null };
   }
   if (kind !== "agent") {
-    throw new HttpError(400, "bad_field", "只有 Agent 阶段可以配置超时升级。");
+    throw httpError(400, "bad_field", "stage_config.timeout_agent_only");
   }
   if (!isStageTimeoutSeconds(seconds)) {
-    throw new HttpError(400, "bad_field", "超时秒数必须是 60 到 30 天的整数。");
+    throw httpError(400, "bad_field", "stage_config.timeout_seconds");
   }
   const mode = rawMode ?? "inbox";
   if (typeof mode !== "string" || !isTimeoutEscalationMode(mode)) {
-    throw new HttpError(400, "bad_field", "超时升级提醒方式只能是 inbox 或 inbox_and_notify。");
+    throw httpError(400, "bad_field", "stage_config.timeout_mode");
   }
   return { timeout_seconds: seconds, timeout_escalation: mode };
 }
 
 function clockTimeOf(value: unknown): string {
   if (typeof value !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
-    throw new HttpError(400, "bad_field", "每日时刻必须是 HH:mm。");
+    throw httpError(400, "bad_field", "stage_config.clock_time");
   }
   return value;
 }
 
 function ianaZoneOf(value: unknown): string {
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", "时区无效。");
+  if (typeof value !== "string") throw httpError(400, "bad_field", "stage_config.zone_invalid");
   const zone = value.trim();
-  if (!zone) throw new HttpError(400, "bad_field", "时区无效。");
+  if (!zone) throw httpError(400, "bad_field", "stage_config.zone_invalid");
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: zone });
   } catch {
-    throw new HttpError(400, "bad_field", "时区无效。");
+    throw httpError(400, "bad_field", "stage_config.zone_invalid");
   }
   return zone;
 }
 
 
 export function canonicalWaitUntil(value: unknown, label = "固定时间点"): string {
-  const message = `${label}必须是带时区的 ISO-8601。`;
-  if (typeof value !== "string") throw new HttpError(400, "bad_field", message);
+  const fail = () => httpError(400, "bad_field", "stage_config.wait_until", { label });
+  if (typeof value !== "string") throw fail();
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-](\d{2}):(\d{2}))$/.exec(value.trim());
-  if (!match) throw new HttpError(400, "bad_field", message);
+  if (!match) throw fail();
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -309,14 +309,14 @@ export function canonicalWaitUntil(value: unknown, label = "固定时间点"): s
   const fraction = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
   const zone = match[8] ?? "";
   if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
-    throw new HttpError(400, "bad_field", message);
+    throw fail();
   }
   let offsetMinutes = 0;
   if (zone !== "Z") {
     const sign = zone.startsWith("-") ? -1 : 1;
     const zoneHour = Number(match[9]);
     const zoneMinute = Number(match[10]);
-    if (zoneHour > 23 || zoneMinute > 59) throw new HttpError(400, "bad_field", message);
+    if (zoneHour > 23 || zoneMinute > 59) throw fail();
     offsetMinutes = sign * (zoneHour * 60 + zoneMinute);
   }
   const utc = Date.UTC(year, month - 1, day, hour, minute, second, fraction) - offsetMinutes * 60_000;
@@ -329,7 +329,7 @@ export function canonicalWaitUntil(value: unknown, label = "固定时间点"): s
     civil.getUTCMinutes() !== minute ||
     civil.getUTCSeconds() !== second
   ) {
-    throw new HttpError(400, "bad_field", message);
+    throw fail();
   }
   return new Date(utc).toISOString();
 }
@@ -337,51 +337,51 @@ export function canonicalWaitUntil(value: unknown, label = "固定时间点"): s
 export function parseWorkflowFlag(body: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent"): number | undefined {
   const value = body[key];
   if (value === undefined) return undefined;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${key} 必须是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.workflow_flag_boolean", { key });
   return value ? 1 : 0;
 }
 
 function autoAdvanceOf(value: unknown): number {
   if (value === undefined) return 1;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "自动推进需要是布尔值。");
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.auto_advance_boolean");
   return value ? 1 : 0;
 }
 
 function allowAgentEditTaskOf(value: unknown): number {
   if (value === undefined) return 0;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_edit_task_boolean");
   return value ? 1 : 0;
 }
 
 function allowAgentSpawnTasksOf(kind: string, value: unknown): number {
   if (value === undefined) return 0;
   if (typeof value !== "boolean") {
-    throw new HttpError(400, "bad_field", "允许阶段 Agent 创建子任务需要是布尔值。", undefined, "Allowing the stage agent to create child tasks must be a boolean.");
+    throw httpError(400, "bad_field", "stage_config.allow_spawn_tasks_boolean");
   }
   if (value && kind !== "agent") {
-    throw new HttpError(400, "bad_field", "只有代理阶段可以创建子任务。", undefined, "Only an agent stage can create child tasks.");
+    throw httpError(400, "bad_field", "stage_config.allow_spawn_tasks_agent_only");
   }
   return value ? 1 : 0;
 }
 
 function allowAgentEditFutureStagesOf(kind: StageKind, value: unknown): number {
   if (value === undefined) return 0;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 调整后续未开始阶段需要是布尔值。");
-  if (value && kind !== "agent") throw new HttpError(400, "bad_field", "只有 Agent 阶段可以允许调整后续未开始阶段。");
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_edit_future_boolean");
+  if (value && kind !== "agent") throw httpError(400, "bad_field", "patch.agent_only_future_edit");
   return value ? 1 : 0;
 }
 
 function allowAgentSubmitSetupProposalOf(kind: StageKind, value: unknown): number {
   if (value === undefined) return 0;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", "允许阶段 Agent 提交初始化方案需要是布尔值。");
-  if (value && kind !== "agent") throw new HttpError(400, "bad_field", "只有 Agent 阶段可以提交初始化方案。");
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_setup_proposal_boolean");
+  if (value && kind !== "agent") throw httpError(400, "bad_field", "patch.agent_only_setup");
   return value ? 1 : 0;
 }
 
 export function maxRejectsOf(value: unknown): number {
   if (value === undefined) return 3;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
-    throw new HttpError(400, "bad_field", "打回提示阈值必须是 1 到 20 的整数。");
+    throw httpError(400, "bad_field", "stage_config.max_rejects");
   }
   return value;
 }
@@ -389,7 +389,7 @@ export function maxRejectsOf(value: unknown): number {
 function defaultRejectPositionOf(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw new HttpError(400, "bad_field", "默认打回目标必须是阶段位置。");
+    throw httpError(400, "bad_field", "patch.default_reject_position");
   }
   return value;
 }
@@ -400,13 +400,13 @@ export function rejectLimitPromptOf(value: unknown): string {
 
 export function parseTaskStagePolicy(body: Record<string, unknown>, kind: StageKind): { allow_agent_edit_task?: number; allow_agent_edit_future_stages?: number } {
   if (["maxRejects", "defaultRejectPosition", "rejectLimitPrompt"].some((key) => Object.hasOwn(body, key))) {
-    throw new HttpError(400, "bad_field", "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。");
+    throw httpError(400, "bad_field", "stage_config.task_policy_template_only");
   }
   const hasEdit = Object.hasOwn(body, "allowAgentEditTask");
   const hasFuture = Object.hasOwn(body, "allowAgentEditFutureStages");
-  if (!hasEdit && !hasFuture) throw new HttpError(400, "bad_field", "请指定要修改的阶段策略。");
+  if (!hasEdit && !hasFuture) throw httpError(400, "bad_field", "stage_config.task_policy_required");
   if (hasEdit && typeof body.allowAgentEditTask !== "boolean") {
-    throw new HttpError(400, "bad_field", "允许阶段 Agent 编辑任务需求正文需要是布尔值。");
+    throw httpError(400, "bad_field", "stage_config.allow_edit_task_boolean");
   }
   return {
     ...(hasEdit ? { allow_agent_edit_task: allowAgentEditTaskOf(body.allowAgentEditTask) } : {}),
@@ -416,6 +416,6 @@ export function parseTaskStagePolicy(body: Record<string, unknown>, kind: StageK
 
 export function flagOf(value: unknown, label: string): number {
   if (value === undefined) return 0;
-  if (typeof value !== "boolean") throw new HttpError(400, "bad_field", `${label}需要是布尔值。`);
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "field.must_be_boolean", { label });
   return value ? 1 : 0;
 }

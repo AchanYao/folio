@@ -1,7 +1,7 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
 import type { CloseTaskResult } from "@shared/types.js";
 import { newId } from "../../crypto.js";
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import type { DeskStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
@@ -247,31 +247,29 @@ export class WorkflowEngine {
 
   async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null }): Promise<void> {
     if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
-      throw new HttpError(403, "forbidden", "当前令牌不能启动流程。");
+      throw httpError(403, "forbidden", "workflow.start_token_forbidden");
     }
     await ensureSetupTaskEnvironment(this.store, this.bridge, taskId);
     const prepared = this.store.transaction(() => {
       const task = requireTask(this.store, taskId);
       assertTaskNotClosed(task);
       if (workflowAlreadyDone(task)) {
-        throw new HttpError(409, "already_done", "任务已经验收。", undefined, "This task is already complete.");
+        throw httpError(409, "already_done", "workflow.already_done");
       }
       const hasSnapshot = this.store.workflow.taskHasStages(taskId);
       const override = options?.templateId;
       const custom = options?.custom ?? null;
       if (custom && hasSnapshot) {
-        throw new HttpError(409, "already_bound", "任务已绑定流程，不能在启动时再定制阶段。", undefined,
-          "This task already has a workflow snapshot and cannot be customized at start.");
+        throw httpError(409, "already_bound", "workflow.start_custom_bound");
       }
       if (hasSnapshot && override && override !== task.template_id) {
-        throw new HttpError(409, "already_bound", "任务已绑定流程，不能通过启动更换模板。", undefined,
-          "This task already has a workflow snapshot and cannot switch templates at start.");
+        throw httpError(409, "already_bound", "workflow.start_template_bound");
       }
       if (task.workflow_state === "failed") {
-        throw new HttpError(409, "send_back_required", "阶段运行已失败，请打回重做。");
+        throw httpError(409, "send_back_required", "workflow.start_run_failed");
       }
       if (task.workflow_state !== "idle") {
-        throw new HttpError(409, "workflow_busy", "流程已经启动。", undefined, "The workflow has already started.");
+        throw httpError(409, "workflow_busy", "workflow.start_already_started");
       }
       this.freezeWorktree(task, options?.worktree);
       if (!hasSnapshot) {
@@ -313,7 +311,7 @@ export class WorkflowEngine {
     }
     const templateId = override || task.template_id || this.store.tasks.getProject(task.project_id)?.default_template_id;
     if (!templateId) {
-      throw new HttpError(400, "no_template", "没有可用流程模板，请先选择模板。", undefined, "No workflow template is configured. Choose a template first.");
+      throw httpError(400, "no_template", "template.none_available");
     }
     this.store.workflow.bindTaskTemplate(task.id, templateId, stamp);
     if (custom?.mode !== "patches") return;
@@ -334,8 +332,7 @@ export class WorkflowEngine {
 
   async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {
     if (actor.kind !== "human") {
-      throw new HttpError(403, "forbidden", "只有登录的人可以把游离会话关联到阶段。", undefined,
-        "Only a signed-in person can link an unmanaged session to a stage.");
+      throw httpError(403, "forbidden", "workflow.attach_human_only");
     }
     const keys = [`attach-agent:${input.connectionId}:${input.agentId}`, `attach-task:${taskId}`].sort();
     const run = (index: number): Promise<AttachSessionResult> => index >= keys.length
@@ -357,13 +354,13 @@ export class WorkflowEngine {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
-    if (!run || run.task_id !== taskId) throw new HttpError(404, "not_found", "阶段运行不存在。");
+    if (!run || run.task_id !== taskId) throw httpError(404, "not_found", "stage_run.not_found");
     if (task.current_run_id && task.current_run_id !== run.id) {
-      throw new HttpError(409, "not_current", "这次运行已经不是当前阶段。");
+      throw httpError(409, "not_current", "workflow.run_not_current");
     }
     assertCanDeliver(run, actor);
     const stage = this.store.workflow.getTaskStage(run.task_stage_id);
-    if (!stage) throw new HttpError(404, "not_found", "阶段不存在。");
+    if (!stage) throw httpError(404, "not_found", "stage.not_found");
     const stages = this.store.workflow.listTaskStages(taskId);
     const next = stages.find((item) => item.position > stage.position);
     const passesHumanGate = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
@@ -386,7 +383,7 @@ export class WorkflowEngine {
   }
 
   async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
-    if (actor.kind !== "human") throw new HttpError(403, "human_accept_required", "验收只能由人完成。");
+    if (actor.kind !== "human") throw httpError(403, "human_accept_required", "workflow.accept_human_only");
     assertSetupProposalSettled(this.store, taskId);
     await this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
   }
@@ -397,7 +394,7 @@ export class WorkflowEngine {
     assertSetupProposalSettled(this.store, taskId);
     assertExpectedRun(task, input.expectedRunId);
     const stage = this.store.workflow.getActiveTaskStage(stageId);
-    if (!stage || stage.task_id !== taskId) throw new HttpError(404, "not_found", "阶段不存在。");
+    if (!stage || stage.task_id !== taskId) throw httpError(404, "not_found", "stage.not_found");
     const next = this.store.workflow.listTaskStages(taskId).find((item) => item.position > stage.position);
     if (stage.status === "delivered" && next) {
       if (next.status === "pending" && task.current_stage_id === stage.id) {
@@ -409,10 +406,10 @@ export class WorkflowEngine {
     assertStageRunAligned(this.store, task, stage.id);
     const run = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
     if (!run || run.task_stage_id !== stageId || OPEN_RUN_STATUS[run.status] !== true) {
-      throw new HttpError(409, "not_active", "这个阶段当前没有可通过的运行。");
+      throw httpError(409, "not_active", "workflow.stage_no_passing_run");
     }
     if (run.kind === "human_only" && actor.kind !== "human" && actor.allowHumanStage !== true) {
-      throw new HttpError(403, "forbidden", "这个令牌不能代过纯人工阶段。");
+      throw httpError(403, "forbidden", "workflow.human_stage_token_forbidden");
     }
     await this.deliverStage(taskId, run.id, actor, input);
   }

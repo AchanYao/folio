@@ -1,8 +1,9 @@
 import { catalogRootKey } from "@shared/catalog-root.js";
+import { renderError } from "@shared/errors.js";
 import type { DeskStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
-import { HttpError } from "../errors.js";
+import { HttpError, httpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
 import type { HistoryAgentRecord, SetupHistoryPaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
@@ -68,22 +69,22 @@ export async function readSetupHistorySession(
   const scope = parseSetupScope(task.description);
   if (!scope.allowHistory) throw historyDisabled();
   if (!scope.allowBodies) {
-    throw new HttpError(403, "setup_history_body_disabled", "任务正文没有允许读取会话正文。", undefined,
-      "Session bodies are not enabled in the task description.");
+    throw httpError(403, "setup_history_body_disabled", "setup.history_bodies_disabled");
   }
   const connectionId = requiredText(body.connectionId, "宿主机", { english: true });
   const agentId = requiredText(body.agentId, "会话", { english: true });
   const connection = store.connections.getConnection(connectionId);
-  if (!connection) throw new HttpError(404, "not_found", "连接不存在。", undefined, "The connection does not exist.");
+  if (!connection) throw httpError(404, "not_found", "connection.not_found");
   if (!hostAllowed(scope, connection)) {
-    throw new HttpError(403, "setup_history_out_of_scope", "该宿主机不在读取范围内。", undefined, "That host is outside the reading scope.");
+    throw httpError(403, "setup_history_out_of_scope", "setup.history_host_out_of_scope");
   }
   const listed = await bridge.readSetupHistory(connection.id);
   if (listed.status !== "ok") {
-    throw new HttpError(502, "setup_history_unavailable", listed.error ?? "读取历史失败。", undefined, "History could not be read.");
+    const detail = listed.error ?? renderError("setup.history_failed", "zh");
+    throw new HttpError(502, "setup_history_unavailable", detail, undefined, "History could not be read.");
   }
   const found = listed.agents.find((item) => item.agent.id === agentId);
-  if (!found) throw new HttpError(404, "not_found", "会话不在这次读取范围内。", undefined, "That session is not in the readable history.");
+  if (!found) throw httpError(404, "not_found", "setup.history_session_out_of_scope");
   const secrets = secretList(bridge, knownSecrets);
   assertReadable(found, connection, scope, task.id, secrets, now);
   let excerpt;
@@ -91,8 +92,10 @@ export async function readSetupHistorySession(
     excerpt = await bridge.readSetupHistoryExcerpt(connection.id, agentId);
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? error.code : "";
-    if (code === "not_found") throw new HttpError(404, "not_found", "会话不存在。", undefined, "The session does not exist.");
-    const message = error instanceof Error ? redactSensitiveText(error.message, secrets) : "读取会话失败。";
+    if (code === "not_found") throw httpError(404, "not_found", "setup.session_not_found");
+    const message = error instanceof Error
+      ? redactSensitiveText(error.message, secrets)
+      : renderError("setup.history_excerpt_failed", "zh");
     throw new HttpError(502, "setup_history_unavailable", message, undefined, "The session could not be read.");
   }
   return {
@@ -157,13 +160,13 @@ function blankHost(connection: ConnectionRow, status: "skipped" | "unreachable" 
 
 function assertReadable(record: HistoryAgentRecord, connection: ConnectionRow, scope: SetupHistoryScope, taskId: string, secrets: string[], now: number): void {
   if (isOwnTask(record, taskId)) {
-    throw new HttpError(403, "setup_history_excluded", "不能读取这次初始化任务自己的会话。", undefined, "This setup task's own session cannot be read.");
+    throw httpError(403, "setup_history_excluded", "setup.history_own_session");
   }
   if (!insideWindow(record.agent.updatedAt, scope.days, now)) {
-    throw new HttpError(403, "setup_history_out_of_scope", "该会话不在时间范围内。", undefined, "That session is outside the time range.");
+    throw httpError(403, "setup_history_out_of_scope", "setup.history_time_out_of_scope");
   }
   if (isExcluded(toKept(record, connection, secrets, now), scope.excludes)) {
-    throw new HttpError(403, "setup_history_excluded", "该会话在排除范围内。", undefined, "That session is excluded.");
+    throw httpError(403, "setup_history_excluded", "setup.history_excluded");
   }
 }
 
@@ -278,12 +281,12 @@ function insideWindow(updatedAt: string, days: number | null, now: number): bool
 }
 
 function historyDisabled(): HttpError {
-  return new HttpError(403, "setup_history_disabled", "任务正文关闭了历史读取。", undefined, "History reading is turned off in the task description.");
+  return httpError(403, "setup_history_disabled", "setup.history_disabled");
 }
 
 function requireTask(store: DeskStore, taskId: string): TaskRow {
   const task = store.tasks.getTask(taskId);
-  if (!task) throw new HttpError(404, "not_found", "任务不存在。", undefined, "The task does not exist.");
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
