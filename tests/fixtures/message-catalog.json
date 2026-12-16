@@ -2383,6 +2383,10 @@
     "类别",
     "Category"
   ],
+  "modelSwitchCategoryAccountDisabled": [
+    "账号禁用",
+    "Account disabled"
+  ],
   "modelSwitchCategoryBalance": [
     "余额耗尽",
     "Balance exhausted"
@@ -2390,6 +2394,10 @@
   "modelSwitchCategoryCustom": [
     "自定义",
     "Custom"
+  ],
+  "modelSwitchCategoryModelUnavailable": [
+    "模型不可用",
+    "Model unavailable"
   ],
   "modelSwitchCategoryOverloaded": [
     "过载",
@@ -2418,6 +2426,10 @@
   "modelSwitchCooldownSeconds": [
     "冷却秒数",
     "Cooldown seconds"
+  ],
+  "modelSwitchCooldownHint": [
+    "设为 0 时普通故障不冷却；账号禁用仍会自动对该渠道施加至少 30 分钟冷却，可在下方手动解除。",
+    "0 disables cooldowns for ordinary faults. Account disabled still applies at least a 30-minute channel cooldown, which you can clear below."
   ],
   "modelSwitchCooldowns": [
     "冷却",
@@ -2472,8 +2484,8 @@
     "In place, then respawn if rejected"
   ],
   "modelSwitchIntro": [
-    "识别配额、余额和过载故障，并按映射、阶段候选或全局兜底切换模型。",
-    "Recognize quota, balance, and overload faults, then switch using a mapping, stage candidate, or the global chain."
+    "识别配额、余额、限流、过载、账号禁用和模型不可用故障，并按映射、阶段候选或全局兜底切换模型。",
+    "Recognize quota, balance, rate limit, overloaded, account disabled, and model unavailable faults, then switch using a mapping, stage candidate, or the global chain."
   ],
   "modelSwitchKeyword": [
     "关键词",

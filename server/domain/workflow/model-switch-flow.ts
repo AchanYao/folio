@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
+import { cooldownPolicyForMatch, decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../../model-switch.js";
@@ -177,16 +177,19 @@ export class ModelSwitchFlow {
       ? redactSensitiveText(lastMessage, this.deps.bridge.knownSecrets(), "model_handoff") : safeLastMessage;
     if (storedLast) this.deps.store.runs.updateStageRun(run.id, { last_message: storedLast, updated_at: this.deps.stamp() });
     if (decision.action !== "ignore" && input.turnId && !this.claimQuotaSwitch(run, input.turnId, errorText ?? "")) return;
-    if (decision.action !== "ignore" && config.cooldownSeconds > 0 && current.provider) {
-      const failedAt = this.deps.stamp();
-      const expiresAt = new Date(Date.parse(failedAt) + config.cooldownSeconds * 1000).toISOString();
-      rememberModelSwitchCooldown(this.deps.store, {
-        provider: current.provider,
-        failedAt,
-        expiresAt,
-        ruleId: decision.match.ruleId,
-        reason: errorText ?? "",
-      }, this.deps.bridge.knownSecrets());
+    if (decision.action !== "ignore" && !(decision.action === "skip" && decision.reason === "disabled")) {
+      const policy = cooldownPolicyForMatch(decision.match, current.provider, config.cooldownSeconds);
+      if (policy) {
+        const failedAt = this.deps.stamp();
+        const expiresAt = new Date(Date.parse(failedAt) + policy.seconds * 1000).toISOString();
+        rememberModelSwitchCooldown(this.deps.store, {
+          provider: policy.provider,
+          failedAt,
+          expiresAt,
+          ruleId: decision.match.ruleId,
+          reason: errorText ?? "",
+        }, this.deps.bridge.knownSecrets());
+      }
     }
     if (decision.action === "switch") {
       this.deps.host.consumeAgentError(run, errorText ?? "");

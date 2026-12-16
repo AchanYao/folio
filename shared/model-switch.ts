@@ -2,8 +2,9 @@ import type { ModelCandidate } from "./dto/connection.js";
 
 export const MODEL_SWITCH_SETTING_KEY = "model_switch.config.v1";
 export const MODEL_SWITCH_EVENT_LIMIT = 500;
+export const ACCOUNT_DISABLED_COOLDOWN_SECONDS = 1800;
 
-const FAULT_CATEGORIES = ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "custom"] as const;
+const FAULT_CATEGORIES = ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "account_disabled", "model_unavailable", "custom"] as const;
 export type FaultCategory = (typeof FAULT_CATEGORIES)[number];
 const MATCH_TYPES = ["keyword", "regex"] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
@@ -47,7 +48,7 @@ export type ModelSwitchConfig = {
   globalFallbackChain: ModelCandidate[];
 };
 
-type RuleMatch = {
+export type RuleMatch = {
   ruleId: string;
   ruleName: string;
   category: FaultCategory;
@@ -110,7 +111,7 @@ const BUILTIN_RULES: readonly FaultRule[] = [
     enabled: true,
     builtin: true,
     matchType: "regex",
-    pattern: String.raw`\b429\b|rate[\s_-]*limit|too many requests|usage limit|limit exceeded`,
+    pattern: String.raw`\b429\b|rate[\s_-]*limit|too many requests|usage limit|limit exceeded|\bresource[\s_-]+exhausted\b`,
     providerScope: null,
   },
   {
@@ -121,6 +122,26 @@ const BUILTIN_RULES: readonly FaultRule[] = [
     builtin: true,
     matchType: "regex",
     pattern: String.raw`\b529\b|\boverloaded\b`,
+    providerScope: null,
+  },
+  {
+    id: "builtin_account_disabled",
+    name: "Account disabled / ToS",
+    category: "account_disabled",
+    enabled: true,
+    builtin: true,
+    matchType: "regex",
+    pattern: String.raw`service(?:\s+has\s+been|\s+is)?\s+disabled|account(?:\s+has\s+been|\s+was|\s+is)?\s+(?:disabled|suspended|banned|terminated)|violation of terms of service`,
+    providerScope: null,
+  },
+  {
+    id: "builtin_upstream_404_model",
+    name: "Upstream 404 / model not found",
+    category: "model_unavailable",
+    enabled: true,
+    builtin: true,
+    matchType: "regex",
+    pattern: String.raw`not_found\s*\(code\s*404\)|requested entity was not found|\bmodel_not_found\b|\bmodel\s+not\s+found\b|\bmodel(?:\s*[:=]\s*|\s+)[^\r\n]{1,120}\s+does not exist`,
     providerScope: null,
   },
 ];
@@ -142,6 +163,38 @@ export function defaultModelSwitchConfig(): ModelSwitchConfig {
     mappings: [],
     globalFallbackChain: [],
   };
+}
+
+export function channelCooldownKey(provider: string): string {
+  const slash = provider.lastIndexOf("/");
+  if (slash <= 0) return provider;
+  return `${provider.slice(0, slash)}/*`;
+}
+
+export function cooldownPolicyForMatch(
+  match: Pick<RuleMatch, "category">,
+  currentProvider: string,
+  configCooldownSeconds: number,
+): { provider: string; seconds: number } | null {
+  if (!currentProvider) return null;
+  if (match.category === "account_disabled") {
+    return {
+      provider: channelCooldownKey(currentProvider),
+      seconds: Math.max(configCooldownSeconds, ACCOUNT_DISABLED_COOLDOWN_SECONDS),
+    };
+  }
+  if (configCooldownSeconds > 0) return { provider: currentProvider, seconds: configCooldownSeconds };
+  return null;
+}
+
+export function isProviderCooled(cooledEntries: readonly string[], candidateProvider: string): boolean {
+  for (const entry of cooledEntries) {
+    if (entry === candidateProvider) return true;
+    if (!entry.endsWith("/*")) continue;
+    const prefix = entry.slice(0, -2);
+    if (prefix && (candidateProvider === prefix || candidateProvider.startsWith(`${prefix}/`))) return true;
+  }
+  return false;
 }
 
 function candidateKey(candidate: ModelCandidate): string {
@@ -208,7 +261,11 @@ export function decideModelSwitch(input: DecideInput): ModelSwitchDecision {
   const used = input.switchesUsed ?? input.history.length;
   if (used >= input.config.maxSwitchesPerRun) return { action: "skip", reason: "max_switches_reached", match, skipped: [] };
   const attempted = attemptedKeys(input.current, input.history);
-  const cooled = new Set(input.cooledProviders);
+  const cooledEntries = input.cooledProviders.slice();
+  if (match.category === "account_disabled" && input.current.provider.includes("/")) {
+    const key = channelCooldownKey(input.current.provider);
+    if (!cooledEntries.includes(key)) cooledEntries.push(key);
+  }
   const skipped: SkippedCandidate[] = [];
   const pools = targetPools(input);
   let sawCooldown = false;
@@ -220,7 +277,7 @@ export function decideModelSwitch(input: DecideInput): ModelSwitchDecision {
         skipped.push({ provider: item.provider, source: pool.source, reason: "attempted" });
         continue;
       }
-      if (cooled.has(item.provider)) {
+      if (isProviderCooled(cooledEntries, item.provider)) {
         sawCooldown = true;
         skipped.push({ provider: item.provider, source: pool.source, reason: "cooldown" });
         continue;

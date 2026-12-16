@@ -150,7 +150,8 @@ it("rejects catastrophic or invalid regular expressions and restores built-ins w
     globalFallbackChain: [candidate("codex/fallback")],
   };
   expect(validateModelSwitchBody(body, (prefix) => ids.shift() ?? `${prefix}_xxxx`).ok).toBe(false);
-  body.rules[4] = { ...body.rules[4]!, pattern: "mine" };
+  const customIndex = defaultFaultRules().length;
+  body.rules[customIndex] = { ...body.rules[customIndex]!, pattern: "mine" };
   const saved = validateModelSwitchBody(body, () => { throw new Error("id already present"); });
   expect(saved.ok).toBe(true);
   if (!saved.ok) return;
@@ -160,6 +161,6 @@ it("rejects catastrophic or invalid regular expressions and restores built-ins w
   expect(reset.globalFallbackChain).toEqual(saved.value.globalFallbackChain);
   expect(reset.rules.map((rule) => rule.id)).toEqual([...defaultFaultRules().map((rule) => rule.id), "msr_custom0001"]);
   expect(reset.rules.filter((rule) => rule.builtin).every((rule) => rule.enabled)).toBe(true);
-  const impersonated = { ...body, rules: [...defaultFaultRules(), { ...body.rules[4], id: "builtin_fake", builtin: true }] };
+  const impersonated = { ...body, rules: [...defaultFaultRules(), { ...body.rules[customIndex], id: "builtin_fake", builtin: true }] };
   expect(validateModelSwitchBody(impersonated, () => "msr_unused0001").ok).toBe(false);
 });

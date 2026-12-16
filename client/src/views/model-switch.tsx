@@ -38,6 +38,8 @@ const CATEGORY_KEY: Record<FaultCategory, MessageKey> = {
   balance_exhausted: "modelSwitchCategoryBalance",
   quota_exhausted: "modelSwitchCategoryQuota",
   overloaded: "modelSwitchCategoryOverloaded",
+  account_disabled: "modelSwitchCategoryAccountDisabled",
+  model_unavailable: "modelSwitchCategoryModelUnavailable",
   custom: "modelSwitchCategoryCustom",
 };
 
@@ -190,7 +192,7 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
                   if (Number.isInteger(value)) update({ maxSwitchesPerRun: value });
                 }} />
               </Field>
-              <Field label={t("modelSwitchCooldownSeconds")}>
+              <Field label={t("modelSwitchCooldownSeconds")} hint={t("modelSwitchCooldownHint")}>
                 <input aria-label={t("modelSwitchCooldownSeconds")} type="number" min={0} max={86400} value={config.cooldownSeconds} onChange={(event) => {
                   const value = Number(event.target.value);
                   if (Number.isInteger(value)) update({ cooldownSeconds: value });
@@ -219,7 +221,7 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
               const issue = rule.matchType === "regex" ? regexIssue(rule.pattern) : null;
               return (
                 <div className="rule-card" key={rule.id || `new-${index}`}>
-                  <h3>{rule.builtin ? t("modelSwitchBuiltin") : rule.name || t("modelSwitchAddRule")}</h3>
+                  <h3>{rule.builtin ? `${t("modelSwitchBuiltin")} · ${t(CATEGORY_KEY[rule.category])}` : rule.name || t("modelSwitchAddRule")}</h3>
                   <label className="choice"><input type="checkbox" checked={rule.enabled} aria-label={`${t("modelSwitchEnabledRule")} ${rule.name || index + 1}`} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, enabled: event.target.checked }) })} />{t("modelSwitchEnabledRule")}</label>
                   {rule.builtin ? <p className="tiny break">{rule.pattern}</p> : (
                     <div className="form-grid">

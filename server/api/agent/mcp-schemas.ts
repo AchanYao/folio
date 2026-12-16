@@ -293,7 +293,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     rules: field("array", "故障识别规则，内置规则不可删除", { items: { type: "object", description: "规则", properties: {
       id: field("string", "规则 id，自定义规则可省略"),
       name: field("string", "名称，1 到 80 字符"),
-      category: { type: "string", enum: ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "custom"], description: "类别" },
+      category: { type: "string", enum: ["rate_limit", "balance_exhausted", "quota_exhausted", "overloaded", "account_disabled", "model_unavailable", "custom"], description: "类别" },
       enabled: field("boolean", "是否启用"),
       builtin: field("boolean", "是否内置"),
       matchType: { type: "string", enum: ["keyword", "regex"], description: "匹配方式" },

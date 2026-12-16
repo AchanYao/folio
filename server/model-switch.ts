@@ -1,6 +1,7 @@
 import {
   MODEL_SWITCH_SETTING_KEY,
   decideModelSwitch,
+  defaultFaultRules,
   defaultModelSwitchConfig,
   validateModelSwitchBody,
   withResetBuiltins,
@@ -214,10 +215,36 @@ function redactDecision(decision: ModelSwitchDecision, secrets: Iterable<string 
 }
 
 function normalizeStored(value: unknown): ModelSwitchConfig {
-  const parsed = validateModelSwitchBody(value, (prefix) => `${prefix}_storedlegacy0000`);
-  if (!parsed.ok || !value || typeof value !== "object" || Array.isArray(value)) return defaultModelSwitchConfig();
-  const record = value as Record<string, unknown>;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return defaultModelSwitchConfig();
+  const merged = mergeMissingBuiltins(value as Record<string, unknown>);
+  const parsed = validateModelSwitchBody(merged, (prefix) => `${prefix}_storedlegacy0000`);
+  if (!parsed.ok) return defaultModelSwitchConfig();
+  const record = merged;
   const version = typeof record.version === "number" && Number.isInteger(record.version) && record.version >= 0 ? record.version : 0;
   const updatedAt = typeof record.updatedAt === "string" ? record.updatedAt : null;
   return { ...parsed.value, version, updatedAt };
+}
+
+// Startup reads of an older config may predate newly added built-ins. Insert the
+// missing defaults without touching saved built-in toggles, custom rule order, or
+// any other policy field; validation afterwards still rejects malformed data.
+function mergeMissingBuiltins(record: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(record.rules)) return record;
+  const builtinIds = new Set(defaultFaultRules().map((rule) => rule.id));
+  const present = new Set<string>();
+  let lastBuiltinIndex = -1;
+  record.rules.forEach((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return;
+    const raw = (item as Record<string, unknown>).id;
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!id || !builtinIds.has(id)) return;
+    present.add(id);
+    lastBuiltinIndex = index;
+  });
+  const missing = defaultFaultRules().filter((rule) => !present.has(rule.id));
+  if (missing.length === 0) return record;
+  return {
+    ...record,
+    rules: [...record.rules.slice(0, lastBuiltinIndex + 1), ...missing, ...record.rules.slice(lastBuiltinIndex + 1)],
+  };
 }

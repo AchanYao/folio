@@ -2,7 +2,7 @@ import { messageCatalog } from "@/lib/message-entry";
 
 export const modelSwitchMessages = messageCatalog({
   autoModelSwitch: ["自动切模型", "Model switch"],
-  modelSwitchIntro: ["识别配额、余额和过载故障，并按映射、阶段候选或全局兜底切换模型。", "Recognize quota, balance, and overload faults, then switch using a mapping, stage candidate, or the global chain."],
+  modelSwitchIntro: ["识别配额、余额、限流、过载、账号禁用和模型不可用故障，并按映射、阶段候选或全局兜底切换模型。", "Recognize quota, balance, rate limit, overloaded, account disabled, and model unavailable faults, then switch using a mapping, stage candidate, or the global chain."],
   modelSwitchLoading: ["正在读取自动切模型配置…", "Loading automatic model switching…"],
   modelSwitchEnabled: ["启用自动切模型", "Enable automatic switching"],
   modelSwitchOrder: ["目标顺序", "Target order"],
@@ -14,6 +14,7 @@ export const modelSwitchMessages = messageCatalog({
   modelSwitchRespawnOnly: ["总是重建", "Always respawn"],
   modelSwitchMax: ["单次运行上限", "Limit per run"],
   modelSwitchCooldownSeconds: ["冷却秒数", "Cooldown seconds"],
+  modelSwitchCooldownHint: ["设为 0 时普通故障不冷却；账号禁用仍会自动对该渠道施加至少 30 分钟冷却，可在下方手动解除。", "0 disables cooldowns for ordinary faults. Account disabled still applies at least a 30-minute channel cooldown, which you can clear below."],
   modelSwitchSave: ["保存", "Save"],
   modelSwitchSaved: ["已保存自动切模型配置。", "Saved automatic model switching."],
   modelSwitchResetBuiltins: ["恢复内置规则", "Restore built-in rules"],
@@ -38,6 +39,8 @@ export const modelSwitchMessages = messageCatalog({
   modelSwitchCategoryBalance: ["余额耗尽", "Balance exhausted"],
   modelSwitchCategoryQuota: ["配额耗尽", "Quota exhausted"],
   modelSwitchCategoryOverloaded: ["过载", "Overloaded"],
+  modelSwitchCategoryAccountDisabled: ["账号禁用", "Account disabled"],
+  modelSwitchCategoryModelUnavailable: ["模型不可用", "Model unavailable"],
   modelSwitchCategoryCustom: ["自定义", "Custom"],
   modelSwitchMappings: ["来源映射", "Source mappings"],
   modelSwitchAddMapping: ["添加映射", "Add mapping"],
