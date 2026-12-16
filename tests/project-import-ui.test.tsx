@@ -19,15 +19,15 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-it("imports the selected host project once from the top bar, without using a typed draft", async () => {
+it("imports the selected host project once from the overview projects section, without using a typed draft", async () => {
   const desk = workspace();
   await mount();
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   expect(dialog().textContent).toContain("没有选择宿主机时不能导入");
   expect(button("导入", dialog())).toBeUndefined();
   await pressEscape();
 
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_a");
   expect(dialog().textContent).toContain("Folio");
   expect(dialog().textContent).toContain("/hosts/a/folio");
@@ -67,7 +67,7 @@ it("does not import the previous host when its catalog returns late", async () =
     },
   });
   await mount();
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_a");
   expect(dialog().textContent).toContain("正在读取这台宿主机的项目");
   expect(dialog().textContent).not.toContain("/hosts/a/folio");
@@ -94,7 +94,7 @@ it("creates nothing while browsing, switching, cancelling, or double-clicking im
   const importGate = Promise.withResolvers<{ project: ListedProject }>();
   const desk = workspace({ importResult: importGate.promise });
   await mount();
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_a");
   await chooseProject("/hosts/a/other");
   await chooseHost("con_b");
@@ -103,7 +103,7 @@ it("creates nothing while browsing, switching, cancelling, or double-clicking im
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(desk.projectPosts()).toEqual([]);
 
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_a");
   await chooseProject("/hosts/a/folio");
   const importButton = button("导入", dialog())!;
@@ -124,7 +124,7 @@ it("explains an empty catalog, a read failure, a save failure, and an existing r
     },
   });
   await mount();
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_empty");
   expect(dialog().textContent).toContain("这台宿主机没有可导入的项目");
   expect(button("导入", dialog())).toBeUndefined();
@@ -166,7 +166,7 @@ it("keeps the manual form when the catalog name or root cannot be imported", asy
     },
   });
   await mount();
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await chooseHost("con_a");
   await chooseProject("/hosts/a/folio");
   await click("导入", dialog());
@@ -196,7 +196,7 @@ it("offers the same import action in English", async () => {
   localStorage.setItem("folio.interface-language", "en");
   workspace();
   await mount();
-  await click("New project", document.querySelector(".topbar"));
+  await click("New project", document.querySelector("#overview-projects"));
   expect(dialog().textContent).toContain("Choose a host to import");
   await chooseHost("con_a");
   expect(dialog().textContent).toContain("/hosts/a/folio");

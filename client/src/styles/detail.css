@@ -98,7 +98,8 @@
   overflow: auto;
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
-  background: hsl(var(--background));
+  background: hsl(var(--dialog-surface));
+  box-shadow: 0 8px 24px hsl(var(--dialog-shadow));
   padding: 3px;
 }
 .comment-stage-options > [role="option"] {

@@ -306,7 +306,7 @@ it.each([false, true] as const)("names both follow-ups when a non-final stage st
   expect(detail()).toContain("打回");
   expect(detail()).toContain("Paseo");
   expect(detail()).not.toContain("让 Agent 交付");
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(detail()).toContain("does not inject Folio MCP");
   expect(detail()).toContain("Approve & advance");
   expect(detail()).toContain("Send back");
@@ -335,7 +335,7 @@ it.each([false, true] as const)("names the real final acceptance action when Fol
   expect(detail()).toContain("Paseo");
   expect(detail()).not.toContain("通过并推进");
   expect(detail()).not.toContain("让 Agent 交付");
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(detail()).toContain("does not inject Folio MCP");
   expect(detail()).toContain("Accept");
   expect(detail()).toContain("Send back");
@@ -478,7 +478,7 @@ it("finds waiting tasks in both views and explains only unmet dependencies witho
   expect(panel.textContent).toContain("交付「人工验收」即解锁");
   expect(panel.textContent).toContain("整单完成解锁");
   expect(panel.textContent).not.toContain(tasks.auto.title);
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(button("Links (3)")).toBeTruthy();
   expect(panel.textContent).toContain("Unlocked when the task completes");
   await click(() => button(tasks.middle.title));
@@ -514,14 +514,20 @@ function topbar(): HTMLElement {
   return node;
 }
 
+function railFooter(): HTMLElement {
+  const node = document.querySelector<HTMLElement>(".rail-footer");
+  if (!node) throw new Error("Missing rail footer");
+  return node;
+}
+
 function openDialog(): HTMLElement {
   const node = document.querySelector<HTMLElement>("[role='dialog']");
   if (!node) throw new Error("Missing dialog");
   return node;
 }
 
-function expectOnlyTopBarPicker() {
-  expect([...document.querySelectorAll(LANGUAGE_PICKER)]).toEqual([languagePicker(topbar())]);
+function expectOnlyRailFooterPicker() {
+  expect([...document.querySelectorAll(LANGUAGE_PICKER)]).toEqual([languagePicker(railFooter())]);
 }
 
 function expectDialogWithoutPicker() {
@@ -548,7 +554,7 @@ it("closes a live task with an honest Paseo notice and retains its history on re
   expect(button("关闭任务")).toBeUndefined();
   expect(button("打回")).toBeUndefined();
   expect(document.querySelector(".history-run")?.textContent).toContain("取消");
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("Closed");
   expect(document.querySelector(".decision-panel")?.textContent).toContain("第三方更新已覆盖需求");
 });
@@ -563,7 +569,7 @@ it("explains configured Workspace cleanup in both languages before and after clo
   expect(openDialog().textContent).toContain("未提交改动");
   expect(openDialog().textContent).not.toContain("不会自动停止外部 Paseo Agent");
   await click(() => button("取消"));
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   await click(() => button("Close task"));
   expect(openDialog().textContent).toContain("Agents and terminals");
   await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "Keep the decision"));
@@ -572,7 +578,7 @@ it("explains configured Workspace cleanup in both languages before and after clo
   await mount();
   await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("See the activity log"));
   expect(document.querySelector(".decision-panel")?.textContent).not.toContain("was not stopped automatically");
-  await chooseLanguage("zh-CN", topbar());
+  await chooseLanguage("zh-CN", railFooter());
   expect(document.querySelector(".decision-panel")?.textContent).toContain("活动记录");
   expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已归档");
 });
@@ -672,8 +678,8 @@ it("keeps an unsent detail comment when the sidebar is toggled and the language 
   const pathname = window.location.pathname;
   const requestMark = requests.length;
   await click(() => document.querySelector('.rail button[aria-label="收起侧栏"]'));
-  await chooseLanguage("en", topbar());
-  await click(() => topbar().querySelector(".theme-toggle"));
+  await chooseLanguage("en", railFooter());
+  await click(() => railFooter().querySelector(".theme-toggle"));
   await click(() => document.querySelector('.rail button[aria-label="Expand sidebar"]'));
   expect(window.location.pathname).toBe(pathname);
   expect(draftBox()?.value).toBe("仅保留为草稿");
@@ -901,7 +907,7 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   expect(openDialog().textContent).toContain(mixed ? "共包含 3 个任务" : "共包含 1 个任务");
   expectDialogWithoutPicker();
   // Dispatch to the top bar to exercise live translation separately from modal input trapping.
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(openDialog().textContent).toContain(mixed ? "and its 3 task" : "and its 1 task");
 
   const path = `/api/projects/${project.id}`;
@@ -1043,9 +1049,9 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.body.textContent).not.toContain("流程任务由工作流引擎派发");
   const requestMark = requests.length;
 
-  await chooseLanguage("en", topbar());
-  expectOnlyTopBarPicker();
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
+  await chooseLanguage("en", railFooter());
+  expectOnlyRailFooterPicker();
+  expect(languagePicker(railFooter()).getAttribute("aria-label")).toBe("Language");
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expectEnglishChrome();
   expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
@@ -1055,9 +1061,9 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
   detailBodySections(description, true, "en");
 
-  await chooseLanguage("zh-CN", topbar());
-  expectOnlyTopBarPicker();
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("界面语言");
+  await chooseLanguage("zh-CN", railFooter());
+  expectOnlyRailFooterPicker();
+  expect(languagePicker(railFooter()).getAttribute("aria-label")).toBe("界面语言");
   expect(detailChrome()).toEqual(chinese);
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
@@ -1087,7 +1093,7 @@ it("keeps comment and reject drafts while the interface language round-trips", a
   expect(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")?.value).toBe(commentDraft);
   const requestMark = requests.length;
 
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   await until(() => expect(document.querySelector(".reject-form")).not.toBeNull());
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe(rejectDraft);
   expect(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")?.value).toBe(commentDraft);
@@ -1096,7 +1102,7 @@ it("keeps comment and reject drafts while the interface language round-trips", a
   expect(button("重试当前阶段")).toBeUndefined();
   expect(button("Retry current stage")).toBeUndefined();
 
-  await chooseLanguage("zh-CN", topbar());
+  await chooseLanguage("zh-CN", railFooter());
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe(rejectDraft);
   expect(document.querySelector<HTMLTextAreaElement>("fieldset.section > form textarea")?.value).toBe(commentDraft);
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
@@ -1119,13 +1125,13 @@ it("renders every seeded workflow state in the selected language", async () => {
     expect(chinese.tabs).toEqual(["活动与评论", "附件与产物", "关联", "属性"]);
     const requestMark = requests.length;
 
-    await chooseLanguage("en", topbar());
+    await chooseLanguage("en", railFooter());
     expectEnglishChrome();
     expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
     expect(detailChrome().decisionLabel).not.toBe(chinese.decisionLabel);
     expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
 
-    await chooseLanguage("zh-CN", topbar());
+    await chooseLanguage("zh-CN", railFooter());
     expect(detailChrome()).toEqual(chinese);
     expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
     expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
@@ -1135,7 +1141,7 @@ it("renders every seeded workflow state in the selected language", async () => {
 it.each([
   ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
   ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
-] as const)("keeps the mobile Manage dialog for navigation only (%s)", async (language, manage, description, cancel, labels, hostsHeading, switchHeading) => {
+] as const)("keeps the mobile Manage dialog for navigation and system utilities (%s)", async (language, manage, description, cancel, labels, hostsHeading, switchHeading) => {
   localStorage.setItem("folio.interface-language", language);
   window.history.replaceState(null, "", "/tasks");
   await openDeskPage();
@@ -1144,7 +1150,9 @@ it.each([
   await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(manage));
   const dialog = openDialog();
   expect(dialog.textContent).toContain(description);
-  expectDialogWithoutPicker();
+  expect(dialog.querySelector(".manage-utilities .language-select")).not.toBeNull();
+  expect(dialog.querySelector(".manage-utilities .theme-toggle")).not.toBeNull();
+  expect(dialog.querySelector(".manage-utilities .github-link")).not.toBeNull();
   expect([...dialog.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(labels);
   await click(() => [...dialog.querySelectorAll("button")].find((node) => node.textContent === cancel));
   expect(document.querySelector("[role='dialog']")).toBeNull();
@@ -1162,30 +1170,32 @@ it.each([
     expect(document.querySelector("[role='dialog']")).toBeNull();
     expect(window.location.pathname).toBe(pathname);
     await until(() => expect(document.querySelector(".content h2")?.textContent).toBe(heading));
-    expectOnlyTopBarPicker();
+    expectOnlyRailFooterPicker();
   }
 });
 
-it("switches board headings, top-bar actions and mobile navigation from the top bar without writes", async () => {
+it("switches board headings, top-bar primary action and mobile navigation without writes", async () => {
   localStorage.setItem("folio.interface-language", "zh-CN");
   window.history.replaceState(null, "", "/tasks");
   const { requests } = await openDeskPage();
   const backlog = ".column[data-status='backlog'] header strong";
-  function expectBoardLabels(heading: string, actions: readonly string[], labels: readonly string[]) {
+  function expectBoardLabels(heading: string, action: string, labels: readonly string[]) {
     expect(document.querySelector(backlog)?.textContent).toBe(heading);
-    expect([...topbar().querySelectorAll(".topbar-actions button")].map((node) => node.textContent)).toEqual(actions);
+    expect([...topbar().querySelectorAll(".topbar-actions button")].map((node) => node.textContent)).toEqual([action]);
+    expect(topbar().querySelector(".language-select, .theme-toggle, .github-link, .sign-out")).toBeNull();
+    expect(railFooter().querySelector(".language-select")).not.toBeNull();
     expect([...document.querySelectorAll(".nav > button .nav-short, .manage-toggle .nav-label")].map((node) => node.textContent)).toEqual(labels);
   }
-  await until(() => expectBoardLabels("待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]));
+  await until(() => expectBoardLabels("待办", "新建任务", ["总览", "任务", "管理"]));
   const requestMark = requests.length;
 
-  for (const [language, heading, topActions, labels] of [
-    ["en", "Backlog", ["New project", "New task", "Sign out"], ["Overview", "Tasks", "Manage"]],
-    ["zh-CN", "待办", ["新建项目", "新建任务", "退出"], ["总览", "任务", "管理"]],
+  for (const [language, heading, topAction, labels] of [
+    ["en", "Backlog", "New task", ["Overview", "Tasks", "Manage"]],
+    ["zh-CN", "待办", "新建任务", ["总览", "任务", "管理"]],
   ] as const) {
-    await chooseLanguage(language, topbar());
-    expectBoardLabels(heading, topActions, labels);
-    expectOnlyTopBarPicker();
+    await chooseLanguage(language, railFooter());
+    expectBoardLabels(heading, topAction, labels);
+    expectOnlyRailFooterPicker();
     expect(localStorage.getItem("folio.interface-language")).toBe(language);
     expect(window.location.pathname).toBe("/tasks");
     expect(document.querySelector("[role='dialog']")).toBeNull();
@@ -1193,23 +1203,23 @@ it("switches board headings, top-bar actions and mobile navigation from the top 
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
 });
 
-it("keeps the language selector in the top bar and out of both create dialogs", async () => {
+it("keeps the language selector in the rail footer and out of both create dialogs", async () => {
   const { requests } = await openDeskPage();
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());
-  expectOnlyTopBarPicker();
+  expectOnlyRailFooterPicker();
   const requestMark = requests.length;
   for (const [language, pickerLabel, ...actions] of [
     ["en", "Language", "New project", "New task"],
     ["zh-CN", "界面语言", "新建项目", "新建任务"],
   ] as const) {
-    await chooseLanguage(language, topbar());
-    expect(languagePicker(topbar()).getAttribute("aria-label")).toBe(pickerLabel);
+    await chooseLanguage(language, railFooter());
+    expect(languagePicker(railFooter()).getAttribute("aria-label")).toBe(pickerLabel);
     for (const action of actions) {
       await until(() => expect(button(action)?.disabled).toBe(false));
       await click(() => button(action));
       await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(action));
       expectDialogWithoutPicker();
-      expectOnlyTopBarPicker();
+      expectOnlyRailFooterPicker();
       await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       await until(() => expect(document.querySelector("[role='dialog']")).toBeNull());
     }
@@ -1220,12 +1230,12 @@ it("keeps the language selector in the top bar and out of both create dialogs", 
 it("keeps shared form tooltips in Chinese inside the out-of-scope management body", async () => {
   await openDeskPage();
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   await click(() => document.querySelector(".manage-links button[aria-label='Workflow templates']"));
   await click(() => button("New template"));
   expect(document.querySelector(".content .req")?.getAttribute("title")).toBe("Required");
   expect(document.querySelector("#reuse-stage-agent-label")?.textContent).toBe("Prefer reusing the stage Agent");
-  expect(languagePicker(topbar()).getAttribute("aria-label")).toBe("Language");
+  expect(languagePicker(railFooter()).getAttribute("aria-label")).toBe("Language");
 });
 
 it.each([
@@ -1235,7 +1245,7 @@ it.each([
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["zh-CN"]);
   const { requests } = await openDeskPage();
   await until(() => expect(document.querySelector(".topbar")).not.toBeNull());
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   await until(() => expect(button(action)?.disabled).toBe(false));
   await click(() => button(action));
   await until(() => expect(openDialog().querySelector(".dialog-title")?.textContent).toBe(action));
@@ -1253,9 +1263,9 @@ it.each([
   expect(associatedError()).toBe("Enter a value.");
   expectDialogWithoutPicker();
   // The modal traps real input; this synthetic change checks that live errors still track context.
-  await chooseLanguage("zh-CN", topbar());
+  await chooseLanguage("zh-CN", railFooter());
   expect(associatedError()).toBe("请填写此项。");
-  await chooseLanguage("en", topbar());
+  await chooseLanguage("en", railFooter());
   expect(associatedError()).toBe("Enter a value.");
   expect(draft.value).toBe("预览 Draft 下書き");
 

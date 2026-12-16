@@ -58,18 +58,46 @@
   color: hsl(var(--foreground));
   border: 1px solid transparent;
 }
-.chip[data-kind="permission"],
+.chip[data-kind="running"],
+.chip[data-kind="in_progress"],
+.chip[data-kind="active"],
+.chip[data-kind="agent"],
+.chip[data-kind="starting"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.chip[data-kind="awaiting_review"],
+.chip[data-kind="waiting_human"],
+.chip[data-kind="human_only"],
+.chip[data-kind="awaiting_delivery"],
+.chip[data-kind="stage_timeout"],
+.chip[data-kind="soft_limit"],
+.chip[data-kind="upstream_closed"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
+.chip[data-kind="failed"],
+.chip[data-kind="workflow_failed"],
+.chip[data-kind="rejected"],
 .chip[data-kind="blocked"],
+.chip[data-kind="error"],
+.chip[data-kind="execution_error"],
+.chip[data-kind="permission"],
 .chip[data-kind="paseo_unreachable"],
 .chip[data-kind="needs_check"],
 .chip[data-kind="stale"],
-.chip[data-kind="error"] { background: hsl(var(--destructive-soft)); color: hsl(var(--destructive)); }
-.chip[data-kind="awaiting_review"],
-.chip[data-kind="execution_error"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
+.chip[data-kind="hard_limit"] { background: hsl(var(--destructive-soft)); color: hsl(var(--destructive)); }
+.chip[data-kind="waiting_timer"],
+.chip[data-kind="waiting_dependencies"],
+.chip[data-kind="waiting_slot"],
+.chip[data-kind="stage_wait_blocked"],
+.chip[data-kind="paused"],
+.chip[data-kind="closed"],
+.chip[data-kind="backlog"],
+.chip[data-kind="idle"],
+.chip[data-kind="pending"],
+.chip[data-kind="canceled"],
+.chip[data-kind="skipped"],
+.chip[data-kind="handled"] { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); border: 1px solid hsl(var(--border)); }
+.chip[data-kind="done"],
+.chip[data-kind="completed"],
+.chip[data-kind="delivered"],
 .chip[data-kind="live"],
-.chip[data-kind="done"] { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
-.chip[data-kind="closed"] { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); border: 1px solid hsl(var(--border)); }
-.chip[data-kind="in_progress"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+.chip[data-kind="succeeded"] { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
 
 .project-table { width: 100%; border-collapse: collapse; }
 .project-table th, .project-table td { text-align: left; padding: 7px 6px; border-top: 1px solid hsl(var(--border)); font-size: 13px; font-weight: 500; }

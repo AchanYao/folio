@@ -32,7 +32,7 @@
 .status-dot { width: 8px; height: 8px; border-radius: 999px; background: hsl(var(--muted-foreground)); flex: none; }
 .status-dot[data-kind="live"] { background: hsl(var(--success)); }
 .status-dot[data-kind="error"] { background: hsl(var(--destructive)); }
-.status-dot[data-kind="stale"] { background: hsl(var(--warning)); }
+.status-dot[data-kind="stale"] { background: hsl(var(--destructive)); }
 .chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip-grid .chip { max-width: 100%; }
 .model-groups, .model-group { display: grid; gap: 8px; }
@@ -60,6 +60,7 @@
 .audit-log { max-height: 320px; overflow: auto; }
 .disclosure { background: none; border: 0; padding: 0; font-weight: 650; text-align: left; color: inherit; }
 .login {
+  background: hsl(var(--muted));
   min-height: 0;
   flex: 1;
   display: grid;

@@ -57,7 +57,7 @@ export const overviewMessages = messageCatalog({
   hostsOnlineLabel: ["在线宿主", "Hosts online"],
   workSummary: ["工作摘要", "Work summary"],
   noProjectsYet: ["还没有项目", "No projects yet"],
-  createAProjectFirstDefine: ["当前没有项目。刷新后再查看；如果仍然是空的，再用顶部「新建项目」。", "No project is loaded. Refresh and look again. Use New project in the top bar only if the list is still empty."],
+  createAProjectFirstDefine: ["当前没有项目。刷新后再查看；如果仍然是空的，再用「项目」区块的「新建项目」。", "No project is loaded. Refresh and look again. Use New project in the Projects section only if the list is still empty."],
   concurrency: ["并发", "Concurrency"],
   noSummary: ["没有简介", "No summary"],
   projectSaved: ["项目已保存", "Project saved"],

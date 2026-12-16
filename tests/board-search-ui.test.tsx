@@ -419,7 +419,7 @@ describe("dashboard resources", () => {
     expect(document.body.textContent).toContain("旧会话项目");
     act(() => sidebarToggle().click());
     await act(async () => {
-      [...document.querySelectorAll("button")].find((item) => item.textContent === "退出")?.click();
+      document.querySelector<HTMLButtonElement>(".sign-out")?.click();
     });
     expect(document.querySelector("input[type=password]")).toBeTruthy();
     expect(document.querySelector("aside.rail")).toBeNull();
@@ -477,7 +477,7 @@ it("updates the overview empty states when the interface language changes", asyn
   expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("当前没有待处理事项");
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("不表示某个代理的心跳");
-  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("当前没有项目。刷新后再查看；如果仍然是空的，再用顶部「新建项目」。");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("当前没有项目。刷新后再查看；如果仍然是空的，再用「项目」区块的「新建项目」。");
   act(() => {
     const select = document.querySelector<HTMLSelectElement>(".language-select")!;
     select.value = "en";
@@ -486,7 +486,7 @@ it("updates the overview empty states when the interface language changes", asyn
   expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("Nothing needs your attention right now");
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("not an Agent heartbeat");
-  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("No project is loaded. Refresh and look again. Use New project in the top bar only if the list is still empty.");
+  expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("No project is loaded. Refresh and look again. Use New project in the Projects section only if the list is still empty.");
 });
 
 it("distinguishes board failures, empty boards and no filter matches in both languages", () => {
@@ -624,7 +624,7 @@ describe("board search and filters", () => {
     type(draft, "Keep this unsent comment");
     const calls = fetch.mock.calls.length;
 
-    const link = document.querySelector<HTMLAnchorElement>('.topbar a[href="https://github.com/AchanYao/folio"]');
+    const link = document.querySelector<HTMLAnchorElement>('.rail-footer a[href="https://github.com/AchanYao/folio"]');
     expect(link).not.toBeNull();
     // Let app handlers run, but leave the browser's new-tab navigation to the browser check.
     window.addEventListener("click", (event) => event.preventDefault(), { once: true });

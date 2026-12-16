@@ -47,6 +47,7 @@ export function Overview({
   onOpenStatus,
   onOpenAgents,
   onOpenScheduling,
+  onNewProject,
   onProjectDeleted,
   onChanged,
   inboxView = null,
@@ -64,6 +65,7 @@ export function Overview({
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
   onOpenScheduling: () => void;
+  onNewProject: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
   inboxView?: InboxListView | null;
@@ -217,9 +219,12 @@ export function Overview({
       <section className="panel" id="overview-projects">
         <div className="pool-head">
           <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
-          <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask("panel")}>
-            {setupSource === "panel" ? t("creatingSetupTask") : t("createSetupTask")}
-          </Button>
+          <div className="pool-tools">
+            <Button type="button" size="sm" variant="outline" onClick={onNewProject}>{t("newProject")}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask("panel")}>
+              {setupSource === "panel" ? t("creatingSetupTask") : t("createSetupTask")}
+            </Button>
+          </div>
         </div>
         {projects.length === 0 ? (
           <div className="empty">

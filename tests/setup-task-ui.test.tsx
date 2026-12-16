@@ -116,6 +116,7 @@ async function render(
           onOpenStatus={() => undefined}
           onOpenAgents={() => undefined}
           onOpenScheduling={() => undefined}
+          onNewProject={() => undefined}
           onChanged={() => undefined}
         />
       </LanguageProvider>,

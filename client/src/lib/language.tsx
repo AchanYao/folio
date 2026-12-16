@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { Select } from "@/components/ui/select";
 import { api } from "./api";
 import { translate, type Language, type MessageKey } from "./messages";
 
@@ -54,11 +55,11 @@ export function LanguageSelect() {
   const preference = useContext(LanguageContext);
   if (!preference) return null;
   const { language, choose } = preference;
-  return <select className="language-select" aria-label={translate(language, "interfaceLanguage")} value={language} onChange={(event) => {
+  return <Select size="sm" className="language-select" aria-label={translate(language, "interfaceLanguage")} value={language} onChange={(event) => {
     const next = event.target.value;
     if (next === "zh-CN" || next === "en") choose(next);
   }}>
     <option value="zh-CN" lang="zh-CN">简体中文</option>
     <option value="en" lang="en">English</option>
-  </select>;
+  </Select>;
 }

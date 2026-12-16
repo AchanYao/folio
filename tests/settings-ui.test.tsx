@@ -66,7 +66,7 @@ function saveButton(): HTMLButtonElement {
   return button;
 }
 
-it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps language and theme in the top bar", async (language) => {
+it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps language and theme out of the settings page", async (language) => {
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
@@ -80,7 +80,7 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   expect(page?.textContent).toContain(language === "zh-CN" ? "显示名" : "Display name");
   expect(page?.textContent).toContain("User");
   expect(input().value).toBe("User");
-  expect(host.querySelector(".topbar .language-select")).not.toBeNull();
+  expect(host.querySelector(".rail-footer .language-select")).not.toBeNull();
   const select = host.querySelector(".language-select");
   if (!(select instanceof HTMLSelectElement)) throw new Error("missing language select");
   await act(async () => {

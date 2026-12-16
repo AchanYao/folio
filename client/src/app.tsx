@@ -157,7 +157,6 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       onShowTasks={board.showOnBoard}
       authRequired={authRequired}
       onExpired={onExpired}
-      onNewProject={() => setCreating("project")}
       onNewTask={() => setCreating("task")}
       canCreateTask={projects.length > 0}
       search={<GlobalSearch search={search} />}
@@ -208,6 +207,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenStatus={board.openFilteredStatus}
           onOpenAgents={() => go("agents")}
           onOpenScheduling={() => navigate("settings", null, "#settings-scheduling")}
+          onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}
           revision={revision}

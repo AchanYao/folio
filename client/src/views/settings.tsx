@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
+import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
@@ -248,7 +249,7 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
               </div>
               <div className="settings-row-controls">
                 <div className="settings-control">
-                  <select
+                  <Select
                     id={ruleId}
                     name="schedulingPolicy"
                     value={rule}
@@ -261,7 +262,7 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
                   >
                     <option value="continue_current">{t("schedulingContinueCurrent")}</option>
                     <option value="earlier_first">{t("schedulingEarlierFirst")}</option>
-                  </select>
+                  </Select>
                   <Button type="submit" className="settings-save" disabled={!config || ruleOp.pending} aria-busy={ruleOp.pending || undefined}>
                     {ruleOp.pending ? t("saving") : t("save")}
                   </Button>

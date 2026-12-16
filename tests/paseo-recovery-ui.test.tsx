@@ -579,6 +579,7 @@ describe("paseo recovery ui", () => {
         onOpenStatus: () => undefined,
         onOpenAgents: () => undefined,
         onOpenScheduling: () => undefined,
+        onNewProject: () => undefined,
         onChanged: () => undefined,
       }));
     });

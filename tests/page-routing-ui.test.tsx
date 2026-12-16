@@ -167,7 +167,7 @@ it("enters /hosts without a sign-out control until passphrase protection is enab
   const { host, enablePassphrase } = await mount("/hosts", true, false);
   expect(activeNavigation()).toBe("宿主机");
   expect(host.querySelector(".login-card")).toBeNull();
-  expect([...host.querySelectorAll("button")].map((button) => button.textContent)).not.toContain("退出");
+  expect(host.querySelector(".sign-out")).toBeNull();
   enablePassphrase();
   await act(async () => {
     await expect(api.request("/api/projects")).rejects.toMatchObject({ status: 401 });
@@ -176,7 +176,7 @@ it("enters /hosts without a sign-out control until passphrase protection is enab
   expect(location.pathname).toBe("/hosts");
   await click("进入 Folio");
   expect(activeNavigation()).toBe("宿主机");
-  expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toContain("退出");
+  expect(host.querySelector(".sign-out")?.getAttribute("aria-label")).toBe("退出");
 });
 
 it("does not ask for a new session while another tab holds the bootstrap lock", async () => {

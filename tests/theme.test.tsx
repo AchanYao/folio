@@ -77,7 +77,7 @@ function toggle(label: string) {
   const all = buttons();
   expect(all).toHaveLength(1);
   const [button] = all;
-  expect(button.closest(".topbar")).not.toBeNull();
+  expect(button.closest(".rail-footer")).not.toBeNull();
   expect(button.getAttribute("aria-label")).toBe(label);
   expect(button.title).toBe(label);
   expect(button.tabIndex).toBe(0);
@@ -111,7 +111,7 @@ it("keeps the task, query and unsent comment intact during a bilingual round tri
   const path = `/tasks/${task.id}`;
   const fetch = await mount(true, path);
   const button = toggle("Switch to dark mode");
-  const language = document.querySelector<HTMLSelectElement>(".topbar .language-select")!;
+  const language = document.querySelector<HTMLSelectElement>(".rail-footer .language-select")!;
   expect(document.querySelectorAll(".language-select")).toHaveLength(1);
   const query = document.querySelector<HTMLInputElement>("input.search")!;
   const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -145,7 +145,7 @@ it("puts no second switch in a Radix portal", async () => {
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
   await act(async () => toggle("Switch to dark mode").click());
-  const create = [...document.querySelectorAll(".topbar button")].find((button) => button.textContent === "New project") as HTMLButtonElement;
+  const create = [...document.querySelectorAll("#overview-projects button")].find((button) => button.textContent === "New project") as HTMLButtonElement;
   await act(async () => create.click());
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog).not.toBeNull();
@@ -179,7 +179,7 @@ it("locks an explicit theme across system changes, remount, sign-out and sign-in
   expect(theme()).toBe("dark");
   await mount(true);
   expect(theme()).toBe("dark");
-  const logout = [...document.querySelectorAll("button")].find((button) => button.textContent === "Sign out")!;
+  const logout = [...document.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Sign out")!;
   await act(async () => logout.click());
   expect(buttons()).toEqual([]);
   expect(theme()).toBe("dark");

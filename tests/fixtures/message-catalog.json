@@ -704,8 +704,8 @@
     "Could not save"
   ],
   "createAProjectFirstDefine": [
-    "当前没有项目。刷新后再查看；如果仍然是空的，再用顶部「新建项目」。",
-    "No project is loaded. Refresh and look again. Use New project in the top bar only if the list is still empty."
+    "当前没有项目。刷新后再查看；如果仍然是空的，再用「项目」区块的「新建项目」。",
+    "No project is loaded. Refresh and look again. Use New project in the Projects section only if the list is still empty."
   ],
   "createChildTasks": [
     "创建子任务",
@@ -1980,10 +1980,6 @@
   "justNow": [
     "刚刚",
     "Just now"
-  ],
-  "keepYourTasksWorkflowsAnd": [
-    "无案牍之劳形",
-    "Free from the toil of paperwork"
   ],
   "latestRun": [
     "最近一次运行",

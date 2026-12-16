@@ -25,6 +25,7 @@
 .chip[data-evidence-status="fail"] { color: hsl(var(--destructive)); background: hsl(var(--destructive-soft)); }
 .chip[data-evidence-status="warn"] { color: hsl(var(--warning)); background: hsl(var(--warning-soft)); }
 .cost-card {
+  background: hsl(var(--background));
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
   padding: 12px clamp(12px, 2vw, 16px);
@@ -53,22 +54,5 @@
 .timeout-warning p { margin: 0; }
 .timeout-warning .tiny { font-size: 12px; }
 .timeout-warning .timeout-continue { border-color: hsl(var(--warning) / .55); font-weight: 650; }
-.chip[data-kind="stage_timeout"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
 details.panel summary { cursor: pointer; font-weight: 650; }
 progress { width: 100%; }
-.chip[data-kind="failed"],
-.chip[data-kind="workflow_failed"],
-.chip[data-kind="rejected"],
-.chip[data-kind="human_only"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
-.chip[data-kind="running"],
-.chip[data-kind="agent"],
-.chip[data-kind="active"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
-.chip[data-kind="waiting_human"],
-.chip[data-kind="waiting_timer"],
-.chip[data-kind="stage_wait_blocked"],
-.chip[data-kind="waiting_dependencies"],
-.chip[data-kind="waiting_slot"],
-.chip[data-kind="awaiting_delivery"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }
-.chip[data-kind="completed"],
-.chip[data-kind="delivered"] { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
-.chip[data-kind="paused"] { background: hsl(var(--warning-soft)); color: hsl(var(--warning)); }

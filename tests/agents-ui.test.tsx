@@ -63,7 +63,7 @@ async function click(label: string, within: ParentNode = page()) {
 async function select(item: HTMLSelectElement, value: string) {
   await act(async () => { item.value = value; item.dispatchEvent(new Event("change", { bubbles: true })); });
 }
-const choose = (language: string) => select(document.querySelector<HTMLSelectElement>(".topbar .language-select")!, language);
+const choose = (language: string) => select(document.querySelector<HTMLSelectElement>(".rail-footer .language-select")!, language);
 function expectDialogWithoutPicker() {
   expect(dialog().querySelector(".dialog-language, .language-select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
 }

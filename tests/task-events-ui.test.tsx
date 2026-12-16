@@ -158,6 +158,7 @@ describe("task event wait interface", () => {
       onOpenStatus: () => undefined,
       onOpenAgents: () => undefined,
       onOpenScheduling: () => undefined,
+      onNewProject: () => undefined,
       onChanged: () => undefined,
     }));
     const inboxText = document.body.textContent ?? "";

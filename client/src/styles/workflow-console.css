@@ -4,7 +4,7 @@
 
 .feedback { position:fixed; inset:auto 20px 20px auto; z-index:70; pointer-events:none; }
 .feedback span { display:block; padding:10px 16px; border-radius:var(--radius); }
-.console-frame { border:1px solid hsl(var(--border)); border-radius:10px; overflow:hidden; }
+.console-frame { background:hsl(var(--background)); border:1px solid hsl(var(--border)); border-radius:10px; overflow:hidden; }
 .console-top,.console-block header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .console-top { padding:14px 22px; border-bottom:1px solid hsl(var(--border)); font-size:16px; }
 .pipeline-top { flex-wrap:wrap; justify-content:flex-start; gap:4px 16px; }
@@ -68,8 +68,6 @@
 .inbox-reason, .inbox-next { font-size:13px; color:hsl(var(--muted-foreground)); }
 .inbox-impact { font-size:13px; }
 .inbox-wait { font-variant-numeric:tabular-nums; }
-.chip[data-kind="soft_limit"] { background:hsl(var(--warning-soft)); color:hsl(var(--warning)); }
-.chip[data-kind="hard_limit"] { background:hsl(var(--destructive-soft)); color:hsl(var(--destructive)); }
 .inbox-next { margin-top:4px; }
 /* Keep native details expansion out of fieldset grid row sizing in WebKit. */
 .console-grid > .stage-box { display:flex; flex-direction:column; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }

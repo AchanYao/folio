@@ -104,7 +104,8 @@ it.each([
   const limit = page?.querySelector<HTMLInputElement>('input[name="maxConcurrency-pro_a"]');
   expect(limit?.value).toBe("2");
 
-  await open(createLabel, ".topbar");
+  await act(async () => document.querySelector<HTMLButtonElement>(`.nav-btn[aria-label="${language === "zh-CN" ? "总览" : "Overview"}"]`)!.click());
+  await open(createLabel, "#overview-projects");
   expect(dialog().querySelector('select[name="schedulingPolicy"]')).toBeNull();
   expect(dialog().querySelector<HTMLInputElement>('input[name="maxConcurrency"]')?.value).toBe("0");
   expect(dialog().textContent).toContain(hint);

@@ -233,7 +233,7 @@ it("hides the guide after a project is created, and saving a task does not finis
   await mount();
   expect(document.querySelector(".page-wrap")?.firstElementChild).toBe(guide());
   expect(guide()?.textContent).toContain("第 1 步，共 2 步");
-  await click("新建项目", document.querySelector(".topbar"));
+  await click("新建项目", document.querySelector("#overview-projects"));
   await save("name", "My first project");
   expect(location.pathname).toBe("/");
   expect(dialog()).toBeNull();
@@ -389,7 +389,7 @@ it("ignores an unknown storage value and switches the guide and accessible actio
   await mount();
   expect(guide()?.textContent).toContain("去连接 Paseo");
   expect(guide()?.textContent).toContain("会话概览");
-  await select(".topbar .language-select", "en");
+  await select(".rail-footer .language-select", "en");
   expect(guide()).toBeNull();
   expect(guide("Getting started")?.textContent).toContain("drafts projects and workflows");
   expect(guide("Getting started")?.textContent).toContain("session overviews");
@@ -397,7 +397,7 @@ it("ignores an unknown storage value and switches the guide and accessible actio
   expect(guide("Getting started")?.textContent).toContain("until you confirm");
   expect(guide("Getting started")?.textContent).toContain("Connect Paseo");
   expect(guide("Getting started")?.textContent).toContain("Skip");
-  await select(".topbar .language-select", "zh-CN");
+  await select(".rail-footer .language-select", "zh-CN");
   expect(guide()?.textContent).toContain("去连接 Paseo");
   expect(localStorage.getItem(storageKey)).toBe("unknown");
   expect(desk.writes()).toEqual([]);
@@ -604,9 +604,9 @@ it("returns from the host page into the start step only after a real connection"
   await click("连接");
   expect(hostGuide()?.textContent).toContain("返回继续初始化");
   expect(hostGuide()?.textContent).toContain("Paseo 已连接");
-  await select(".topbar .language-select", "en");
+  await select(".rail-footer .language-select", "en");
   expect(hostGuide()?.textContent).toContain("Return to start setup");
-  await select(".topbar .language-select", "zh-CN");
+  await select(".rail-footer .language-select", "zh-CN");
   await click("返回继续初始化", hostGuide());
   expect(location.pathname).toBe("/");
   expect(hostGuide()).toBeNull();
@@ -643,7 +643,7 @@ it("starts one setup task and opens it, including a second click and an existing
   expect(desk.setupBodies).toEqual([{ autoStart: true }]);
   expect(start()?.textContent).toBe("正在开始…");
   expect(start()?.disabled).toBe(true);
-  expect(document.querySelector<HTMLButtonElement>("#overview-projects button")?.disabled).toBe(true);
+  expect([...document.querySelectorAll<HTMLButtonElement>("#overview-projects button")].find((button) => button.textContent?.trim() === "生成初始化任务")?.disabled).toBe(true);
   await act(async () => gate.resolve());
   expect(location.pathname).toBe("/tasks/tsk_setup");
   expect(localStorage.getItem(storageKey)).toBe("completed");

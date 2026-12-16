@@ -24,6 +24,7 @@ export function OverviewWorkspace({
   onOpenStatus,
   onOpenAgents,
   onOpenScheduling,
+  onNewProject,
   onProjectDeleted,
   onChanged,
   revision,
@@ -44,6 +45,7 @@ export function OverviewWorkspace({
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
   onOpenScheduling: () => void;
+  onNewProject: () => void;
   onProjectDeleted: (id: string) => void;
   onChanged: () => void;
   revision: number;
@@ -77,6 +79,7 @@ export function OverviewWorkspace({
           onOpenStatus={onOpenStatus}
           onOpenAgents={onOpenAgents}
           onOpenScheduling={onOpenScheduling}
+          onNewProject={onNewProject}
           onProjectDeleted={onProjectDeleted}
           onChanged={onChanged}
         />

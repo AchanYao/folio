@@ -17,6 +17,7 @@
   overflow: auto;
 }
 .inbox-workspace[data-open="true"][data-wide="true"] .page-wrap { max-width: none; }
+.inbox-workspace[data-open="true"][data-wide="true"] .inbox-detail { background: hsl(var(--background)); border: 1px solid hsl(var(--border)); border-radius: var(--radius); }
 .inbox-workspace[data-open="true"]:not([data-wide="true"]) .inbox-detail {
   position: fixed;
   z-index: 50;

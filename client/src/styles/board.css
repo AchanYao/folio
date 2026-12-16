@@ -7,7 +7,7 @@
   padding-bottom: 4px;
   min-width: 0;
 }
-.column { background: hsl(var(--muted)); border-radius: var(--radius); min-width: 0; min-height: 140px; padding: 8px; }
+.column { background: hsl(var(--muted)); border: 1px solid hsl(var(--border)); border-radius: var(--radius); min-width: 0; min-height: 140px; padding: 8px; }
 .column header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 8px; }
 .column header strong { font-size: 12px; }
 .column header span { color: hsl(var(--muted-foreground)); font-size: 12px; }
@@ -81,7 +81,7 @@
 .task-agent-state { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 100%; color: hsl(var(--foreground)); }
 .task-agent-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .task-agent-dot { width: 6px; height: 6px; border-radius: 50%; background: hsl(var(--muted-foreground)); flex: none; }
-.task-agent-dot[data-state="running"] { background: hsl(var(--success)); }
+.task-agent-dot[data-state="running"] { background: hsl(var(--primary)); }
 .task-agent-dot[data-state="permission"],
 .task-agent-dot[data-state="awaiting_delivery"] { background: hsl(var(--warning)); }
 .task-agent-dot[data-state="disconnected"] { background: hsl(var(--destructive)); }

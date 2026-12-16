@@ -89,11 +89,11 @@ it.each([
   expect(host.textContent).not.toContain("owner-passphrase.txt");
 });
 
-it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out of dialogs", async () => {
+it("keeps one bilingual, accessible GitHub link in the signed-in rail footer and reaches it from the manage dialog", async () => {
   const host = await mount(["zh-CN"], true);
   const expectLink = (label: string) => {
     expect(document.querySelectorAll(githubLink)).toHaveLength(1);
-    const link = host.querySelector<HTMLAnchorElement>(`.topbar ${githubLink}`)!;
+    const link = host.querySelector<HTMLAnchorElement>(`.rail-footer ${githubLink}`)!;
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.getAttribute("aria-label")).toBe(label);
@@ -106,17 +106,28 @@ it("keeps one bilingual, accessible GitHub link in the signed-in top bar and out
   await choose(host, "en");
   expectLink("Star Folio on GitHub");
 
-  for (const title of ["New project", "Manage"]) {
-    const button = [...host.querySelectorAll("button")].find((item) => item.textContent === title)!;
-    await act(async () => button.click());
-    const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain(title);
-    expect(host.contains(dialog)).toBe(false);
-    expect(dialog.querySelector(githubLink)).toBeNull();
-    expect(document.querySelectorAll(githubLink)).toHaveLength(1);
-    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  }
+  const newProject = [...host.querySelectorAll("button")].find((item) => item.textContent === "New project")!;
+  await act(async () => newProject.click());
+  const projectDialog = document.querySelector('[role="dialog"]')!;
+  expect(projectDialog.textContent).toContain("New project");
+  expect(host.contains(projectDialog)).toBe(false);
+  expect(projectDialog.querySelector(githubLink)).toBeNull();
+  expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+  await act(async () => projectDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  const manage = [...host.querySelectorAll("button")].find((item) => item.textContent === "Manage")!;
+  await act(async () => manage.click());
+  const manageDialog = document.querySelector('[role="dialog"]')!;
+  expect(manageDialog.textContent).toContain("Manage");
+  expect(host.contains(manageDialog)).toBe(false);
+  expect(manageDialog.querySelector(`.manage-utilities ${githubLink}`)?.getAttribute("aria-label")).toBe("Star Folio on GitHub");
+  expect(manageDialog.querySelector(".manage-utilities .language-select")).not.toBeNull();
+  expect(manageDialog.querySelector(".manage-utilities .theme-toggle")).not.toBeNull();
+  expect(manageDialog.querySelector(".manage-utilities .sign-out")).not.toBeNull();
+  await act(async () => manageDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelectorAll(githubLink)).toHaveLength(1);
 });
 
 it("keeps the top-bar choice on a fresh render and after sign-out", async () => {
@@ -126,8 +137,8 @@ it("keeps the top-bar choice on a fresh render and after sign-out", async () => 
   await choose(host, "en");
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   const reloaded = await mount(["zh-CN"], true);
-  expect(reloaded.querySelector<HTMLSelectElement>(".topbar .language-select")?.value).toBe("en");
-  const signOut = [...reloaded.querySelectorAll("button")].find((button) => button.textContent === "Sign out");
+  expect(reloaded.querySelector<HTMLSelectElement>(".rail-footer .language-select")?.value).toBe("en");
+  const signOut = [...reloaded.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Sign out");
   expect(signOut).toBeDefined();
   await act(async () => signOut!.click());
   expect(reloaded.textContent).toContain("Enter Folio");
@@ -135,13 +146,13 @@ it("keeps the top-bar choice on a fresh render and after sign-out", async () => 
   expect(localStorage.getItem("folio.interface-language")).toBe("en");
 });
 
-it("can switch in the top bar when storage throws", async () => {
+it("can switch in the rail footer when storage throws", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   const host = await mount(["de", "ja"], true);
   expect(document.documentElement.lang).toBe("en");
   await choose(host, "zh-CN");
-  expect(host.textContent).toContain("退出");
+  expect(host.querySelector(".sign-out")?.getAttribute("aria-label")).toBe("退出");
   expect(document.documentElement.lang).toBe("zh-CN");
 });
 
@@ -265,7 +276,7 @@ it.each([
     await act(async () => button!.click());
     expect(dialog()).not.toBeNull();
   }
-  for (const [label, area] of [[newProject, ".topbar"]]) {
+  for (const [label, area] of [[newProject, "#overview-projects"]]) {
     await open(label, area);
     expect(dialog().hasAttribute("aria-describedby")).toBe(false);
     expect(dialog().hasAttribute("lang")).toBe(false);

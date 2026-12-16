@@ -69,26 +69,7 @@
 .settings-row-controls { display: grid; justify-items: end; gap: 4px; min-width: 0; max-width: 100%; }
 .settings-control { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; max-width: 100%; }
 .settings-control input:not([type="radio"]):not([type="checkbox"]) { width: 16rem; }
-.settings-control select {
-  /* The native closed select ignores the page foreground, so the value is unreadable. */
-  appearance: none;
-  width: auto;
-  max-width: min(22rem, 100%);
-  height: 32px;
-  line-height: 30px;
-  padding: 0 28px 0 8px;
-  color: hsl(var(--foreground));
-  background-color: hsl(var(--background));
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 4.2 6 8l3.8-3.8' fill='none' stroke='%231c2129' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 12px 12px;
-  color-scheme: light;
-}
-:root[data-theme="dark"] .settings-control select {
-  color-scheme: dark;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.2 4.2 6 8l3.8-3.8' fill='none' stroke='%23e4e6ea' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
+.settings-control .ui-select { width: auto; max-width: min(22rem, 100%); }
 .settings-limit-row .settings-control input[type="number"] { width: 5.5rem; }
 .settings-row-controls .field-error { justify-self: stretch; text-align: start; }
 .settings-limits-head,
@@ -130,8 +111,7 @@
 @media (max-width: 960px), (any-pointer: coarse) {
   .settings-page .settings-save,
   .settings-page .settings-choice,
-  .settings-page .settings-control :is(input:not([type="radio"]):not([type="checkbox"]), select) { min-height: 44px; }
-  .settings-page .settings-control select { height: 44px; line-height: 42px; }
+  .settings-page .settings-control input:not([type="radio"]):not([type="checkbox"]) { min-height: 44px; }
 }
 .settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }
 
