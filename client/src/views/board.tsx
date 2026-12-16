@@ -148,7 +148,7 @@ export function Board({
   const listModeButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<DragSession | null>(null);
   const overRef = useRef<string | null>(null);
-  const clickSuppress = useRef<(() => void) | null>(null);
+  const dragClickTarget = useRef<HTMLElement | null>(null);
   const startRef = useRef(onStartTask);
   const pendingRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -178,7 +178,7 @@ export function Board({
     session.target.style.pointerEvents = "";
   }
 
-  function finish(session: DragSession, pointerHeld: boolean) {
+  function finish(session: DragSession) {
     if (drag.current !== session) return;
     drag.current = null;
     detach(session);
@@ -187,31 +187,10 @@ export function Board({
     setDraggingId(null);
     setDropStatus(null);
     if (!session.active) return;
-    // Escape finishes while the button is still down. The release click arrives later, so do not clear the swallow on a timer that runs first.
-    suppressDragClick(pointerHeld);
+    // Only the dragged card's own release click is swallowed. Escape finishes while the button is still down,
+    // so the next deliberate pointer gesture clears the suppression instead of a timer that could run too early.
+    dragClickTarget.current = session.target;
     if (!session.cancelled && over === "in_progress") void beginStart(session.taskId);
-  }
-
-  function suppressDragClick(pointerHeld: boolean) {
-    clickSuppress.current?.();
-    const swallow = (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      end();
-    };
-    const end = () => {
-      window.removeEventListener("click", swallow, true);
-      window.removeEventListener("pointerup", afterRelease, true);
-      if (clickSuppress.current === end) clickSuppress.current = null;
-    };
-    const afterRelease = () => {
-      window.removeEventListener("pointerup", afterRelease, true);
-      window.setTimeout(end, 0);
-    };
-    window.addEventListener("click", swallow, true);
-    clickSuppress.current = end;
-    if (pointerHeld) window.addEventListener("pointerup", afterRelease, true);
-    else window.setTimeout(end, 0);
   }
 
   async function beginStart(taskId: string) {
@@ -262,13 +241,13 @@ export function Board({
     };
     session.end = (ev) => {
       if (ev.pointerId !== session.pointerId) return;
-      finish(session, false);
+      finish(session);
     };
     session.key = (ev) => {
       if (ev.key !== "Escape" || drag.current !== session) return;
       ev.preventDefault();
       session.cancelled = true;
-      finish(session, true);
+      finish(session);
     };
     drag.current = session;
     window.addEventListener("pointermove", session.move);
@@ -279,7 +258,7 @@ export function Board({
   }
 
   useEffect(() => () => {
-    clickSuppress.current?.();
+    dragClickTarget.current = null;
     const session = drag.current;
     if (!session) return;
     drag.current = null;
@@ -470,8 +449,22 @@ export function Board({
                 data-dragging={draggingId === task.id ? "true" : undefined}
                 data-starting={pendingIds.has(task.id) ? "true" : undefined}
                 aria-busy={pendingIds.has(task.id) || undefined}
-                onPointerDown={canDragStart(task, pendingIds, Boolean(onStartTask)) ? (event) => onCardPointerDown(event, task) : undefined}
-                onClick={(event) => onOpen(task.id, event.currentTarget)}
+                onPointerDown={(event) => {
+                  if (dragClickTarget.current === event.currentTarget) dragClickTarget.current = null;
+                  if (canDragStart(task, pendingIds, Boolean(onStartTask))) onCardPointerDown(event, task);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") dragClickTarget.current = null;
+                }}
+                onClick={(event) => {
+                  if (dragClickTarget.current === event.currentTarget) {
+                    dragClickTarget.current = null;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                  }
+                  onOpen(task.id, event.currentTarget);
+                }}
               >
                 <div className="task-card-top">
                   <span className="task-card-lead">
