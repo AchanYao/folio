@@ -9,11 +9,13 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { stageEnvMissingText } from "../../stage-env.js";
+import { updateUsageHistory } from "../task-cost.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { CreateAgentOptions, CreatedAgent } from "../ports/paseo.js";
 import { waitResumeText } from "../stage-waits.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
+import { matchSpawn } from "./creation-ledger.js";
 import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
 import { appendStageInstructions, STAGE_FIRST_READ } from "./rules.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
@@ -69,6 +71,8 @@ export class CreationWorkspace {
     if (!owner) return { mode: "local" };
     const source = this.workspaceSourceRun(task.id, owner, run);
     if (!source) {
+      const candidate = this.deliveredWorkspaceCandidate(task.id, owner);
+      if (candidate) return this.backfillDeliveredWorkspace(owner, run, candidate);
       if (role.role === "owner") return { mode: "branch-off" };
       return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：同项目阶段『${owner.name}』还没有建过代理` };
     }
@@ -103,6 +107,74 @@ export class CreationWorkspace {
       }
       return { mode: "reuse", workspaceId: boundId, connectionId, endpointGeneration };
     });
+  }
+
+  // The owner delivered before its create receipt or directory push arrived, so no
+  // local binding exists. Ask the host directory once and backfill metadata only.
+  private async backfillDeliveredWorkspace(
+    owner: TaskStageRow,
+    run: StageRunRow,
+    candidate: StageRunRow,
+  ): Promise<WorkspacePlacement | null> {
+    const { store, observations, host } = this.deps;
+    const connectionId = candidate.connection_id ?? "";
+    const retargeted = { mode: "fail", workspaceInvalid: true, error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
+    if (!sameEndpoint(candidate, store.connections.getConnection(connectionId))) return retargeted;
+    const answer = await observations.directory(connectionId);
+    if (!sameEndpoint(candidate, store.connections.getConnection(connectionId))) return retargeted;
+    if (!answer.ok) return { mode: "unverified", error: answer.reason, unreachable: answer.unreachable };
+    return store.transaction<WorkspacePlacement | null>(() => {
+      if (!host.runIsCurrent(run.id, run.status, run.candidate_index)) return null;
+      const latest = store.connections.getConnection(connectionId);
+      if (!sameEndpoint(candidate, latest)) return retargeted;
+      const current = store.runs.getStageRun(candidate.id);
+      if (!current || current.status !== "delivered" || current.spawn_nonce !== candidate.spawn_nonce
+        || current.connection_id !== connectionId || !sameEndpoint(current, latest)) {
+        return { mode: "fail", workspaceInvalid: true, error: `阶段『${owner.name}』的 worktree 来源已变更。` };
+      }
+      const endpointGeneration = latest.endpoint_generation;
+      if (current.paseo_workspace_id) {
+        return { mode: "reuse", workspaceId: current.paseo_workspace_id, connectionId, endpointGeneration };
+      }
+      const remote = matchSpawn(answer.value, current, parsePendingSwitch(current.pending_switch_json));
+      if (!remote) {
+        return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：阶段『${owner.name}』的远端目录中没有对应的代理` };
+      }
+      if (current.paseo_agent_id && current.paseo_agent_id !== remote.id) {
+        return { mode: "fail", workspaceInvalid: true, error: `阶段『${owner.name}』的 worktree 来源已变更。` };
+      }
+      const workspaceId = remote.workspaceId?.trim();
+      if (!workspaceId) {
+        return { mode: "fail", workspaceInvalid: true, error: `找不到前序 worktree：阶段『${owner.name}』的代理 ${remote.id} 没有 workspace` };
+      }
+      const now = host.stamp();
+      const binding = spawnWorkspaceBinding(current, workspaceId);
+      const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: remote.id }, remote.lastUsage
+        ? { usage: remote.lastUsage, updatedAt: remote.updatedAt, observedAt: now } : null);
+      store.runs.updateStageRun(current.id, {
+        paseo_agent_id: remote.id,
+        paseo_agent_title: remote.title,
+        ...binding,
+        paseo_endpoint_generation: endpointGeneration,
+        ...(usageHistory ? { usage_json: usageHistory } : {}),
+        updated_at: now,
+      });
+      store.runs.confirmPendingStagePrompt(current.id, now, {
+        connectionId, endpointGeneration, agentId: remote.id,
+      });
+      return { mode: "reuse", workspaceId, connectionId, endpointGeneration };
+    });
+  }
+
+  private deliveredWorkspaceCandidate(taskId: string, owner: TaskStageRow): StageRunRow | null {
+    const rows = this.deps.store.runs.listStageRuns(taskId).filter((item) => item.task_stage_id === owner.id
+      && item.status === "delivered" && Boolean(item.spawn_nonce) && Boolean(item.connection_id)
+      && !item.paseo_agent_id && !item.paseo_workspace_id);
+    rows.sort((left, right) => {
+      if (left.started_at !== right.started_at) return left.started_at < right.started_at ? 1 : -1;
+      return left.id < right.id ? 1 : -1;
+    });
+    return rows[0] ?? null;
   }
 
   // A normal directory is not an isolation group. Reuse only a workspace this task's own

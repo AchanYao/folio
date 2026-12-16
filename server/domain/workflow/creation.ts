@@ -467,6 +467,7 @@ export class CreationFlow {
         found.id,
         found.title,
         { ...spawnWorkspaceBinding(run, found.workspaceId), paseo_endpoint_generation: connection.endpoint_generation },
+        found,
       );
     });
   }
@@ -480,17 +481,27 @@ export class CreationFlow {
     agentId: string,
     title: string | null,
     binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd">>,
+    found?: NormalizedAgent,
   ): boolean {
-    const { store, host } = this.deps;
+    const { store, bridge, host } = this.deps;
     if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
-    if (run.paseo_agent_id === agentId && run.paseo_workspace_id) return true;
-    if (run.paseo_agent_id === agentId && !binding.paseo_workspace_id) return true;
     const now = host.stamp();
+    const snapshot = found ?? bridge.cachedAgent(connectionId, agentId);
+    const nextRun = { ...run, ...binding, paseo_agent_id: agentId };
+    const usageHistory = snapshot?.lastUsage
+      ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now })
+      : null;
+    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) {
+      if (!usageHistory) return true;
+      store.runs.updateStageRun(run.id, { usage_json: usageHistory, updated_at: now });
+      return true;
+    }
     store.runs.updateStageRun(run.id, {
       paseo_agent_id: agentId,
       paseo_agent_title: title,
       ...binding,
       paseo_endpoint_generation: binding.paseo_endpoint_generation ?? endpointGeneration,
+      ...(usageHistory ? { usage_json: usageHistory } : {}),
       updated_at: now,
     });
     store.runs.confirmPendingStagePrompt(run.id, now, { connectionId, endpointGeneration, agentId });
