@@ -236,6 +236,7 @@ export type WorkflowObservationPaseoPort = {
 export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & WorkflowObservationPaseoPort & {
   inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult>;
   listArchivedAgents(connectionId: string, endpointGeneration: number): Promise<NormalizedAgent[]>;
+  cachedAgents(connectionId: string): NormalizedAgent[];
   createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }>;
   send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
   switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void>;

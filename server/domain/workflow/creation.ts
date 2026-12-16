@@ -8,6 +8,7 @@ import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
 import { updateUsageHistory } from "../task-cost.js";
+import { isTaskClosed } from "../task-closure.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
@@ -262,6 +263,23 @@ export class CreationFlow {
     }, found);
   }
 
+  // A fast agent can deliver before createAgent returns. Bind from the cached
+  // directory snapshot before delivery materializes a follower that reuses worktree.
+  adoptCachedSpawn(runId: string): void {
+    const { store } = this.deps;
+    const run = store.runs.getStageRun(runId);
+    if (!run || run.status !== "starting" || run.paseo_agent_id || run.reuse_dispatch_json
+      || !run.connection_id || !run.spawn_nonce) return;
+    const connection = store.connections.getConnection(run.connection_id);
+    if (!sameEndpoint(run, connection)) return;
+    const remote = matchSpawn(
+      this.deps.bridge.cachedAgents(run.connection_id),
+      run,
+      parsePendingSwitch(run.pending_switch_json),
+    );
+    if (remote) this.adoptMatchedStart(run, remote);
+  }
+
   // A spawn identity (ACK or nonce match) locates the remote agent. Once a run
   // has lost communication, only a live check may change its execution state.
   bindStartedAgent(
@@ -389,8 +407,94 @@ export class CreationFlow {
       if (!sameGeneration) host.markUnreachable(run, "创建回执跨连接代，等待查证。");
       if (this.bindStartedAgent(run, created.agentId, created.title, this.workspace.workspaceBinding(run, created, placement))) return true;
     }
-    if (run?.paseo_agent_id !== created.agentId) this.noteOrphan(expected.task_id, created.agentId);
+    if (run?.status === "delivered") {
+      if (this.backfillDeliveredCreate(expected, connectionId, nonce, created, placement)) return true;
+      this.noteOrphan(expected.task_id, created.agentId);
+      return false;
+    }
+    const terminal = run?.status === "canceled" || run?.status === "rejected" || run?.status === "error";
+    if (terminal || run?.paseo_agent_id !== created.agentId) this.noteOrphan(expected.task_id, created.agentId);
     return false;
+  }
+
+  private backfillDeliveredCreate(
+    expected: StageRunRow,
+    connectionId: string,
+    nonce: string,
+    created: CreatedAgent & { endpointGeneration: number },
+    placement: WorkspacePlacement,
+  ): boolean {
+    const { store } = this.deps;
+    if (!this.acceptedSpawn(connectionId, created.agentId, nonce)) return false;
+    return store.transaction(() => {
+      const run = store.runs.getStageRun(expected.id);
+      if (!run || run.status !== "delivered") return false;
+      if (run.spawn_nonce !== nonce || run.connection_id !== connectionId
+        || run.candidate_index !== expected.candidate_index) return false;
+      if (created.endpointGeneration !== (run.paseo_endpoint_generation ?? 0)) return false;
+      const connection = store.connections.getConnection(connectionId);
+      if (!sameEndpoint(run, connection)) return false;
+      const task = store.tasks.getTask(run.task_id);
+      if (!task || isTaskClosed(task)) return false;
+      return this.writeDeliveredBinding(
+        run,
+        connectionId,
+        connection.endpoint_generation,
+        created.agentId,
+        created.title,
+        this.workspace.workspaceBinding(run, created, placement),
+      );
+    });
+  }
+
+  private backfillDeliveredSpawn(expected: StageRunRow, found: NormalizedAgent): boolean {
+    const { store } = this.deps;
+    const connectionId = expected.connection_id;
+    if (!connectionId) return false;
+    return store.transaction(() => {
+      const run = store.runs.getStageRun(expected.id);
+      if (!run || run.status !== "delivered" || !run.spawn_nonce
+        || run.connection_id !== connectionId) return false;
+      const task = store.tasks.getTask(run.task_id);
+      if (!task || isTaskClosed(task)) return false;
+      const connection = store.connections.getConnection(connectionId);
+      if (!sameEndpoint(run, connection)) return false;
+      if (matchSpawn([found], run, parsePendingSwitch(run.pending_switch_json))?.id !== found.id) return false;
+      return this.writeDeliveredBinding(
+        run,
+        connection.id,
+        connection.endpoint_generation,
+        found.id,
+        found.title,
+        { ...spawnWorkspaceBinding(run, found.workspaceId), paseo_endpoint_generation: connection.endpoint_generation },
+      );
+    });
+  }
+
+  // Late receipt/directory backfill for a normally delivered run: metadata only.
+  // Never touches status, task state, tokens, tracking, or activity.
+  private writeDeliveredBinding(
+    run: StageRunRow,
+    connectionId: string,
+    endpointGeneration: number,
+    agentId: string,
+    title: string | null,
+    binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd">>,
+  ): boolean {
+    const { store, host } = this.deps;
+    if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
+    if (run.paseo_agent_id === agentId && run.paseo_workspace_id) return true;
+    if (run.paseo_agent_id === agentId && !binding.paseo_workspace_id) return true;
+    const now = host.stamp();
+    store.runs.updateStageRun(run.id, {
+      paseo_agent_id: agentId,
+      paseo_agent_title: title,
+      ...binding,
+      paseo_endpoint_generation: binding.paseo_endpoint_generation ?? endpointGeneration,
+      updated_at: now,
+    });
+    store.runs.confirmPendingStagePrompt(run.id, now, { connectionId, endpointGeneration, agentId });
+    return true;
   }
 
   claimDirectoryStarts(connectionId: string, agents: NormalizedAgent[]): void {
@@ -404,6 +508,12 @@ export class CreationFlow {
       const remote = matchSpawn(agents, run, pending);
       if (!remote) continue;
       this.adoptMatchedStart(run, remote);
+    }
+    for (const run of store.runs.listStageRunsByStatus(["delivered"])) {
+      if (run.connection_id !== connectionId || !run.spawn_nonce || (run.paseo_agent_id && run.paseo_workspace_id)) continue;
+      const remote = matchSpawn(agents, run, parsePendingSwitch(run.pending_switch_json));
+      if (!remote) continue;
+      this.backfillDeliveredSpawn(run, remote);
     }
   }
 

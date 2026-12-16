@@ -64,7 +64,7 @@ function runOf(taskId: string): StageRunDto {
   };
 }
 
-function detailBody(id: string, title: string, marker = title, extras: { activity?: ActivityDto[]; attachments?: AttachmentDto[] } = {}) {
+function detailBody(id: string, title: string, marker = title, extras: { activity?: ActivityDto[]; attachments?: AttachmentDto[]; commentStageIds?: string[] } = {}) {
   const task = taskOf(id, title, marker);
   const next = stageOf(id);
   next.position = 1;
@@ -80,6 +80,7 @@ function detailBody(id: string, title: string, marker = title, extras: { activit
     stages: [stageOf(id), next],
     runs: [runOf(id)],
     comments: [],
+    commentStageIds: extras.commentStageIds ?? [],
     attachments: extras.attachments ?? [],
     links: [],
     currentWorkspace: null,
@@ -494,4 +495,40 @@ it("loads earlier activity in batches and defers offscreen attachment bytes", as
   expect(observed).toBe(true);
   expect(attachmentFetches).toBe(0);
   HTMLElement.prototype.getBoundingClientRect = rect;
+});
+
+it("shows the @ stage menu and submits a mention from the inbox detail overlay", async () => {
+  const stage = stageOf("a");
+  items = [inboxItem("a", "任务甲")];
+  detailBodies.set("a", detailBody("a", "任务甲", "说明", { commentStageIds: [stage.id] }));
+  await mount(1280);
+  await clickRow("a");
+  const embed = document.querySelector<HTMLElement>(".inbox-embed");
+  expect(embed?.textContent).toContain("输入 @ 选择要通知的阶段。");
+  const textarea = embed?.querySelector<HTMLTextAreaElement>(".comment-composer textarea");
+  expect(textarea).not.toBeNull();
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    setter?.call(textarea, "@");
+    textarea!.setSelectionRange(1, 1);
+    textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const options = [...document.querySelectorAll<HTMLButtonElement>('.inbox-embed [role="option"][data-stage-id]')];
+  expect(options.map((option) => option.dataset.stageId)).toEqual([stage.id]);
+  expect(options[0]?.textContent).toContain("开发");
+  await act(async () => options[0]?.click());
+  expect(textarea!.value).toBe("@#1 开发");
+  const submit = [...document.querySelectorAll<HTMLButtonElement>(".inbox-embed button")]
+    .find((button) => button.textContent?.includes("发送评论"));
+  expect(submit).not.toBeUndefined();
+  await act(async () => submit?.click());
+  const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some((call) => String(call[0]) === "/api/tasks/a/comments")).toBe(true));
+  const posted = fetchMock.mock.calls.find((call) => String(call[0]) === "/api/tasks/a/comments");
+  expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+    body: "@#1 开发",
+    notifyStageIds: [stage.id],
+    mentions: [{ stageId: stage.id, label: "@#1 开发", start: 0, end: 6 }],
+    submissionId: expect.any(String),
+  });
 });

@@ -1191,12 +1191,22 @@ describe("workflow recovery and failover", () => {
           body: JSON.stringify({ summary: "先交付" }),
         });
         expect(delivered.status).toBe(200);
-        expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
+        const runId = desk.store.runs.listStageRuns(taskId)[0]!.id;
+        expect(desk.store.runs.listStageRuns(taskId)[0]).toMatchObject({
+          status: "delivered",
+          paseo_agent_id: session.creates[0]?.agentId,
+          paseo_workspace_id: "workspace_1",
+        });
         expect(desk.store.events.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
         releaseCreate();
-        await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
+        await until(() => !engine.isRunLaunching(runId));
+        expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent")).toBe(false);
         expect(desk.store.events.getExternalEvent("evt_deliver_first")?.start_status).toBe("started");
-        expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("delivered");
+        expect(desk.store.runs.listStageRuns(taskId)[0]).toMatchObject({
+          status: "delivered",
+          paseo_agent_id: session.creates[0]?.agentId,
+          paseo_workspace_id: "workspace_1",
+        });
       } finally {
         releaseCreate();
         await engine.close();
@@ -1341,8 +1351,15 @@ describe("workflow recovery and failover", () => {
         });
         expect(delivered.status).toBe(200);
         expect(desk.store.runs.listStageRuns(taskId).map((row) => row.status)).toEqual(["delivered", "error"]);
+        const firstRunId = desk.store.runs.listStageRuns(taskId)[0]!.id;
+        expect(desk.store.runs.listStageRuns(taskId)[0]).toMatchObject({
+          status: "delivered",
+          paseo_agent_id: session.creates[0]?.agentId,
+          paseo_workspace_id: "workspace_1",
+        });
         releaseFirst();
-        await until(() => desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent"));
+        await until(() => !desk.engine.isRunLaunching(firstRunId));
+        expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "orphan_agent")).toBe(false);
         const event = desk.store.events.getExternalEvent("evt_i6_phase");
         expect(event?.start_status).toBe("started");
         expect(event?.error ?? null).toBeNull();

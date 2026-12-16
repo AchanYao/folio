@@ -74,6 +74,7 @@ function workflowPort(): WorkflowPaseoPort {
     listCatalog: async () => ({ providers: [], workspaces: [] }),
     track: () => undefined,
     cachedAgent: () => null,
+    cachedAgents: () => [],
     inspect: async () => null,
     archiveAgent: async () => ({ archivedAt: "2026-12-15T00:00:00.000Z" }),
     archiveWorkspace: async () => ({ workspaceId: "ws", archivedAt: null, error: null }),

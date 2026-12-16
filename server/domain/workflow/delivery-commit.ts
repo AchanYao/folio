@@ -82,6 +82,7 @@ export class DeliveryCommit {
     summary: string,
   ): DeliveryFollowUp {
     const { store, host } = this.deps;
+    this.deps.creation.adoptCachedSpawn(run.id);
     const now = host.stamp();
     return store.transaction(() => {
       const freshTask = store.tasks.getTask(task.id);
@@ -180,6 +181,9 @@ export class DeliveryCommit {
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
     if (!store.workflow.taskHasStages(taskId)) throw httpError(400, "no_stages", "workflow.no_stages");
+    if (task.current_run_id && (input.stageRunId === undefined || input.stageRunId === task.current_run_id)) {
+      this.deps.creation.adoptCachedSpawn(task.current_run_id);
+    }
     const now = host.stamp();
     const emitted: { stage: { stageRunId: string; summary: string } | null } = { stage: null };
     const completionId = store.transaction(() => {

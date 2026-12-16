@@ -381,12 +381,11 @@ export class PaseoBridge implements PaseoPort {
     return clean;
   }
 
-  cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null {
+  cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null { return this.liveAgents(connectionId)?.get(agentId) ?? null; }
+  cachedAgents(connectionId: string): NormalizedAgent[] { return [...(this.liveAgents(connectionId)?.values() ?? [])]; }
+  private liveAgents(connectionId: string) {
     const runtime = this.runtimes.get(connectionId);
-    if (!runtime) return null;
-    const current = this.store.connections.getConnection(connectionId);
-    if (!current || current.endpoint_generation !== runtime.endpointGeneration) return null;
-    return runtime.agents.get(agentId) ?? null;
+    return runtime && this.store.connections.getConnection(connectionId)?.endpoint_generation === runtime.endpointGeneration ? runtime.agents : null;
   }
 
   /**
