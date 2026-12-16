@@ -17,6 +17,7 @@ import { handoffFromPendingSwitch, parseHistory, parsePendingSwitch, respawnHist
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, UNRECONCILED_SPAWN_KIND, workspaceLost, type StageMaterial } from "./rules.js";
 import { CreationLedgerFlow, DEFAULT_CREATE_CONFIRM_DELAYS_MS, matchSpawn, type CreationLedgerHost } from "./creation-ledger.js";
 import { CreationWorkspace } from "./creation-workspace.js";
+import { CreateSwitchFlow } from "./create-switch.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 
 // Delegated create dispatch: the durable spawn nonce, the receipt binding, the
@@ -89,11 +90,30 @@ export type CreationDeps = {
 export class CreationFlow {
   private readonly workspace: CreationWorkspace;
   private readonly ledger: CreationLedgerFlow;
+  private readonly createSwitch: CreateSwitchFlow;
   private readonly missingStartRetries: number;
 
   constructor(private readonly deps: CreationDeps) {
     const { store, bridge, observations, agentBaseUrl, createConfirmDelaysMs, host } = deps;
     this.missingStartRetries = deps.missingStartRetries ?? 2;
+    this.createSwitch = new CreateSwitchFlow({
+      store,
+      bridge,
+      stamp: () => host.stamp(),
+      host: {
+        stopped: () => host.stopped(),
+        isLaunching: (runId) => host.isLaunching(runId),
+        candidates: (stage) => host.candidates(stage),
+        runIsCurrent: (runId, status, candidateIndex) => host.runIsCurrent(runId, status, candidateIndex),
+        clearDeferredToken: (runId) => host.clearDeferredToken(runId),
+        clearMissingStartProbes: (runId) => host.clearMissingStartProbes(runId),
+        failRun: (run, error, workspaceRestoreSuggested) => host.failRun(run, error, workspaceRestoreSuggested),
+        activity: (taskId, kind, body) => host.activity(taskId, kind, body),
+        continuePendingSwitch: (run, stage, task, pending) => {
+          void host.continuePendingSwitch(run, stage, task, pending).catch((error: unknown) => host.reportReconcile(error));
+        },
+      },
+    });
     this.workspace = new CreationWorkspace({
       store,
       observations,
@@ -140,6 +160,7 @@ export class CreationFlow {
       bindStartedAgent: (run, agentId, title, binding, found) => this.bindStartedAgent(run, agentId, title, binding, found),
       failSession: (run, reason, error) => host.failSession(run, reason, error),
       failRun: (run, error, workspaceRestoreSuggested) => host.failRun(run, error, workspaceRestoreSuggested),
+      handleCreateRejected: (run, reason) => this.createSwitch.handleRejected(run, reason),
       resolveSharedWorkspace: (task, stage, run) => this.workspace.resolveSharedWorkspace(task, stage, run),
       schedulePlainFallback: (run, workspaceId, reason) => this.workspace.schedulePlainFallback(run, workspaceId, reason),
       continuePendingSwitch: (run, stage, task, pending, respawn, countRetry) => host.continuePendingSwitch(run, stage, task, pending, respawn, countRetry),
@@ -162,10 +183,11 @@ export class CreationFlow {
       return;
     }
     const deferred = host.deferredToken(run.id);
-    if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at || task.reuse_stage_agent === 1)) {
-      const pending = parsePendingSwitch(run.pending_switch_json);
-      if (pending) {
-        await host.continuePendingSwitch(run, stage, task, pending);
+    const directPending = parsePendingSwitch(run.pending_switch_json);
+    if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at || task.reuse_stage_agent === 1
+      || (directPending && directPending.transport !== "continue"))) {
+      if (directPending) {
+        await host.continuePendingSwitch(run, stage, task, directPending);
         return;
       }
       const token = deferred ?? store.transaction(() => {
@@ -706,6 +728,7 @@ export class CreationFlow {
       }
       const workspaceRestoreSuggested = placement.mode === "reuse" && !placement.plain
         && store.tasks.getTask(run.task_id)?.archive_workspace_on_workflow_complete === 1;
+      if (this.createSwitch.handleRejected(run, outcome.reason, workspaceRestoreSuggested)) return;
       host.failRun(run, outcome.reason, workspaceRestoreSuggested);
       return;
     }

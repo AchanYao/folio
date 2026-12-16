@@ -351,7 +351,7 @@ export class ModelSwitchFlow {
       if (this.deps.host.finishCreate({ expected: run, connectionId, nonce, generation, placement, token, outcome })) {
         if (pending.oldAgentId) this.deps.host.forgetAgentNote(runConnection, pending.oldAgentId);
         this.deps.host.activity(task.id, "model_switched",
-          `因配额或限流，从 ${run.provider ?? ""} 自动切到 ${selected.provider}（重建代理）。`);
+          `${pending.ruleName ? `命中规则「${pending.ruleName}」` : "因配额或限流"}，从 ${run.provider ?? ""} 自动切到 ${selected.provider}（重建代理）。`);
       }
     });
   }

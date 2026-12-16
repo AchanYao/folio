@@ -117,7 +117,7 @@ function cooldowns(desk: Awaited<ReturnType<typeof boot>>) {
   return desk.store.db.prepare("SELECT provider, failed_at, expires_at, rule_id FROM model_switch_cooldowns").all() as Array<{ provider: string; failed_at: string; expires_at: string; rule_id: string | null }>;
 }
 
-it("ships the six built-ins in stable order with valid patterns and new categories", () => {
+it("ships the seven built-ins in stable order with valid patterns and new categories", () => {
   const rules = defaultFaultRules();
   expect(rules.map((rule) => rule.id)).toEqual([
     "builtin_http_402_balance",
@@ -126,9 +126,10 @@ it("ships the six built-ins in stable order with valid patterns and new categori
     "builtin_overloaded_529",
     "builtin_account_disabled",
     "builtin_upstream_404_model",
+    "builtin_acp_session_config",
   ]);
   expect(rules.map((rule) => rule.category)).toEqual([
-    "balance_exhausted", "quota_exhausted", "rate_limit", "overloaded", "account_disabled", "model_unavailable",
+    "balance_exhausted", "quota_exhausted", "rate_limit", "overloaded", "account_disabled", "model_unavailable", "model_unavailable",
   ]);
   for (const rule of rules) {
     expect(rule.builtin).toBe(true);
@@ -181,6 +182,18 @@ it("matches account disabled and upstream 404 faults without widening ordinary e
   });
   expect(decide({ errorText: "model: gemini-4-neon does not exist", current: candidate("omp/a") })).toMatchObject({
     match: { ruleId: "builtin_upstream_404_model" },
+  });
+  expect(decide({ errorText: 'OMP RPC process exited with code 1 and signal null\nModel "viate/grok-4.7" not found', current: candidate("omp/a") })).toMatchObject({
+    match: { ruleId: "builtin_upstream_404_model" },
+  });
+  expect(decide({ errorText: "ACP session does not expose model configuration", current: candidate("antigravity-pro/gemini-4-hydrogen") })).toMatchObject({
+    match: { ruleId: "builtin_acp_session_config", category: "model_unavailable" },
+  });
+  expect(decide({ errorText: "ACP provider dsh did not initialize", current: candidate("dsh/agent") })).toMatchObject({
+    match: { ruleId: "builtin_acp_session_config" },
+  });
+  expect(decide({ errorText: "ACP model configuration missing", current: candidate("omp/a") })).toMatchObject({
+    match: { ruleId: "builtin_acp_session_config" },
   });
 
   for (const errorText of [
@@ -296,6 +309,7 @@ it("upgrades a legacy four-rule config without losing custom rules, policy, mapp
     ...oldFour.map((rule) => rule.id),
     "builtin_account_disabled",
     "builtin_upstream_404_model",
+    "builtin_acp_session_config",
     "msr_keepcustom1",
   ]);
   expect(config.rules.find((rule) => rule.id === "builtin_http_402_balance")?.enabled).toBe(false);
@@ -376,6 +390,34 @@ it("diagnoses the three new fault classes and rejects generic 404 in the sandbox
     action: "switch",
     match: { ruleId: "builtin_upstream_404_model", category: "model_unavailable" },
     target: { provider: "omp/viate/gemini-4-neon" },
+  });
+
+  expect(await diagnose({
+    errorText: "ACP session does not expose model configuration",
+    provider: "antigravity-pro/gemini-4-hydrogen",
+    stageCandidates: [
+      { provider: "antigravity-pro/gemini-4-hydrogen", modeId: null, thinkingOptionId: null },
+      { provider: "omp/viate/deepseek-v4.1-flash", modeId: null, thinkingOptionId: null },
+    ],
+    candidateIndex: 0,
+  })).toMatchObject({
+    action: "switch",
+    match: { ruleId: "builtin_acp_session_config", category: "model_unavailable" },
+    target: { provider: "omp/viate/deepseek-v4.1-flash" },
+  });
+
+  expect(await diagnose({
+    errorText: 'Model "viate/grok-4.7" not found',
+    provider: "omp/viate/grok-4.7",
+    stageCandidates: [
+      { provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null },
+      { provider: "omp/cursor/grok-4.7", modeId: null, thinkingOptionId: null },
+    ],
+    candidateIndex: 0,
+  })).toMatchObject({
+    action: "switch",
+    match: { ruleId: "builtin_upstream_404_model", category: "model_unavailable" },
+    target: { provider: "omp/cursor/grok-4.7" },
   });
 
   expect(await diagnose({

@@ -338,7 +338,7 @@ export class TerminalCommit {
     }
     host.captureCachedUsage(current);
     store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
-      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, finished_at: now, updated_at: now });
+      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
     host.advanceTurnGeneration(current.id);
     store.auth.revokeRunTokens(current.id, now);
     store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });

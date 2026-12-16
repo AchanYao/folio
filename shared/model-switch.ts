@@ -141,7 +141,17 @@ const BUILTIN_RULES: readonly FaultRule[] = [
     enabled: true,
     builtin: true,
     matchType: "regex",
-    pattern: String.raw`not_found\s*\(code\s*404\)|requested entity was not found|\bmodel_not_found\b|\bmodel\s+not\s+found\b|\bmodel(?:\s*[:=]\s*|\s+)[^\r\n]{1,120}\s+does not exist`,
+    pattern: String.raw`not_found\s*\(code\s*404\)|requested entity was not found|\bmodel_not_found\b|\bmodel\s+not\s+found\b|\bmodel(?:\s*[:=]\s*|\s+)[^\r\n]{1,120}\s+(?:does not exist|not found)\b`,
+    providerScope: null,
+  },
+  {
+    id: "builtin_acp_session_config",
+    name: "ACP / provider startup config",
+    category: "model_unavailable",
+    enabled: true,
+    builtin: true,
+    matchType: "regex",
+    pattern: String.raw`acp\s+session\s+does\s+not\s+expose\s+model\s+configuration|acp\s+model\s+configuration\s+(?:missing|unavailable)|acp\s+provider\s+[^\r\n]{1,80}\s+did\s+not\s+initialize`,
     providerScope: null,
   },
 ];

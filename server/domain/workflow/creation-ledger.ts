@@ -66,6 +66,7 @@ export type CreationLedgerHost = {
   ): boolean;
   failSession(run: StageRunRow, reason: "archived" | "missing" | "not_resumable" | "invalid_workspace", error?: string): void;
   failRun(run: StageRunRow, error: string, workspaceRestoreSuggested?: boolean): void;
+  handleCreateRejected(run: StageRunRow, reason: string): boolean;
   resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null>;
   schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void;
   continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, respawn?: boolean, countRetry?: boolean): Promise<void>;
@@ -254,6 +255,7 @@ export class CreationLedgerFlow {
       host.failSession(run, "invalid_workspace", reason);
       return;
     }
+    if (host.handleCreateRejected(run, reason)) return;
     host.failRun(run, reason);
   }
 

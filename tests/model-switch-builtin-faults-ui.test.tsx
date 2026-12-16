@@ -57,7 +57,7 @@ function button(label: string): HTMLButtonElement {
   return found as HTMLButtonElement;
 }
 
-it("labels all six built-ins by category, explains the channel cooldown, and clears a channel row", async () => {
+it("labels all seven built-ins by category, explains the channel cooldown, and clears a channel row", async () => {
   await mount();
   expect(ruleTitles()).toEqual([
     "内置 · 余额耗尽",
@@ -65,6 +65,7 @@ it("labels all six built-ins by category, explains the channel cooldown, and cle
     "内置 · 限流",
     "内置 · 过载",
     "内置 · 账号禁用",
+    "内置 · 模型不可用",
     "内置 · 模型不可用",
     "mine",
   ]);
@@ -86,6 +87,7 @@ it("uses the English category titles and cooldown hint", async () => {
     "Built-in · Rate limit",
     "Built-in · Overloaded",
     "Built-in · Account disabled",
+    "Built-in · Model unavailable",
     "Built-in · Model unavailable",
     "mine",
   ]);
