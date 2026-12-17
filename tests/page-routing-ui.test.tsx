@@ -23,6 +23,7 @@ async function mount(pathname: string, signedIn = true, authRequired = true) {
     if (url.startsWith("/api/tasks/")) return Response.json({ error: { message: "没有这项任务。" } }, { status: 404 });
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
     if (url === "/api/inbox") return Response.json({ items: [] });
+    if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/event-sources") return Response.json({ sources: [] });
     if (url.startsWith("/api/events?")) return Response.json({ events: [] });
     if (url === "/api/schedules") return Response.json({ hosts: [] });
@@ -145,7 +146,7 @@ it("opens settings from the address, the rail, and the manage menu, including a 
   expect(footer?.getAttribute("aria-current")).toBe("page");
   expect(host.querySelector(".settings-page")?.textContent).toContain("个人资料");
   expect(host.querySelector(".settings-page .language-select")).toBeNull();
-  expect(host.querySelectorAll(".settings-page section")).toHaveLength(3);
+  expect(host.querySelectorAll(".settings-page section")).toHaveLength(4);
   expect(host.querySelector("#settings-scheduling")).not.toBeNull();
   await click("任务");
   expect(location.pathname).toBe("/tasks");

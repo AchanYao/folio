@@ -160,6 +160,8 @@ export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
   execution: string;
   label: string;
+  /** Safe Paseo session link when the host id and web base are known; null otherwise. */
+  paseoUrl?: string | null;
   activeStageBinding?: {
     taskId: string;
     taskTitle: string;

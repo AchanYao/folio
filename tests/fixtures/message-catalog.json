@@ -3973,8 +3973,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱，以及全站调度规则和各项目并发上限。",
-    "Display name, inbox, the site scheduling rule, and each project's concurrency limit."
+    "显示名、收件箱、全站调度规则、各项目并发上限，以及看板上的游离会话展示。",
+    "Display name, inbox, the site scheduling rule, each project's concurrency limit, and unmanaged sessions on the board."
   ],
   "setupProposalAlreadyExists": [
     "已存在",
@@ -6314,5 +6314,65 @@
   "templateYamlOrJson": [
     "模板 YAML 或 JSON",
     "Template YAML or JSON"
+  ],
+  "freeSessionBadge": [
+    "游离会话",
+    "Unmanaged"
+  ],
+  "freeSessionOpenPaseo": [
+    "在 Paseo 中打开会话",
+    "Open session in Paseo"
+  ],
+  "freeSessionRunning": [
+    "运行中",
+    "Running"
+  ],
+  "freeSessionStarting": [
+    "启动中",
+    "Starting"
+  ],
+  "freeSessionPermission": [
+    "待权限",
+    "Permission"
+  ],
+  "freeSessionError": [
+    "出错",
+    "Error"
+  ],
+  "freeSessionFinished": [
+    "已结束",
+    "Finished"
+  ],
+  "freeSessionIdle": [
+    "空闲",
+    "Idle"
+  ],
+  "freeSessionSection": [
+    "游离会话",
+    "Unmanaged sessions"
+  ],
+  "freeSessionSectionLead": [
+    "在任务看板和列表只读展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库，点击卡片即可回到 Paseo 处理。",
+    "Show active unmanaged sessions from live hosts read-only on the task board and list. No task is created and nothing is stored; click a card to handle it in Paseo."
+  ],
+  "freeSessionShowOnBoard": [
+    "在任务看板只读展示在线游离会话",
+    "Show live unmanaged sessions read-only on the task board"
+  ],
+  "freeSessionShowOnBoardHint": [
+    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；关闭时看板与列表保持原样。",
+    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; when off, the board and list stay unchanged."
+  ],
+  "freeSessionOff": [
+    "关闭（默认）",
+    "Off (default)"
+  ],
+  "freeSessionOn": [
+    "开启",
+    "On"
+  ],
+  "freeSessionSaved": [
+    "游离会话展示设置已保存",
+    "Free-session display setting saved"
   ]
 }

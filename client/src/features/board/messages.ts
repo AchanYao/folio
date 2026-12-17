@@ -57,4 +57,12 @@ export const boardMessages = messageCatalog({
   agentExecutionPermission: ["等待权限", "Permission needed"],
   agentExecutionDisconnected: ["通信中断", "Disconnected"],
   agentExecutionUnknown: ["状态未知", "Status unknown"],
+  freeSessionBadge: ["游离会话", "Unmanaged"],
+  freeSessionOpenPaseo: ["在 Paseo 中打开会话", "Open session in Paseo"],
+  freeSessionRunning: ["运行中", "Running"],
+  freeSessionStarting: ["启动中", "Starting"],
+  freeSessionPermission: ["待权限", "Permission"],
+  freeSessionError: ["出错", "Error"],
+  freeSessionFinished: ["已结束", "Finished"],
+  freeSessionIdle: ["空闲", "Idle"],
 });

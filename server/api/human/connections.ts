@@ -7,23 +7,27 @@ import { text } from "../../http/validate.js";
 import { explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
+import { resolveServerId } from "../../paseo/current-workspace.js";
 import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
+import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
 import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
 
-function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore }, id: string) {
+function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string }, id: string) {
   const connection = opts.bridge.viewOne(id);
   return {
     ...connection,
-    agents: withStageBindings(opts.store, id, connection.agents),
+    agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, id, connection.agents),
     modelCatalog: opts.store.connections.getModelCatalog(id),
   };
 }
 
-function withStageBindings(store: FolioStore, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
-  const generation = store.connections.getConnection(connectionId)?.endpoint_generation;
+function withStageBindings(store: FolioStore, paseoWebBaseUrl: string, connectionId: string, agents: AgentViewDto[]): AgentViewDto[] {
+  const row = store.connections.getConnection(connectionId);
+  const generation = row?.endpoint_generation;
   const bindings = generation === undefined ? [] : store.runs.openStageBindings(connectionId, generation);
+  const serverId = row ? resolveServerId(row) : null;
   const byAgent = new Map(bindings.map((binding) => [binding.agentId, {
     taskId: binding.taskId,
     taskTitle: binding.taskTitle,
@@ -31,7 +35,11 @@ function withStageBindings(store: FolioStore, connectionId: string, agents: Agen
     stageName: binding.stageName,
     runId: binding.runId,
   }]));
-  return agents.map((agent) => ({ ...agent, activeStageBinding: byAgent.get(agent.id) ?? null }));
+  return agents.map((agent) => ({
+    ...agent,
+    paseoUrl: buildPaseoAgentUrl({ webBaseUrl: paseoWebBaseUrl, serverId, agentId: agent.id }),
+    activeStageBinding: byAgent.get(agent.id) ?? null,
+  }));
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -63,7 +71,7 @@ function chosenPassword(
 
 export function mountHumanConnectionsApi(
   app: Hono<AppEnv>,
-  opts: { store: FolioStore; bridge: PaseoBridge; secrets: ConnectionSecrets },
+  opts: { store: FolioStore; bridge: PaseoBridge; secrets: ConnectionSecrets; paseoWebBaseUrl: string },
 ): void {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
@@ -71,7 +79,7 @@ export function mountHumanConnectionsApi(
     // hit the host until someone explicitly fetches. Liveness stays on the view.
     const connections = opts.bridge.view().map((connection) => ({
       ...connection,
-      agents: withStageBindings(opts.store, connection.id, connection.agents),
+      agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, connection.id, connection.agents),
       modelCatalog: opts.store.connections.getModelCatalog(connection.id),
     }));
     const request = c.get("requestLanguage");

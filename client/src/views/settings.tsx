@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
+import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
@@ -39,12 +40,13 @@ function displayNameIssue(value: string): MessageKey | null {
   return null;
 }
 
-export function Settings({ humanName, projects, onSaved, onProjectsChanged, onExpired }: {
+export function Settings({ humanName, projects, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved }: {
   humanName: string;
   projects: ProjectDto[];
   onSaved: (name: string) => void;
   onProjectsChanged: () => void;
   onExpired: () => void;
+  onFreeSessionSaved?: (showOnBoard: boolean) => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -67,6 +69,14 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
   const [config, setConfig] = useState<SchedulingSettings | null>(null);
   const [rule, setRule] = useState<SchedulingPolicy>("continue_current");
   const [ruleError, setRuleError] = useState<string | null>(null);
+  const freeSessionId = useId();
+  const showFreeId = useId();
+  const showFreeHintId = useId();
+  const showFreeErrorId = useId();
+  const freeOp = usePending();
+  const [freeConfig, setFreeConfig] = useState<FreeSessionSettings | null>(null);
+  const [showOnBoard, setShowOnBoard] = useState(false);
+  const [freeError, setFreeError] = useState<string | null>(null);
 
   useEffect(() => {
     const sync = () => setAfterAction(readInboxAfterAction());
@@ -100,6 +110,27 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
         return;
       }
       setRuleError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+    });
+    return () => { stop = true; };
+  }, [language, onExpired, t]);
+
+  useEffect(() => {
+    let stop = false;
+    api.request<unknown>("/api/settings/free-sessions").then((next) => {
+      if (stop) return;
+      if (!isFreeSessionSettings(next)) {
+        setFreeError(t("requestFailed"));
+        return;
+      }
+      setFreeConfig(next);
+      setShowOnBoard(next.showOnBoard);
+    }).catch((err: unknown) => {
+      if (stop) return;
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return;
+      }
+      setFreeError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
     });
     return () => { stop = true; };
   }, [language, onExpired, t]);
@@ -174,8 +205,47 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
     }
   }
 
+  async function reloadFreeSession() {
+    const next = await api.request<unknown>("/api/settings/free-sessions");
+    if (!isFreeSessionSettings(next)) return;
+    setFreeConfig(next);
+    setShowOnBoard(next.showOnBoard);
+  }
+
+  async function saveFreeSession(event: FormEvent) {
+    event.preventDefault();
+    if (!freeConfig || !freeOp.begin()) return;
+    setFreeError(null);
+    try {
+      const saved = await api.request<unknown>("/api/settings/free-sessions", {
+        method: "PATCH",
+        body: JSON.stringify({ showOnBoard, version: freeConfig.version }),
+      });
+      if (!isFreeSessionSettings(saved)) {
+        setFreeError(t("requestFailed"));
+        return;
+      }
+      setFreeConfig(saved);
+      setShowOnBoard(saved.showOnBoard);
+      onFreeSessionSaved?.(saved.showOnBoard);
+      notify(message("freeSessionSaved"));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return;
+      }
+      setFreeError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      if (err instanceof ApiError && err.status === 409) {
+        try { await reloadFreeSession(); } catch { /* the conflict text already asks for a refresh */ }
+      }
+    } finally {
+      freeOp.end();
+    }
+  }
+
   const describedBy = error ? `${hintId} ${errorId}` : hintId;
   const ruleDescribedBy = ruleError ? `${ruleHintId} ${ruleErrorId}` : ruleHintId;
+  const freeDescribedBy = freeError ? `${showFreeHintId} ${showFreeErrorId}` : showFreeHintId;
   return (
     <div className="settings-page">
       <header className="page-head">
@@ -280,6 +350,44 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
               <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
             ))}
           </div>
+        </div>
+      </section>
+      <section className="settings-section" id="settings-free-sessions" aria-labelledby={freeSessionId}>
+        <header className="settings-section-head">
+          <h3 id={freeSessionId}>{t("freeSessionSection")}</h3>
+          <p>{t("freeSessionSectionLead")}</p>
+        </header>
+        <div className="settings-panel">
+          <form onSubmit={(event) => { void saveFreeSession(event); }}>
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <label className="field-label" htmlFor={showFreeId}>{t("freeSessionShowOnBoard")}</label>
+                <span id={showFreeHintId} className="field-hint">{t("freeSessionShowOnBoardHint")}</span>
+              </div>
+              <div className="settings-row-controls">
+                <div className="settings-control">
+                  <Select
+                    id={showFreeId}
+                    name="showOnBoard"
+                    value={showOnBoard ? "on" : "off"}
+                    disabled={!freeConfig || freeOp.pending}
+                    aria-describedby={freeDescribedBy}
+                    onChange={(event) => {
+                      setShowOnBoard(event.target.value === "on");
+                      if (freeError) setFreeError(null);
+                    }}
+                  >
+                    <option value="off">{t("freeSessionOff")}</option>
+                    <option value="on">{t("freeSessionOn")}</option>
+                  </Select>
+                  <Button type="submit" className="settings-save" disabled={!freeConfig || freeOp.pending} aria-busy={freeOp.pending || undefined}>
+                    {freeOp.pending ? t("saving") : t("save")}
+                  </Button>
+                </div>
+                {freeError ? <span id={showFreeErrorId} className="field-error" role="alert">{freeError}</span> : null}
+              </div>
+            </div>
+          </form>
         </div>
       </section>
     </div>

@@ -46,6 +46,7 @@ it.each([
       return Response.json(scheduling);
     }
     if (url === "/api/settings/scheduling") return Response.json(scheduling);
+    if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/projects" && init?.method === "POST") {
       const created = { ...projects[0], id: "pro_new", name: "新项目", maxConcurrency: 0 };
       projects.unshift(created);

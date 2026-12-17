@@ -17,6 +17,7 @@ async function mount(path = "/", { authRequired = true }: { authRequired?: boole
     if (url === "/api/meta") return Response.json({ demo: false, authRequired });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner", authRequired });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/projects") return Response.json({ projects: [] });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections: [] });

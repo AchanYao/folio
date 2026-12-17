@@ -35,6 +35,8 @@ it("keeps localized interface literals in the message dictionary", () => {
     "features/overview/use-inbox-workspace.ts",
     "features/overview/overview-workspace.tsx",
     "features/board/use-board-tasks.ts",
+    "features/board/free-sessions.ts",
+    "views/board-free-session.tsx",
     "features/create/create-dialog.tsx",
     "views/detail/detail-view.ts",
     "views/detail/use-task-detail.ts",

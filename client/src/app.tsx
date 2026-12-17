@@ -13,6 +13,8 @@ import { useBoardTasks } from "@/features/board/use-board-tasks";
 import { CreateDialog } from "@/features/create/create-dialog";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
+import { ApiError, api } from "@/lib/api";
+import { isFreeSessionSettings } from "@/lib/free-session-settings";
 import { message } from "@/lib/messages";
 import { LanguageProvider, useTranslator } from "@/lib/language";
 import { isSharePath, type View } from "@/lib/page-route";
@@ -55,6 +57,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const route = usePageRoute(contentRef);
   const { view, taskId, locationSearch, navigate, writeInboxUrl } = route;
   const [revision, setRevision] = useState(0);
+  const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [creating, setCreating] = useState<"project" | "task" | null>(null);
   const [editingProject, setEditingProject] = useState(false);
   const signedIn = humanName.length > 0;
@@ -66,6 +69,19 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
   const { data: tokens } = tokenResource;
+  useEffect(() => {
+    if (!signedIn) {
+      setShowFreeSessions(false);
+      return;
+    }
+    let stop = false;
+    api.request<unknown>("/api/settings/free-sessions").then((next) => {
+      if (!stop && isFreeSessionSettings(next)) setShowFreeSessions(next.showOnBoard);
+    }).catch((err: unknown) => {
+      if (!stop && err instanceof ApiError && err.status === 401) onExpired();
+    });
+    return () => { stop = true; };
+  }, [signedIn, onExpired]);
   // Reuses the inbox poll; the seen key keeps reloads and other tabs quiet.
   useEffect(() => {
     void notifyStageTimeouts(inbox);
@@ -234,6 +250,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         <Board
           tasks={board.visibleTasks}
           projects={projects}
+          connections={connections}
+          showFreeSessions={showFreeSessions}
           projectId={board.projectId}
           status={board.status}
           priority={board.priority}
@@ -269,7 +287,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
-      {view === "settings" ? <Settings humanName={humanName} projects={projects} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} /> : null}
+      {view === "settings" ? <Settings humanName={humanName} projects={projects} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} /> : null}
     </AppShell>
   );
 }

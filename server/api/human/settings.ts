@@ -4,6 +4,7 @@ import { buildInbox } from "../../domain/inbox.js";
 import { httpError } from "../../errors.js";
 import { humanName } from "../../human-name.js";
 import { LEGACY_LANGUAGE } from "../../i18n.js";
+import { readFreeSessionSettings, saveFreeSessionSettings } from "../../free-session-settings.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
@@ -44,6 +45,17 @@ export function mountHumanSettingsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     requireHuman(c, opts.store);
     const body = await readBody(c);
     return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
+  });
+
+  app.get("/api/settings/free-sessions", (c) => {
+    requireHuman(c, opts.store);
+    return c.json(readFreeSessionSettings(opts.store));
+  });
+
+  app.patch("/api/settings/free-sessions", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    return c.json(saveFreeSessionSettings(opts.store, body, new Date().toISOString()));
   });
 
   app.get("/api/inbox", (c) => {

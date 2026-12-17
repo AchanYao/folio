@@ -1,0 +1,120 @@
+import type { AgentViewDto, ConnectionDto } from "@shared/dto/connection";
+import type { ProjectDto } from "@shared/dto/task";
+
+export type FreeSessionColumn = "in_progress" | "blocked" | "awaiting_review";
+export type FreeSessionChipKind = "running" | "initializing" | "permission" | "error" | "finished_turn" | "idle";
+
+export type FreeSessionFilters = {
+  projectId: string;
+  status: string;
+  priority: string;
+  onlyWaiting: boolean;
+  onlyFinished: boolean;
+  query: string;
+};
+
+export type BoardFreeSession = {
+  id: string;
+  title: string;
+  connectionId: string;
+  hostName: string;
+  projectId: string | null;
+  projectName: string;
+  column: FreeSessionColumn;
+  chipKind: FreeSessionChipKind;
+  paseoUrl: string | null;
+  provider: string;
+  model: string | null;
+  cwd: string;
+  updatedAt: string;
+};
+
+/** Read-only projection of active unmanaged sessions from live hosts for the board/list. */
+export function projectFreeSessions(input: {
+  connections: ConnectionDto[];
+  projects: ProjectDto[];
+  enabled: boolean;
+  filters: FreeSessionFilters;
+}): BoardFreeSession[] {
+  if (!input.enabled) return [];
+  const { filters } = input;
+  if (filters.onlyWaiting || filters.onlyFinished || filters.priority.trim() !== "") return [];
+  const query = filters.query.trim().toLowerCase();
+  const defaultProject = input.projects.find((project) => project.isDefault) ?? null;
+  const rows: BoardFreeSession[] = [];
+  for (const connection of input.connections) {
+    if (connection.freshness !== "live") continue;
+    for (const agent of connection.agents) {
+      if (agent.archivedAt !== null || agent.activeStageBinding || agent.labels?.["folio.task_id"]?.trim()) continue;
+      if (agent.status === "closed" || agent.execution === "closed") continue;
+      const project = projectForDirectory(input.projects, connection.id, agent.cwd) ?? defaultProject;
+      const row: BoardFreeSession = {
+        id: agent.id,
+        title: agent.title?.trim() || agent.id.slice(0, 8),
+        connectionId: connection.id,
+        hostName: connection.name,
+        projectId: project?.id ?? null,
+        projectName: project?.name ?? connection.name,
+        column: sessionColumn(agent),
+        chipKind: sessionChipKind(agent),
+        paseoUrl: agent.paseoUrl ?? null,
+        provider: agent.provider,
+        model: agent.model?.trim() || null,
+        cwd: agent.cwd,
+        updatedAt: agent.updatedAt,
+      };
+      if (filters.projectId && row.projectId !== filters.projectId) continue;
+      if (filters.status && row.column !== filters.status) continue;
+      if (query && !matchesQuery(row, query)) continue;
+      rows.push(row);
+    }
+  }
+  return rows.sort((left, right) =>
+    (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0) || left.id.localeCompare(right.id));
+}
+
+/** Longest path-boundary match on the same connection; null when nothing applies. */
+export function projectForDirectory(projects: readonly ProjectDto[], connectionId: string, cwd: string): ProjectDto | null {
+  const target = normalizeDirectory(cwd);
+  if (!target) return null;
+  let best: { project: ProjectDto; length: number } | null = null;
+  for (const project of projects) {
+    if (project.defaultConnectionId !== connectionId) continue;
+    const dir = normalizeDirectory(project.defaultCwd);
+    if (!dir) continue;
+    const exact = dir === target;
+    const nested = target.startsWith(dir === "/" ? "/" : `${dir}/`);
+    if (!exact && !nested) continue;
+    if (!best || dir.length > best.length) best = { project, length: dir.length };
+  }
+  return best?.project ?? null;
+}
+
+function normalizeDirectory(value: string): string {
+  const unified = value.trim().replaceAll("\\", "/");
+  const trimmed = unified === "/" ? "/" : unified.replace(/\/+$/, "");
+  return /^[a-zA-Z]:\//.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+}
+
+function sessionColumn(agent: AgentViewDto): FreeSessionColumn {
+  if (agent.pendingPermissions.length > 0 || agent.execution === "permission" || agent.execution === "error" || agent.status === "error") {
+    return "blocked";
+  }
+  if (agent.execution === "running" || agent.execution === "initializing" || agent.status === "running" || agent.status === "initializing") {
+    return "in_progress";
+  }
+  return "awaiting_review";
+}
+
+function sessionChipKind(agent: AgentViewDto): FreeSessionChipKind {
+  if (agent.pendingPermissions.length > 0 || agent.execution === "permission") return "permission";
+  if (agent.execution === "error" || agent.status === "error") return "error";
+  if (agent.execution === "running" || agent.status === "running") return "running";
+  if (agent.execution === "initializing" || agent.status === "initializing") return "initializing";
+  return agent.execution === "finished_turn" ? "finished_turn" : "idle";
+}
+
+function matchesQuery(row: BoardFreeSession, query: string): boolean {
+  const fields = [row.title, row.id, row.hostName, row.provider, row.model ?? "", row.cwd, row.projectName];
+  return fields.some((field) => field.toLowerCase().includes(query));
+}

@@ -26,6 +26,8 @@ export const serviceErrors = {
   "service.default_project_protected": { zh: "默认项目不能删除。", en: "The default project cannot be deleted." },
   "service.scheduling_policy_invalid": { zh: "调度规则只能是 continue_current 或 earlier_first。", en: "Scheduling rule must be continue_current or earlier_first." },
   "service.scheduling_policy_conflict": { zh: "调度规则已被其他地方修改，请刷新后重试。", en: "The scheduling rule was changed elsewhere. Refresh and try again." },
+  "service.free_session_show_on_board_invalid": { zh: "看板展示开关必须是布尔值。", en: "The board display switch must be true or false." },
+  "service.free_session_conflict": { zh: "游离会话设置已被其他地方修改，请刷新后重试。", en: "Free-session settings were changed elsewhere. Refresh and try again." },
   "service.version_non_negative": { zh: "版本必须是非负整数。", en: "Version must be a non-negative integer." },
   "service.priority_unknown": { zh: "不认识的优先级。", en: "Unknown priority." },
 } as const satisfies ErrorCatalog;

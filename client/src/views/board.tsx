@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { display, message, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_PRIORITIES, TASK_STATUSES, isTaskStatus } from "@shared/vocab";
+import type { ConnectionDto } from "@shared/dto/connection";
 import { compareTaskPriority, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
@@ -10,6 +11,8 @@ import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
+import { projectFreeSessions } from "@/features/board/free-sessions";
+import { FreeSessionCard, FreeSessionRow } from "./board-free-session";
 
 const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
 const DRAG_THRESHOLD_PX = 5;
@@ -114,9 +117,13 @@ export function Board({
   onClearFilters,
   onRetry,
   onStartTask,
+  connections = [],
+  showFreeSessions = false,
 }: {
   tasks: TaskDto[];
   projects: ProjectDto[];
+  connections?: ConnectionDto[];
+  showFreeSessions?: boolean;
   projectId: string;
   status: string;
   onlyWaiting: boolean;
@@ -169,6 +176,11 @@ export function Board({
   ].filter((item): item is { id: string; label: string; clear: () => void } => item !== null);
   const filtered = filters.length > 0;
   const updating = phase === "loading" && tasks.length > 0;
+  const freeSessions = projectFreeSessions({
+    connections, projects, enabled: showFreeSessions,
+    filters: { projectId, status, priority, onlyWaiting, onlyFinished, query },
+  });
+  const hasBoardContent = tasks.length > 0 || freeSessions.length > 0;
 
   function detach(session: DragSession) {
     window.removeEventListener("pointermove", session.move);
@@ -323,7 +335,7 @@ export function Board({
           <button type="button" className="linkish" onClick={() => setNotice(null)}>{t("boardStartDismiss")}</button>
         </div>
       ) : null}
-      {tasks.length === 0 ? (
+      {!hasBoardContent ? (
         <div className="empty">
           {phase === "error" ? (
             <>
@@ -392,6 +404,7 @@ export function Board({
                   <td>{formatWhen(task.updatedAt, language)}</td>
                 </tr>
               ))}
+              {freeSessions.map((session) => <FreeSessionRow key={`free:${session.id}`} session={session} />)}
             </tbody>
           </table>
         </div>
@@ -415,6 +428,7 @@ export function Board({
 
   function lane(key: string, label: string, hint: string, items: TaskDto[], preview: TaskDto[], outcome: boolean) {
     const hiddenCount = items.length - preview.length;
+    const free = freeSessions.filter((session) => session.column === key);
     const dropTarget = Boolean(draggingId) && key === "in_progress";
     return (
       <section
@@ -427,12 +441,12 @@ export function Board({
       >
         <header>
           <strong>{label}</strong>
-          <span>{items.length}</span>
+          <span>{items.length + free.length}</span>
         </header>
         <p className="tiny">{hint}</p>
         <div className="cards">
           {dropTarget ? <p className="drop-hint">{t("boardDropToStart")}</p> : null}
-          {items.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
+          {items.length === 0 && free.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
           {preview.map((task) => (
             <div
               key={task.id}
@@ -481,6 +495,7 @@ export function Board({
               {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
             </div>
           ))}
+          {free.map((session) => <FreeSessionCard key={`free:${session.id}`} session={session} />)}
           {hiddenCount > 0 ? (
             <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
               onClick={() => {

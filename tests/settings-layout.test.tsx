@@ -28,6 +28,7 @@ async function mount(language: "zh-CN" | "en") {
     if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "User", authRequired: true });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/projects") return Response.json({ projects: [] });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections: [] });
@@ -45,7 +46,7 @@ async function mount(language: "zh-CN" | "en") {
 
 it.each([
   ["zh-CN", {
-    lead: "显示名、收件箱，以及全站调度规则和各项目并发上限。",
+    lead: "显示名、收件箱、全站调度规则、各项目并发上限，以及看板上的游离会话展示。",
     profile: "这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。",
     inbox: "处理完一条待办后，停在当前任务或自动打开下一条。",
     unlimited: "0 表示不限制",
@@ -54,7 +55,7 @@ it.each([
     next: "自动打开下一条",
   }],
   ["en", {
-    lead: "Display name, inbox, the site scheduling rule, and each project's concurrency limit.",
+    lead: "Display name, inbox, the site scheduling rule, each project's concurrency limit, and unmanaged sessions on the board.",
     profile: "Your display name on this Folio. Later human actions use it. Existing records stay unchanged.",
     inbox: "After you finish an item, stay on it or open the next one.",
     unlimited: "0 means unlimited",
@@ -66,7 +67,7 @@ it.each([
   const page = await mount(language);
   const lead = page.querySelector(".page-head p");
   const sections = [...page.querySelectorAll("section")];
-  expect(sections).toHaveLength(3);
+  expect(sections).toHaveLength(4);
   expect(lead?.textContent).toBe(copy.lead);
   expect(sections[0]?.textContent).toContain(copy.profile);
   expect(sections[1]?.textContent).toContain(copy.inbox);
