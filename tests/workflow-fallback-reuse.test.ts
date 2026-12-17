@@ -65,7 +65,7 @@ async function setup(options: {
     name: "复用", catalogConnectionId: connectionId, reuseStageAgent: options.reuse !== false,
     ...(options.archiveAgent ? { archiveAgentOnStageDeliver: true } : {}),
     stages: [
-      { name: "执行", kind: "agent", promptTemplate: prompt, autoAdvance: options.autoAdvance !== false, modelCandidates: candidates },
+      { name: "执行", kind: "agent", promptTemplate: prompt, autoAdvance: options.autoAdvance ?? false, modelCandidates: candidates },
       { name: "检查", kind: "human_only" },
     ],
   })).json();
@@ -116,9 +116,13 @@ async function settleSwitch(f: FallbackDesk, creates: number) {
 
 async function deliverAndReject(f: FallbackDesk) {
   const delivered = f.current();
-  await f.engine.deliverStage(f.id, delivered.id, human, { summary: "本轮交付" });
+  await f.engine.deliverStage(f.id, delivered.id, { kind: "agent", name: "执行", stageRunId: delivered.id }, { summary: "本轮交付" });
   await drainWaits(f.session);
-  await f.engine.rejectStage(f.id, delivered.task_stage_id, human, { reason: "请重做", expectedRunId: f.current().id });
+  await f.engine.rejectStage(f.id, delivered.task_stage_id, human, {
+    reason: "请重做",
+    expectedRunId: f.store.tasks.getTask(f.id)!.current_run_id,
+    candidateIndex: 0,
+  });
   await expect.poll(() => f.current().attempt).toBe(delivered.attempt + 1);
   return delivered;
 }
@@ -598,10 +602,14 @@ it("skips an agent archived at delivery and waits while that archive is still ru
   releaseQuota(archived.session);
   await settleSwitch(archived, 2);
   const previous = archived.current().paseo_agent_id!;
-  await archived.engine.deliverStage(archived.id, archived.current().id, human, { summary: "本轮交付" });
+  await archived.engine.deliverStage(archived.id, archived.current().id, { kind: "agent", name: "执行", stageRunId: archived.current().id }, { summary: "本轮交付" });
   await archived.bridge.drain();
   await drainWaits(archived.session);
-  await archived.engine.rejectStage(archived.id, archived.store.runs.listStageRuns(archived.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: archived.current().id });
+  await archived.engine.rejectStage(archived.id, archived.store.runs.listStageRuns(archived.id)[0]!.task_stage_id, human, {
+    reason: "请重做",
+    expectedRunId: archived.store.tasks.getTask(archived.id)!.current_run_id,
+    candidateIndex: 0,
+  });
   await expect.poll(() => archived.session.creates.length).toBe(3);
   releaseQuota(archived.session);
   await settleSwitch(archived, 4);
@@ -614,9 +622,13 @@ it("skips an agent archived at delivery and waits while that archive is still ru
   const held = pending.current().paseo_agent_id!;
   const gate = Promise.withResolvers<void>();
   pending.session.archiveAgentHook = async () => { await gate.promise; };
-  await pending.engine.deliverStage(pending.id, pending.current().id, human, { summary: "本轮交付" });
+  await pending.engine.deliverStage(pending.id, pending.current().id, { kind: "agent", name: "执行", stageRunId: pending.current().id }, { summary: "本轮交付" });
   await drainWaits(pending.session);
-  await pending.engine.rejectStage(pending.id, pending.store.runs.listStageRuns(pending.id)[0]!.task_stage_id, human, { reason: "请重做", expectedRunId: pending.current().id });
+  await pending.engine.rejectStage(pending.id, pending.store.runs.listStageRuns(pending.id)[0]!.task_stage_id, human, {
+    reason: "请重做",
+    expectedRunId: pending.store.tasks.getTask(pending.id)!.current_run_id,
+    candidateIndex: 0,
+  });
   await expect.poll(() => pending.session.creates.length).toBe(3);
   releaseQuota(pending.session);
   await expect.poll(() => pending.current().status).toBe("starting");
@@ -679,7 +691,11 @@ it("does not reuse a migrated agent whose explicit mode can no longer be restore
   expect(migrated.status, JSON.stringify(await migrated.json())).toBe(200);
   const task = f.store.tasks.getTask(f.id)!;
   // The patch keeps the delivered run pointer. The old snapshot replace cleared it.
-  await f.engine.rejectStage(f.id, task.current_stage_id!, human, { reason: "用新配置重做", expectedRunId: task.current_run_id });
+  await f.engine.rejectStage(f.id, task.current_stage_id!, human, {
+    reason: "用新配置重做",
+    expectedRunId: task.current_run_id,
+    candidateIndex: 0,
+  });
   await expect.poll(() => f.session.creates.length).toBe(3);
   releaseQuota(f.session);
   await settleSwitch(f, 4);

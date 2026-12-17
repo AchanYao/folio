@@ -1,5 +1,6 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { stageAdmission, stageBucket, type StageConcurrencyFields } from "@shared/stage-concurrency.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { HttpError } from "../../errors.js";
 import { readSchedulingPolicy } from "../../scheduling-settings.js";
@@ -8,6 +9,7 @@ import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { isTaskClosed } from "../task-closure.js";
+import { parseHistory } from "./model-switch-state.js";
 import {
   candidates,
   computeStageWakeAt,
@@ -430,7 +432,7 @@ export class Scheduling {
     const runId = newId("run");
     const wakeAt = delay ? computeStageWakeAt(stage, new Date(now)) : null;
     const selection = rejectionJson ? (JSON.parse(rejectionJson) as StageRejection).candidateIndex : undefined;
-    const candidateIndex = needsSlot ? selection ?? 0 : 0;
+    const candidateIndex = needsSlot ? selection ?? this.reentryCandidateIndex(task.id, stage) : 0;
     const run: StageRunRow = {
       id: runId,
       task_id: task.id,
@@ -495,6 +497,38 @@ export class Scheduling {
     }
     const token = human || delay ? "" : issueToken(this.store, run, stage, now);
     return { kind: delay ? "delay" : human ? "human" : "agent", run, token };
+  }
+
+  private reentryCandidateIndex(taskId: string, stage: TaskStageRow): number {
+    const list = candidates(stage);
+    if (!list.length) return 0;
+    const previous = this.store.runs.latestBoundStageAgent(taskId, stage.id);
+    if (!previous) return 0;
+    const provider = previous.provider?.trim() ?? "";
+    if (!provider) return 0;
+    const last = parseHistory(previous.fallback_history_json).at(-1);
+    let config: { modeId: string | null; thinkingOptionId: string | null } | null = null;
+    if (last && last.toProvider === provider) {
+      config = { modeId: last.toModeId ?? null, thinkingOptionId: last.toThinkingOptionId ?? null };
+    } else {
+      const previousStage = previous.task_stage_id === stage.id ? stage : this.store.workflow.getTaskStage(previous.task_stage_id);
+      const oldCandidate = previousStage ? candidates(previousStage)[previous.candidate_index] : undefined;
+      if (oldCandidate?.provider === provider) {
+        config = { modeId: oldCandidate.modeId ?? null, thinkingOptionId: oldCandidate.thinkingOptionId ?? null };
+      }
+    }
+    const sameConfig = (item: ModelCandidate | undefined) => config !== null && item?.provider === provider
+      && (item.modeId ?? null) === config.modeId && (item.thinkingOptionId ?? null) === config.thinkingOptionId;
+    const sameIndex = Number.isInteger(previous.candidate_index) && previous.candidate_index >= 0 && previous.candidate_index < list.length
+      ? previous.candidate_index : -1;
+    if (sameIndex >= 0 && sameConfig(list[sameIndex])) return sameIndex;
+    if (config !== null) {
+      const exact = list.findIndex((item) => sameConfig(item));
+      if (exact >= 0) return exact;
+    }
+    if (sameIndex >= 0 && list[sameIndex]?.provider === provider) return sameIndex;
+    const byProvider = list.findIndex((item) => item.provider === provider);
+    return byProvider >= 0 ? byProvider : 0;
   }
 
   private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, stage: TaskStageRow, needsSlot: boolean): boolean {

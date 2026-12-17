@@ -215,6 +215,8 @@ it("keeps an in-place quota switch from rewriting the confirmed prompt", async (
   expect(f.session.sends[0]!.text).not.toContain("Stage instructions:");
   expect(f.session.sends[0]!.text).not.toContain("OLD");
   expect(f.session.creates).toHaveLength(1);
+  const agentId = f.session.creates[0]!.agentId;
+  f.session.agents = f.session.agents.map((agent) => agent.id === agentId ? { ...agent, provider: "codex/other" } : agent);
   await f.reject();
   expect(f.session.sends[1]!.text).toBe(expectedReusePrompt("执行", f.current().attempt, f.current().id, true, ""));
   expect(f.session.sends[1]!.text).not.toContain("OLD");
@@ -227,6 +229,8 @@ it("still sends a prompt changed before an in-place quota switch", async () => {
   await expect.poll(() => f.session.sends.length).toBe(1);
   expect(f.session.sends[0]!.text).not.toContain("Stage instructions:");
   expect(f.session.sends[0]!.text).not.toContain("NEW");
+  const agentId = f.session.creates[0]!.agentId;
+  f.session.agents = f.session.agents.map((agent) => agent.id === agentId ? { ...agent, provider: "codex/other" } : agent);
   await f.reject();
   expect(f.session.sends[1]!.text).toBe(expectedReusePrompt("执行", f.current().attempt, f.current().id, true, "NEW"));
 });
