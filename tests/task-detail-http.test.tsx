@@ -154,6 +154,7 @@ it("confirms the human handoff once, keeps intervention secondary after reopenin
   await click(() => button("流程干预"));
   expect(button("人工完成当前阶段")).toBeTruthy();
   expect(button("打回重做")).toBeTruthy();
+  expect(button("关闭任务")).toBeTruthy();
   expect(button("确认打回")).toBeUndefined();
   expect(fetch).not.toHaveBeenCalled();
   fetch.mockRestore();
@@ -294,8 +295,10 @@ it.each([false, true] as const)("names both follow-ups when a non-final stage st
   const { tasks } = await openDeskPage((desk, auth) => seedNonFinalAwaitingDelivery(desk, auth, inject));
   await openBoardTask(tasks);
   const detail = () => document.querySelector(".decision-panel > p")?.textContent ?? "";
-  expect(button("通过并推进")).toBeTruthy();
+  expect(button("通过并推进")).toBeUndefined();
   expect(button("打回重做")).toBeTruthy();
+  await click(() => button("流程干预"));
+  expect(button("通过并推进")).toBeTruthy();
   if (inject) {
     expect(detail()).toContain("可在 Paseo 继续对话，让 Agent 交付。");
     expect(document.querySelector(".decision-panel")?.textContent).not.toContain("未注入 Folio MCP");
@@ -303,11 +306,13 @@ it.each([false, true] as const)("names both follow-ups when a non-final stage st
   }
   expect(detail()).toContain("当前宿主机未注入 Folio MCP");
   expect(detail()).toContain("通过并推进");
-  expect(detail()).toContain("打回");
+  expect(detail()).toContain("流程干预");
+  expect(detail()).toContain("打回重做");
   expect(detail()).toContain("Paseo");
   expect(detail()).not.toContain("让 Agent 交付");
   await chooseLanguage("en", railFooter());
   expect(detail()).toContain("does not inject Folio MCP");
+  expect(detail()).toContain("Workflow actions");
   expect(detail()).toContain("Approve & advance");
   expect(detail()).toContain("Send back");
   expect(detail()).toContain("Paseo");
@@ -370,10 +375,11 @@ it.each(["disconnected", "blocked", "failed", "unreconciled", "parked", "stale r
   await mount();
   await until(() => expect(button("流程干预")).toBeTruthy());
   if (scenario === "disconnected") {
-    expect(button("流程干预")?.disabled).toBe(true);
+    expect(button("流程干预")?.disabled).toBe(false);
     await click(() => button("流程干预"));
-    expect(button("打回重做")).toBeUndefined();
+    expect(button("打回重做")?.disabled).toBe(true);
     expect(button("验收完成")).toBeUndefined();
+    expect(button("关闭任务")?.disabled).toBe(false);
   } else {
     await click(() => button("流程干预"));
     expect(button("打回重做")).toBeTruthy();
@@ -537,6 +543,8 @@ function expectDialogWithoutPicker() {
 it("closes a live task with an honest Paseo notice and retains its history on reload", async () => {
   const { tasks, details, requests } = await openDeskPage();
   await click(() => document.querySelector<HTMLElement>(`[data-task-id="${tasks.unreachable.id}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>(".row-link")].find((item) => item.querySelector(".row-title")?.textContent === tasks.unreachable.title));
+  expect(button("关闭任务")).toBeUndefined();
+  await click(() => button("流程干预"));
   await click(() => button("关闭任务"));
   expect(openDialog().textContent).toContain("不会自动停止外部 Paseo Agent");
   const reason = openDialog().querySelector<HTMLTextAreaElement>("textarea")!;
@@ -564,6 +572,7 @@ it("explains configured Workspace cleanup in both languages before and after clo
   const task = tasks.unreachable;
   store.tasks.updateTask(task.id, { archive_workspace_on_workflow_complete: 1, updated_at: store.tasks.getTask(task.id)!.updated_at });
   await openBoardTask(task);
+  await click(() => button("流程干预"));
   await click(() => button("关闭任务"));
   expect(openDialog().textContent).toContain("Agent 与终端");
   expect(openDialog().textContent).toContain("未提交改动");
@@ -649,6 +658,7 @@ it("hides the composer and comment actions after close while keeping the history
   const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
   expect(document.querySelectorAll(actions)).toHaveLength(2);
 
+  await click(() => button("流程干预"));
   await click(() => button("关闭任务"));
   await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "立项评估无需做"));
   await click(() => button("确认关闭"));
@@ -700,6 +710,7 @@ it("keeps old attachments visible and downloadable when a client tries to delete
   const path = `${attachmentsPath}/${attachment.id}`;
 
   await openBoardTask(tasks.unreachable);
+  await click(() => button("流程干预"));
   await click(() => button("关闭任务"));
   await act(async () => setTextarea(openDialog().querySelector<HTMLTextAreaElement>("textarea")!, "保留原始附件"));
   await click(() => button("确认关闭"));

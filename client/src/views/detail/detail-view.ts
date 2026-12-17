@@ -29,6 +29,9 @@ export type DetailView = {
   workspace: CurrentWorkspaceDto | null;
   timeoutActive: boolean;
   autoClosing: boolean;
+  agentStage: boolean;
+  closeInIntervention: boolean;
+  interventionAdvance: boolean;
   handoffTarget: string | undefined;
   mcpDisabled: boolean;
   rejectPlain: boolean;
@@ -99,6 +102,8 @@ export function buildDetailView({
   const acceptance = data.acceptanceAction?.kind === "accept_task" ? data.acceptanceAction : null;
   const proposalBlocks = data.setupProposal?.status === "pending_confirmation" || data.setupProposal?.status === "partial_failed" || data.setupProposal?.status === "applying";
   const autoClosing = isAutoClosingFinalAgent(task, current, last);
+  const agentStage = Boolean(current && current.kind === "agent" && task.workflowState !== "idle");
+  const closeInIntervention = agentStage && canClose;
   const handoffTarget = current?.kind === "human_only" && nextPending?.id === last?.id
     && last?.kind === "agent" && last.autoAdvance ? last.id : undefined;
   const connectionId = run?.connectionId ?? current?.connectionId ?? projects.find((item) => item.id === task.projectId)?.defaultConnectionId;
@@ -110,19 +115,23 @@ export function buildDetailView({
   const primary: MessageKey | null = autoClosing ? null : approval ? "accept"
     : advanceDelivered ? "advanceToNextStage"
     : canAdvance ? (task.workflowState === "waiting_timer" ? "skipWaitAdvance" : "approveAdvance") : null;
+  const interventionAdvance = Boolean(agentStage && !autoClosing && !advanceDelivered && !approval && canAdvance
+    && !proposalBlocks && primary === "approveAdvance");
   const visibleApproval = proposalBlocks ? null : approval;
   const visibleAcceptance = proposalBlocks ? null : acceptance;
-  const visiblePrimary = proposalBlocks ? null : primary;
+  const visiblePrimary = proposalBlocks || interventionAdvance ? null : primary;
   const latest = data.runs.filter((item) => item.taskStageId === current?.id).sort((a, b) => b.attempt - a.attempt)[0];
   const stop = data.stageStopReason;
   const permissionPending = stop?.kind === "permission";
   const action = detailStatus({
     task, stage: current, run, latest, stageCount: stages.length, primary: visiblePrimary ?? (visibleAcceptance ? "acceptTask" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected, slotWait: data.slotWait,
-    permissionPending, finalAgent: autoClosing ? { canComplete: Boolean(visibleApproval), mcpDisabled } : null,
+    permissionPending, approveInIntervention: interventionAdvance,
+    finalAgent: autoClosing ? { canComplete: Boolean(visibleApproval), mcpDisabled } : null,
   });
   const rawOwnedByStop = stop?.kind === "execution_error" && action.rawRunId != null && action.rawRunId === run?.id;
-  const mcpOffCopy = visiblePrimary ? t("awaitingDeliveryMcpOff", t(visiblePrimary)) : t("awaitingDeliveryMcpOffSendBack");
+  const mcpOffCopy = interventionAdvance ? t("awaitingDeliveryMcpOffIntervention", t("approveAdvance"))
+    : visiblePrimary ? t("awaitingDeliveryMcpOff", t(visiblePrimary)) : t("awaitingDeliveryMcpOffSendBack");
   const showMcpOff = mcpInjected === false && Boolean(stop) && !mcpDisabled && action.detail !== mcpOffCopy;
   const waitingOn = task.workflowState === "waiting_dependencies" ? data.links.filter((link) =>
     link.relation === "blocks" && link.targetTaskId === task.id && link.satisfied === false) : [];
@@ -134,7 +143,8 @@ export function buildDetailView({
   const attachStageId = linkableAgentStage(task, stages)?.id ?? null;
   return {
     task, closed, canClose, closedUpstreams, blockedWaitDetail, stages, unbound, canAttach, projectDefaultTemplateId, project,
-    current, run, prior, showReject, paseoUnreachable, workspace, timeoutActive, autoClosing, handoffTarget, mcpDisabled,
+    current, run, prior, showReject, paseoUnreachable, workspace, timeoutActive, autoClosing, agentStage, closeInIntervention,
+    interventionAdvance, handoffTarget, mcpDisabled,
     rejectPlain, stageId, visibleApproval, visibleAcceptance, visiblePrimary, action, rawOwnedByStop, mcpOffCopy, showMcpOff,
     waitingOn, items, evidenceWarningVisible, checklistRevision, attachStageId, stop, permissionPending,
   };

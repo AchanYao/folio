@@ -350,6 +350,8 @@ it("keeps the inbox list position when the detail closes and reserves dock heigh
 });
 
 async function closeOpenTask() {
+  const intervention = [...document.querySelectorAll("button")].find((button) => button.textContent === "流程干预");
+  if (intervention?.getAttribute("aria-expanded") !== "true") await act(async () => intervention?.click());
   const open = [...document.querySelectorAll("button")].find((button) => button.textContent === "关闭任务");
   expect(open).toBeTruthy();
   await act(async () => open?.click());
@@ -361,6 +363,17 @@ async function closeOpenTask() {
     reason!.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const confirm = [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")].find((button) => button.textContent === "确认关闭");
+  await act(async () => confirm?.click());
+}
+
+async function approveFromIntervention() {
+  const intervention = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "流程干预");
+  if (intervention?.getAttribute("aria-expanded") !== "true") await act(async () => intervention?.click());
+  const approve = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "通过并推进");
+  expect(approve).toBeTruthy();
+  await act(async () => approve?.click());
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "确认通过并推进");
+  expect(confirm).toBeTruthy();
   await act(async () => confirm?.click());
 }
 
@@ -380,8 +393,7 @@ it("holds new inbox rows behind a refresh and marks a task another window alread
 
   actionStatus = 409;
   items = [inboxItem("b", "任务乙")];
-  const approve = [...document.querySelectorAll("button")].find((button) => button.textContent === "通过并推进");
-  await act(async () => approve?.click());
+  await approveFromIntervention();
   expect(document.querySelector(".inbox-context")?.textContent).toContain("已不在待处理");
 });
 
@@ -393,9 +405,7 @@ it("marks a stayed item handled until you leave, and opens the next item only af
   await mount();
   await clickRow("a");
   items = [inboxItem("b", "任务乙"), inboxItem("c", "任务丙")];
-  const approve = [...document.querySelectorAll("button")].find((button) => button.textContent === "通过并推进");
-  expect(approve).toBeTruthy();
-  await act(async () => approve?.click());
+  await approveFromIntervention();
   expect(document.querySelector("#overview-inbox [data-task-id='a']")?.textContent).toContain("已处理");
   expect(document.querySelector(".inbox-embed")?.getAttribute("data-task-id")).toBe("a");
   await clickRow("b");
@@ -405,9 +415,8 @@ it("marks a stayed item handled until you leave, and opens the next item only af
   detailHolds.set("c", []);
   vi.useFakeTimers();
   await clickRow("b");
-  const second = [...document.querySelectorAll("button")].find((button) => button.textContent === "通过并推进");
   items = [inboxItem("c", "任务丙")];
-  await act(async () => second?.click());
+  await approveFromIntervention();
   expect(document.querySelector(".inbox-embed")?.getAttribute("data-task-id")).toBe("c");
   expect(document.querySelector(".feedback")?.textContent).toContain("任务乙");
   releaseDetail("c", detailBody("c", "任务丙", "丙的说明"));

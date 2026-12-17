@@ -45,7 +45,7 @@ function errorReason(raw: string): MessageKey | null {
 
 export type DetailDecision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, mcpInjected, permissionPending = false, language, t, slotWait = null }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, approveInIntervention = false, mcpInjected, permissionPending = false, language, t, slotWait = null }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -55,6 +55,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   sendBack: boolean;
   paseoUnreachable: boolean;
   finalAgent: { canComplete: boolean; mcpDisabled: boolean } | null;
+  approveInIntervention?: boolean;
   mcpInjected: boolean | null;
   language: Language;
   t: Translator;
@@ -67,7 +68,10 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   const sendBackLabel = stageCount ? "sendBack" : "returnForChanges";
   const available = primary && sendBack ? `${t(primary)} / ${t(sendBackLabel)}` : primary ? t(primary) : sendBack ? t(sendBackLabel) : null;
   const intervention = finalAgent && (finalAgent.canComplete || sendBack) ? t("detailWorkflowIntervention") : undefined;
-  const choose = finalAgent ? intervention : available ? t("detailAvailableActions", available) : undefined;
+  const choose = finalAgent ? intervention
+    : approveInIntervention && sendBack ? t("detailSendBackOrIntervention", t(sendBackLabel), t("approveAdvance"))
+    : approveInIntervention ? t("detailWorkflowIntervention")
+    : available ? t("detailAvailableActions", available) : undefined;
   if (state === "closed" || task.status === "closed") return action("closed", "closedHint");
   if (!stageCount) {
     if (task.status === "awaiting_review") {
@@ -88,7 +92,9 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   };
   if (run?.unreconciled) return action("awaitingVerification", "unreconciledRunHelp", [
     sendBack ? t(finalAgent ? "detailVerifiedIntervention" : "detailVerifiedSendBack") : "",
-    finalAgent?.canComplete ? t("detailVerifiedManualCompletion") : primary ? t("detailVerifiedApproval", t(primary)) : "",
+    finalAgent?.canComplete ? t("detailVerifiedManualCompletion")
+      : approveInIntervention ? t("detailVerifiedInterventionApproval", t("approveAdvance"))
+      : primary ? t("detailVerifiedApproval", t(primary)) : "",
   ].filter(Boolean).join(" "));
   if (state === "failed") {
     const error = latest?.error ?? "";
@@ -137,9 +143,11 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     const stoppedWithoutMcp = !finalAgent && mcpInjected === false;
     if (finalAgent?.mcpDisabled) return action("awaitingDelivery", "finalAgentStoppedWithoutDelivery", choose);
     if (stoppedWithoutMcp) {
+      const copy = approveInIntervention ? t("awaitingDeliveryMcpOffIntervention", t("approveAdvance"))
+        : primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack");
       return {
         label: t("awaitingDelivery"),
-        detail: primary ? t("awaitingDeliveryMcpOff", t(primary)) : t("awaitingDeliveryMcpOffSendBack"),
+        detail: copy,
         next: choose,
       };
     }

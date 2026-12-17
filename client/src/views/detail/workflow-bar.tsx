@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { AcceptanceAction, ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
@@ -23,6 +23,11 @@ export function WorkflowBar({
   approval,
   acceptance,
   autoClosing,
+  agentStage,
+  interventionAdvance,
+  closeInIntervention,
+  closeRef,
+  onCloseDraft,
   handoffTarget,
   showReject,
   rejectPlain,
@@ -53,6 +58,11 @@ export function WorkflowBar({
   approval: Extract<AcceptanceAction, { kind: "approve_final_stage" }> | null;
   acceptance: Extract<AcceptanceAction, { kind: "accept_task" }> | null;
   autoClosing: boolean;
+  agentStage: boolean;
+  interventionAdvance: boolean;
+  closeInIntervention: boolean;
+  closeRef: RefObject<HTMLButtonElement | null>;
+  onCloseDraft: () => void;
   handoffTarget?: string;
   showReject: boolean;
   rejectPlain: boolean;
@@ -114,8 +124,24 @@ export function WorkflowBar({
   }, [task.id, task.worktreeEnabled, task.worktreeBase]);
   useEffect(() => {
     // The timeout banner can open the shared send-back draft directly.
-    if (rejectDraft) setInterventionOpen(true);
-  }, [rejectDraft]);
+    if (rejectDraft && autoClosing) setInterventionOpen(true);
+  }, [rejectDraft, autoClosing]);
+  const closeButton = closeInIntervention ? (
+    <Button ref={closeRef} type="button" variant="outline" onClick={onCloseDraft}>{t("closeTask")}</Button>
+  ) : null;
+  const toggleIntervention = () => {
+    if (interventionOpen) {
+      setManualOpen(false);
+      setManualSummary("");
+      if (rejectDraft) onRejectClose();
+    }
+    setInterventionOpen(!interventionOpen);
+  };
+  const interventionButton = (
+    <Button type="button" variant="outline" aria-expanded={interventionOpen} aria-controls={interventionId} onClick={toggleIntervention}>
+      {t("workflowIntervention")}
+    </Button>
+  );
   return (
     <section className="section">
       {unbound ? (
@@ -143,7 +169,27 @@ export function WorkflowBar({
           {worktreeFields}
         </div>
       ) : null}
-      {paseoUnreachable ? (
+      {paseoUnreachable ? (agentStage && closeInIntervention ? (
+        <>
+          {interventionButton}
+          {interventionOpen && <div id={interventionId} className="workflow-intervention">
+            <div className="detail-actions">
+              {(autoClosing ? Boolean(approval || showReject) : true) && <div className="detail-actions unavailable-actions"
+                role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
+                {autoClosing ? <>
+                  {approval ? <Button type="button" variant="outline" disabled>{t("manualStageCompletion")}</Button> : null}
+                  {showReject ? <Button type="button" variant="outline" disabled>{t("sendBack")}</Button> : null}
+                </> : <>
+                  <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
+                  {primary && stageId ? <Button type="button" variant="outline" disabled>{t(primary)}</Button> : null}
+                  {showReject ? <Button type="button" variant="outline" disabled>{t("sendBack")}</Button> : null}
+                </>}
+              </div>}
+              {closeButton}
+            </div>
+          </div>}
+        </>
+      ) : (
         <div className="detail-actions unavailable-actions" role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
           {autoClosing ? <Button type="button" variant="outline" disabled>{t("workflowIntervention")}</Button> : <>
             <Button type="button" variant="outline" disabled>{t("approveAdvance")}</Button>
@@ -151,16 +197,9 @@ export function WorkflowBar({
             <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
           </>}
         </div>
-      ) : autoClosing ? (approval || showReject) && (
+      )) : autoClosing ? (approval || showReject || closeInIntervention) && (
         <>
-          <Button type="button" variant="outline" aria-expanded={interventionOpen} aria-controls={interventionId} onClick={() => {
-            if (interventionOpen) {
-              setManualOpen(false);
-              setManualSummary("");
-              if (rejectDraft) onRejectClose();
-            }
-            setInterventionOpen(!interventionOpen);
-          }}>{t("workflowIntervention")}</Button>
+          {interventionButton}
           {interventionOpen && <div id={interventionId} className="workflow-intervention">
             <div className="detail-actions">
               {approval && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
@@ -172,6 +211,7 @@ export function WorkflowBar({
                 if (rejectDraft) onRejectClose();
                 else onRejectOpen();
               }}>{t("sendBack")}</Button>}
+              {closeButton}
             </div>
             {approval && manualOpen && <form className="form-grid" onSubmit={(event) => {
               event.preventDefault();
@@ -188,6 +228,62 @@ export function WorkflowBar({
                   manualRef.current?.focus();
                 }}>{t("cancel")}</Button>
                 <Button type="submit">{t("confirmManualStageCompletion")}</Button>
+              </div>
+            </form>}
+          </div>}
+        </>
+      ) : agentStage ? (primary || showReject || interventionAdvance || closeInIntervention) && (
+        <>
+          <div className="form-grid">
+            {primary ? (
+              <Field label={t("deliveryOrAcceptanceNote")}>
+                <textarea rows={2} className="workflow-summary" value={summary} onChange={(event) => onSummary(event.target.value)} />
+              </Field>
+            ) : null}
+            <div className="detail-actions">
+              {primary && stageId ? (
+                <Button type="button" onClick={() => void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
+                  summary,
+                  expectedRunId: approval ? approval.expectedRunId : task.currentRunId,
+                }, primary === "approveAdvance" ? handoffTarget : undefined)}>{t(primary)}</Button>
+              ) : null}
+              {showReject ? (
+                <Button type="button" variant="outline" aria-expanded={Boolean(rejectDraft)} onClick={() => {
+                  setManualOpen(false);
+                  if (rejectDraft) onRejectClose();
+                  else onRejectOpen();
+                }}>{t("sendBack")}</Button>
+              ) : null}
+              {(interventionAdvance || closeInIntervention) ? interventionButton : null}
+            </div>
+          </div>
+          {interventionOpen && (interventionAdvance || closeInIntervention) && <div id={interventionId} className="workflow-intervention">
+            <div className="detail-actions">
+              {interventionAdvance && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
+                if (rejectDraft) onRejectClose();
+                setManualOpen(!manualOpen);
+              }}>{t("approveAdvance")}</Button>}
+              {closeButton}
+            </div>
+            {interventionAdvance && manualOpen && <form className="form-grid" onSubmit={(event) => {
+              event.preventDefault();
+              if (!stageId) return;
+              void onAct(`/api/tasks/${task.id}/stages/${stageId}/approve`, {
+                summary: manualSummary,
+                expectedRunId: task.currentRunId,
+              });
+            }}>
+              <p>{t("manualAdvanceHelp")}</p>
+              <Field label={t("manualDeliveryNote")}>
+                <textarea rows={2} className="workflow-summary" value={manualSummary} onChange={(event) => setManualSummary(event.target.value)} />
+              </Field>
+              <div className="detail-actions">
+                <Button type="button" variant="outline" onClick={() => {
+                  setManualOpen(false);
+                  setManualSummary("");
+                  manualRef.current?.focus();
+                }}>{t("cancel")}</Button>
+                <Button type="submit">{t("confirmApproveAdvance")}</Button>
               </div>
             </form>}
           </div>}

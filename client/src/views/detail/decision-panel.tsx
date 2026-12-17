@@ -143,7 +143,7 @@ export function DecisionPanel({
     task, current, stages, run, action, permissionPending, autoClosing, timeoutActive, blockedWaitDetail, closedUpstreams,
     showMcpOff, mcpOffCopy, stop, showReject, workspace, mcpDisabled, waitingOn, closed, prior, visiblePrimary, stageId,
     visibleApproval, visibleAcceptance, handoffTarget, rejectPlain, paseoUnreachable, unbound, projectDefaultTemplateId,
-    project, canClose, evidenceWarningVisible, items, rawOwnedByStop,
+    project, canClose, agentStage, closeInIntervention, interventionAdvance, evidenceWarningVisible, items, rawOwnedByStop,
   } = view;
   return (
     <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
@@ -229,7 +229,13 @@ export function DecisionPanel({
         {decisionsLocked ? <p className="tiny" role="status">{t("inboxDecisionHold")}</p> : null}
         {!closed && <fieldset disabled={workflowPending || closePending || decisionsLocked} aria-busy={workflowPending || decisionsLocked} className="workflow-controls">
           <WorkflowBar
-            key={autoClosing ? `${task.currentStageId}:${task.currentRunId}:${paseoUnreachable}` : "standard"}
+            key={agentStage
+              ? [
+                task.id, task.currentStageId ?? "", task.currentRunId ?? "", task.workflowState, task.status,
+                current?.status ?? "", run?.status ?? "", Boolean(run?.unreconciled), Boolean(run?.autoRejectParked),
+                task.autoRejectCount, paseoUnreachable, autoClosing, interventionAdvance, closeInIntervention,
+              ].join(":")
+              : "standard"}
             task={task}
             stageCount={stages.length}
             unbound={unbound}
@@ -243,6 +249,11 @@ export function DecisionPanel({
             approval={visibleApproval}
             acceptance={visibleAcceptance}
             autoClosing={autoClosing}
+            agentStage={agentStage}
+            interventionAdvance={interventionAdvance}
+            closeInIntervention={closeInIntervention}
+            closeRef={closeRef}
+            onCloseDraft={onCloseDraft}
             handoffTarget={handoffTarget}
             showReject={showReject}
             rejectPlain={rejectPlain}
@@ -261,7 +272,7 @@ export function DecisionPanel({
             onIdleAttach={onIdleAttach}
           />
         </fieldset>}
-        {canClose && <div className="detail-actions inbox-close-row"><Button ref={closeRef} type="button" variant="outline" size="sm"
+        {canClose && !closeInIntervention && <div className="detail-actions inbox-close-row"><Button ref={closeRef} type="button" variant="outline" size="sm"
           disabled={workflowPending || closePending || decisionsLocked} onClick={onCloseDraft}>{t("closeTask")}</Button></div>}
       </div>
       {action.raw && !rawOwnedByStop && <div className="raw-diagnostic">

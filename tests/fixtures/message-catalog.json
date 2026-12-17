@@ -251,6 +251,10 @@
     "当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此点击「{0}」或「打回」；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
     "This host does not inject Folio MCP. If there is no other authorized entry, use {0} or Send back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
   ],
+  "awaitingDeliveryMcpOffIntervention": [
+    "当前宿主机未注入 Folio MCP。若没有其他授权入口，可打开「流程干预」点击「{0}」，或直接「打回重做」；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
+    "This host does not inject Folio MCP. If there is no other authorized entry, open Workflow actions to use {0}, or Send back directly. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
+  ],
   "awaitingDeliveryMcpOffSendBack": [
     "当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此打回；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
     "This host does not inject Folio MCP. If there is no other authorized entry, send it back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
@@ -643,6 +647,10 @@
     "配置的模型",
     "Configured models"
   ],
+  "confirmApproveAdvance": [
+    "确认通过并推进",
+    "Confirm approve & advance"
+  ],
   "confirmCloseTask": [
     "确认关闭",
     "Confirm close"
@@ -933,6 +941,10 @@
     "可打回当前或更早阶段重做。",
     "You can send back to this stage or an earlier stage to start again."
   ],
+  "detailSendBackOrIntervention": [
+    "可直接「{0}」；如需「{1}」，请打开「流程干预」。",
+    "Use {0} directly, or open Workflow actions for {1}."
+  ],
   "detailSkipWaiting": [
     "如果不必继续等，可选择「{0}」。",
     "If you no longer need to wait, choose {0}."
@@ -952,6 +964,10 @@
   "detailVerifiedIntervention": [
     "确认未启动后，如需重做，可在「流程干预」中打回。",
     "If you confirm it did not start and need to redo it, use Workflow actions to send it back."
+  ],
+  "detailVerifiedInterventionApproval": [
+    "仅在已满足交付条件时，在「流程干预」中选择「{0}」。",
+    "Choose {0} in Workflow actions only if the delivery requirements are met."
   ],
   "detailVerifiedManualCompletion": [
     "仅在已满足交付条件时，在「流程干预」中人工完成。",
@@ -1117,6 +1133,122 @@
     "进入 Folio",
     "Enter Folio"
   ],
+  "eventAction": [
+    "动作",
+    "Action"
+  ],
+  "eventActionComment": [
+    "只记评论",
+    "Comment only"
+  ],
+  "eventActionIgnore": [
+    "忽略",
+    "Ignore"
+  ],
+  "eventActionUpsert": [
+    "创建或更新",
+    "Create or update"
+  ],
+  "eventAdd": [
+    "添加",
+    "Add"
+  ],
+  "eventAddRule": [
+    "新增规则",
+    "Add rule"
+  ],
+  "eventAuditLog": [
+    "入站审计日志",
+    "Inbound audit log"
+  ],
+  "eventAutoStart": [
+    "自动启动",
+    "Auto-start"
+  ],
+  "eventAutoStartOff": [
+    "关闭自动启动",
+    "Turn auto-start off"
+  ],
+  "eventAutoStartOn": [
+    "开启自动启动",
+    "Turn auto-start on"
+  ],
+  "eventAutoStartOnMatch": [
+    "命中后自动启动流程",
+    "Start the workflow when a rule matches"
+  ],
+  "eventBody": [
+    "正文",
+    "Body"
+  ],
+  "eventBoolean": [
+    "布尔",
+    "Boolean"
+  ],
+  "eventCatchAll": [
+    "无条件兜底匹配（Catch-all）",
+    "Match everything (catch-all)"
+  ],
+  "eventCatchAllHelp": [
+    "匹配所有入站事件，忽略下方条件。",
+    "Matches every inbound event and ignores the conditions below."
+  ],
+  "eventClear": [
+    "清空",
+    "Clear"
+  ],
+  "eventConditionsHelp": [
+    "需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。",
+    "Add at least one condition. Enter multi-value items one at a time; text that contains a comma is not split."
+  ],
+  "eventCreateSource": [
+    "创建事件源",
+    "Create event source"
+  ],
+  "eventCustom": [
+    "自定义",
+    "Custom"
+  ],
+  "eventCustomType": [
+    "自定义类型",
+    "Custom type"
+  ],
+  "eventCustomTypeEmpty": [
+    "自定义来源类型不能为空。",
+    "Custom source type cannot be empty."
+  ],
+  "eventCustomTypeHint": [
+    "自定义类型（仅选自定义时填写）",
+    "Custom type (only when Custom is selected)"
+  ],
+  "eventDefaultProject": [
+    "默认项目",
+    "Default project"
+  ],
+  "eventDeleteConfirm": [
+    "确定删除事件源「{0}」吗？删除后该 Webhook 地址将失效，无法撤销。",
+    "Delete event source \"{0}\"? The webhook URL will stop working. This cannot be undone."
+  ],
+  "eventDeleteRule": [
+    "删除规则",
+    "Delete rule"
+  ],
+  "eventDeliver": [
+    "投递",
+    "Deliver"
+  ],
+  "eventDelivering": [
+    "投递中…",
+    "Delivering…"
+  ],
+  "eventDeliveryId": [
+    "投递号（选填）",
+    "Delivery ID (optional)"
+  ],
+  "eventDeliveryIdHint": [
+    "用来验证重放去重",
+    "Used to check replay deduplication"
+  ],
   "eventDeliveryResult": [
     "投递结果：{0}",
     "Delivery result: {0}"
@@ -1124,6 +1256,10 @@
   "eventDeliveryResultWithTask": [
     "投递结果：{0} · 任务 {1}",
     "Delivery result: {0} · Task {1}"
+  ],
+  "eventDisabled": [
+    "停用",
+    "Disabled"
   ],
   "eventDryRun": [
     "试运行",
@@ -1137,17 +1273,298 @@
     "试运行中…",
     "Dry run…"
   ],
+  "eventEditSource": [
+    "编辑事件源",
+    "Edit event source"
+  ],
+  "eventEmptyDetail": [
+    "新建事件源后，可在这里查看投递地址和路由设置。",
+    "Create an event source to see its delivery URL and routing here."
+  ],
+  "eventEnabled": [
+    "启用",
+    "Enabled"
+  ],
+  "eventError": [
+    "错误",
+    "Error"
+  ],
+  "eventEventType": [
+    "事件类型",
+    "Event type"
+  ],
+  "eventEventTypes": [
+    "事件类型",
+    "Event types"
+  ],
+  "eventExternalKey": [
+    "外部键",
+    "External key"
+  ],
+  "eventExternalUrl": [
+    "外部链接",
+    "External link"
+  ],
+  "eventExtraPayload": [
+    "附加 payload（JSON 对象，选填）",
+    "Extra payload (JSON object, optional)"
+  ],
+  "eventFromRuleOrSource": [
+    "按规则或事件源",
+    "Use the rule or event source"
+  ],
+  "eventHideIngest": [
+    "收起手动模拟投递",
+    "Hide simulated delivery"
+  ],
+  "eventInheritNeedsType": [
+    "不绑定事件源时要指定来源类型，不能继承。",
+    "Choose a source type when no event source is bound. Inherit is not allowed."
+  ],
+  "eventInheritShort": [
+    "继承源默认",
+    "Inherit the source default"
+  ],
+  "eventInheritSource": [
+    "继承事件源默认",
+    "Inherit the event source default"
+  ],
+  "eventInheritType": [
+    "继承事件源类型",
+    "Inherit the event source type"
+  ],
+  "eventKind": [
+    "类型",
+    "Type"
+  ],
+  "eventLabels": [
+    "标签",
+    "Labels"
+  ],
+  "eventLabelsAny": [
+    "标签任一命中",
+    "Any label matches"
+  ],
+  "eventNewSource": [
+    "新建事件源",
+    "New event source"
+  ],
+  "eventNewValue": [
+    "{0}新值",
+    "New value for {0}"
+  ],
+  "eventNoEvents": [
+    "还没有入站事件。",
+    "No inbound events yet."
+  ],
+  "eventNoMatch": [
+    "未填写匹配条件。请至少添加一条条件，或勾选「无条件兜底匹配（Catch-all）」。",
+    "No match conditions. Add at least one, or select Match everything (catch-all)."
+  ],
+  "eventNoSecret": [
+    " · 无密钥",
+    " · No secret"
+  ],
+  "eventNoSourceBinding": [
+    "不绑定事件源",
+    "Don't bind an event source"
+  ],
+  "eventNoSources": [
+    "还没有事件源。",
+    "No event sources yet."
+  ],
+  "eventNumber": [
+    "数字",
+    "Number"
+  ],
+  "eventOff": [
+    "关闭",
+    "Off"
+  ],
+  "eventOn": [
+    "开启",
+    "On"
+  ],
+  "eventOrigin": [
+    "来源",
+    "Source"
+  ],
+  "eventOutcome": [
+    "处理",
+    "Outcome"
+  ],
+  "eventPayloadBadBoolean": [
+    "payload「{0}」要选择 true 或 false。",
+    "Payload value \"{0}\" must be true or false."
+  ],
+  "eventPayloadBadJson": [
+    "附加 payload 不是合法 JSON。",
+    "Extra payload is not valid JSON."
+  ],
+  "eventPayloadBadNumber": [
+    "payload「{0}」不是合法数字。",
+    "Payload value \"{0}\" is not a valid number."
+  ],
+  "eventPayloadDuplicate": [
+    "payload 键「{0}」重复。",
+    "Payload key \"{0}\" is duplicated."
+  ],
+  "eventPayloadEquals": [
+    "payload 相等",
+    "Payload equals"
+  ],
+  "eventPayloadKey": [
+    "payload 键 {0}",
+    "Payload key {0}"
+  ],
+  "eventPayloadNeedsKey": [
+    "payload 条件要有键。",
+    "A payload condition needs a key."
+  ],
+  "eventPayloadNotObject": [
+    "附加 payload 必须是 JSON 对象。",
+    "Extra payload must be a JSON object."
+  ],
+  "eventPayloadType": [
+    "payload 类型 {0}",
+    "Payload type {0}"
+  ],
+  "eventPayloadValue": [
+    "payload 值 {0}",
+    "Payload value {0}"
+  ],
+  "eventPriorities": [
+    "优先级",
+    "Priorities"
+  ],
+  "eventPriorityOptional": [
+    "优先级（选填）",
+    "Priority (optional)"
+  ],
+  "eventReceiveState": [
+    "接收状态",
+    "Receiving"
+  ],
+  "eventRemovePayload": [
+    "删除 payload {0}",
+    "Remove payload {0}"
+  ],
+  "eventRemoveToken": [
+    "删除{0} {1}",
+    "Remove {1} from {0}"
+  ],
+  "eventRotateSecret": [
+    "重新生成密钥",
+    "Regenerate secret"
+  ],
+  "eventRoutingRules": [
+    "路由规则",
+    "Routing rules"
+  ],
+  "eventRuleAutoStart": [
+    "这条规则自动启动",
+    "Auto-start for this rule"
+  ],
+  "eventRuleCount": [
+    "{0} 条",
+    "{0} rules",
+    "{0} rule"
+  ],
   "eventRunSummary": [
     "运行摘要",
     "Run summary"
+  ],
+  "eventSaveSource": [
+    "保存事件源",
+    "Save event source"
+  ],
+  "eventSecretOnceBody": [
+    "请现在复制密钥并配置到外部系统。关闭后密钥不再回显，Webhook 地址可随时在事件源详情查看。",
+    "Copy the secret now and configure it on the external system. After you close this, the secret is not shown again. The webhook URL stays on the event source."
+  ],
+  "eventSecretOnceTitle": [
+    "Webhook 密钥只显示这一次",
+    "Webhook secret is shown only once"
+  ],
+  "eventSecretSet": [
+    " · 已设密钥",
+    " · Secret set"
+  ],
+  "eventSecretUnchanged": [
+    "本次未生成新密钥。",
+    "No new secret was generated this time."
+  ],
+  "eventShowIngest": [
+    "手动模拟投递",
+    "Simulate a delivery"
   ],
   "eventSourceDeleted": [
     "事件源已删除",
     "Event source deleted"
   ],
+  "eventSourceLabel": [
+    "事件源",
+    "Event source"
+  ],
   "eventSourceSaved": [
     "事件源已保存",
     "Event source saved"
+  ],
+  "eventSourceType": [
+    "来源类型",
+    "Source type"
+  ],
+  "eventSources": [
+    "事件源",
+    "Event sources"
+  ],
+  "eventStarted": [
+    "启动",
+    "Start"
+  ],
+  "eventTargetProject": [
+    "目标项目",
+    "Target project"
+  ],
+  "eventTargetTemplate": [
+    "目标模板",
+    "Target template"
+  ],
+  "eventTask": [
+    "任务",
+    "Task"
+  ],
+  "eventTemplate": [
+    "模板",
+    "Template"
+  ],
+  "eventText": [
+    "文本",
+    "Text"
+  ],
+  "eventTitleContains": [
+    "标题包含",
+    "Title contains"
+  ],
+  "eventUseSourceDefault": [
+    "用事件源默认",
+    "Use the event source default"
+  ],
+  "eventWebhookAddress": [
+    "Webhook 地址：",
+    "Webhook URL: "
+  ],
+  "eventWebhookSecret": [
+    "Webhook 密钥：",
+    "Webhook secret: "
+  ],
+  "eventWhen": [
+    "时间",
+    "Time"
+  ],
+  "eventWorking": [
+    "处理中…",
+    "Working…"
   ],
   "evidenceArtifactCount": [
     "外链产物 {0}",
@@ -1408,6 +1825,66 @@
   "followProjectWorktree": [
     "跟随项目默认（当前：{0}）",
     "Follow project default (currently {0})"
+  ],
+  "freeSessionBadge": [
+    "游离会话",
+    "Unmanaged"
+  ],
+  "freeSessionError": [
+    "出错",
+    "Error"
+  ],
+  "freeSessionFinished": [
+    "已结束",
+    "Finished"
+  ],
+  "freeSessionIdle": [
+    "空闲",
+    "Idle"
+  ],
+  "freeSessionOff": [
+    "关闭（默认）",
+    "Off (default)"
+  ],
+  "freeSessionOn": [
+    "开启",
+    "On"
+  ],
+  "freeSessionOpenPaseo": [
+    "在 Paseo 中打开会话",
+    "Open session in Paseo"
+  ],
+  "freeSessionPermission": [
+    "待权限",
+    "Permission"
+  ],
+  "freeSessionRunning": [
+    "运行中",
+    "Running"
+  ],
+  "freeSessionSaved": [
+    "游离会话展示设置已保存",
+    "Free-session display setting saved"
+  ],
+  "freeSessionSection": [
+    "游离会话",
+    "Unmanaged sessions"
+  ],
+  "freeSessionSectionLead": [
+    "在任务看板和列表只读展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库，点击卡片即可回到 Paseo 处理。",
+    "Show active unmanaged sessions from live hosts read-only on the task board and list. No task is created and nothing is stored; click a card to handle it in Paseo."
+  ],
+  "freeSessionShowOnBoard": [
+    "在任务看板只读展示在线游离会话",
+    "Show live unmanaged sessions read-only on the task board"
+  ],
+  "freeSessionShowOnBoardHint": [
+    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；关闭时看板与列表保持原样。",
+    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; when off, the board and list stay unchanged."
+  ],
+  "freeSessionStarting": [
+    "启动中",
+    "Starting"
   ],
   "handoffNotConfirmed": [
     "暂未确认是否已进入收尾阶段，请刷新核对当前状态。",
@@ -2106,6 +2583,10 @@
     "管理页面",
     "Management pages"
   ],
+  "manualAdvanceHelp": [
+    "人工通过当前阶段并推进到下一阶段。",
+    "Approve this stage manually and advance to the next one."
+  ],
   "manualDeliveryNote": [
     "交付备注（选填）",
     "Delivery note (optional)"
@@ -2423,13 +2904,13 @@
     "当前 Paseo 支持时才走原对话；这次诊断没有探测宿主机。已确认不支持才复用或重建。",
     "Continues in the same chat only when this Paseo supports it. This diagnosis did not probe the host. Reuse or respawn only after the host is confirmed not to support it."
   ],
-  "modelSwitchCooldownSeconds": [
-    "冷却秒数",
-    "Cooldown seconds"
-  ],
   "modelSwitchCooldownHint": [
     "设为 0 时普通故障不冷却；账号禁用仍会自动对该渠道施加至少 30 分钟冷却，可在下方手动解除。",
     "0 disables cooldowns for ordinary faults. Account disabled still applies at least a 30-minute channel cooldown, which you can clear below."
+  ],
+  "modelSwitchCooldownSeconds": [
+    "冷却秒数",
+    "Cooldown seconds"
   ],
   "modelSwitchCooldowns": [
     "冷却",
@@ -4634,9 +5115,25 @@
     "模板",
     "Template"
   ],
+  "templateAbandonImport": [
+    "放弃导入",
+    "Discard import"
+  ],
   "templateAddHost": [
     "先添加宿主机连接",
     "Add a host connection first"
+  ],
+  "templateAddModel": [
+    "添加模型",
+    "Add model"
+  ],
+  "templateAddStage": [
+    "新增阶段",
+    "Add stage"
+  ],
+  "templateAllowEditTask": [
+    "允许阶段 Agent 编辑任务需求正文",
+    "Allow the stage Agent to edit the task requirements"
   ],
   "templateArchiveAgent": [
     "阶段交付后自动归档 Agent",
@@ -4682,41 +5179,321 @@
     "正在读取变更记录…",
     "Loading change history…"
   ],
+  "templateAutoAdvance": [
+    "交付后自动推进或完成",
+    "Advance or complete after delivery"
+  ],
+  "templateBack": [
+    "返回",
+    "Back"
+  ],
+  "templateCandidateDuplicate": [
+    "候选模型不能重复。",
+    "Candidate models must be unique."
+  ],
+  "templateCandidateFormat": [
+    "候选模型须使用 provider/model 格式且不能超过 200 个字符。",
+    "A candidate model must use provider/model form and be at most 200 characters."
+  ],
+  "templateCandidateLimit": [
+    "最多可填写 16 个候选模型。",
+    "You can enter at most 16 candidate models."
+  ],
+  "templateCandidateOptionLength": [
+    "候选模型的模式和思考档位不能超过 2000 个字符。",
+    "A candidate's mode and thinking level cannot exceed 2,000 characters."
+  ],
+  "templateCandidatePool": [
+    "模型候选池",
+    "Model candidates"
+  ],
+  "templateCatalogHost": [
+    "选择宿主机以加载模型列表",
+    "Choose a host to load models"
+  ],
+  "templateCatalogMissing": [
+    "当前宿主机目录未找到：{0}。请核对或替换。",
+    "Not in this host catalog: {0}. Check or replace them."
+  ],
+  "templateCatalogPlaceholder": [
+    "请选择宿主机",
+    "Choose a host"
+  ],
+  "templateChecking": [
+    "正在校验…",
+    "Checking…"
+  ],
+  "templateChooseFile": [
+    "选择模板文件",
+    "Choose a template file"
+  ],
   "templateChooseHost": [
     "先选择宿主机",
     "Select a host first"
+  ],
+  "templateChooseModel": [
+    "选择模型",
+    "Choose a model"
+  ],
+  "templateChooseOrCreate": [
+    "选择或新建一个模板",
+    "Select a template or create one"
+  ],
+  "templateChooseProject": [
+    "选择 Paseo 项目",
+    "Choose a Paseo project"
+  ],
+  "templateConfirmDelete": [
+    "确认删除",
+    "Confirm deletion"
+  ],
+  "templateConfirmImport": [
+    "确认导入并保存",
+    "Confirm import and save"
+  ],
+  "templateConfirmUpdate": [
+    "确认更新",
+    "Confirm update"
+  ],
+  "templateCopiedJson": [
+    "已复制模板 JSON",
+    "Copied template JSON"
   ],
   "templateCopiedYaml": [
     "已复制模板 YAML",
     "Copied template YAML"
   ],
+  "templateCopyJson": [
+    "复制 JSON",
+    "Copy JSON"
+  ],
+  "templateCopyName": [
+    "{0} 副本",
+    "{0} copy"
+  ],
   "templateCopyYaml": [
     "复制 YAML",
     "Copy YAML"
+  ],
+  "templateCreate": [
+    "创建模板",
+    "Create template"
   ],
   "templateCreated": [
     "模板已创建",
     "Template created"
   ],
+  "templateCustomDirectory": [
+    "或自定义目录路径",
+    "Or a custom directory path"
+  ],
+  "templateDailyTimeFormat": [
+    "每日时刻必须是 HH:mm。",
+    "Daily time must be HH:mm."
+  ],
+  "templateDefaultOption": [
+    "默认",
+    "Default"
+  ],
+  "templateDefaultReject": [
+    "默认打回目标",
+    "Default send-back target"
+  ],
+  "templateDelayAbsolute": [
+    "绝对时间点",
+    "Absolute time"
+  ],
+  "templateDelayAmount": [
+    "数值",
+    "Amount"
+  ],
+  "templateDelayDaily": [
+    "每日固定时刻",
+    "Daily time"
+  ],
   "templateDelayDocs": [
     "等待规则",
     "Delay rules"
+  ],
+  "templateDelayLegend": [
+    "等待方式",
+    "Wait mode"
+  ],
+  "templateDelayMax": [
+    "相对延时不能超过 365 天。",
+    "Relative delay cannot exceed 365 days."
+  ],
+  "templateDelayPositive": [
+    "相对延时必须是正整数。",
+    "Relative delay must be a positive integer."
+  ],
+  "templateDelayRelative": [
+    "相对延时",
+    "Relative delay"
+  ],
+  "templateDelayTime": [
+    "时刻",
+    "Time"
+  ],
+  "templateDelayTimezone": [
+    "时区",
+    "Time zone"
+  ],
+  "templateDelete": [
+    "删除模板",
+    "Delete template"
+  ],
+  "templateDeleteBody": [
+    "将删除模板「{0}」（{1}）。此操作不能撤销。",
+    "This deletes template “{0}” ({1}). This cannot be undone."
+  ],
+  "templateDeleteBoundTasks": [
+    "{0} 个已绑定快照的任务会继续按快照运行，不受影响。",
+    "{0} tasks already bound to a snapshot keep running from it.",
+    "{0} task already bound to a snapshot keeps running from it."
+  ],
+  "templateDeleteClearProject": [
+    "将清空项目「{0}」的默认模板。",
+    "Clears the default template on project “{0}”."
+  ],
+  "templateDeleteClearSource": [
+    "将清空事件源「{0}」的默认模板。",
+    "Clears the default template on event source “{0}”."
+  ],
+  "templateDeleteDescription": [
+    "删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。",
+    "This cannot be undone. Tasks already bound to a workflow keep running from their own stage snapshots."
+  ],
+  "templateDeleteLoadFailed": [
+    "读取引用失败：{0}",
+    "Could not load references: {0}"
+  ],
+  "templateDeleteLoading": [
+    "正在读取引用…",
+    "Loading references…"
+  ],
+  "templateDeleteModel": [
+    "删除模型",
+    "Remove model"
+  ],
+  "templateDeleteRemoveRules": [
+    "将从事件源「{0}」的路由规则中移除模板，共 {1} 条。之后这些规则改用事件源或项目的默认模板。",
+    "Removes this template from {1} routing rules on event source “{0}”. Those rules then use the event source or project default.",
+    "Removes this template from {1} routing rule on event source “{0}”. That rule then uses the event source or project default.",
+    1
+  ],
+  "templateDeleteUnboundTasks": [
+    "{0} 个尚未启动、但预选了此模板的任务会保留预选；启动时会提示改选。",
+    "{0} tasks that have not started, but preselected this template, keep that choice. Starting will ask for another.",
+    "{0} task that has not started, but preselected this template, keeps that choice. Starting will ask for another."
+  ],
+  "templateDeleteUnreferenced": [
+    "没有项目、事件源或任务引用此模板。",
+    "No project, event source, or task references this template."
   ],
   "templateDeleted": [
     "模板已删除",
     "Template deleted"
   ],
+  "templateDirectoryLength": [
+    "自定义目录路径不能超过 2000 个字符。",
+    "A custom directory path cannot exceed 2,000 characters."
+  ],
+  "templateDiscardDraft": [
+    "放弃草稿",
+    "Discard draft"
+  ],
+  "templateDownloadJson": [
+    "下载 JSON 文件",
+    "Download JSON file"
+  ],
   "templateDownloadYaml": [
     "下载 YAML 文件",
     "Download YAML file"
+  ],
+  "templateDragModel": [
+    "拖拽调整模型 {0} 的顺序",
+    "Drag to reorder model {0}"
+  ],
+  "templateDragStage": [
+    "拖拽调整阶段顺序：{0}",
+    "Drag to reorder stage: {0}"
+  ],
+  "templateEdit": [
+    "编辑模板",
+    "Edit template"
+  ],
+  "templateEmptyEditing": [
+    "还没有模板",
+    "No templates yet"
+  ],
+  "templateEmptyIdle": [
+    "还没有模板。可以生成标准研发流程，或从空白新建。",
+    "No templates yet. Generate the standard development workflow, or start from a blank template."
+  ],
+  "templateExport": [
+    "导出模板",
+    "Export template"
+  ],
+  "templateExportDescription": [
+    "导出已保存的模板定义，不含结构化凭据、宿主机连接、目录路径或任务记录。",
+    "Exports the saved template definition. Structured credentials, host connections, directory paths, and task records are not included."
+  ],
+  "templateExportJson": [
+    "模板 JSON",
+    "Template JSON"
+  ],
+  "templateExportLoading": [
+    "正在读取已保存模板…",
+    "Loading the saved template…"
+  ],
+  "templateExportManualCopy": [
+    "剪贴板不可用，请在下方手动复制。",
+    "The clipboard is unavailable. Copy the text below."
+  ],
+  "templateExportPrivacy": [
+    "模板说明、阶段提示词（含评审说明）和超限引导提示词将原样导出。Folio 不会自动脱敏，请在分享前检查其中是否含私密信息。",
+    "The description, stage prompts (including review notes), and send-back guidance are exported as written. Folio does not redact them. Check for private information before sharing."
+  ],
+  "templateExportTitle": [
+    "导出模板",
+    "Export template"
+  ],
+  "templateFetchModels": [
+    "拉取可用模型",
+    "Fetch available models"
+  ],
+  "templateFetchingModels": [
+    "拉取中…",
+    "Fetching…"
+  ],
+  "templateFileReadFailed": [
+    "无法读取文件，请确认是 UTF-8 编码的 JSON。",
+    "Could not read the file. Use UTF-8 JSON."
+  ],
+  "templateFileType": [
+    "请选择不超过 1 MiB 的 .yaml、.yml 或 .json 文件。",
+    "Choose a .yaml, .yml, or .json file up to 1 MiB."
   ],
   "templateFillIsoFromLocal": [
     "用本地时间填 ISO",
     "Fill ISO from local time"
   ],
+  "templateFollowerStage": [
+    "阶段 {0}",
+    "Stage {0}"
+  ],
   "templateHostOverridden": [
     "已覆写宿主机",
     "Host overridden"
+  ],
+  "templateImport": [
+    "导入模板",
+    "Import template"
+  ],
+  "templateImportAddHost": [
+    "请先添加宿主机连接，再选择模型目录宿主机。",
+    "Add a host connection, then choose the model-catalog host."
   ],
   "templateImportAsNew": [
     "新建模板",
@@ -4726,6 +5503,46 @@
     "更新已有模板",
     "Update an existing template"
   ],
+  "templateImportDuplicateName": [
+    "已有同名模板。保存会另建模板，不会覆盖现有模板。",
+    "A template with this name already exists. Saving creates another template and does not replace the existing one."
+  ],
+  "templateImportEmptyPool": [
+    "{0}：候选池为空，可手工添加模型。",
+    "{0}: the candidate pool is empty. You can add models manually."
+  ],
+  "templateImportExpired": [
+    "固定时间点已过期，新任务进入该阶段时会立即到期。",
+    "This fixed time is already past. New tasks expire as soon as they reach this stage."
+  ],
+  "templateImportImpactHeading": [
+    "受影响范围",
+    "What this affects"
+  ],
+  "templateImportImpactNone": [
+    "无",
+    "None"
+  ],
+  "templateImportImpactProjects": [
+    "项目默认模板 {0}",
+    "Project default templates: {0}"
+  ],
+  "templateImportImpactRoutes": [
+    "事件源路由 {0}",
+    "Event source routing: {0}"
+  ],
+  "templateImportImpactSources": [
+    "事件源默认模板 {0}",
+    "Event source default templates: {0}"
+  ],
+  "templateImportImpactTasks": [
+    "未绑定在途任务 {0}，已绑定在途任务 {1}",
+    "Unbound in-progress tasks: {0}. Bound in-progress tasks: {1}."
+  ],
+  "templateImportIsolationReduced": [
+    "移除源端绑定后，独立 worktree 改为跟随前序阶段。若仍需隔离，请重新指定宿主机或目录后再勾选。",
+    "Without the source binding, the separate worktree now follows an earlier stage. To isolate it again, set a host or directory and turn isolation back on."
+  ],
   "templateImportKeepCatalog": [
     "确认后仍使用当前的模型目录宿主机。",
     "The current model-catalog host is kept."
@@ -4734,13 +5551,73 @@
     "便携文件不含各阶段的本地宿主机或目录。确认更新会清掉这些局部覆盖。",
     "The portable file has no per-stage host or directory. Updating clears those local overrides."
   ],
+  "templateImportOverrideDir": [
+    "源端曾覆写目录；可在高级设置中按需重选。",
+    "The source overrode the directory. Rechoose it in Advanced settings if you need to."
+  ],
+  "templateImportOverrideHost": [
+    "源端曾覆写宿主机；可在高级设置中按需重选。",
+    "The source overrode the host. Rechoose it in Advanced settings if you need to."
+  ],
+  "templateImportOverrideHostDir": [
+    "源端曾覆写宿主机和目录；可在高级设置中按需重选。",
+    "The source overrode the host and directory. Rechoose them in Advanced settings if you need to."
+  ],
+  "templateImportPickCatalog": [
+    "请选择目标实例的模型目录宿主机。",
+    "Choose the model-catalog host for this instance."
+  ],
   "templateImportPreviewOnly": [
     "只读预览，尚未修改模板或任务。",
     "Read-only preview. No template or task has changed."
   ],
+  "templateImportReviewBody": [
+    "核对模板和本地执行设置。确认后创建新的独立模板，不会创建或启动任务。",
+    "Review the template and local execution settings. Confirming creates a new independent template. It does not create or start a task."
+  ],
+  "templateImportReviewTitle": [
+    "核对导入模板",
+    "Review imported template"
+  ],
+  "templateImportRouteItem": [
+    "{0}（{1}）",
+    "{0} ({1})"
+  ],
+  "templateImportStep": [
+    "第 2 步（共 2 步）",
+    "Step 2 of 2"
+  ],
+  "templateImportStepOne": [
+    "第 1 步（共 2 步）：选择本地 .json 文件或粘贴 JSON，最大 1 MiB。核对后才会保存。",
+    "Step 1 of 2: choose a local .json file or paste JSON, up to 1 MiB. Nothing is saved until you review it."
+  ],
+  "templateImportThisStage": [
+    "此阶段",
+    "This stage"
+  ],
+  "templateImportUnmatched": [
+    "有候选项不在目标宿主机目录中，请核对或替换。",
+    "Some candidates are not in the target host catalog. Check or replace them."
+  ],
+  "templateImported": [
+    "已导入为新模板",
+    "Imported as a new template"
+  ],
   "templateInvalidLocalTime": [
     "无法解析本地时间。",
     "Invalid local time."
+  ],
+  "templateJsonTooLarge": [
+    "模板 JSON 超过 1 MiB。请缩短内容后重试。",
+    "Template JSON is over 1 MiB. Shorten it and try again."
+  ],
+  "templateLastFetched": [
+    "上次拉取 {0}",
+    "Last fetched {0}"
+  ],
+  "templateListHeading": [
+    "模板",
+    "Templates"
   ],
   "templateLocalTimeGap": [
     "夏令时跳变：此时刻不存在，请改选或填写 ISO。",
@@ -4800,21 +5677,145 @@
     "Already current: {0} tasks",
     "Already current: {0} task"
   ],
+  "templateMismatchMode": [
+    "模式 {0}",
+    "mode {0}"
+  ],
+  "templateMismatchModel": [
+    "模型 {0}",
+    "model {0}"
+  ],
+  "templateMismatchThinking": [
+    "思考档位 {0}",
+    "thinking level {0}"
+  ],
+  "templateModeColumn": [
+    "模式",
+    "Mode"
+  ],
+  "templateModeN": [
+    "模式 {0}",
+    "Mode {0}"
+  ],
+  "templateModelColumn": [
+    "模型",
+    "Model"
+  ],
+  "templateModelN": [
+    "模型 {0}",
+    "Model {0}"
+  ],
+  "templateModelsNotFetched": [
+    "尚未拉取可用模型。",
+    "Available models have not been fetched yet."
+  ],
+  "templateMoveDown": [
+    "下移",
+    "Move down"
+  ],
+  "templateMoveModelDown": [
+    "下移模型",
+    "Move model down"
+  ],
+  "templateMoveModelUp": [
+    "上移模型",
+    "Move model up"
+  ],
+  "templateMoveUp": [
+    "上移",
+    "Move up"
+  ],
+  "templateName": [
+    "模板名称",
+    "Template name"
+  ],
+  "templateNameRequired": [
+    "模板名称须为 1 到 80 个字符。",
+    "Template name must be 1 to 80 characters."
+  ],
+  "templateNeedsFix": [
+    "需修正",
+    "Needs a fix"
+  ],
+  "templateNew": [
+    "新建模板",
+    "New template"
+  ],
+  "templateNoDescription": [
+    "未填写说明",
+    "No description"
+  ],
+  "templateNoModels": [
+    "该宿主机当前无可用模型，仍可手工填写。",
+    "This host has no available models. You can still enter one manually."
+  ],
+  "templateNoThinking": [
+    "该模型无思考档位",
+    "This model has no thinking levels"
+  ],
   "templateNotLoaded": [
     "模板尚未载入",
     "Template not loaded"
+  ],
+  "templateOverrideConnection": [
+    "覆写 Paseo 宿主机连接",
+    "Override the Paseo host connection"
   ],
   "templatePreferenceDeleted": [
     "原预选模板已删除，请重新选择模板后再启动。",
     "The previously selected template was deleted. Choose another template before starting."
   ],
+  "templateProjectDefaultDirectory": [
+    "沿用项目默认目录",
+    "Use the project default directory"
+  ],
+  "templateProjectUnbound": [
+    "不绑定",
+    "Don't bind"
+  ],
+  "templateProjectsNotInSnapshot": [
+    "项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。",
+    "Project directories are not stored with the model snapshot. They appear after a fetch. You can enter a directory now."
+  ],
+  "templateReadingFile": [
+    "正在读取文件…",
+    "Reading the file…"
+  ],
+  "templateRefreshFailed": [
+    "刷新失败，当前仍是上次成功拉取的模型，不是本次实时结果。{0}",
+    "Refresh failed. These are the last successfully fetched models, not this attempt. {0}"
+  ],
+  "templateRefreshModels": [
+    "刷新可用模型",
+    "Refresh available models"
+  ],
+  "templateRejectUnspecified": [
+    "不指定",
+    "No default"
+  ],
   "templateReuseDocs": [
     "复用规则",
     "Reuse rules"
   ],
+  "templateReviewAction": [
+    "核对模板",
+    "Review template"
+  ],
+  "templateReviewNotes": [
+    "评审说明",
+    "Review notes"
+  ],
+  "templateRolePrompt": [
+    "角色指令",
+    "Role instructions"
+  ],
   "templateRulesDocs": [
     "规则说明",
     "Template docs"
+  ],
+  "templateSave": [
+    "保存模板",
+    "Save template"
   ],
   "templateSaved": [
     "模板已保存",
@@ -4824,9 +5825,21 @@
     "模板已保存，但未能检查可迁移任务，未迁移任何任务。",
     "Template saved, but tasks could not be checked for migration. No tasks were migrated."
   ],
+  "templateSaving": [
+    "正在保存…",
+    "Saving…"
+  ],
+  "templateSeedStandard": [
+    "一键生成标准研发 5 阶段",
+    "Generate the standard 5-stage workflow"
+  ],
   "templateSendBackDocs": [
     "打回规则",
     "Send-back rules"
+  ],
+  "templateSnapshotNote": [
+    "（已保存的快照，不是当前在线状态）",
+    " (saved snapshot, not the live catalog)"
   ],
   "templateStageAdvanced": [
     "高级设置",
@@ -4864,13 +5877,45 @@
     "默认打回至{0}",
     "Send back to {0} by default"
   ],
+  "templateStageHeading": [
+    "阶段 {0}",
+    "Stage {0}"
+  ],
   "templateStageHostOverride": [
     "指定宿主机",
     "Host override"
   ],
+  "templateStageIndex": [
+    "阶段索引",
+    "Stage index"
+  ],
+  "templateStageIssue": [
+    "阶段 {0}（{1}） · {2}",
+    "Stage {0} ({1}) · {2}"
+  ],
+  "templateStageKind": [
+    "阶段类型",
+    "Stage kind"
+  ],
+  "templateStageName": [
+    "阶段名称",
+    "Stage name"
+  ],
+  "templateStageNameLength": [
+    "阶段名称须为 1 到 80 个字符。",
+    "Stage name must be 1 to 80 characters."
+  ],
   "templateStageNoAutoAdvance": [
     "不自动推进",
     "Manual advance"
+  ],
+  "templateStageNotes": [
+    "阶段说明",
+    "Stage notes"
+  ],
+  "templateStagePromptLength": [
+    "阶段说明不能超过 20000 个字符。",
+    "Stage notes cannot exceed 20,000 characters."
   ],
   "templateStageReuseWorktree": [
     "沿用 worktree",
@@ -4879,6 +5924,22 @@
   "templateStageUnnamed": [
     "未命名阶段",
     "Unnamed stage"
+  ],
+  "templateStagesHeading": [
+    "流程阶段 · {0}",
+    "Stages · {0}"
+  ],
+  "templateStagesLabel": [
+    "模板阶段",
+    "Template stages"
+  ],
+  "templateThinkingColumn": [
+    "思考档位",
+    "Thinking level"
+  ],
+  "templateThinkingN": [
+    "思考档位 {0}",
+    "Thinking level {0}"
   ],
   "templateTimeoutDays": [
     "天",
@@ -4932,6 +5993,26 @@
     "单位",
     "Unit"
   ],
+  "templateTimezoneInvalid": [
+    "请填写有效的时区。",
+    "Enter a valid time zone."
+  ],
+  "templateUnnamed": [
+    "未命名",
+    "Unnamed"
+  ],
+  "templateUseProjectConnection": [
+    "沿用项目默认连接",
+    "Use the project default connection"
+  ],
+  "templateWaitUntilIso": [
+    "等待至的 ISO 时间",
+    "Wait-until ISO time"
+  ],
+  "templateWaitUntilRequired": [
+    "请填写等待至的 ISO 时间",
+    "Enter the wait-until ISO time."
+  ],
   "templateWasDeleted": [
     "模板已删除",
     "Template was deleted"
@@ -4947,6 +6028,10 @@
   "templateWorktreeStart": [
     "从本阶段起创建 worktree（项目或任务启用 worktree 时生效）",
     "Create a worktree from this stage when the project or task enables worktrees"
+  ],
+  "templateYamlOrJson": [
+    "模板 YAML 或 JSON",
+    "Template YAML or JSON"
   ],
   "theAgentHasNotStarted": [
     "正在为当前阶段启动 Agent，尚未开始执行，无需人工介入。",
@@ -5309,1070 +6394,5 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
-  ],
-  "eventSources": [
-    "事件源",
-    "Event sources"
-  ],
-  "eventSourceLabel": [
-    "事件源",
-    "Event source"
-  ],
-  "eventNewSource": [
-    "新建事件源",
-    "New event source"
-  ],
-  "eventNoSources": [
-    "还没有事件源。",
-    "No event sources yet."
-  ],
-  "eventEnabled": [
-    "启用",
-    "Enabled"
-  ],
-  "eventDisabled": [
-    "停用",
-    "Disabled"
-  ],
-  "eventSecretSet": [
-    " · 已设密钥",
-    " · Secret set"
-  ],
-  "eventNoSecret": [
-    " · 无密钥",
-    " · No secret"
-  ],
-  "eventKind": [
-    "类型",
-    "Type"
-  ],
-  "eventCustom": [
-    "自定义",
-    "Custom"
-  ],
-  "eventCustomType": [
-    "自定义类型",
-    "Custom type"
-  ],
-  "eventDefaultProject": [
-    "默认项目",
-    "Default project"
-  ],
-  "eventAutoStartOnMatch": [
-    "命中后自动启动流程",
-    "Start the workflow when a rule matches"
-  ],
-  "eventRoutingRules": [
-    "路由规则",
-    "Routing rules"
-  ],
-  "eventRuleCount": [
-    "{0} 条",
-    "{0} rules",
-    "{0} rule"
-  ],
-  "eventCatchAll": [
-    "无条件兜底匹配（Catch-all）",
-    "Match everything (catch-all)"
-  ],
-  "eventCatchAllHelp": [
-    "匹配所有入站事件，忽略下方条件。",
-    "Matches every inbound event and ignores the conditions below."
-  ],
-  "eventConditionsHelp": [
-    "需至少填写一条条件；多值项请逐条添加（含逗号的内容不会被自动拆分）。",
-    "Add at least one condition. Enter multi-value items one at a time; text that contains a comma is not split."
-  ],
-  "eventEventTypes": [
-    "事件类型",
-    "Event types"
-  ],
-  "eventEventType": [
-    "事件类型",
-    "Event type"
-  ],
-  "eventLabelsAny": [
-    "标签任一命中",
-    "Any label matches"
-  ],
-  "eventTitleContains": [
-    "标题包含",
-    "Title contains"
-  ],
-  "eventPriorities": [
-    "优先级",
-    "Priorities"
-  ],
-  "eventAction": [
-    "动作",
-    "Action"
-  ],
-  "eventActionUpsert": [
-    "创建或更新",
-    "Create or update"
-  ],
-  "eventActionComment": [
-    "只记评论",
-    "Comment only"
-  ],
-  "eventActionIgnore": [
-    "忽略",
-    "Ignore"
-  ],
-  "eventTargetProject": [
-    "目标项目",
-    "Target project"
-  ],
-  "eventUseSourceDefault": [
-    "用事件源默认",
-    "Use the event source default"
-  ],
-  "eventTargetTemplate": [
-    "目标模板",
-    "Target template"
-  ],
-  "eventRuleAutoStart": [
-    "这条规则自动启动",
-    "Auto-start for this rule"
-  ],
-  "eventInheritSource": [
-    "继承事件源默认",
-    "Inherit the event source default"
-  ],
-  "eventAutoStartOn": [
-    "开启自动启动",
-    "Turn auto-start on"
-  ],
-  "eventAutoStartOff": [
-    "关闭自动启动",
-    "Turn auto-start off"
-  ],
-  "eventDeleteRule": [
-    "删除规则",
-    "Delete rule"
-  ],
-  "eventAddRule": [
-    "新增规则",
-    "Add rule"
-  ],
-  "eventWorking": [
-    "处理中…",
-    "Working…"
-  ],
-  "eventSaveSource": [
-    "保存事件源",
-    "Save event source"
-  ],
-  "eventCreateSource": [
-    "创建事件源",
-    "Create event source"
-  ],
-  "eventClear": [
-    "清空",
-    "Clear"
-  ],
-  "eventRotateSecret": [
-    "重新生成密钥",
-    "Regenerate secret"
-  ],
-  "eventEditSource": [
-    "编辑事件源",
-    "Edit event source"
-  ],
-  "eventSourceType": [
-    "来源类型",
-    "Source type"
-  ],
-  "eventReceiveState": [
-    "接收状态",
-    "Receiving"
-  ],
-  "eventAutoStart": [
-    "自动启动",
-    "Auto-start"
-  ],
-  "eventOn": [
-    "开启",
-    "On"
-  ],
-  "eventOff": [
-    "关闭",
-    "Off"
-  ],
-  "eventEmptyDetail": [
-    "新建事件源后，可在这里查看投递地址和路由设置。",
-    "Create an event source to see its delivery URL and routing here."
-  ],
-  "eventAuditLog": [
-    "入站审计日志",
-    "Inbound audit log"
-  ],
-  "eventNoEvents": [
-    "还没有入站事件。",
-    "No inbound events yet."
-  ],
-  "eventWhen": [
-    "时间",
-    "Time"
-  ],
-  "eventOrigin": [
-    "来源",
-    "Source"
-  ],
-  "eventExternalKey": [
-    "外部键",
-    "External key"
-  ],
-  "eventOutcome": [
-    "处理",
-    "Outcome"
-  ],
-  "eventStarted": [
-    "启动",
-    "Start"
-  ],
-  "eventError": [
-    "错误",
-    "Error"
-  ],
-  "eventTask": [
-    "任务",
-    "Task"
-  ],
-  "eventSecretOnceTitle": [
-    "Webhook 密钥只显示这一次",
-    "Webhook secret is shown only once"
-  ],
-  "eventSecretOnceBody": [
-    "请现在复制密钥并配置到外部系统。关闭后密钥不再回显，Webhook 地址可随时在事件源详情查看。",
-    "Copy the secret now and configure it on the external system. After you close this, the secret is not shown again. The webhook URL stays on the event source."
-  ],
-  "eventWebhookAddress": [
-    "Webhook 地址：",
-    "Webhook URL: "
-  ],
-  "eventWebhookSecret": [
-    "Webhook 密钥：",
-    "Webhook secret: "
-  ],
-  "eventSecretUnchanged": [
-    "本次未生成新密钥。",
-    "No new secret was generated this time."
-  ],
-  "eventDeleteConfirm": [
-    "确定删除事件源「{0}」吗？删除后该 Webhook 地址将失效，无法撤销。",
-    "Delete event source \"{0}\"? The webhook URL will stop working. This cannot be undone."
-  ],
-  "eventHideIngest": [
-    "收起手动模拟投递",
-    "Hide simulated delivery"
-  ],
-  "eventShowIngest": [
-    "手动模拟投递",
-    "Simulate a delivery"
-  ],
-  "eventNoSourceBinding": [
-    "不绑定事件源",
-    "Don't bind an event source"
-  ],
-  "eventInheritType": [
-    "继承事件源类型",
-    "Inherit the event source type"
-  ],
-  "eventCustomTypeHint": [
-    "自定义类型（仅选自定义时填写）",
-    "Custom type (only when Custom is selected)"
-  ],
-  "eventDeliveryId": [
-    "投递号（选填）",
-    "Delivery ID (optional)"
-  ],
-  "eventDeliveryIdHint": [
-    "用来验证重放去重",
-    "Used to check replay deduplication"
-  ],
-  "eventBody": [
-    "正文",
-    "Body"
-  ],
-  "eventExternalUrl": [
-    "外部链接",
-    "External link"
-  ],
-  "eventLabels": [
-    "标签",
-    "Labels"
-  ],
-  "eventPriorityOptional": [
-    "优先级（选填）",
-    "Priority (optional)"
-  ],
-  "eventExtraPayload": [
-    "附加 payload（JSON 对象，选填）",
-    "Extra payload (JSON object, optional)"
-  ],
-  "eventFromRuleOrSource": [
-    "按规则或事件源",
-    "Use the rule or event source"
-  ],
-  "eventTemplate": [
-    "模板",
-    "Template"
-  ],
-  "eventInheritShort": [
-    "继承源默认",
-    "Inherit the source default"
-  ],
-  "eventDelivering": [
-    "投递中…",
-    "Delivering…"
-  ],
-  "eventDeliver": [
-    "投递",
-    "Deliver"
-  ],
-  "eventInheritNeedsType": [
-    "不绑定事件源时要指定来源类型，不能继承。",
-    "Choose a source type when no event source is bound. Inherit is not allowed."
-  ],
-  "eventCustomTypeEmpty": [
-    "自定义来源类型不能为空。",
-    "Custom source type cannot be empty."
-  ],
-  "eventPayloadBadJson": [
-    "附加 payload 不是合法 JSON。",
-    "Extra payload is not valid JSON."
-  ],
-  "eventPayloadNotObject": [
-    "附加 payload 必须是 JSON 对象。",
-    "Extra payload must be a JSON object."
-  ],
-  "eventNoMatch": [
-    "未填写匹配条件。请至少添加一条条件，或勾选「无条件兜底匹配（Catch-all）」。",
-    "No match conditions. Add at least one, or select Match everything (catch-all)."
-  ],
-  "eventPayloadNeedsKey": [
-    "payload 条件要有键。",
-    "A payload condition needs a key."
-  ],
-  "eventPayloadDuplicate": [
-    "payload 键「{0}」重复。",
-    "Payload key \"{0}\" is duplicated."
-  ],
-  "eventPayloadBadNumber": [
-    "payload「{0}」不是合法数字。",
-    "Payload value \"{0}\" is not a valid number."
-  ],
-  "eventPayloadBadBoolean": [
-    "payload「{0}」要选择 true 或 false。",
-    "Payload value \"{0}\" must be true or false."
-  ],
-  "eventRemoveToken": [
-    "删除{0} {1}",
-    "Remove {1} from {0}"
-  ],
-  "eventNewValue": [
-    "{0}新值",
-    "New value for {0}"
-  ],
-  "eventAdd": [
-    "添加",
-    "Add"
-  ],
-  "eventPayloadEquals": [
-    "payload 相等",
-    "Payload equals"
-  ],
-  "eventPayloadKey": [
-    "payload 键 {0}",
-    "Payload key {0}"
-  ],
-  "eventPayloadType": [
-    "payload 类型 {0}",
-    "Payload type {0}"
-  ],
-  "eventText": [
-    "文本",
-    "Text"
-  ],
-  "eventNumber": [
-    "数字",
-    "Number"
-  ],
-  "eventBoolean": [
-    "布尔",
-    "Boolean"
-  ],
-  "eventPayloadValue": [
-    "payload 值 {0}",
-    "Payload value {0}"
-  ],
-  "eventRemovePayload": [
-    "删除 payload {0}",
-    "Remove payload {0}"
-  ],
-  "templateAbandonImport": [
-    "放弃导入",
-    "Discard import"
-  ],
-  "templateAddModel": [
-    "添加模型",
-    "Add model"
-  ],
-  "templateAddStage": [
-    "新增阶段",
-    "Add stage"
-  ],
-  "templateAllowEditTask": [
-    "允许阶段 Agent 编辑任务需求正文",
-    "Allow the stage Agent to edit the task requirements"
-  ],
-  "templateAutoAdvance": [
-    "交付后自动推进或完成",
-    "Advance or complete after delivery"
-  ],
-  "templateBack": [
-    "返回",
-    "Back"
-  ],
-  "templateCandidateDuplicate": [
-    "候选模型不能重复。",
-    "Candidate models must be unique."
-  ],
-  "templateCandidateFormat": [
-    "候选模型须使用 provider/model 格式且不能超过 200 个字符。",
-    "A candidate model must use provider/model form and be at most 200 characters."
-  ],
-  "templateCandidateLimit": [
-    "最多可填写 16 个候选模型。",
-    "You can enter at most 16 candidate models."
-  ],
-  "templateCandidateOptionLength": [
-    "候选模型的模式和思考档位不能超过 2000 个字符。",
-    "A candidate's mode and thinking level cannot exceed 2,000 characters."
-  ],
-  "templateCandidatePool": [
-    "模型候选池",
-    "Model candidates"
-  ],
-  "templateCatalogHost": [
-    "选择宿主机以加载模型列表",
-    "Choose a host to load models"
-  ],
-  "templateCatalogMissing": [
-    "当前宿主机目录未找到：{0}。请核对或替换。",
-    "Not in this host catalog: {0}. Check or replace them."
-  ],
-  "templateCatalogPlaceholder": [
-    "请选择宿主机",
-    "Choose a host"
-  ],
-  "templateChecking": [
-    "正在校验…",
-    "Checking…"
-  ],
-  "templateChooseFile": [
-    "选择模板文件",
-    "Choose a template file"
-  ],
-  "templateChooseModel": [
-    "选择模型",
-    "Choose a model"
-  ],
-  "templateChooseOrCreate": [
-    "选择或新建一个模板",
-    "Select a template or create one"
-  ],
-  "templateChooseProject": [
-    "选择 Paseo 项目",
-    "Choose a Paseo project"
-  ],
-  "templateConfirmDelete": [
-    "确认删除",
-    "Confirm deletion"
-  ],
-  "templateConfirmImport": [
-    "确认导入并保存",
-    "Confirm import and save"
-  ],
-  "templateConfirmUpdate": [
-    "确认更新",
-    "Confirm update"
-  ],
-  "templateCopiedJson": [
-    "已复制模板 JSON",
-    "Copied template JSON"
-  ],
-  "templateCopyJson": [
-    "复制 JSON",
-    "Copy JSON"
-  ],
-  "templateCopyName": [
-    "{0} 副本",
-    "{0} copy"
-  ],
-  "templateCreate": [
-    "创建模板",
-    "Create template"
-  ],
-  "templateCustomDirectory": [
-    "或自定义目录路径",
-    "Or a custom directory path"
-  ],
-  "templateDailyTimeFormat": [
-    "每日时刻必须是 HH:mm。",
-    "Daily time must be HH:mm."
-  ],
-  "templateDefaultOption": [
-    "默认",
-    "Default"
-  ],
-  "templateDefaultReject": [
-    "默认打回目标",
-    "Default send-back target"
-  ],
-  "templateDelayAbsolute": [
-    "绝对时间点",
-    "Absolute time"
-  ],
-  "templateDelayAmount": [
-    "数值",
-    "Amount"
-  ],
-  "templateDelayDaily": [
-    "每日固定时刻",
-    "Daily time"
-  ],
-  "templateDelayLegend": [
-    "等待方式",
-    "Wait mode"
-  ],
-  "templateDelayMax": [
-    "相对延时不能超过 365 天。",
-    "Relative delay cannot exceed 365 days."
-  ],
-  "templateDelayPositive": [
-    "相对延时必须是正整数。",
-    "Relative delay must be a positive integer."
-  ],
-  "templateDelayRelative": [
-    "相对延时",
-    "Relative delay"
-  ],
-  "templateDelayTime": [
-    "时刻",
-    "Time"
-  ],
-  "templateDelayTimezone": [
-    "时区",
-    "Time zone"
-  ],
-  "templateDelete": [
-    "删除模板",
-    "Delete template"
-  ],
-  "templateDeleteBody": [
-    "将删除模板「{0}」（{1}）。此操作不能撤销。",
-    "This deletes template “{0}” ({1}). This cannot be undone."
-  ],
-  "templateDeleteBoundTasks": [
-    "{0} 个已绑定快照的任务会继续按快照运行，不受影响。",
-    "{0} tasks already bound to a snapshot keep running from it.",
-    "{0} task already bound to a snapshot keeps running from it."
-  ],
-  "templateDeleteClearProject": [
-    "将清空项目「{0}」的默认模板。",
-    "Clears the default template on project “{0}”."
-  ],
-  "templateDeleteClearSource": [
-    "将清空事件源「{0}」的默认模板。",
-    "Clears the default template on event source “{0}”."
-  ],
-  "templateDeleteDescription": [
-    "删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。",
-    "This cannot be undone. Tasks already bound to a workflow keep running from their own stage snapshots."
-  ],
-  "templateDeleteLoadFailed": [
-    "读取引用失败：{0}",
-    "Could not load references: {0}"
-  ],
-  "templateDeleteLoading": [
-    "正在读取引用…",
-    "Loading references…"
-  ],
-  "templateDeleteModel": [
-    "删除模型",
-    "Remove model"
-  ],
-  "templateDeleteRemoveRules": [
-    "将从事件源「{0}」的路由规则中移除模板，共 {1} 条。之后这些规则改用事件源或项目的默认模板。",
-    "Removes this template from {1} routing rules on event source “{0}”. Those rules then use the event source or project default.",
-    "Removes this template from {1} routing rule on event source “{0}”. That rule then uses the event source or project default.",
-    1
-  ],
-  "templateDeleteUnboundTasks": [
-    "{0} 个尚未启动、但预选了此模板的任务会保留预选；启动时会提示改选。",
-    "{0} tasks that have not started, but preselected this template, keep that choice. Starting will ask for another.",
-    "{0} task that has not started, but preselected this template, keeps that choice. Starting will ask for another."
-  ],
-  "templateDeleteUnreferenced": [
-    "没有项目、事件源或任务引用此模板。",
-    "No project, event source, or task references this template."
-  ],
-  "templateDirectoryLength": [
-    "自定义目录路径不能超过 2000 个字符。",
-    "A custom directory path cannot exceed 2,000 characters."
-  ],
-  "templateDiscardDraft": [
-    "放弃草稿",
-    "Discard draft"
-  ],
-  "templateDownloadJson": [
-    "下载 JSON 文件",
-    "Download JSON file"
-  ],
-  "templateDragModel": [
-    "拖拽调整模型 {0} 的顺序",
-    "Drag to reorder model {0}"
-  ],
-  "templateDragStage": [
-    "拖拽调整阶段顺序：{0}",
-    "Drag to reorder stage: {0}"
-  ],
-  "templateEdit": [
-    "编辑模板",
-    "Edit template"
-  ],
-  "templateEmptyEditing": [
-    "还没有模板",
-    "No templates yet"
-  ],
-  "templateEmptyIdle": [
-    "还没有模板。可以生成标准研发流程，或从空白新建。",
-    "No templates yet. Generate the standard development workflow, or start from a blank template."
-  ],
-  "templateExport": [
-    "导出模板",
-    "Export template"
-  ],
-  "templateExportDescription": [
-    "导出已保存的模板定义，不含结构化凭据、宿主机连接、目录路径或任务记录。",
-    "Exports the saved template definition. Structured credentials, host connections, directory paths, and task records are not included."
-  ],
-  "templateExportJson": [
-    "模板 JSON",
-    "Template JSON"
-  ],
-  "templateExportLoading": [
-    "正在读取已保存模板…",
-    "Loading the saved template…"
-  ],
-  "templateExportManualCopy": [
-    "剪贴板不可用，请在下方手动复制。",
-    "The clipboard is unavailable. Copy the text below."
-  ],
-  "templateExportPrivacy": [
-    "模板说明、阶段提示词（含评审说明）和超限引导提示词将原样导出。Folio 不会自动脱敏，请在分享前检查其中是否含私密信息。",
-    "The description, stage prompts (including review notes), and send-back guidance are exported as written. Folio does not redact them. Check for private information before sharing."
-  ],
-  "templateExportTitle": [
-    "导出模板",
-    "Export template"
-  ],
-  "templateFetchModels": [
-    "拉取可用模型",
-    "Fetch available models"
-  ],
-  "templateFetchingModels": [
-    "拉取中…",
-    "Fetching…"
-  ],
-  "templateFileReadFailed": [
-    "无法读取文件，请确认是 UTF-8 编码的 JSON。",
-    "Could not read the file. Use UTF-8 JSON."
-  ],
-  "templateFileType": [
-    "请选择不超过 1 MiB 的 .yaml、.yml 或 .json 文件。",
-    "Choose a .yaml, .yml, or .json file up to 1 MiB."
-  ],
-  "templateFollowerStage": [
-    "阶段 {0}",
-    "Stage {0}"
-  ],
-  "templateImport": [
-    "导入模板",
-    "Import template"
-  ],
-  "templateImportAddHost": [
-    "请先添加宿主机连接，再选择模型目录宿主机。",
-    "Add a host connection, then choose the model-catalog host."
-  ],
-  "templateImportDuplicateName": [
-    "已有同名模板。保存会另建模板，不会覆盖现有模板。",
-    "A template with this name already exists. Saving creates another template and does not replace the existing one."
-  ],
-  "templateImportEmptyPool": [
-    "{0}：候选池为空，可手工添加模型。",
-    "{0}: the candidate pool is empty. You can add models manually."
-  ],
-  "templateImportExpired": [
-    "固定时间点已过期，新任务进入该阶段时会立即到期。",
-    "This fixed time is already past. New tasks expire as soon as they reach this stage."
-  ],
-  "templateImportImpactHeading": [
-    "受影响范围",
-    "What this affects"
-  ],
-  "templateImportImpactNone": [
-    "无",
-    "None"
-  ],
-  "templateImportImpactProjects": [
-    "项目默认模板 {0}",
-    "Project default templates: {0}"
-  ],
-  "templateImportImpactRoutes": [
-    "事件源路由 {0}",
-    "Event source routing: {0}"
-  ],
-  "templateImportImpactSources": [
-    "事件源默认模板 {0}",
-    "Event source default templates: {0}"
-  ],
-  "templateImportImpactTasks": [
-    "未绑定在途任务 {0}，已绑定在途任务 {1}",
-    "Unbound in-progress tasks: {0}. Bound in-progress tasks: {1}."
-  ],
-  "templateImportIsolationReduced": [
-    "移除源端绑定后，独立 worktree 改为跟随前序阶段。若仍需隔离，请重新指定宿主机或目录后再勾选。",
-    "Without the source binding, the separate worktree now follows an earlier stage. To isolate it again, set a host or directory and turn isolation back on."
-  ],
-  "templateImportOverrideDir": [
-    "源端曾覆写目录；可在高级设置中按需重选。",
-    "The source overrode the directory. Rechoose it in Advanced settings if you need to."
-  ],
-  "templateImportOverrideHost": [
-    "源端曾覆写宿主机；可在高级设置中按需重选。",
-    "The source overrode the host. Rechoose it in Advanced settings if you need to."
-  ],
-  "templateImportOverrideHostDir": [
-    "源端曾覆写宿主机和目录；可在高级设置中按需重选。",
-    "The source overrode the host and directory. Rechoose them in Advanced settings if you need to."
-  ],
-  "templateImportPickCatalog": [
-    "请选择目标实例的模型目录宿主机。",
-    "Choose the model-catalog host for this instance."
-  ],
-  "templateImportReviewBody": [
-    "核对模板和本地执行设置。确认后创建新的独立模板，不会创建或启动任务。",
-    "Review the template and local execution settings. Confirming creates a new independent template. It does not create or start a task."
-  ],
-  "templateImportReviewTitle": [
-    "核对导入模板",
-    "Review imported template"
-  ],
-  "templateImportRouteItem": [
-    "{0}（{1}）",
-    "{0} ({1})"
-  ],
-  "templateImportStep": [
-    "第 2 步（共 2 步）",
-    "Step 2 of 2"
-  ],
-  "templateImportStepOne": [
-    "第 1 步（共 2 步）：选择本地 .json 文件或粘贴 JSON，最大 1 MiB。核对后才会保存。",
-    "Step 1 of 2: choose a local .json file or paste JSON, up to 1 MiB. Nothing is saved until you review it."
-  ],
-  "templateImportThisStage": [
-    "此阶段",
-    "This stage"
-  ],
-  "templateImportUnmatched": [
-    "有候选项不在目标宿主机目录中，请核对或替换。",
-    "Some candidates are not in the target host catalog. Check or replace them."
-  ],
-  "templateImported": [
-    "已导入为新模板",
-    "Imported as a new template"
-  ],
-  "templateJsonTooLarge": [
-    "模板 JSON 超过 1 MiB。请缩短内容后重试。",
-    "Template JSON is over 1 MiB. Shorten it and try again."
-  ],
-  "templateLastFetched": [
-    "上次拉取 {0}",
-    "Last fetched {0}"
-  ],
-  "templateListHeading": [
-    "模板",
-    "Templates"
-  ],
-  "templateMismatchMode": [
-    "模式 {0}",
-    "mode {0}"
-  ],
-  "templateMismatchModel": [
-    "模型 {0}",
-    "model {0}"
-  ],
-  "templateMismatchThinking": [
-    "思考档位 {0}",
-    "thinking level {0}"
-  ],
-  "templateModeColumn": [
-    "模式",
-    "Mode"
-  ],
-  "templateModeN": [
-    "模式 {0}",
-    "Mode {0}"
-  ],
-  "templateModelColumn": [
-    "模型",
-    "Model"
-  ],
-  "templateModelN": [
-    "模型 {0}",
-    "Model {0}"
-  ],
-  "templateModelsNotFetched": [
-    "尚未拉取可用模型。",
-    "Available models have not been fetched yet."
-  ],
-  "templateMoveDown": [
-    "下移",
-    "Move down"
-  ],
-  "templateMoveModelDown": [
-    "下移模型",
-    "Move model down"
-  ],
-  "templateMoveModelUp": [
-    "上移模型",
-    "Move model up"
-  ],
-  "templateMoveUp": [
-    "上移",
-    "Move up"
-  ],
-  "templateName": [
-    "模板名称",
-    "Template name"
-  ],
-  "templateNameRequired": [
-    "模板名称须为 1 到 80 个字符。",
-    "Template name must be 1 to 80 characters."
-  ],
-  "templateNeedsFix": [
-    "需修正",
-    "Needs a fix"
-  ],
-  "templateNew": [
-    "新建模板",
-    "New template"
-  ],
-  "templateNoDescription": [
-    "未填写说明",
-    "No description"
-  ],
-  "templateNoModels": [
-    "该宿主机当前无可用模型，仍可手工填写。",
-    "This host has no available models. You can still enter one manually."
-  ],
-  "templateNoThinking": [
-    "该模型无思考档位",
-    "This model has no thinking levels"
-  ],
-  "templateOverrideConnection": [
-    "覆写 Paseo 宿主机连接",
-    "Override the Paseo host connection"
-  ],
-  "templateProjectDefaultDirectory": [
-    "沿用项目默认目录",
-    "Use the project default directory"
-  ],
-  "templateProjectUnbound": [
-    "不绑定",
-    "Don't bind"
-  ],
-  "templateProjectsNotInSnapshot": [
-    "项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。",
-    "Project directories are not stored with the model snapshot. They appear after a fetch. You can enter a directory now."
-  ],
-  "templateReadingFile": [
-    "正在读取文件…",
-    "Reading the file…"
-  ],
-  "templateRefreshFailed": [
-    "刷新失败，当前仍是上次成功拉取的模型，不是本次实时结果。{0}",
-    "Refresh failed. These are the last successfully fetched models, not this attempt. {0}"
-  ],
-  "templateRefreshModels": [
-    "刷新可用模型",
-    "Refresh available models"
-  ],
-  "templateRejectUnspecified": [
-    "不指定",
-    "No default"
-  ],
-  "templateReviewAction": [
-    "核对模板",
-    "Review template"
-  ],
-  "templateReviewNotes": [
-    "评审说明",
-    "Review notes"
-  ],
-  "templateRolePrompt": [
-    "角色指令",
-    "Role instructions"
-  ],
-  "templateSave": [
-    "保存模板",
-    "Save template"
-  ],
-  "templateSaving": [
-    "正在保存…",
-    "Saving…"
-  ],
-  "templateSeedStandard": [
-    "一键生成标准研发 5 阶段",
-    "Generate the standard 5-stage workflow"
-  ],
-  "templateSnapshotNote": [
-    "（已保存的快照，不是当前在线状态）",
-    " (saved snapshot, not the live catalog)"
-  ],
-  "templateStageHeading": [
-    "阶段 {0}",
-    "Stage {0}"
-  ],
-  "templateStageIndex": [
-    "阶段索引",
-    "Stage index"
-  ],
-  "templateStageIssue": [
-    "阶段 {0}（{1}） · {2}",
-    "Stage {0} ({1}) · {2}"
-  ],
-  "templateStageKind": [
-    "阶段类型",
-    "Stage kind"
-  ],
-  "templateStageName": [
-    "阶段名称",
-    "Stage name"
-  ],
-  "templateStageNameLength": [
-    "阶段名称须为 1 到 80 个字符。",
-    "Stage name must be 1 to 80 characters."
-  ],
-  "templateStageNotes": [
-    "阶段说明",
-    "Stage notes"
-  ],
-  "templateStagePromptLength": [
-    "阶段说明不能超过 20000 个字符。",
-    "Stage notes cannot exceed 20,000 characters."
-  ],
-  "templateStagesHeading": [
-    "流程阶段 · {0}",
-    "Stages · {0}"
-  ],
-  "templateStagesLabel": [
-    "模板阶段",
-    "Template stages"
-  ],
-  "templateThinkingColumn": [
-    "思考档位",
-    "Thinking level"
-  ],
-  "templateThinkingN": [
-    "思考档位 {0}",
-    "Thinking level {0}"
-  ],
-  "templateTimezoneInvalid": [
-    "请填写有效的时区。",
-    "Enter a valid time zone."
-  ],
-  "templateUnnamed": [
-    "未命名",
-    "Unnamed"
-  ],
-  "templateUseProjectConnection": [
-    "沿用项目默认连接",
-    "Use the project default connection"
-  ],
-  "templateWaitUntilIso": [
-    "等待至的 ISO 时间",
-    "Wait-until ISO time"
-  ],
-  "templateWaitUntilRequired": [
-    "请填写等待至的 ISO 时间",
-    "Enter the wait-until ISO time."
-  ],
-  "templateYamlOrJson": [
-    "模板 YAML 或 JSON",
-    "Template YAML or JSON"
-  ],
-  "freeSessionBadge": [
-    "游离会话",
-    "Unmanaged"
-  ],
-  "freeSessionOpenPaseo": [
-    "在 Paseo 中打开会话",
-    "Open session in Paseo"
-  ],
-  "freeSessionRunning": [
-    "运行中",
-    "Running"
-  ],
-  "freeSessionStarting": [
-    "启动中",
-    "Starting"
-  ],
-  "freeSessionPermission": [
-    "待权限",
-    "Permission"
-  ],
-  "freeSessionError": [
-    "出错",
-    "Error"
-  ],
-  "freeSessionFinished": [
-    "已结束",
-    "Finished"
-  ],
-  "freeSessionIdle": [
-    "空闲",
-    "Idle"
-  ],
-  "freeSessionSection": [
-    "游离会话",
-    "Unmanaged sessions"
-  ],
-  "freeSessionSectionLead": [
-    "在任务看板和列表只读展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库，点击卡片即可回到 Paseo 处理。",
-    "Show active unmanaged sessions from live hosts read-only on the task board and list. No task is created and nothing is stored; click a card to handle it in Paseo."
-  ],
-  "freeSessionShowOnBoard": [
-    "在任务看板只读展示在线游离会话",
-    "Show live unmanaged sessions read-only on the task board"
-  ],
-  "freeSessionShowOnBoardHint": [
-    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；关闭时看板与列表保持原样。",
-    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; when off, the board and list stay unchanged."
-  ],
-  "freeSessionOff": [
-    "关闭（默认）",
-    "Off (default)"
-  ],
-  "freeSessionOn": [
-    "开启",
-    "On"
-  ],
-  "freeSessionSaved": [
-    "游离会话展示设置已保存",
-    "Free-session display setting saved"
   ]
 }

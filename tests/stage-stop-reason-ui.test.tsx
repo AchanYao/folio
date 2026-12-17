@@ -148,6 +148,9 @@ describe("stage stop reason panel", () => {
     expect(panel()).toContain("disk full");
     expect(panel()).toContain("未注入 Folio MCP");
     expect(panel()).toContain("打回");
+    expect([...document.querySelectorAll("button")].some((button) => button.textContent === "通过并推进")).toBe(false);
+    const intervention = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "流程干预");
+    await act(async () => { intervention?.click(); });
     expect([...document.querySelectorAll("button")].some((button) => button.textContent === "通过并推进")).toBe(true);
     await choose("en");
     expect(panel()).toContain("Execution error");

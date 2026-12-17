@@ -76,7 +76,9 @@ describe("paseo recovery ui", () => {
     expect(panel.querySelector("p")?.textContent).toContain(explanation);
     expect(panel.querySelector(".raw-diagnostic pre")?.textContent ?? null).toBe(error);
     expect(panel.textContent).not.toContain("在 Paseo 继续");
-    expect([...panel.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["打回重做", "关闭任务"]);
+    expect([...panel.querySelectorAll("button")].map((node) => node.textContent)).toEqual(["打回重做", "流程干预"]);
+    await act(async () => { button("流程干预").click(); });
+    expect(button("关闭任务")?.disabled).toBe(false);
   });
 
   describe.each(["failed", "awaiting_delivery"] as const)("diagnostic evidence in %s", (state) => {
@@ -131,7 +133,7 @@ describe("paseo recovery ui", () => {
             : "可在 Paseo 原会话继续。 根据结果选择：打回重做。");
         }
         expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
-        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Close task" : "关闭任务", false]]);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Workflow actions" : "流程干预", false]]);
       }
       expect(writes).toEqual([]);
     });
@@ -193,6 +195,7 @@ describe("paseo recovery ui", () => {
     body.runs[0]!.status = "running";
     body.runs[0]!.paseoUnreachableAt = "2026-11-30T06:00:00.000Z";
     body.runs[0]!.paseoUnreachableReason = "transport closed (code 1006)";
+    body.acceptanceAction = { kind: "approve_final_stage", stageId: "stg_1", expectedRunId: "run_1" };
     const writes: string[] = [];
     api.request = (async (path: string, init?: RequestInit) => {
       if (init?.method === "POST") writes.push(path);
@@ -203,11 +206,15 @@ describe("paseo recovery ui", () => {
 
     expect(document.body.textContent).toContain(PASEO_UNREACHABLE_BANNER);
     expect(document.body.textContent).toContain("通信中断");
+    expect(button("流程干预")?.disabled).toBe(false);
+    expect(document.querySelector(".unavailable-actions")).toBeNull();
+    await act(async () => { button("流程干预").click(); });
     for (const label of ["通过并推进", "验收完成", "打回重做"]) {
       const control = button(label);
       expect(control.disabled).toBe(true);
     }
     expect(document.querySelectorAll(".unavailable-actions button")).toHaveLength(3);
+    expect(button("关闭任务")?.disabled).toBe(false);
     expect(document.body.textContent).not.toMatch(/重试当前阶段|重建当前阶段/);
     await act(async () => { button("打回重做").click(); });
     expect(writes).toEqual([]);
@@ -230,11 +237,16 @@ describe("paseo recovery ui", () => {
     expect(document.body.textContent).toContain("disk full（/tmp/folio）");
     expect(document.querySelector(".decision-panel")?.textContent).toContain("可在 Paseo 原会话继续");
     expect(document.body.textContent).toContain("待人工处理");
-    for (const label of ["通过并推进", "打回重做"]) {
-      expect(button(label).disabled).toBe(false);
-    }
+    expect([...document.querySelectorAll("button")].map((node) => node.textContent?.trim())).not.toContain("通过并推进");
+    expect(button("打回重做").disabled).toBe(false);
     expect(document.body.textContent).not.toMatch(/重试当前阶段|重建当前阶段/);
+    await act(async () => { button("流程干预").click(); });
+    expect(button("通过并推进").disabled).toBe(false);
+    expect(writes).toEqual([]);
     await act(async () => { button("通过并推进").click(); });
+    expect(button("确认通过并推进")).toBeTruthy();
+    expect(writes).toEqual([]);
+    await act(async () => { button("确认通过并推进").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
   });
 
@@ -331,7 +343,7 @@ describe("paseo recovery ui", () => {
         expect(next).toContain(en ? "If this Workspace was archived in Paseo, restore it there before sending back the current stage."
           : "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。");
         expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(raw);
-        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Close task" : "关闭任务", false]]);
+        expect([...panel.querySelectorAll("button")].map((node) => [node.textContent, node.disabled])).toEqual([[en ? "Send back" : "打回重做", false], [en ? "Workflow actions" : "流程干预", false]]);
       }
       expect(writes).toEqual([]);
     });
@@ -419,6 +431,7 @@ describe("paseo recovery ui", () => {
 
     expect(button("验收完成").disabled).toBe(false);
     expect(document.body.textContent).not.toContain("流程干预");
+    expect(button("关闭任务").disabled).toBe(false);
     await act(async () => { button("验收完成").click(); });
     expect(writes).toEqual([{ path: "/api/tasks/tsk_1/stages/stg_1/approve", body: { summary: "", expectedRunId: "run_1" } }]);
   });
@@ -451,7 +464,11 @@ describe("paseo recovery ui", () => {
     expect(document.body.textContent).not.toMatch(/重试|重建当前阶段/);
     expect(button("打回重做").disabled).toBe(false);
     const actions = [...document.querySelectorAll(".workflow-controls button")].map((control) => control.textContent?.trim());
-    expect(actions).toEqual(primary ? ["通过并推进", "打回重做"] : ["打回重做"]);
+    expect(actions).toEqual(["打回重做", "流程干预"]);
+    await act(async () => { button("流程干预").click(); });
+    if (primary) expect(button("通过并推进")).toBeTruthy();
+    else expect([...document.querySelectorAll("button")].some((control) => control.textContent === "通过并推进")).toBe(false);
+    expect(button("关闭任务")).toBeTruthy();
   });
 
   it("discards a pending reject when the detail refreshes to a replacement run", async () => {
