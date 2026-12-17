@@ -295,8 +295,8 @@ export function buildHosts(deps: HostDeps): Hosts {
       knownSecrets: () => knownSecrets(),
       activity: (taskId, actor, kind, body, at) => activity(taskId, actor, kind, body, at),
       exclusive: (runId, fn) => core.exclusive(runId, fn),
-      commitDelivery: (task, run, stage, next, advance, actor, summary) =>
-        flows().delivery.commit(task, run, stage, next, advance, actor, summary),
+      commitDelivery: (task, run, stage, next, advance, actor, summary, nextAction) =>
+        flows().delivery.commit(task, run, stage, next, advance, actor, summary, nextAction),
       settleDelivery: (follow, awaitRemote) => flows().delivery.settle(follow, awaitRemote),
       completeWorkflowTask: (taskId, actor, input) => flows().delivery.completeWorkflowTask(taskId, actor, input),
       startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),

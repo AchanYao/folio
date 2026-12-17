@@ -10,7 +10,7 @@ import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import { applySetupProposal, retrySetupProposal } from "../../domain/setup-proposal.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
-import { requiredRunId, text } from "../../http/validate.js";
+import { optionalNextAction, requiredRunId, text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
 import { presentTask, presentTaskStage } from "../present.js";
 import { readBody, readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
@@ -102,8 +102,9 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
+    const nextAction = optionalNextAction(body.nextAction);
     const expectedRunId = requiredRunId(body.expectedRunId);
-    await opts.engine.approveStage(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, { summary, expectedRunId });
+    await opts.engine.approveStage(task.id, c.req.param("stageId"), { kind: "human", name: actor.name }, { summary, nextAction, expectedRunId });
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 
@@ -131,8 +132,9 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       }
     }
     const reason = text(body.reason, "打回原因", 1, 4000);
+    const nextAction = optionalNextAction(body.nextAction);
     await opts.engine.rejectStage(task.id, targetStageId, { kind: "human", name: actor.name }, {
-      reason, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
+      reason, nextAction, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
     });
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });

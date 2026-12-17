@@ -9,6 +9,7 @@ import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { optionalNextAction } from "../../http/validate.js";
 import {
   assertExpectedRun,
   assertPaseoAction,
@@ -59,7 +60,7 @@ export class Rejections {
     taskId: string,
     targetStageId: string,
     actor: WorkflowActor,
-    input: { reason: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number },
+    input: { reason: string; nextAction?: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number },
   ): Promise<void> {
     if (actor.kind !== "human" && actor.allowWorkflowAdmin !== true) {
       throw httpError(403, "forbidden", "workflow.reject_human_only");
@@ -140,6 +141,7 @@ export class Rejections {
       const reopening = workflowAlreadyDone(freshTask);
       store.tasks.updateTask(taskId, {
         auto_reject_count: reopening ? 1 : freshTask.auto_reject_count + 1,
+        next_action: input.nextAction ?? "",
         ...(reopening ? { status: "in_progress" as const } : {}),
         updated_at: now,
       });
@@ -157,7 +159,7 @@ export class Rejections {
 
   async rejectByRunToken(
     actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
-    input: { reason: unknown; targetStageId?: unknown },
+    input: { reason: unknown; nextAction?: unknown; targetStageId?: unknown },
   ): Promise<void> {
     const store = this.store;
     const task = requireTask(store, actor.taskId);
@@ -178,6 +180,7 @@ export class Rejections {
     const reason = typeof input.reason === "string" ? input.reason.trim() : "";
     if (!reason) throw httpError(400, "bad_field", "workflow.reject_reason_required");
     if (reason.length > 4000) throw httpError(400, "bad_field", "workflow.reject_reason_too_long");
+    const nextAction = optionalNextAction(input.nextAction) ?? "";
     const now = this.host.stamp();
     const outcome = store.transaction(() => {
       const freshTask = store.tasks.getTask(task.id);
@@ -216,6 +219,7 @@ export class Rejections {
           workflow_state: "waiting_human",
           ...(humanHeld ? {} : { status: "awaiting_review" as const }),
           current_stage_id: freshStage.id,
+          next_action: "",
           updated_at: now,
         });
         store.collaboration.insertComment(parked);
@@ -255,6 +259,7 @@ export class Rejections {
       });
       store.tasks.updateTask(task.id, {
         auto_reject_count: freshTask.auto_reject_count + 1,
+        next_action: nextAction,
         updated_at: now,
       });
       store.workflow.resetTaskStagesFrom(task.id, target.position, now);

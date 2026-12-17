@@ -66,7 +66,7 @@ import {
 export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>, deliveryResponse?: Promise<boolean>): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
-    await opts.engine.rejectByRunToken(actor, { reason: args.reason, targetStageId: args.targetStageId });
+    await opts.engine.rejectByRunToken(actor, { reason: args.reason, nextAction: args.nextAction, targetStageId: args.targetStageId });
     const task = opts.store.tasks.getTask(actor.taskId);
     if (!task) throw httpError(404, "not_found", "task.not_found");
     return { task: presentTask(task) };

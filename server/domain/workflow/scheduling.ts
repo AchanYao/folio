@@ -33,7 +33,7 @@ import {
 // run row and parks the task in waiting_slot when admission says no. The engine
 // owns the transaction it is called inside; this module never opens its own.
 
-type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string };
+type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string; nextAction?: string };
 
 export type SchedulingHost = {
   stopped(): boolean;
@@ -368,10 +368,12 @@ export class Scheduling {
     const unmet = unmetBlocks(this.store, taskId);
     if (unmet.length > 0) {
       markWaiting(this.store, task, unmet, now, taskStageId, rejectionJson);
+      if (options?.nextAction !== undefined) this.store.tasks.updateTask(taskId, { next_action: options.nextAction, updated_at: now });
       return null;
     }
     if (openRuns(this.store, taskId).length > 0) return null;
     const materialized = this.materializeStage(task, stage, project, actor, now, true, undefined, rejectionJson);
+    if (options?.nextAction !== undefined) this.store.tasks.updateTask(taskId, { next_action: options.nextAction, updated_at: now });
     if (!materialized || materialized.kind === "queued") return null;
     return materialized;
   }

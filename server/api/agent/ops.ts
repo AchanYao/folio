@@ -11,7 +11,7 @@ import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { HttpError, httpError } from "../../errors.js";
-import { optionalRequiredText, text } from "../../http/validate.js";
+import { optionalNextAction, optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { publishComment } from "../../events/bus.js";
@@ -492,12 +492,13 @@ export async function deliverForActor(
 ): Promise<TaskRow> {
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
+  const nextAction = optionalNextAction(body.nextAction);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   assertTaskNotClosed(task);
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw httpError(403, "forbidden", "agent.stage_token_deliver");
-    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, responseFinished });
+    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, nextAction, responseFinished });
     return store.tasks.getTask(task.id) ?? task;
   }
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
@@ -509,7 +510,7 @@ export async function deliverForActor(
       stageRunId: run.id,
       allowWorkflowAdmin: true,
       allowHumanStage: actor.canApproveHumanStages,
-    }, { summary, responseFinished });
+    }, { summary, nextAction, responseFinished });
   } catch (error) {
     if (requested && task.current_run_id === run.id && error instanceof HttpError && error.code === "paseo_unreachable") {
       engine.noteOutageDeliveryBlocked(run.id);

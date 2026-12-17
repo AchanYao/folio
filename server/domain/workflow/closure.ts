@@ -103,7 +103,7 @@ export class Closure {
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       if (stage?.status === "active") store.workflow.updateTaskStage(stage.id, { status: "skipped", updated_at: now });
       store.tasks.updateTask(taskId, {
-        status: "closed", workflow_state: "closed", current_run_id: null, closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
+        status: "closed", workflow_state: "closed", current_run_id: null, next_action: "", closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
       });
       store.workflow.appendTaskEvent({
         type: "task.closed",

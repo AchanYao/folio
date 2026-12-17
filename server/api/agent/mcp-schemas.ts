@@ -118,7 +118,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     artifactIds: { type: "array", items: field("string", "本任务产物 id"), description: "最多 20 项" },
     attachmentIds: { type: "array", items: field("string", "本任务附件 id"), description: "最多 20 项" },
   }, ["kind", "title"]),
-  deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要") }),
+  deliver_stage: schema("声明本阶段交付。末段允许自动完成时由流程引擎结单；不会把纯人工阶段标成完成，除非令牌被授权。", { taskId: field("string", "任务 id"), stageRunId: field("string", "阶段运行 id"), summary: field("string", "交付摘要"), nextAction: field("string", "下一步指引，最多 500 字；省略时清空") }),
   wait_for_task_events: schema("暂停当前代理阶段，直到列出的任务事件全部发生。不会把当前阶段标成已交付，也不会远程停止 Paseo。", {
     taskId: field("string", "任务 id，阶段令牌可省略"),
     expectedRunId: field("string", "当前运行 id。人和管理令牌必填"),
@@ -269,8 +269,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "任务 id"), reason: field("string", "关闭原因，去首尾空白后 1–4000 字符"),
     expectedRunId: field(["string", "null"], "有流程任务必传当前运行 id，无运行时传 null"),
   }, ["taskId", "reason"]),
-  approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
-  reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
+  approve_stage: schema("通过当前阶段。纯人工阶段需要令牌授权。", { taskId: field("string", "任务 id"), stageId: field("string", "阶段 id"), summary: field("string", "摘要"), nextAction: field("string", "下一步指引，最多 500 字；省略时清空"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "expectedRunId"]),
+  reject_stage: schema("打回阶段。仅 admin。", { taskId: field("string", "任务 id"), stageId: field("string", "当前阶段 id"), targetStageId: field("string", "打回目标"), reason: field("string", "原因"), nextAction: field("string", "下一步指引，最多 500 字；省略时清空"), expectedRunId: field(["string", "null"], "当前运行 id。无运行时传 null，不能省略") }, ["taskId", "stageId", "reason", "expectedRunId"]),
   reset_reject_count: schema("清零任务打回次数，不会恢复已挂起的流程。仅 admin。", { taskId: field("string", "任务 id"), reason: field("string", "重置原因（选填）") }, ["taskId"]),
   link_tasks: schema("关联两张任务。仅 admin。", { taskId: field("string", "源任务"), targetTaskId: field("string", "目标任务"), relation: field("string", "relates_to、blocks 或 parent_of"), unlockStageId: field("string", "解锁阶段") }, ["taskId", "targetTaskId", "relation"]),
   list_connections: schema("列出 Paseo 连接，不包含密码。仅 admin。", {}),
@@ -384,6 +384,7 @@ export function toolSchema(name: string, requireTaskId = false, variant: "defaul
         type: "object" as const,
         properties: {
           reason: { type: "string" as const, description: "打回原因" },
+          nextAction: { type: "string" as const, description: "下一步指引，最多 500 字；省略时清空" },
           targetStageId: { type: "string" as const, description: "目标阶段 id，可省略" },
           taskId: { type: "string" as const, description: "任务 id，可省略，传入则必须是本任务" },
         },

@@ -61,6 +61,10 @@ export function optionalText(value: unknown, label: string, max: number): string
   return text(value, label, 1, max);
 }
 
+export function optionalNextAction(value: unknown): string | undefined {
+  return value === undefined ? undefined : text(value, "下一步", 0, 500);
+}
+
 /** The explicit English override the setup wizard and diagnostics keep sending. */
 function english(options: { english?: boolean } | undefined, englishMessage: string) {
   return options?.english === true ? { englishMessage } : undefined;

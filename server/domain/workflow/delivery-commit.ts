@@ -80,6 +80,7 @@ export class DeliveryCommit {
     advance: boolean,
     actor: WorkflowActor,
     summary: string,
+    nextAction: string,
   ): DeliveryFollowUp {
     const { store, host } = this.deps;
     this.deps.creation.adoptCachedSpawn(run.id);
@@ -157,6 +158,7 @@ export class DeliveryCommit {
         const note = actor.kind === "system" ? "定时等待已到期，等人类确认完成。" : "最后阶段已由代理交付，等人类确认完成。";
         host.activity(task.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
       }
+      store.tasks.updateTask(task.id, { next_action: nextAction, updated_at: now });
       host.advanceTurnGeneration(freshRun.id);
       return {
         taskId: task.id,
@@ -249,6 +251,7 @@ export class DeliveryCommit {
         workflow_state: "completed",
         current_stage_id: last.id,
         current_run_id: null,
+        next_action: "",
         auto_reject_count: 0,
         auto_reject_source_stage_id: null,
         updated_at: now,

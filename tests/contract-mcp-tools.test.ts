@@ -32,7 +32,7 @@ type ListedTool = {
 };
 
 const RUN_EDIT_KEYS = ["acceptanceCriteria", "description", "reason", "taskId", "title"];
-const RUN_REJECT_KEYS = ["reason", "targetStageId", "taskId"];
+const RUN_REJECT_KEYS = ["nextAction", "reason", "targetStageId", "taskId"];
 const CONDITIONAL = [
   "reject_stage",
   "update_task",

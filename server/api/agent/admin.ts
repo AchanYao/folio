@@ -14,7 +14,7 @@ import { createTask, startTask } from "../../domain/tasks/service.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
-import { requiredRunId, text } from "../../http/validate.js";
+import { optionalNextAction, requiredRunId, text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { redactSensitiveText } from "../../redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
@@ -206,13 +206,14 @@ export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor
   const task = requireTask(opts.store, taskId);
   assertTaskNotClosed(task);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
+  const nextAction = optionalNextAction(body.nextAction);
   const expectedRunId = requiredRunId(body.expectedRunId);
   await opts.engine.approveStage(task.id, stageId, {
     kind: "agent",
     name: actor.name,
     allowWorkflowAdmin: true,
     allowHumanStage: actor.canApproveHumanStages,
-  }, { summary, expectedRunId });
+  }, { summary, nextAction, expectedRunId });
   return opts.store.tasks.getTask(task.id) ?? task;
 }
 
@@ -225,7 +226,8 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
     ? stageId
     : text(body.targetStageId, "打回阶段", 1, 80);
   const reason = text(body.reason, "打回原因", 1, 4000);
-  await opts.engine.rejectStage(task.id, targetStageId, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { reason, expectedRunId });
+  const nextAction = optionalNextAction(body.nextAction);
+  await opts.engine.rejectStage(task.id, targetStageId, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { reason, nextAction, expectedRunId });
   return opts.store.tasks.getTask(task.id) ?? task;
 }
 

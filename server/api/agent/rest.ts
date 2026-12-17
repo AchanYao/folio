@@ -334,7 +334,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (actor.kind !== "run") throw httpError(403, "forbidden", "agent.auto_send_back_run_only");
     if (actor.taskId !== c.req.param("id")) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
     const body = await readJson(c);
-    await opts.engine.rejectByRunToken(actor, { reason: body.reason, targetStageId: body.targetStageId });
+    await opts.engine.rejectByRunToken(actor, { reason: body.reason, nextAction: body.nextAction, targetStageId: body.targetStageId });
     const task = opts.store.tasks.getTask(actor.taskId);
     if (!task) throw httpError(404, "not_found", "task.not_found");
     return c.json({ task: presentTask(task) });

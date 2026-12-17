@@ -353,7 +353,7 @@ export class WorkflowEngine {
     };
   }
 
-  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; responseFinished?: Promise<boolean> }): Promise<void> {
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; responseFinished?: Promise<boolean> }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
@@ -373,7 +373,7 @@ export class WorkflowEngine {
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
-    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim());
+    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "");
     await this.flows.delivery.settle(follow, true, input.responseFinished);
   }
 
@@ -418,7 +418,7 @@ export class WorkflowEngine {
     await this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
   }
 
-  async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; expectedRunId?: string | null }): Promise<void> {
+  async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     assertSetupProposalSettled(this.store, taskId);
@@ -428,7 +428,7 @@ export class WorkflowEngine {
     const next = this.store.workflow.listTaskStages(taskId).find((item) => item.position > stage.position);
     if (stage.status === "delivered" && next) {
       if (next.status === "pending" && task.current_stage_id === stage.id) {
-        await this.flows.scheduling.enterStage(taskId, next.id, actor);
+        await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "" });
         await this.flushReadyWaits();
       }
       return;
@@ -495,13 +495,13 @@ export class WorkflowEngine {
     return this.flows.timers.snoozeTimeout(taskId, stageId, actor, input);
   }
 
-  async rejectStage(taskId: string, targetStageId: string, actor: WorkflowActor, input: { reason: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number }): Promise<void> {
+  async rejectStage(taskId: string, targetStageId: string, actor: WorkflowActor, input: { reason: string; nextAction?: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number }): Promise<void> {
     return this.flows.rejections.rejectStage(taskId, targetStageId, actor, input);
   }
 
   async rejectByRunToken(
     actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
-    input: { reason: unknown; targetStageId?: unknown },
+    input: { reason: unknown; nextAction?: unknown; targetStageId?: unknown },
   ): Promise<void> {
     return this.flows.rejections.rejectByRunToken(actor, input);
   }

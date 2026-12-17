@@ -39,6 +39,7 @@ export type TimersHost = {
     advance: boolean,
     actor: WorkflowActor,
     summary: string,
+    nextAction: string,
   ): DeliveryFollowUp;
   settleDelivery(follow: DeliveryFollowUp, awaitRemote: boolean): Promise<void>;
   completeWorkflowTask(taskId: string, actor: WorkflowActor, input: CompleteWorkflowInput): Promise<void>;
@@ -148,7 +149,7 @@ export class Timers {
         });
         return null;
       }
-      return this.deps.host.commitDelivery(task, current, stage, next, true, { kind: "system", name: "定时器" }, "定时等待已到期");
+      return this.deps.host.commitDelivery(task, current, stage, next, true, { kind: "system", name: "定时器" }, "定时等待已到期", "");
     });
     if (!follow) return;
     void this.deps.host.settleDelivery(follow, false).catch((error: unknown) => {
